@@ -365,77 +365,52 @@ machine select_single_operation(
                         false ->
                             match op_kind == |abstract_ir|::ADMIT_OP_ADD || op_kind == |abstract_ir|::ADMIT_OP_SUB {
                                 true -> {
-                                    let constant_spec: |imm_fold|::ConstantInteger = |imm_fold|::ConstantInteger {
-                                        is_negative: operation.immediate_negative,
-                                        magnitude: operation.immediate_magnitude
-                                    };
-                                    let inline_imm: bool = operation.has_immediate && immediate_fits_add_sub(target_arch, constant_spec);
-                                    let use_imm: bool = inline_imm || (operation.has_immediate && operation.right_value_id == 0u64 && !operation.immediate_negative);
-                                    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-                                    let right_ok: bool = match use_imm {
-                                        true -> true,
-                                        false -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos)
-                                    };
-                                    match left_ok && right_ok {
-                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                                    let is_sat: bool = operation.overflow_policy == 2u8;
+                                    let sat_ty_ok: bool = operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
+                                        || operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I64;
+                                    let policy_ok: bool = operation.overflow_policy <= 2u8 && (!is_sat || (!operation.has_immediate && sat_ty_ok));
+                                    match policy_ok {
+                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
                                         true -> {
-                                            let opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_ADD {
+                                            let arith_aux: u8 = match is_sat {
+                                                false -> |selected_ir|::SEL_ARITH_WRAPPING,
                                                 true ->
-                                                    match use_imm {
-                                                        true -> |selected_ir|::SEL_OP_ADD_RI,
-                                                        false -> |selected_ir|::SEL_OP_ADD_RR
-                                                    },
-                                                false ->
-                                                    match use_imm {
-                                                        true -> |selected_ir|::SEL_OP_SUB_RI,
-                                                        false -> |selected_ir|::SEL_OP_SUB_RR
+                                                    match operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I64 {
+                                                        true -> |selected_ir|::SEL_ARITH_SAT_I64,
+                                                        false -> |selected_ir|::SEL_ARITH_SAT_U64
                                                     }
                                             };
-                                            match inline_imm {
-                                                true -> {
-                                                    out_selected.immediate_folds = saturating_inc_u64(out_selected.immediate_folds);
-                                                },
-                                                false -> {}
+                                            let constant_spec: |imm_fold|::ConstantInteger = |imm_fold|::ConstantInteger {
+                                                is_negative: operation.immediate_negative,
+                                                magnitude: operation.immediate_magnitude
                                             };
-                                            let emitted: bool = emit_instruction(
-                                                out_selected,
-                                                |selected_ir|::SelectedInstructionEntry {
-                                                    opcode: opcode,
-                                                    register_class: operation.register_class,
-                                                    destination_vreg: operation.result_value_id,
-                                                    source_left_vreg: operation.left_value_id,
-                                                    source_right_vreg: operation.right_value_id,
-                                                    immediate_value: operation.immediate_magnitude,
-                                                    ..
-                                                }
-                                            );
-                                            match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
-                                                true -> |selected_ir|::SELECT_OK,
-                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match op_kind == |abstract_ir|::ADMIT_OP_MUL || op_kind == |abstract_ir|::ADMIT_OP_DIV || op_kind == |abstract_ir|::ADMIT_OP_REM {
-                                        true -> {
+                                            let inline_imm: bool = operation.has_immediate && immediate_fits_add_sub(target_arch, constant_spec);
+                                            let use_imm: bool = inline_imm || (operation.has_immediate && operation.right_value_id == 0u64 && !operation.immediate_negative);
                                             let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-                                            let right_ok: bool = note_vreg_use(state, operation.right_value_id, block_id, emit_pos);
+                                            let right_ok: bool = match use_imm {
+                                                true -> true,
+                                                false -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos)
+                                            };
                                             match left_ok && right_ok {
                                                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                                 true -> {
-                                                    let opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_MUL {
-                                                        true -> |selected_ir|::SEL_OP_MUL_RR,
+                                                    let opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_ADD {
+                                                        true ->
+                                                            match use_imm {
+                                                                true -> |selected_ir|::SEL_OP_ADD_RI,
+                                                                false -> |selected_ir|::SEL_OP_ADD_RR
+                                                            },
                                                         false ->
-                                                            match op_kind == |abstract_ir|::ADMIT_OP_DIV {
-                                                                true -> |selected_ir|::SEL_OP_DIV_RR,
-                                                                false -> |selected_ir|::SEL_OP_REM_RR
+                                                            match use_imm {
+                                                                true -> |selected_ir|::SEL_OP_SUB_RI,
+                                                                false -> |selected_ir|::SEL_OP_SUB_RR
                                                             }
                                                     };
-                                                    let div_signed_aux: u8 = match (op_kind == |abstract_ir|::ADMIT_OP_DIV || op_kind == |abstract_ir|::ADMIT_OP_REM)
-                                                            && scalar_is_signed(operation.result_scalar_type) {
-                                                        true -> 1u8,
-                                                        false -> 0u8
+                                                    match inline_imm {
+                                                        true -> {
+                                                            out_selected.immediate_folds = saturating_inc_u64(out_selected.immediate_folds);
+                                                        },
+                                                        false -> {}
                                                     };
                                                     let emitted: bool = emit_instruction(
                                                         out_selected,
@@ -445,13 +420,80 @@ machine select_single_operation(
                                                             destination_vreg: operation.result_value_id,
                                                             source_left_vreg: operation.left_value_id,
                                                             source_right_vreg: operation.right_value_id,
-                                                            auxiliary_kind: div_signed_aux,
+                                                            immediate_value: operation.immediate_magnitude,
+                                                            auxiliary_kind: arith_aux,
                                                             ..
                                                         }
                                                     );
                                                     match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
                                                         true -> |selected_ir|::SELECT_OK,
                                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match op_kind == |abstract_ir|::ADMIT_OP_MUL || op_kind == |abstract_ir|::ADMIT_OP_DIV || op_kind == |abstract_ir|::ADMIT_OP_REM {
+                                        true -> {
+                                            let is_mul: bool = op_kind == |abstract_ir|::ADMIT_OP_MUL;
+                                            let is_sat_mul: bool = is_mul && operation.overflow_policy == 2u8;
+                                            let sat_ty_ok: bool = operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
+                                                || operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I64;
+                                            let policy_ok: bool = match is_mul {
+                                                true -> operation.overflow_policy <= 2u8 && (!is_sat_mul || sat_ty_ok),
+                                                false -> operation.overflow_policy <= 1u8
+                                            };
+                                            match policy_ok {
+                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                                                true -> {
+                                                    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
+                                                    let right_ok: bool = note_vreg_use(state, operation.right_value_id, block_id, emit_pos);
+                                                    match left_ok && right_ok {
+                                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                                                        true -> {
+                                                            let opcode: u8 = match is_mul {
+                                                                true -> |selected_ir|::SEL_OP_MUL_RR,
+                                                                false ->
+                                                                    match op_kind == |abstract_ir|::ADMIT_OP_DIV {
+                                                                        true -> |selected_ir|::SEL_OP_DIV_RR,
+                                                                        false -> |selected_ir|::SEL_OP_REM_RR
+                                                                    }
+                                                            };
+                                                            let arith_aux: u8 = match is_mul {
+                                                                true ->
+                                                                    match is_sat_mul {
+                                                                        false -> |selected_ir|::SEL_ARITH_WRAPPING,
+                                                                        true ->
+                                                                            match operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I64 {
+                                                                                true -> |selected_ir|::SEL_ARITH_SAT_I64,
+                                                                                false -> |selected_ir|::SEL_ARITH_SAT_U64
+                                                                            }
+                                                                    },
+                                                                false ->
+                                                                    match scalar_is_signed(operation.result_scalar_type) {
+                                                                        true -> |selected_ir|::SEL_DIV_SIGNED,
+                                                                        false -> |selected_ir|::SEL_DIV_UNSIGNED
+                                                                    }
+                                                            };
+                                                            let emitted: bool = emit_instruction(
+                                                                out_selected,
+                                                                |selected_ir|::SelectedInstructionEntry {
+                                                                    opcode: opcode,
+                                                                    register_class: operation.register_class,
+                                                                    destination_vreg: operation.result_value_id,
+                                                                    source_left_vreg: operation.left_value_id,
+                                                                    source_right_vreg: operation.right_value_id,
+                                                                    auxiliary_kind: arith_aux,
+                                                                    ..
+                                                                }
+                                                            );
+                                                            match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
+                                                                true -> |selected_ir|::SELECT_OK,
+                                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1134,7 +1176,11 @@ machine apply_shifted_alu_fusion_to_block(
         transition offset < limit {
             true -> {
                 let inst: |selected_ir|::SelectedInstructionEntry = source_selected.instructions[start_pos + offset];
-                let mapped_kind: u64 = map_to_shifted_alu_kind(inst.opcode);
+                let mapped_kind: u64 = match (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR)
+                        && inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING {
+                    true -> |shifted_alu|::INST_OTHER,
+                    false -> map_to_shifted_alu_kind(inst.opcode)
+                };
                 let has_two_ops: bool = inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RR
                     || inst.opcode == |selected_ir|::SEL_OP_OR_RR || inst.opcode == |selected_ir|::SEL_OP_XOR_RR;
                 let has_one_op: bool = inst.opcode == |selected_ir|::SEL_OP_SHL_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI

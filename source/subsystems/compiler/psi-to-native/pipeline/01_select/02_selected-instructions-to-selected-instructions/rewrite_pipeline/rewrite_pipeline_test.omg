@@ -518,3 +518,57 @@ public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops
     require_ok(bufs.selected_program.blocks[2u64].instructions_len == 1u64);
     require_ok(bufs.selected_program.instructions[5u64].destination_vreg == 7u64 && bufs.selected_program.instructions[5u64].immediate_value == 42u64);
 }
+
+public machine test_preserves_saturating_mul_without_strength_reduction(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. Saturating MUL_RR by constant 8 (or 3) must keep SEL_OP_MUL_RR and its auxiliary_kind
+    // instead of being strength-reduced into wrapping SHL_RI or MUL_ADD_SHIFTED.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instructions[1u64].auxiliary_kind = |selected_ir|::SEL_ARITH_SAT_U64;
+    let u64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(u64_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.strength_reductions == 0u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MUL_RR);
+    require_ok(bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
+
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instructions[0u64].immediate_value = 3u64;
+    bufs.selected_program.instructions[1u64].auxiliary_kind = |selected_ir|::SEL_ARITH_SAT_I64;
+    let i64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(i64_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.strength_reductions == 0u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MUL_RR);
+    require_ok(bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_I64);
+
+    // 2. Constant-to-constant saturating ADD_RR (u64::MAX + 1) must NOT wrap-fold to 0.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instructions[0u64].destination_vreg = 1u64;
+    bufs.selected_program.instructions[0u64].immediate_value = 18446744073709551615u64;
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 2u64,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        ..
+    };
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    let sat_const_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(sat_const_status == |selected_ir|::REWRITE_OK);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+    require_ok(bufs.selected_program.instructions[2u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
+}
+

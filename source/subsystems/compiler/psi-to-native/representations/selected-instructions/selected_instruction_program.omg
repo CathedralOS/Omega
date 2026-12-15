@@ -49,6 +49,13 @@ public const SEL_OP_ZEXT_U16: u8 = 33u8;
 public const SEL_OP_ZEXT_U32: u8 = 34u8;
 public const SEL_OP_MUL_ADD_SHIFTED: u8 = 35u8;
 
+// Auxiliary tags (`auxiliary_kind`) for saturating 64-bit arithmetic and signed/unsigned division.
+public const SEL_ARITH_WRAPPING: u8 = 0u8;
+public const SEL_ARITH_SAT_U64: u8 = 1u8;
+public const SEL_ARITH_SAT_I64: u8 = 2u8;
+public const SEL_DIV_UNSIGNED: u8 = 0u8;
+public const SEL_DIV_SIGNED: u8 = 1u8;
+
 // Selected terminator kinds.
 public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
 public const SEL_TERM_RETURN_UNIT: u8 = 2u8;

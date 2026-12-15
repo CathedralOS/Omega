@@ -110,9 +110,12 @@ machine try_fold_constant_or_self_cancel(
     let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
     match {
         // 1. Binary RR constant folding when both operands are known constants.
-        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_ADD_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val +% rhs_val, copy_src: 0u64 },
-        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SUB_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val -% rhs_val, copy_src: 0u64 },
-        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_MUL_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val *% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val +% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val -% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val *% rhs_val, copy_src: 0u64 },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_AND_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & rhs_val, copy_src: 0u64 },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_OR_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val | rhs_val, copy_src: 0u64 },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_XOR_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val ^ rhs_val, copy_src: 0u64 },
@@ -126,12 +129,12 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 1u8, value: lhs_val % rhs_val, copy_src: 0u64 },
         // 2. Unary / RI constant folding when LHS is a known constant.
         lhs_known && op == |selected_ir|::SEL_OP_COPY_I64 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val, copy_src: 0u64 },
-        lhs_known && op == |selected_ir|::SEL_OP_ADD_RI -> ConstantFoldOutcome {
+        lhs_known && op == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> ConstantFoldOutcome {
                 kind: 1u8,
                 value: lhs_val +% inst.immediate_value,
                 copy_src: 0u64
             },
-        lhs_known && op == |selected_ir|::SEL_OP_SUB_RI -> ConstantFoldOutcome {
+        lhs_known && op == |selected_ir|::SEL_OP_SUB_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> ConstantFoldOutcome {
                 kind: 1u8,
                 value: lhs_val -% inst.immediate_value,
                 copy_src: 0u64
@@ -288,8 +291,8 @@ machine rewrite_block_instructions_loop(
                         },
                         _ -> {}
                     };
-                    // 1. Strength-reduce constant multiplications (`decompose_mul_constant`).
-                    match !folded_in_step0 && inst.opcode == |selected_ir|::SEL_OP_MUL_RR {
+                    // 1. Strength-reduce wrapping constant multiplications (`decompose_mul_constant`).
+                    match !folded_in_step0 && inst.opcode == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
                         true -> {
                             mutable has_mul_const: bool = false;
                             mutable mul_const_val: u64 = 0u64;
