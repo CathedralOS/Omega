@@ -1571,3 +1571,81 @@ public machine test_parameter_move_precedes_first_branch_target(
     require_ok(bufs.workspace.text_bytes[first - 4u64] == 243u8 && bufs.workspace.text_bytes[first - 3u64] == 3u8 && bufs.workspace.text_bytes[first - 2u64] == 0u8
         && bufs.workspace.text_bytes[first - 1u64] == 170u8);
 }
+
+public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. AArch64 MOV_IMM64(-1) -> single 4-byte MOVN X0, #0 (0x9280_0000) + 4-byte RET = 8 bytes!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 0u8,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let neg_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(neg_img.admitted && neg_img.text_byte_length == 8u64);
+    // 0x9280_0000 in little-endian: 0x00, 0x00, 0x80, 0x92
+    require_ok(bufs.workspace.text_bytes[0] == 0u8 && bufs.workspace.text_bytes[1] == 0u8 && bufs.workspace.text_bytes[2] == 128u8 && bufs.workspace.text_bytes[3] == 146u8);
+
+    // 2. AArch64 MOV_IMM64(1 << 32) -> single 4-byte MOVZ X0, #1, lsl #32 (0xD2C0_0020) + 4-byte RET = 8 bytes!
+    bufs.bound.instructions[0].immediate_value = 4294967296u64;
+    let hi_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(hi_img.admitted && hi_img.text_byte_length == 8u64);
+    // 0xD2C0_0020 in little-endian: 0x20, 0x00, 0xC0, 0xD2
+    require_ok(bufs.workspace.text_bytes[0] == 32u8 && bufs.workspace.text_bytes[1] == 0u8 && bufs.workspace.text_bytes[2] == 192u8 && bufs.workspace.text_bytes[3] == 210u8);
+
+    // 3. x86-64 ADD_RI(rax, rax, 42) + CMP_RI(rax, 100) + RET -> 4 + 4 + 1 = 9 bytes (0x83 imm8)!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 42u64,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        source_left_preg: 0u8,
+        immediate_value: 100u64,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 9u64);
+    // ADD RAX, 42: 48 83 C0 2A; CMP RAX, 100: 48 83 F8 64; RET: C3
+    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 131u8 && bufs.workspace.text_bytes[2] == 192u8 && bufs.workspace.text_bytes[3] == 42u8);
+    require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 131u8 && bufs.workspace.text_bytes[6] == 248u8 && bufs.workspace.text_bytes[7] == 100u8
+        && bufs.workspace.text_bytes[8] == 195u8);
+}

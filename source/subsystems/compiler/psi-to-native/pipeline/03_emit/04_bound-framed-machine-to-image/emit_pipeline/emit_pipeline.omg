@@ -42,6 +42,7 @@ const ARM64_OPC_AND_X: u32 = 2315255808u32; // 0x8A00_0000
 const ARM64_OPC_ORR_X: u32 = 2852126720u32; // 0xAA00_0000
 const ARM64_OPC_EOR_X: u32 = 3388997632u32; // 0xCA00_0000
 const ARM64_OPC_MOVZ_X: u32 = 3531603968u32; // 0xD280_0000
+const ARM64_OPC_MOVN_X: u32 = 2457862144u32; // 0x9280_0000
 const ARM64_OPC_MOVK_X: u32 = 4068474880u32; // 0xF280_0000
 const ARM64_OPC_NOP: u32 = 3573751839u32; // 0xD503_201F
 const ARM64_OPC_RET: u32 = 3596551104u32; // 0xD65F_03C0
@@ -1775,8 +1776,20 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let next_len: u64 = match imm_val <= 2147483647u64 {
-                        true -> {
+                    let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
+                    let next_len: u64 = match {
+                        fits_imm8 -> {
+                            let rex: u8 = 72u8 | (
+                                match lhs >= 8u8 {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let modrm: u8 = 248u8 | (lhs & 7u8);
+                            let seq: [u8; 4] = [rex, 131u8, modrm, (imm_val & 255u64) as u8];
+                            append_text_slice(@seq[..], 4u64, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        imm_val <= 2147483647u64 -> {
                             let rex: u8 = 72u8 | (
                                 match lhs >= 8u8 {
                                     true -> 1u8,
@@ -1796,7 +1809,7 @@ machine encode_x86_64_instruction(
                             ];
                             append_text_slice(@seq[..], 7u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
-                        false -> {
+                        _ -> {
                             let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, cursor.text_len, workspace);
                             match after_mov > MAX_TEXT_BYTES {
                                 true -> after_mov,
@@ -1850,11 +1863,23 @@ machine encode_x86_64_instruction(
                         |selected_ir|::SEL_OP_OR_RI -> 1u8,
                         _ -> 6u8
                     };
+                    let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
                     let next_len: u64 = match after_copy > MAX_TEXT_BYTES {
                         true -> after_copy,
                         false ->
-                            match imm_val <= 2147483647u64 {
-                                true -> {
+                            match {
+                                fits_imm8 -> {
+                                    let rex: u8 = 72u8 | (
+                                        match dst >= 8u8 {
+                                            true -> 1u8,
+                                            false -> 0u8
+                                        }
+                                    );
+                                    let modrm: u8 = 192u8 | (ext << 3u8) | (dst & 7u8);
+                                    let seq: [u8; 4] = [rex, 131u8, modrm, (imm_val & 255u64) as u8];
+                                    append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes)
+                                },
+                                imm_val <= 2147483647u64 -> {
                                     let rex: u8 = 72u8 | (
                                         match dst >= 8u8 {
                                             true -> 1u8,
@@ -1874,7 +1899,7 @@ machine encode_x86_64_instruction(
                                     ];
                                     append_text_slice(@seq[..], 7u64, after_copy, @mutable workspace.text_bytes)
                                 },
-                                false -> {
+                                _ -> {
                                     let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, after_copy, workspace);
                                     match after_mov > MAX_TEXT_BYTES {
                                         true -> after_mov,
@@ -2418,19 +2443,108 @@ machine encode_aarch64_mov_imm64(
     let hw1: u32 = ((imm >> 16u64) & 65535u64) as u32;
     let hw2: u32 = ((imm >> 32u64) & 65535u64) as u32;
     let hw3: u32 = ((imm >> 48u64) & 65535u64) as u32;
-    let w0: u32 = ARM64_OPC_MOVZ_X | (hw0 << 5u32) | rd;
-    let len1: u64 = append_u32_le_text(w0, text_len, text);
-    let len2: u64 = match hw1 != 0u32 && len1 <= MAX_TEXT_BYTES {
-        true -> append_u32_le_text(ARM64_OPC_MOVK_X | (1u32 << 21u32) | (hw1 << 5u32) | rd, len1, text),
-        false -> len1
-    };
-    let len3: u64 = match hw2 != 0u32 && len2 <= MAX_TEXT_BYTES {
-        true -> append_u32_le_text(ARM64_OPC_MOVK_X | (2u32 << 21u32) | (hw2 << 5u32) | rd, len2, text),
-        false -> len2
-    };
-    match hw3 != 0u32 && len3 <= MAX_TEXT_BYTES {
-        true -> append_u32_le_text(ARM64_OPC_MOVK_X | (3u32 << 21u32) | (hw3 << 5u32) | rd, len3, text),
-        false -> len3
+    let zero_chunks: u32 = (
+        match hw0 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw1 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw2 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw3 == 0u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    );
+    let ones_chunks: u32 = (
+        match hw0 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw1 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw2 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    ) + (
+        match hw3 == 65535u32 {
+            true -> 1u32,
+            false -> 0u32
+        }
+    );
+    match ones_chunks > zero_chunks {
+        true -> {
+            // Use MOVN on the first non-0xFFFF chunk (or chunk 0 with #0 for -1), then MOVK for remaining non-0xFFFF chunks.
+            let first_shift: u32 = match {
+                hw0 != 65535u32 -> 0u32,
+                hw1 != 65535u32 -> 1u32,
+                hw2 != 65535u32 -> 2u32,
+                hw3 != 65535u32 -> 3u32,
+                _ -> 0u32
+            };
+            let first_hw: u32 = match first_shift {
+                0u32 -> hw0,
+                1u32 -> hw1,
+                2u32 -> hw2,
+                _ -> hw3
+            };
+            let inv_hw: u32 = (first_hw ^ 65535u32) & 65535u32;
+            let len1: u64 = append_u32_le_text(ARM64_OPC_MOVN_X | (first_shift <<% 21u32) | (inv_hw <<% 5u32) | rd, text_len, text);
+            let len2: u64 = match first_shift < 1u32 && hw1 != 65535u32 && len1 <= MAX_TEXT_BYTES {
+                true -> append_u32_le_text(ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
+                false -> len1
+            };
+            let len3: u64 = match first_shift < 2u32 && hw2 != 65535u32 && len2 <= MAX_TEXT_BYTES {
+                true -> append_u32_le_text(ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
+                false -> len2
+            };
+            match first_shift < 3u32 && hw3 != 65535u32 && len3 <= MAX_TEXT_BYTES {
+                true -> append_u32_le_text(ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
+                false -> len3
+            }
+        },
+        false -> {
+            // Use MOVZ on the first non-zero chunk (or chunk 0 with #0 for 0), then MOVK for remaining non-zero chunks.
+            let first_shift: u32 = match {
+                hw0 != 0u32 -> 0u32,
+                hw1 != 0u32 -> 1u32,
+                hw2 != 0u32 -> 2u32,
+                hw3 != 0u32 -> 3u32,
+                _ -> 0u32
+            };
+            let first_hw: u32 = match first_shift {
+                0u32 -> hw0,
+                1u32 -> hw1,
+                2u32 -> hw2,
+                _ -> hw3
+            };
+            let len1: u64 = append_u32_le_text(ARM64_OPC_MOVZ_X | (first_shift <<% 21u32) | (first_hw <<% 5u32) | rd, text_len, text);
+            let len2: u64 = match first_shift < 1u32 && hw1 != 0u32 && len1 <= MAX_TEXT_BYTES {
+                true -> append_u32_le_text(ARM64_OPC_MOVK_X | (1u32 <<% 21u32) | (hw1 <<% 5u32) | rd, len1, text),
+                false -> len1
+            };
+            let len3: u64 = match first_shift < 2u32 && hw2 != 0u32 && len2 <= MAX_TEXT_BYTES {
+                true -> append_u32_le_text(ARM64_OPC_MOVK_X | (2u32 <<% 21u32) | (hw2 <<% 5u32) | rd, len2, text),
+                false -> len2
+            };
+            match first_shift < 3u32 && hw3 != 0u32 && len3 <= MAX_TEXT_BYTES {
+                true -> append_u32_le_text(ARM64_OPC_MOVK_X | (3u32 <<% 21u32) | (hw3 <<% 5u32) | rd, len3, text),
+                false -> len3
+            }
+        }
     }
 }
 
