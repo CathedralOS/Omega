@@ -7,9 +7,9 @@ use crate::source_state::expression::BinaryOperator;
     a field or element of one), a cast, and builtin arithmetic over plain
     operands. `None` is "typing does not read this form", never "no domains":
     the caller defers the run. The callable-value query also retains the
-    compiler's `old` projection. Exact call returns are read below; matches
-    and unannotated locals are not read here. The checker of the lowered form
-    types every expression and re-checks each entry against the operand it finds.
+    compiler's `old` projection. Exact call returns and common match arm types
+    are read below. Unannotated locals are not read here. The checker of the
+    lowered form types every expression and re-checks each entry against its operand.
 */
 pub(crate) fn declared_expression_type(
     program: &TypedTrees,
@@ -505,7 +505,7 @@ impl DeclaredExpressionTypes {
             // A `match` has the common type of its typed arms; anonymous numeric arms
             // adopt that numeric type, and disagreeing arms yield `None`.
             ExpressionNode::Match(dispatch) => {
-                let mut joined: Option<TypeReferenceHandle> = None;
+                let mut joined = TypeReferenceHandle::invalid();
                 let mut joined_identity = None;
                 let mut has_anonymous = false;
                 for arm in table.match_arms(dispatch.arms) {
@@ -516,22 +516,29 @@ impl DeclaredExpressionTypes {
                         continue;
                     }
                     let candidate = self.get(program, owner, arm.value)?;
-                    if let Some(previous) = joined
-                        && previous != candidate
-                    {
+                    if joined.is_valid() && joined == candidate {
+                        continue;
+                    }
+                    if !program.contains_type_reference(candidate) {
+                        return None;
+                    }
+                    if !joined.is_valid() {
+                        joined = candidate;
+                    } else {
                         let expected = *joined_identity
-                            .get_or_insert_with(|| program.normalized_type_identity(previous));
+                            .get_or_insert_with(|| program.normalized_type_identity(joined));
                         if expected != program.normalized_type_identity(candidate) {
                             return None;
                         }
                     }
-                    joined.get_or_insert(candidate);
+                }
+                if !joined.is_valid() {
+                    return None;
                 }
                 if has_anonymous {
-                    let reference = joined?;
-                    let base = program
-                        .type_reference_table
-                        .unconstrained_type_reference(reference);
+                    let base = crate::source_state::operator::unconstrained_type_reference(
+                        program, joined,
+                    )?;
                     let TypeReferenceNode::Named { symbol, .. } =
                         program.type_reference_table.type_reference(base)
                     else {
@@ -548,7 +555,7 @@ impl DeclaredExpressionTypes {
                         return None;
                     }
                 }
-                joined
+                Some(joined)
             }
             ExpressionNode::Indexed(_)
                 if let Some(result) = self.selected_operator_result(program, owner, expression) =>

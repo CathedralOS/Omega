@@ -67,20 +67,34 @@ pub fn has_anonymous_numeric_results(program: &TypedTrees, expression: Expressio
         {
             return false;
         }
-        if let Some(dispatch) = program.expression_table.match_node(expression) {
-            let arms = program.expression_table.match_arms(dispatch.arms);
-            if arms.is_empty() {
-                return false;
+        match program.expression_table.expression(expression) {
+            ExpressionNode::Match(dispatch) => {
+                let arms = program.expression_table.match_arms(dispatch.arms);
+                if arms.is_empty() {
+                    return false;
+                }
+                active.push(expression);
+                let anonymous = arms.iter().all(|arm| visit(program, arm.value, active));
+                active.pop();
+                anonymous
             }
-            active.push(expression);
-            let anonymous = arms.iter().all(|arm| visit(program, arm.value, active));
-            active.pop();
-            anonymous
-        } else {
-            evaluate_anonymous_value::<true>(program, expression, &[], &mut |expression| {
-                has_anonymous_operator_meaning(program, expression)
-            })
-            .is_some()
+            // Direct leaves need no evaluator stacks. Preserve the exact parser
+            // for magnitudes outside the inline representation.
+            ExpressionNode::Integer(literal) => {
+                literal.landing().is_none()
+                    && (literal.bits_u64().is_some() || literal.value_bignum().is_some())
+            }
+            ExpressionNode::Float(literal) => {
+                literal.landing().is_none()
+                    && BigRational::from_decimal_str(literal.text()).is_some()
+            }
+            ExpressionNode::Binary(_) => {
+                evaluate_anonymous_value::<true>(program, expression, &[], &mut |expression| {
+                    has_anonymous_operator_meaning(program, expression)
+                })
+                .is_some()
+            }
+            _ => false,
         }
     }
     visit(program, expression, &mut Vec::new())

@@ -5,6 +5,7 @@ use type_domains_and_patterns.omg as dom_pat;
 use type_packages_and_borrows.omg as pkg_bor;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -358,6 +359,87 @@ public machine test_fixed_array_literals_use_their_declared_extent()
     |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
     |typer|::type_const_declaration("Flags", @tables, @resolved, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_match_result_uses_every_live_arm()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "choose");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 6);
+    let integer_name: u32 = |rside|::lookup_name_id(@resolved.names, "u32");
+    resolved.type_syms[0] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, integer_name, |rside|::NS_TYPE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::ZeroValue { type_reference: make_handle(0) };
+    tables.expressions.count = 3;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+    fill(@mutable tables.expressions, 1);
+    tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture { subject: make_handle(0), .. };
+    tables.expressions.subject_count = 1;
+    tables.expressions.arms[65] = |exprs|::TableMatchArm { value: make_handle(1), .. };
+    tables.expressions.arm_count = 66;
+    check(@mutable tables, @resolved, owner, make_span(2, 64), |tside|::TYPE_REFUSAL_NONE);
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_NONE);
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    tables.expressions.subject_count = 0;
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    tables.expressions.subject_count = 1;
+    tables.expressions.arm_count = 65;
+    check(@mutable tables, @resolved, owner, make_span(1, 65), |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(@mutable tables, @resolved, owner, |rel|::PageHandleSpan { count: 1,.. }, |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+    machine fill(
+        expressions: @mutable |exprs|::ExpressionTable,
+        index: u64
+    )
+        requires index <= 65 && 65 <= expressions.arms.length
+        terminates by 65 - index
+    {
+        transition index < 65 {
+            true -> {
+                expressions.arms[index] = |exprs|::TableMatchArm { value: make_handle(0), .. };
+                fill(expressions, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine check(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        arms: |rel|::PageHandleSpan,
+        refusal: u8
+    )
+        crashes? Trap
+    {
+        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Match {
+            value: |exprs|::TableMatchExpression { subjects: make_span(0, 1), arms: arms }
+        };
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+        mutable parameters: |machines|::ParameterPage;
+        mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+        let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+        |typer|::type_machine_body("choose", tables, resolved, @parameters, @clauses, declaration, owner, @mutable typed);
+        require_ok(typed.refusal.kind == refusal);
+        match refusal {
+            |tside|::TYPE_REFUSAL_NONE -> require_ok(typed.expr_types[2] == |tside|::TYPE_U32),
+            |tside|::TYPE_REFUSAL_TYPE_MISMATCH ->
+                require_ok(typed.refusal.expected_type == |tside|::TYPE_UNTYPED_INT && typed.refusal.found_type == |tside|::TYPE_BOOL),
+            _ -> {}
+        };
+    }
 }
 
 public machine test_call_arguments_use_their_parameter_destinations()

@@ -270,13 +270,6 @@ public machine validate_byte_literal_landing(
     }
 }
 
-// Joins match arm types using canonical `domain_casts_and_queries/typing_queries::join_match_arm_types`.
-public machine join_match_arms_canonical(
-    arm_types: @[|dom_queries|::MatchArmType]
-) -> |dom_queries|::TypeJoinResult {
-    |dom_queries|::join_match_arm_types(arm_types)
-}
-
 // Resolves arithmetic/shift/bitwise binary typing via `domain_casts_and_queries/typing_queries`.
 public machine resolve_arithmetic_binary_canonical(
     is_shift: bool,
