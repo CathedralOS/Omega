@@ -213,20 +213,19 @@ public machine encoder_enter_nested(
 ) -> u8 {
     match enc.has_element_limit {
         false -> ENC_OK,
-        true -> {
-            let elem_status: u8 = encoder_charge_elements(enc, 1u64);
-            match elem_status != ENC_OK {
-                true -> elem_status,
+        true ->
+            match enc.remaining_elements == 0u64 {
+                true -> ENC_ELEMENT_CEILING,
                 false ->
                     match enc.policy_depth >= enc.maximum_policy_depth {
                         true -> ENC_DEPTH_CEILING,
                         false -> {
+                            enc.remaining_elements = enc.remaining_elements - 1u64;
                             enc.policy_depth = enc.policy_depth + 1u64;
                             ENC_OK
                         }
                     }
             }
-        }
     }
 }
 
@@ -248,10 +247,10 @@ public machine encoder_append_byte(
     requires enc.output_len <= MAX_OUT
     ensures enc.output_len <= MAX_OUT
 {
-    match enc.exceeded {
+    match enc.exceeded || enc.membership_error != 0u8 {
         true -> {},
         false ->
-            match enc.encoded_bytes >= enc.maximum_bytes {
+            match enc.encoded_bytes >= enc.maximum_bytes || (enc.write_binary && enc.output_len >= MAX_OUT) {
                 true -> {
                     enc.exceeded = true;
                 },
@@ -259,17 +258,11 @@ public machine encoder_append_byte(
                     enc.encoded_bytes = enc.encoded_bytes + 1u64;
                     match enc.write_binary {
                         false -> {},
-                        true ->
-                            match enc.output_len >= MAX_OUT {
-                                true -> {
-                                    enc.exceeded = true;
-                                },
-                                false -> {
-                                    let pos: u64 = enc.output_len;
-                                    enc.output[pos] = v;
-                                    enc.output_len = pos + 1u64;
-                                }
-                            }
+                        true -> {
+                            let pos: u64 = enc.output_len;
+                            enc.output[pos] = v;
+                            enc.output_len = pos + 1u64;
+                        }
                     }
                 }
             }
@@ -337,11 +330,21 @@ public machine encode_representation_target(
     requires enc.output_len <= MAX_OUT
     ensures enc.output_len <= MAX_OUT
 {
-    encoder_append_byte(enc, profile_tag);
-    encoder_append_byte(enc, arch_tag);
-    encoder_append_byte(enc, object_format_tag);
-    encoder_u16(enc, pointer_size);
-    encoder_u16(enc, pointer_alignment);
+    let align_ok: bool = pointer_alignment > 0u16 && (pointer_alignment & (pointer_alignment - 1u16)) == 0u16;
+    let valid: bool = profile_tag <= PROF_WASM64_FREESTANDING && arch_tag <= REPR_ARCH_WASM64 && object_format_tag <= OBJ_WASM_COMPONENT && pointer_size > 0u16
+        && align_ok;
+    match valid {
+        false -> {
+            encoder_record_membership_error(enc, 1u8);
+        },
+        true -> {
+            encoder_append_byte(enc, profile_tag);
+            encoder_append_byte(enc, arch_tag);
+            encoder_append_byte(enc, object_format_tag);
+            encoder_u16(enc, pointer_size);
+            encoder_u16(enc, pointer_alignment);
+        }
+    }
 }
 
 // 1:1 port of `declarations/dependency_trust.rs`: encode machine register.
@@ -353,12 +356,31 @@ public machine encode_machine_register(
     requires enc.output_len <= MAX_OUT
     ensures enc.output_len <= MAX_OUT
 {
-    encoder_append_byte(enc, reg_tag);
-    match reg_tag >= REG_X86_XMM && reg_tag <= REG_AARCH64_V {
-        true -> {
-            encoder_append_byte(enc, indexed_slot);
+    let valid: bool = match reg_tag <= REG_X86_R15 {
+        true -> indexed_slot == 0u8,
+        false ->
+            match reg_tag == REG_X86_XMM {
+                true -> indexed_slot < 16u8,
+                false ->
+                    match reg_tag == REG_AARCH64_X || reg_tag == REG_AARCH64_V {
+                        true -> indexed_slot < 32u8,
+                        false -> false
+                    }
+            }
+    };
+    match valid {
+        false -> {
+            encoder_record_membership_error(enc, 1u8);
         },
-        false -> {}
+        true -> {
+            encoder_append_byte(enc, reg_tag);
+            match reg_tag >= REG_X86_XMM && reg_tag <= REG_AARCH64_V {
+                true -> {
+                    encoder_append_byte(enc, indexed_slot);
+                },
+                false -> {}
+            }
+        }
     }
 }
 
@@ -370,8 +392,15 @@ public machine encode_data_properties(
     requires enc.output_len <= MAX_OUT
     ensures enc.output_len <= MAX_OUT
 {
-    encoder_append_byte(enc, multiplicity_tag);
-    encoder_append_byte(enc, 0u8);
+    match multiplicity_tag <= MULT_LINEAR {
+        false -> {
+            encoder_record_membership_error(enc, 1u8);
+        },
+        true -> {
+            encoder_append_byte(enc, multiplicity_tag);
+            encoder_append_byte(enc, 0u8);
+        }
+    }
 }
 
 // 1:1 port of `declarations/data.rs`: encode optional u64 (`none = 0`, `some = 1 + u64`).

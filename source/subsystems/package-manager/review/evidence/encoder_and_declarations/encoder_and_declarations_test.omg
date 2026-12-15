@@ -80,3 +80,66 @@ public machine test_declaration_target_register_and_data_encodings()
     assert_true(enc.output[12u64] == 0u8 && enc.output[13u64] == 1u8 && enc.output[14u64] == 0x88u8 && enc.output[21u64] == 0x11u8);
     assert_true(|ead|::encoder_check(enc) == |ead|::ENC_OK);
 }
+
+public machine test_fail_closed_encoder_and_declarations()
+    satisfies EncoderAndDeclarationsTests::run
+    crashes? Trap
+{
+    // 1. Depth ceiling rejection does not leak element budget.
+    mutable depth_enc: |ead|::ReviewEncoder = |ead|::encoder_init_row_measure(64u64, 5u64, 1u64);
+    assert_true(|ead|::encoder_enter_nested(@mutable depth_enc) == |ead|::ENC_OK);
+    assert_true(depth_enc.remaining_elements == 4u64 && depth_enc.policy_depth == 1u64);
+    assert_true(|ead|::encoder_enter_nested(@mutable depth_enc) == |ead|::ENC_DEPTH_CEILING);
+    assert_true(depth_enc.remaining_elements == 4u64 && depth_enc.policy_depth == 1u64);
+
+    // 2. Membership error halts subsequent byte writes.
+    mutable mem_enc: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
+    |ead|::encoder_record_membership_error(@mutable mem_enc, 7u8);
+    |ead|::encoder_append_byte(@mutable mem_enc, 0xaau8);
+    assert_true(mem_enc.output_len == 0u64 && mem_enc.encoded_bytes == 0u64);
+
+    // 3. Invalid representation target, register tag/slot, and multiplicity fail closed without writing bytes.
+    mutable bad_target: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
+    |ead|::encode_representation_target(@mutable bad_target, 99u8, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 8u16);
+    assert_true(|ead|::encoder_check(bad_target) == |ead|::ENC_MEMBERSHIP_FAILED && bad_target.output_len == 0u64);
+
+    mutable bad_align: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
+    |ead|::encode_representation_target(@mutable bad_align, |ead|::PROF_LINUX_X64, |ead|::REPR_ARCH_X86_64, |ead|::OBJ_ELF, 8u16, 3u16);
+    assert_true(|ead|::encoder_check(bad_align) == |ead|::ENC_MEMBERSHIP_FAILED && bad_align.output_len == 0u64);
+
+    mutable bad_reg: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
+    |ead|::encode_machine_register(@mutable bad_reg, |ead|::REG_X86_XMM, 16u8);
+    assert_true(|ead|::encoder_check(bad_reg) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg.output_len == 0u64);
+
+    mutable bad_reg_tag: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
+    |ead|::encode_machine_register(@mutable bad_reg_tag, 19u8, 0u8);
+    assert_true(|ead|::encoder_check(bad_reg_tag) == |ead|::ENC_MEMBERSHIP_FAILED && bad_reg_tag.output_len == 0u64);
+
+    mutable bad_mult: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(64u64);
+    |ead|::encode_data_properties(@mutable bad_mult, 3u8);
+    assert_true(|ead|::encoder_check(bad_mult) == |ead|::ENC_MEMBERSHIP_FAILED && bad_mult.output_len == 0u64);
+
+    // 4. MAX_OUT overflow does not leave encoded_bytes > MAX_OUT.
+    mutable full_enc: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(256u64);
+    fill_bytes(@mutable full_enc, 0u64, 130u64);
+    assert_true(full_enc.exceeded && full_enc.output_len == |ead|::MAX_OUT && full_enc.encoded_bytes == |ead|::MAX_OUT);
+
+    machine fill_bytes(
+        enc: @mutable |ead|::ReviewEncoder,
+        idx: u64,
+        total: u64
+    )
+        requires enc.output_len <= |ead|::MAX_OUT
+        requires idx <= total
+        ensures enc.output_len <= |ead|::MAX_OUT
+        terminates by total - idx
+    {
+        match idx < total {
+            false -> {},
+            true -> {
+                |ead|::encoder_append_byte(enc, 1u8);
+                fill_bytes(enc, idx + 1u64, total)
+            }
+        }
+    }
+}
