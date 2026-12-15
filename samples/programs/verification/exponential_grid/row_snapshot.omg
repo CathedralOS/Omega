@@ -43,3 +43,253 @@ public machine capture_products(
     ensures |proof|::Identity::<|series|::Products>(|series|::actual_products(capture(row, rest), project(factor), project(divisor), project(stride), project(low), project(high)), |series|::expected_products(capture(row, rest), project(factor), project(divisor), project(stride), project(low), project(high)))
 {
 }
+// Each successive block advances by exactly four strides.
+machine next_block(
+    base: |nat|::Nat,
+    stride: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> |nat|::add(|nat|::add(|nat|::add(|nat|::add(base, stride), stride), stride), stride)
+    }
+}
+
+machine stride(
+    index: u64,
+    gap: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> |nat|::add(project(index), gap)
+    }
+}
+
+public machine extend(
+    block: |arithmetic|::Block,
+    rest: |series|::Steps
+) -> |series|::Steps {
+    transition {
+        _ -> capture(block.first, capture(block.second, capture(block.third, capture(block.fourth, rest))))
+    }
+}
+public machine extend_products(
+    block: |arithmetic|::Block,
+    rest: |series|::Steps,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    stride: |nat|::Nat,
+    low: |nat|::Nat,
+    high: |nat|::Nat
+)
+    requires |equations|::LowerStep(low, factor, project(block.first.lower), divisor, project(block.first.discarded)), |equations|::UpperStep(high, factor, project(block.first.upper), divisor, project(block.first.added)), |equations|::LowerStep(project(block.first.lower), factor, project(block.second.lower), |nat|::add(divisor, stride), project(block.second.discarded)), |equations|::UpperStep(project(block.first.upper), factor, project(block.second.upper), |nat|::add(divisor, stride), project(block.second.added)), |equations|::LowerStep(project(block.second.lower), factor, project(block.third.lower), |nat|::add(|nat|::add(divisor, stride), stride), project(block.third.discarded)), |equations|::UpperStep(project(block.second.upper), factor, project(block.third.upper), |nat|::add(|nat|::add(divisor, stride), stride), project(block.third.added)), |equations|::LowerStep(project(block.third.lower), factor, project(block.fourth.lower), |nat|::add(|nat|::add(|nat|::add(divisor, stride), stride), stride), project(block.fourth.discarded)), |equations|::UpperStep(project(block.third.upper), factor, project(block.fourth.upper), |nat|::add(|nat|::add(|nat|::add(divisor, stride), stride), stride), project(block.fourth.added)), |proof|::Identity::<|series|::Products>(|series|::actual_products(rest, factor, |nat|::add(|nat|::add(|nat|::add(|nat|::add(divisor, stride), stride), stride), stride), stride, project(block.fourth.lower), project(block.fourth.upper)), |series|::expected_products(rest, factor, |nat|::add(|nat|::add(|nat|::add(|nat|::add(divisor, stride), stride), stride), stride), stride, project(block.fourth.lower), project(block.fourth.upper)))
+    ensures |proof|::Identity::<|series|::Products>(|series|::actual_products(extend(block, rest), factor, divisor, stride, low, high), |series|::expected_products(extend(block, rest), factor, divisor, stride, low, high))
+{
+}
+machine suffix(
+    rows: |arithmetic|::Certificate
+) -> |series|::Steps {
+    transition {
+        _ ->
+            capture(
+                rows.first.second,
+                capture(rows.first.third, capture(rows.first.fourth, extend(rows.second, extend(rows.third, extend(rows.fourth, |series|::Steps::End)))))
+            )
+    }
+}
+
+machine wide(
+    value: u128
+) -> |nat|::Nat {
+    transition {
+        _ -> (embed(value) as |nat|::Nat)
+    }
+}
+
+machine lower_total(
+    rows: |arithmetic|::Certificate,
+    scale: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ ->
+            |nat|::add(
+                |nat|::add(
+                    |nat|::add(
+                        |nat|::add(
+                            |nat|::add(
+                                |nat|::add(
+                                    |nat|::add(
+                                        |nat|::add(
+                                            |nat|::add(
+                                                |nat|::add(
+                                                    |nat|::add(
+                                                        |nat|::add(
+                                                            |nat|::add(
+                                                                |nat|::add(
+                                                                    |nat|::add(
+                                                                        |nat|::add(scale, project(rows.first.first.lower)),
+                                                                        project(rows.first.second.lower)
+                                                                    ),
+                                                                    project(rows.first.third.lower)
+                                                                ),
+                                                                project(rows.first.fourth.lower)
+                                                            ),
+                                                            project(rows.second.first.lower)
+                                                        ),
+                                                        project(rows.second.second.lower)
+                                                    ),
+                                                    project(rows.second.third.lower)
+                                                ),
+                                                project(rows.second.fourth.lower)
+                                            ),
+                                            project(rows.third.first.lower)
+                                        ),
+                                        project(rows.third.second.lower)
+                                    ),
+                                    project(rows.third.third.lower)
+                                ),
+                                project(rows.third.fourth.lower)
+                            ),
+                            project(rows.fourth.first.lower)
+                        ),
+                        project(rows.fourth.second.lower)
+                    ),
+                    project(rows.fourth.third.lower)
+                ),
+                project(rows.fourth.fourth.lower)
+            )
+    }
+}
+machine upper_total(
+    rows: |arithmetic|::Certificate,
+    scale: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ ->
+            |nat|::add(
+                |nat|::add(
+                    |nat|::add(
+                        |nat|::add(
+                            |nat|::add(
+                                |nat|::add(
+                                    |nat|::add(
+                                        |nat|::add(
+                                            |nat|::add(
+                                                |nat|::add(
+                                                    |nat|::add(
+                                                        |nat|::add(
+                                                            |nat|::add(
+                                                                |nat|::add(
+                                                                    |nat|::add(
+                                                                        |nat|::add(scale, project(rows.first.first.upper)),
+                                                                        project(rows.first.second.upper)
+                                                                    ),
+                                                                    project(rows.first.third.upper)
+                                                                ),
+                                                                project(rows.first.fourth.upper)
+                                                            ),
+                                                            project(rows.second.first.upper)
+                                                        ),
+                                                        project(rows.second.second.upper)
+                                                    ),
+                                                    project(rows.second.third.upper)
+                                                ),
+                                                project(rows.second.fourth.upper)
+                                            ),
+                                            project(rows.third.first.upper)
+                                        ),
+                                        project(rows.third.second.upper)
+                                    ),
+                                    project(rows.third.third.upper)
+                                ),
+                                project(rows.third.fourth.upper)
+                            ),
+                            project(rows.fourth.first.upper)
+                        ),
+                        project(rows.fourth.second.upper)
+                    ),
+                    project(rows.fourth.third.upper)
+                ),
+                project(rows.fourth.fourth.upper)
+            )
+    }
+}
+
+machine recover_margins(
+    scale: |nat|::Nat,
+    rows: |arithmetic|::Certificate,
+    answer: u64,
+    checked: |arithmetic|::Evidence
+)
+    requires |proof|::Identity::<|nat|::Nat>(wide(checked.lower), lower_total(rows, scale)), |proof|::Identity::<|nat|::Nat>(wide(checked.upper), |nat|::add(upper_total(rows, scale), project(rows.fourth.fourth.upper))), |equations|::LowerMargin(wide(checked.lower), wide(500000000000000000000), |nat|::mul(project(answer), wide(1000000000000000000000)), |nat|::Nat::Succ { prev: wide(checked.gaps.left) }), |equations|::UpperMargin(wide(checked.upper), wide(500000000000000000000), |nat|::mul(project(answer), wide(1000000000000000000000)), |nat|::Nat::Succ { prev: wide(checked.gaps.right) })
+    ensures |equations|::LowerMargin(lower_total(rows, scale), wide(500000000000000000000), |nat|::mul(project(answer), wide(1000000000000000000000)), |nat|::Nat::Succ { prev: wide(checked.gaps.left) }), |equations|::UpperMargin(|nat|::add(upper_total(rows, scale), project(rows.fourth.fourth.upper)), wide(500000000000000000000), |nat|::mul(project(answer), wide(1000000000000000000000)), |nat|::Nat::Succ { prev: wide(checked.gaps.right) })
+{
+}
+
+// Specialize the Taylor theorem to the sixteen checked rows, the
+// returned answer in billionths and the two positive margin witnesses.
+// The suffix excludes order one because trace_rounding takes it separately.
+public machine certificate_rounding(
+    rows: |arithmetic|::Certificate,
+    index: u64,
+    more: |nat|::Nat,
+    answer: u64,
+    checked: |arithmetic|::Evidence
+)
+    requires |equations|::Accumulated(project(index), project(checked.gap), project(512)), |equations|::LowerStep(project(1000000000000000), project(index), project(rows.first.first.lower), stride(index, project(checked.gap)), project(rows.first.first.discarded)), |equations|::UpperStep(project(1000000000000000), project(index), project(rows.first.first.upper), stride(index, project(checked.gap)), project(rows.first.first.added)), |equations|::LowerStep(project(rows.first.first.lower), project(index), project(rows.first.second.lower), |nat|::add(stride(index, project(checked.gap)), stride(index, project(checked.gap))), project(rows.first.second.discarded)), |equations|::UpperStep(project(rows.first.first.upper), project(index), project(rows.first.second.upper), |nat|::add(stride(index, project(checked.gap)), stride(index, project(checked.gap))), project(rows.first.second.added)), |equations|::LowerStep(project(rows.first.second.lower), project(index), project(rows.first.third.lower), |nat|::add(|nat|::add(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.first.third.discarded)), |equations|::UpperStep(project(rows.first.second.upper), project(index), project(rows.first.third.upper), |nat|::add(|nat|::add(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.first.third.added)), |equations|::LowerStep(project(rows.first.third.lower), project(index), project(rows.first.fourth.lower), |nat|::add(|nat|::add(|nat|::add(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.first.fourth.discarded)), |equations|::UpperStep(project(rows.first.third.upper), project(index), project(rows.first.fourth.upper), |nat|::add(|nat|::add(|nat|::add(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.first.fourth.added)), |equations|::LowerStep(project(rows.first.fourth.lower), project(index), project(rows.second.first.lower), next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), project(rows.second.first.discarded)), |equations|::UpperStep(project(rows.first.fourth.upper), project(index), project(rows.second.first.upper), next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), project(rows.second.first.added)), |equations|::LowerStep(project(rows.second.first.lower), project(index), project(rows.second.second.lower), |nat|::add(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.second.second.discarded)), |equations|::UpperStep(project(rows.second.first.upper), project(index), project(rows.second.second.upper), |nat|::add(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.second.second.added)), |equations|::LowerStep(project(rows.second.second.lower), project(index), project(rows.second.third.lower), |nat|::add(|nat|::add(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.second.third.discarded)), |equations|::UpperStep(project(rows.second.second.upper), project(index), project(rows.second.third.upper), |nat|::add(|nat|::add(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.second.third.added)), |equations|::LowerStep(project(rows.second.third.lower), project(index), project(rows.second.fourth.lower), |nat|::add(|nat|::add(|nat|::add(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.second.fourth.discarded)), |equations|::UpperStep(project(rows.second.third.upper), project(index), project(rows.second.fourth.upper), |nat|::add(|nat|::add(|nat|::add(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.second.fourth.added)), |equations|::LowerStep(project(rows.second.fourth.lower), project(index), project(rows.third.first.lower), next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.first.discarded)), |equations|::UpperStep(project(rows.second.fourth.upper), project(index), project(rows.third.first.upper), next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.first.added)), |equations|::LowerStep(project(rows.third.first.lower), project(index), project(rows.third.second.lower), |nat|::add(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.second.discarded)), |equations|::UpperStep(project(rows.third.first.upper), project(index), project(rows.third.second.upper), |nat|::add(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.second.added)), |equations|::LowerStep(project(rows.third.second.lower), project(index), project(rows.third.third.lower), |nat|::add(|nat|::add(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.third.discarded)), |equations|::UpperStep(project(rows.third.second.upper), project(index), project(rows.third.third.upper), |nat|::add(|nat|::add(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.third.added)), |equations|::LowerStep(project(rows.third.third.lower), project(index), project(rows.third.fourth.lower), |nat|::add(|nat|::add(|nat|::add(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.fourth.discarded)), |equations|::UpperStep(project(rows.third.third.upper), project(index), project(rows.third.fourth.upper), |nat|::add(|nat|::add(|nat|::add(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.third.fourth.added)), |equations|::LowerStep(project(rows.third.fourth.lower), project(index), project(rows.fourth.first.lower), next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.first.discarded)), |equations|::UpperStep(project(rows.third.fourth.upper), project(index), project(rows.fourth.first.upper), next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.first.added)), |equations|::LowerStep(project(rows.fourth.first.lower), project(index), project(rows.fourth.second.lower), |nat|::add(next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.second.discarded)), |equations|::UpperStep(project(rows.fourth.first.upper), project(index), project(rows.fourth.second.upper), |nat|::add(next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.second.added)), |equations|::LowerStep(project(rows.fourth.second.lower), project(index), project(rows.fourth.third.lower), |nat|::add(|nat|::add(next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.third.discarded)), |equations|::UpperStep(project(rows.fourth.second.upper), project(index), project(rows.fourth.third.upper), |nat|::add(|nat|::add(next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.third.added)), |equations|::LowerStep(project(rows.fourth.third.lower), project(index), project(rows.fourth.fourth.lower), |nat|::add(|nat|::add(|nat|::add(next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.fourth.discarded)), |equations|::UpperStep(project(rows.fourth.third.upper), project(index), project(rows.fourth.fourth.upper), |nat|::add(|nat|::add(|nat|::add(next_block(next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), stride(index, project(checked.gap))), project(rows.fourth.fourth.added)), |proof|::Identity::<|nat|::Nat>(wide(checked.lower), lower_total(rows, project(1000000000000000))), |proof|::Identity::<|nat|::Nat>(wide(checked.upper), |nat|::add(upper_total(rows, project(1000000000000000)), project(rows.fourth.fourth.upper))), |equations|::LowerMargin(wide(checked.lower), wide(500000000000000000000), |nat|::mul(project(answer), wide(1000000000000000000000)), |nat|::Nat::Succ { prev: wide(checked.gaps.left) }), |equations|::UpperMargin(wide(checked.upper), wide(500000000000000000000), |nat|::mul(project(answer), wide(1000000000000000000000)), |nat|::Nat::Succ { prev: wide(checked.gaps.right) })
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|series|::square(|nat|::mul(project(1000000000000000), |series|::sample_top(|nat|::add(|series|::count(suffix(rows)), more), project(index), project(checked.gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |nat|::mul(wide(500000000000000000000), |series|::square(|series|::sample_bottom(|nat|::add(|series|::count(suffix(rows)), more), project(index), project(checked.gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero })))), |nat|::add(|nat|::mul(|nat|::mul(project(answer), wide(1000000000000000000000)), |series|::square(|series|::sample_bottom(|nat|::add(|series|::count(suffix(rows)), more), project(index), project(checked.gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: wide(checked.gaps.left) }, |series|::square(|series|::sample_bottom(|nat|::add(|series|::count(suffix(rows)), more), project(index), project(checked.gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |series|::lower_surplus(|series|::audited(suffix(rows), project(index), project(checked.gap), project(1000000000000000), project(rows.first.first.lower), project(rows.first.first.upper), project(rows.first.first.discarded), project(rows.first.first.added)), |series|::count(suffix(rows)), more, project(index), project(checked.gap), project(1000000000000000), |nat|::Nat::Succ { prev: |nat|::Nat::Zero })))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(|nat|::mul(project(answer), wide(1000000000000000000000)), wide(500000000000000000000)), |series|::square(|series|::sample_bottom(|nat|::add(|series|::count(suffix(rows)), more), project(index), project(checked.gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |nat|::add(|series|::square(|nat|::mul(project(1000000000000000), |series|::sample_top(|nat|::add(|series|::count(suffix(rows)), more), project(index), project(checked.gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |nat|::add(|series|::upper_surplus(|series|::audited(suffix(rows), project(index), project(checked.gap), project(1000000000000000), project(rows.first.first.lower), project(rows.first.first.upper), project(rows.first.first.discarded), project(rows.first.first.added)), |series|::count(suffix(rows)), more, project(index), project(checked.gap), project(1000000000000000), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::mul(|nat|::Nat::Succ { prev: wide(checked.gaps.right) }, |series|::square(|series|::sample_bottom(|nat|::add(|series|::count(suffix(rows)), more), project(index), project(checked.gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))))))
+{
+    extend_products(
+        rows.fourth,
+        |series|::Steps::End,
+        project(index),
+        next_block(
+            next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))),
+            stride(index, project(checked.gap))
+        ),
+        stride(index, project(checked.gap)),
+        project(rows.third.fourth.lower),
+        project(rows.third.fourth.upper)
+    );
+    extend_products(
+        rows.third,
+        extend(rows.fourth, |series|::Steps::End),
+        project(index),
+        next_block(next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))), stride(index, project(checked.gap))),
+        stride(index, project(checked.gap)),
+        project(rows.second.fourth.lower),
+        project(rows.second.fourth.upper)
+    );
+    extend_products(
+        rows.second,
+        extend(rows.third, extend(rows.fourth, |series|::Steps::End)),
+        project(index),
+        next_block(stride(index, project(checked.gap)), stride(index, project(checked.gap))),
+        stride(index, project(checked.gap)),
+        project(rows.first.fourth.lower),
+        project(rows.first.fourth.upper)
+    );
+    extend_products(
+        rows.first,
+        extend(rows.second, extend(rows.third, extend(rows.fourth, |series|::Steps::End))),
+        project(index),
+        stride(index, project(checked.gap)),
+        stride(index, project(checked.gap)),
+        project(1000000000000000),
+        project(1000000000000000)
+    );
+    recover_margins(project(1000000000000000), rows, answer, checked);
+    |series|::trace_rounding(
+        suffix(rows),
+        more,
+        project(index),
+        project(checked.gap),
+        project(1000000000000000),
+        |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        project(rows.first.first.lower),
+        project(rows.first.first.upper),
+        project(rows.first.first.discarded),
+        project(rows.first.first.added),
+        |nat|::mul(project(answer), wide(1000000000000000000000)),
+        wide(500000000000000000000),
+        wide(checked.gaps.left),
+        wide(checked.gaps.right)
+    );
+}

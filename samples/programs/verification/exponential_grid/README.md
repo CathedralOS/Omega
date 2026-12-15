@@ -125,35 +125,45 @@ identities. For each answer, `collect` writes a sixteen-row certificate.
 Each row stores the lower and upper terms and both remainders. The producer
 uses (17 − remaining) × 512 as its divisor.
 
-`validates` reads the certificate from the start with both initial terms and
-sums set to 10^15. It starts the divisor at 512 and adds 512 after each row.
-At each call Omega checks divisor + 512 × remaining = 8704. The validator
-widens the row fields to u128 before adding the supplied remainders to
-the products. This keeps even a malformed u64 remainder in range. Both
-equalities must hold for the borrowed fields before `step` can pass those
-fields to `advance`. The validator uses no division. The last upper term
-is counted once more for the tail before the margin check. Build keeps its
-unrolled interval check to stay within its evaluation budget.
+`snapshot` reads one shared array into four blocks of four rows. Its contract
+ties each of the 64 fields to the original array position. The validator
+starts both terms and sums at 10^15 and advances the divisor from 512 to
+8192 in steps of 512. It checks the products in u128 so even an arbitrary
+u64 remainder fits. The validator uses no division.
 
-`inside` excludes ties on both sides. Before accepting, it calls `margins`. Its two u128
-fields are the predecessors of the strict gaps. Omega checks both
-`Identity<Nat>` contracts using the actual endpoints and answer. Adding
-one to each field gives the positive margin used by `stable_rounding`.
+A zero lower sum signals a failed block. A valid sum starts positive and
+only increases. Before accepting, `certify` checks all four block results.
+When `result.valid` is true its contract gives 37 facts about the input
+certificate, the index, the proposed answer and `result.evidence`.
 
-The rounding theorem and the convergence proof now refer to the same
-sequence. The proof composes any trace satisfying the step equations.
-[row_snapshot.omg](row_snapshot.omg) takes the validator’s own `Row`
-type and projects its four unsigned fields into a `Steps::Next` value.
-`capture_products` proves that the two step equations and a valid suffix
-give the product-list equality for the extended trace. The suffix starts
-one stride later with the captured lower and upper terms.
+* The index plus the stored gap equals 512.
+* The sixteen lower and sixteen upper step equations hold separately.
+* The two endpoints are the sums starting at 10^15. The upper endpoint
+  includes the last upper term a second time to bound the tail.
+* The two margin identities use the proposed answer in billionths.
+  `inside` excludes ties on both sides. `margins` returns the predecessor
+  of each strict gap, so adding one gives a positive witness even when
+  the predecessor is zero.
 
-This proves the step for an arbitrary row. The checker still verifies
-the executable contracts and the theorem separately. Instantiating the
-step for all sixteen reads from a single borrowed array remains open. Omega defines the exponential by its Taylor limit on this interval.
-The Lean theorem uses
-Mathlib’s independently defined exponential.
-The independent theorem below covers the real-valued error of the full grid.
+[Row snapshots](row_snapshot.omg) prove the consequence of these facts for
+the same `Certificate` and `Evidence` types. `capture` projects the four
+unsigned fields of a row into a `Steps::Next` value. `extend_products`
+adds four rows to a suffix whose product lists already agree.
+`certificate_rounding` starts with the empty suffix, adds the four blocks
+from last to first and recovers the margins for the full sums.
+It invokes `trace_rounding` with the first row and the remaining fifteen.
+Its two conclusions place every later squared sample strictly inside
+the cell for the supplied answer, with the original positive margins.
+
+Omega checks the executable postconditions and the mathematical theorem
+in separate declarations. The theorem takes the equations as premises.
+The compiler does not automatically cite the theorem when `certify`
+returns. In particular, the executable uses literal divisors while the
+proof adds the stride repeatedly. Build keeps its unrolled interval check
+within its evaluation budget.
+
+Omega defines the exponential by its Taylor limit on this interval.
+The independent theorem below uses Mathlib’s real exponential.
 
 [Exponential.lean](Exponential.lean) proves a strict error below 1/2000000000 for the
 integer model using Mathlib's real exponential remainder theorem. It also proves that
