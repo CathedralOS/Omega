@@ -581,6 +581,31 @@ machine float_zero(
     }
 }
 
+// A stored shared view has a byte declaration and an inline carrier ID.
+// A bounded buffer or predicate may impose additional initialization duties.
+machine shared_byte_type(
+    field: @|sfield|::FieldDeclaration
+) -> u64 {
+    match field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT && field.header.has_inline_carrier {
+        false -> 0,
+        true ->
+            match field.field_type {
+                |sfield|::FieldType::ByteSequence { carrier } ->
+                    match is_shared_bytes(carrier) {
+                        true -> field.header.inline_carrier,
+                        false -> 0
+                    },
+                _ -> 0
+            }
+    }
+}
+
+machine is_shared_bytes(
+    carrier: |sfield|::ByteSequenceCarrierRecord
+) -> bool {
+    carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW
+}
+
 machine index_field_list_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -613,6 +638,7 @@ machine index_field_list_loop(
                                 true -> {
                                     vm.field_case_ids[index] = case_id;
                                     vm.field_zeros[index] = zero_field_scalar(@f);
+                                    vm.field_shared_byte_types[index] = shared_byte_type(@f);
                                     index_field_list_loop(reader, semantic, owner_type_id, case_id, vm, remaining - 1u64)
                                 }
                             }
@@ -713,6 +739,16 @@ machine index_one_structural_type(
     let tid: u64 = row.header.type_id;
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     transition {
+        tag == |stype|::TAG_BYTE_SEQUENCE -> {
+            let view: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(semantic, r.offset);
+            transition view.code == |sfield|::OK {
+                false -> INIT_ERR_MALFORMED,
+                true -> {
+                    vm.zero_shapes[slot].shared_bytes = !row.header.shape.declares_requires && is_shared_bytes(view.value);
+                    INIT_OK
+                }
+            }
+        },
         tag == |stype|::TAG_FIXED_ARRAY -> {
             let elem: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let ext_tag: |wire|::ReadU8Result = match elem.status == |codec|::CODEC_OK {
@@ -832,6 +868,7 @@ data ZeroFrame [copy] {
     path: |st|::PathKey;
     cursor: u64;
     prior_cases: u64;
+    prior_byte_fields: u64;
     materialize_input: bool;
 }
 
@@ -840,6 +877,37 @@ data ZeroStep [copy] {
     case Done;
     case Advance;
     case Child(type_id: u64, path: |st|::PathKey);
+}
+
+machine establish_empty_view(
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    root: u64,
+    parent: |st|::PathKey,
+    identity: u32,
+    type_id: u64
+) -> ZeroStep {
+    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, type_id, 0);
+    transition {
+        !row.found || row.index >= vm.zero_shapes.length || !vm.zero_shapes[row.index].shared_bytes -> ZeroStep::Invalid,
+        parent.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
+        _ -> {
+            let path: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, identity as u64);
+            let empty: |st|::PlaceBinding = |st|::PlaceBinding {
+                kind: |st|::PLACE_BYTES_ARENA,
+                access: |tags|::ACCESS_SHARED_BORROW,
+                layout: |st|::plain_layout(),
+                root_id: root,
+                type_id: type_id,
+                path: path,
+                ..
+            };
+            match |st|::byte_field_set(vm, root, path, empty) {
+                true -> ZeroStep::Advance,
+                false -> ZeroStep::Invalid
+            }
+        }
+    }
 }
 
 machine next_zero_step(
@@ -876,7 +944,8 @@ machine next_zero_step(
                     let array: |st|::ArrayShape = |st|::lookup_array_shape(vm, frame.type_id);
                     transition {
                         array.element == 0 -> ZeroStep::Invalid,
-                        frame.cursor >= array.extent || (!frame.materialize_input && frame.cursor > 0 && vm.case_count == frame.prior_cases) -> ZeroStep::Done,
+                        frame.cursor >= array.extent || (!frame.materialize_input && frame.cursor > 0 && vm.case_count == frame.prior_cases && vm.byte_field_count == frame.prior_byte_fields) ->
+                            ZeroStep::Done,
                         frame.path.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
                         _ -> ZeroStep::Child {
                                 type_id: array.element,
@@ -900,6 +969,11 @@ machine next_zero_step(
                                 false -> frame.path
                             };
                             transition {
+                                vm.field_shared_byte_types[index] != 0 -> {
+                                    let view_type: u64 = vm.field_shared_byte_types[index];
+                                    let identity: u32 = vm.field_identities[index];
+                                    establish_empty_view(stypes, vm, root, base, identity, view_type)
+                                },
                                 child == 0 && frame.materialize_input && vm.field_zeros[index].tag == |vals|::VAL_UNIT -> ZeroStep::Invalid,
                                 child == 0 && (payload || frame.materialize_input) && vm.field_zeros[index].tag != |vals|::VAL_UNIT -> {
                                     let scalar_path: |st|::PathKey = |st|::path_append(frame.path, |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64);
@@ -936,6 +1010,7 @@ machine establish_zero_cases(
         path: home.path,
         cursor: 0,
         prior_cases: vm.case_count,
+        prior_byte_fields: vm.byte_field_count,
         materialize_input: materialize_input
     };
     visit(stypes, vm, home.root_id, @mutable frames, 0, MAX_ZERO_VISITS)
@@ -982,6 +1057,7 @@ machine establish_zero_cases(
                                     path: path,
                                     cursor: 0,
                                     prior_cases: vm.case_count,
+                                    prior_byte_fields: vm.byte_field_count,
                                     materialize_input: frame.materialize_input
                                 };
                                 visit(stypes, vm, root, frames, depth + 1, remaining - 1)

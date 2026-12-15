@@ -3607,6 +3607,97 @@ public machine test_zeroed_case_binds_typed_successor_scalar(
     require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 3)));
 }
 
+machine write_shared_field(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8]
+) {
+    let field: |sfield|::FieldDeclaration = |sfield|::FieldDeclaration {
+        header: |sfield|::StructuralFieldHeader {
+            field_id: 78,
+            identity: 7,
+            declaration_identity: 7,
+            relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+            has_inline_carrier: true,
+            inline_carrier: 35
+        },
+        field_type: |sfield|::FieldType::ByteSequence {
+            carrier: |sfield|::ByteSequenceCarrierRecord {
+                tag: |sfield|::TAG_CARRIER_BORROWED_VIEW,
+                access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+                capacity: 0
+            }
+        },
+        end: 0
+    };
+    _ = |sfield|::encode_field(writer, bytes, @field);
+}
+
+machine write_byte_view_type(
+    writer: @mutable |wire|::WireWriter,
+    bufs: @mutable EngineTestBufs,
+    access: u8
+) {
+    bufs.tables.structural_types[2].header.type_id = 35;
+    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
+    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
+    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
+}
+
+machine run_shared_view_array(
+    bufs: @mutable EngineTestBufs,
+    operation: u8,
+    access: u8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.structural_types[0].header.type_id = 30;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 31);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2);
+    bufs.tables.structural_types[1].header.type_id = 31;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
+    write_byte_view_type(@mutable writer, bufs, access);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 2);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 2, 30);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], operation);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 102, 1, scalar_u64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 59);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 2, u64_a: 1,.. });
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 78);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module_with_types(bufs, writer.offset, 0, 0, 3)
+}
+
+public machine test_zeroed_record_array_binds_distinct_empty_views(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_shared_view_array(bufs, 94, |tags|::ACCESS_SHARED_BORROW)));
+    require_ok(bufs.vm.scalar_vals[0].lo == 0 && bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 0);
+    require_ok(is_malformed(run_shared_view_array(bufs, 103, |tags|::ACCESS_SHARED_BORROW)));
+    require_ok(bufs.vm.byte_field_count == 0);
+    require_ok(is_malformed(run_shared_view_array(bufs, 94, |tags|::ACCESS_MUTABLE_BORROW)));
+    require_ok(bufs.vm.byte_field_count == 0);
+}
+
 // The host owns the record after the root frame returns. Both the ordinary
 // nullary launcher and any incompatible loan must refuse this entry.
 public machine test_record_entry_owns_the_returned_storage(
@@ -3625,8 +3716,10 @@ public machine test_record_entry_owns_the_returned_storage(
     bufs.tables.structural_types[1].header.type_id = 31;
     bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
     bufs.tables.structural_types[1].header.shape.offset = writer.offset;
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0);
+    write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW);
     let order: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -3658,11 +3751,15 @@ public machine test_record_entry_owns_the_returned_storage(
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
             mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
-            summary.counts.structural_type_count = 2;
+            summary.counts.structural_type_count = 3;
             require_ok(|eng|::init(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
             require_ok(input.root_id != 0);
+            let bytes: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
+            let view: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, input.root_id, bytes);
+            require_ok(view.found && view.binding.access == |tags|::ACCESS_SHARED_BORROW && view.binding.type_id == 35);
+            require_ok(view.binding.len == 0 && view.binding.cap == 0 && view.binding.root_id == input.root_id);
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
             let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, input.root_id, path);
             require_ok(initial.found && initial.val.tag == |vals|::VAL_INT && initial.val.width_bits == 32 && initial.val.lo == 0);
