@@ -165,6 +165,14 @@ public machine test_linux_dying_copy_adds_no_code(
     crashes? Trap
 {
     seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    // Use a signed shift so constant propagation leaves a copy for Stage 03.
+    bufs.input_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.input_program.operations[0].immediate_magnitude = 84u64;
+    bufs.input_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.input_program.operations[1].immediate_magnitude = 1u64;
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.input_program.operations[2].operation_kind = |abstract_ir|::ADMIT_OP_SHR_S;
+    bufs.input_program.operations[2].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     let plain: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.input_program,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -179,7 +187,7 @@ public machine test_linux_dying_copy_adds_no_code(
         operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
         result_value_id: 4u64,
         left_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         scalar_application_kind: 1u8,
         carrier_matches_result: true,
