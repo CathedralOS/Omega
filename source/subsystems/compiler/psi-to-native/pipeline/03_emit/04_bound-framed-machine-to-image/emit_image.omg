@@ -1,0 +1,841 @@
+// Real canonical Stage 04 (`03_emit/04_bound-framed-machine-to-image`)
+// encoding, frame application, text placement, artifact validation, and
+// ELF64 / PE32+ / Mach-O executable image emission pipeline.
+//
+// Composes the ported Stage 04 subpackages in linear data-flow order:
+//   1. Sealed `BoundFunctionBody` & stage-route admission
+//      (`bound-framed-machine`, `resolve_layout_and_views`)
+//   2. Target ISA prologue/epilogue & body instruction encoding
+//      (`frame_code_emitter`, `entry_encoders`, `x86_peephole`)
+//   3. Frame application layout & epilogue offset placement (`frame-application`)
+//   4. Dense `.text` assembly & architecture alignment/NOP padding
+//      (`text_placement_validation`)
+//   5. Native artifact & structural ABI validation
+//      (`artifact_emission_and_identity`, `structural_validation`)
+//   6. Executable container emission: ELF64 (`image-elf`), PE32+ (`image-pe`),
+//      or ad-hoc SHA-256 signed Mach-O (`image-macho`)
+
+use frame_code_emitter.omg as frame_code;
+use {omega}/language/core/cryptography/sha256.omg;
+use {wire}/codec_bytes.omg;
+use {backend_target}/target_profile.omg;
+use {bound_framed_machine}/bound_framed_machine.omg as bound_machine;
+use {bound_framed_machine}/entries.omg as bound_entries;
+use {frame_application}/frame_application.omg as frame_app;
+use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
+use {text_placement_validation}/text_placement_validation.omg as text_placement;
+use {native_image_elf}/static_executable.omg as image_elf;
+use {image_pe}/emit_pe.omg as image_pe;
+use {image_pe}/headers.omg as pe_headers;
+use {image_macho}/emit_macho.omg as image_macho;
+use {image_macho}/imports.omg as macho_imports;
+use {image_macho}/isa.omg as macho_isa;
+use {image_emission_structural_validation}/structural_validation.omg;
+use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as artifact_emission;
+
+public const EMIT_OK: u32 = 0u32;
+public const EMIT_ERR_UNSEALED_BOUND_FORM: u32 = 1u32;
+public const EMIT_ERR_UNSUPPORTED_TARGET: u32 = 2u32;
+public const EMIT_ERR_UNSUPPORTED_FORMAT: u32 = 3u32;
+public const EMIT_ERR_FRAME_ENCODING: u32 = 4u32;
+public const EMIT_ERR_BODY_ENCODING: u32 = 5u32;
+public const EMIT_ERR_FRAME_APPLICATION: u32 = 6u32;
+public const EMIT_ERR_TEXT_ASSEMBLY: u32 = 7u32;
+public const EMIT_ERR_ARTIFACT_VALIDATION: u32 = 8u32;
+public const EMIT_ERR_IMAGE_BUFFER_TOO_SMALL: u32 = 9u32;
+public const EMIT_ERR_IMAGE_EMISSION: u32 = 10u32;
+public const EMIT_ERR_CAPACITY: u32 = 11u32;
+
+// Bound body instruction opcodes lowered to real x86-64 / AArch64 machine code.
+public const BODY_OP_LOAD_CONST_U64: u8 = 1u8;
+public const BODY_OP_RETURN: u8 = 2u8;
+
+public const PE_SUBSYSTEM_CONSOLE: u16 = 3u16;
+
+public const MAX_EMIT_SAVED_SLOTS: u64 = 32u64;
+public const MAX_EMIT_BODY_INSTRUCTIONS: u64 = 16u64;
+public const MAX_EMIT_PROLOGUE_BYTES: u64 = 256u64;
+public const MAX_EMIT_EPILOGUE_BYTES: u64 = 256u64;
+public const MAX_EMIT_BODY_BYTES: u64 = 512u64;
+public const MAX_EMIT_TEXT_BYTES: u64 = 1024u64;
+
+public data BoundFrameSlotSpec [copy] {
+    view_id: u16;
+    offset_bytes: u64;
+    size_bytes: u64;
+}
+
+public data BoundBodyInstruction [copy] {
+    opcode: u8;
+    destination_view_id: u16;
+    immediate_value: u64;
+}
+
+public data Stage04EmitRequest [copy] {
+    target_architecture: u8;
+    object_format: u8;
+    bound_body: |bound_machine|::BoundFunctionBody;
+    model_identity: [u8; 32];
+    canonical_model_identity: [u8; 32];
+    committed_frame_bytes: u64;
+    probe_interval_bytes: u64;
+    probe_touches: u32;
+    bss_size: u64;
+    bss_alignment: u64;
+    evidence_scope_tag: u8;
+    pe_subsystem: u16;
+    pe_stack_reserve: u64;
+}
+
+public data Stage04EmitWorkspace {
+    frame_slots: [|frame_code|::FrameSlotSpec; 32];
+    prologue_bytes: [u8; 256];
+    epilogue_bytes: [u8; 256];
+    body_prefix_bytes: [u8; 512];
+    return_instruction_bytes: [u8; 16];
+    frame_rows: [|frame_app|::InstructionRow; 16];
+    frame_widths: [u64; 16];
+    frame_block_offsets: [|frame_app|::BlockOffsetEntry; 2];
+    frame_row_offsets: [u64; 16];
+    applied_epilogues: [|frame_app|::AppliedEpilogue; 4];
+    assembled_text: [u8; 1024];
+    macho_sha_state: |sha256|::Sha256;
+    macho_signature_scratch: [u8; 4096];
+}
+
+public data Stage04EmittedImageResult [copy] {
+    status: u32;
+    detail_code: u32;
+    target_architecture: u8;
+    object_format: u8;
+    prologue_byte_count: u64;
+    body_byte_count: u64;
+    epilogue_byte_count: u64;
+    unpadded_text_bytes: u64;
+    padded_text_bytes: u64;
+    prologue_step_count: u64;
+    epilogue_step_count: u64;
+    applied_epilogue_offset: u64;
+    image_byte_count: u64;
+    entry_virtual_address: u64;
+    text_file_offset: u64;
+}
+
+data BodyEncodeOutcome [copy] {
+    status: u32;
+    detail_code: u32;
+    prefix_byte_count: u64;
+    return_byte_count: u64;
+    row_count: u64;
+    has_return: bool;
+}
+
+machine fail_emission(
+    status: u32,
+    detail_code: u32,
+    request: Stage04EmitRequest
+) -> Stage04EmittedImageResult {
+    Stage04EmittedImageResult {
+        status: status,
+        detail_code: detail_code,
+        target_architecture: request.target_architecture,
+        object_format: request.object_format,
+        prologue_byte_count: 0u64,
+        body_byte_count: 0u64,
+        epilogue_byte_count: 0u64,
+        unpadded_text_bytes: 0u64,
+        padded_text_bytes: 0u64,
+        prologue_step_count: 0u64,
+        epilogue_step_count: 0u64,
+        applied_epilogue_offset: 0u64,
+        image_byte_count: 0u64,
+        entry_virtual_address: 0u64,
+        text_file_offset: 0u64
+    }
+}
+
+machine copy_bytes_at(
+    source_bytes: @[u8],
+    destination_bytes: @mutable [u8],
+    destination_offset: u64
+) -> bool {
+    match source_bytes.length <= destination_bytes.length && destination_offset <= destination_bytes.length - source_bytes.length {
+        false -> false,
+        true -> {
+            copy_loop(source_bytes, destination_bytes, destination_offset, 0u64);
+            true
+        }
+    }
+
+    machine copy_loop(
+        source_bytes: @[u8],
+        destination_bytes: @mutable [u8],
+        destination_pos: u64,
+        byte_index: u64
+    )
+        requires byte_index <= source_bytes.length && destination_pos <= destination_bytes.length
+        terminates by source_bytes.length - byte_index
+    {
+        transition byte_index < source_bytes.length && destination_pos < destination_bytes.length {
+            false -> {},
+            true -> {
+                destination_bytes[destination_pos] = source_bytes[byte_index];
+                copy_loop(source_bytes, destination_bytes, destination_pos + 1u64, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+machine copy_frame_slots_loop(
+    saved_slots: @[BoundFrameSlotSpec],
+    slot_index: u64,
+    workspace: @mutable Stage04EmitWorkspace
+)
+    requires saved_slots.length <= MAX_EMIT_SAVED_SLOTS && slot_index <= saved_slots.length
+    terminates by saved_slots.length - slot_index
+{
+    transition slot_index < saved_slots.length {
+        false -> {},
+        true -> {
+            let slot_spec: BoundFrameSlotSpec = saved_slots[slot_index];
+            workspace.frame_slots[slot_index] = |frame_code|::FrameSlotSpec {
+                view_id: slot_spec.view_id,
+                offset_bytes: slot_spec.offset_bytes,
+                size_bytes: slot_spec.size_bytes
+            };
+            copy_frame_slots_loop(saved_slots, slot_index + 1u64, workspace)
+        }
+    }
+}
+
+machine validate_incoming_homes_loop(
+    incoming_homes: @[|structural_validation|::IncomingHomeRow],
+    home_index: u64
+) -> u32
+    requires home_index <= incoming_homes.length
+    terminates by incoming_homes.length - home_index
+{
+    transition home_index < incoming_homes.length {
+        false -> |structural_validation|::STATUS_OK,
+        true -> {
+            let check_status: u32 = |structural_validation|::validate_incoming_location(incoming_homes[home_index]);
+            match check_status != |structural_validation|::STATUS_OK {
+                true -> check_status,
+                false -> validate_incoming_homes_loop(incoming_homes, home_index + 1u64)
+            }
+        }
+    }
+}
+
+// Encodes canonical body instructions to real x86-64 or AArch64 machine code
+// and records corresponding `frame_application::InstructionRow` metadata.
+machine encode_body_instructions(
+    request: Stage04EmitRequest,
+    instructions: @[BoundBodyInstruction],
+    instruction_index: u64,
+    prefix_offset: u64,
+    workspace: @mutable Stage04EmitWorkspace
+) -> BodyEncodeOutcome
+    requires instructions.length <= MAX_EMIT_BODY_INSTRUCTIONS
+    requires instruction_index <= instructions.length
+    requires prefix_offset <= MAX_EMIT_BODY_BYTES
+    terminates by instructions.length - instruction_index
+{
+    transition instruction_index < instructions.length {
+        false ->
+            BodyEncodeOutcome {
+                status: EMIT_ERR_BODY_ENCODING,
+                detail_code: 1u32,
+                prefix_byte_count: prefix_offset,
+                return_byte_count: 0u64,
+                row_count: instruction_index,
+                has_return: false
+            },
+        true -> {
+            let instruction: BoundBodyInstruction = instructions[instruction_index];
+            let is_last: bool = instruction_index + 1u64 == instructions.length;
+            match instruction.opcode == BODY_OP_LOAD_CONST_U64 {
+                true ->
+                    match is_last {
+                        true ->
+                            BodyEncodeOutcome {
+                                status: EMIT_ERR_BODY_ENCODING,
+                                detail_code: 2u32,
+                                prefix_byte_count: prefix_offset,
+                                return_byte_count: 0u64,
+                                row_count: instruction_index,
+                                has_return: false
+                            },
+                        false -> {
+                            let encoded: |frame_code|::EncodedScalarResult = match request.target_architecture == |target_profile|::ARCH_X86_64 {
+                                true ->
+                                    |frame_code|::encode_x86_integer_constant(
+                                        @request.model_identity,
+                                        @request.canonical_model_identity,
+                                        instruction.destination_view_id,
+                                        instruction.immediate_value,
+                                        @mutable workspace.body_prefix_bytes[..],
+                                        prefix_offset
+                                    ),
+                                false ->
+                                    |frame_code|::encode_arm_integer_constant(
+                                        @request.model_identity,
+                                        @request.canonical_model_identity,
+                                        instruction.destination_view_id,
+                                        instruction.immediate_value,
+                                        @mutable workspace.body_prefix_bytes[..],
+                                        prefix_offset
+                                    )
+                            };
+                            match encoded.error != |frame_code|::FRAME_CODE_OK || encoded.byte_count == 0u64 || encoded.byte_count > MAX_EMIT_BODY_BYTES - prefix_offset {
+                                true ->
+                                    BodyEncodeOutcome {
+                                        status: EMIT_ERR_BODY_ENCODING,
+                                        detail_code: encoded.error as u32,
+                                        prefix_byte_count: prefix_offset,
+                                        return_byte_count: 0u64,
+                                        row_count: instruction_index,
+                                        has_return: false
+                                    },
+                                false -> {
+                                    workspace.frame_rows[instruction_index] = |frame_app|::InstructionRow {
+                                        source_offset: prefix_offset,
+                                        short_width: encoded.byte_count,
+                                        wide_width: encoded.byte_count,
+                                        short_max_abs_disp: 0u64,
+                                        fixup_patch_offset: 0u64,
+                                        target_block: 0u32,
+                                        control_kind: |frame_app|::CONTROL_NORMAL,
+                                        is_cond_branch: false,
+                                        has_fixup: false
+                                    };
+                                    encode_body_instructions(request, instructions, instruction_index + 1u64, prefix_offset + encoded.byte_count, workspace)
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match instruction.opcode == BODY_OP_RETURN && is_last {
+                        false ->
+                            BodyEncodeOutcome {
+                                status: EMIT_ERR_BODY_ENCODING,
+                                detail_code: 5u32,
+                                prefix_byte_count: prefix_offset,
+                                return_byte_count: 0u64,
+                                row_count: instruction_index,
+                                has_return: false
+                            },
+                        true ->
+                            match request.target_architecture == |target_profile|::ARCH_X86_64 {
+                                true -> {
+                                    // Canonical x86-64 near return (`ret` = 0xC3).
+                                    workspace.return_instruction_bytes[0u64] = 0xc3u8;
+                                    workspace.frame_rows[instruction_index] = |frame_app|::InstructionRow {
+                                        source_offset: prefix_offset,
+                                        short_width: 1u64,
+                                        wide_width: 1u64,
+                                        short_max_abs_disp: 0u64,
+                                        fixup_patch_offset: 0u64,
+                                        target_block: 0u32,
+                                        control_kind: |frame_app|::CONTROL_RETURN,
+                                        is_cond_branch: false,
+                                        has_fixup: false
+                                    };
+                                    BodyEncodeOutcome {
+                                        status: EMIT_OK,
+                                        detail_code: 0u32,
+                                        prefix_byte_count: prefix_offset,
+                                        return_byte_count: 1u64,
+                                        row_count: instruction_index + 1u64,
+                                        has_return: true
+                                    }
+                                },
+                                false -> {
+                                    // Canonical AArch64 `RET x30` (`0xD65F03C0` little-endian).
+                                    let ret_word_bytes: [u8; 4] = |codec_bytes|::u32_to_le_bytes(0xd65f03c0u32);
+                                    workspace.return_instruction_bytes[0u64] = ret_word_bytes[0u64];
+                                    workspace.return_instruction_bytes[1u64] = ret_word_bytes[1u64];
+                                    workspace.return_instruction_bytes[2u64] = ret_word_bytes[2u64];
+                                    workspace.return_instruction_bytes[3u64] = ret_word_bytes[3u64];
+                                    workspace.frame_rows[instruction_index] = |frame_app|::InstructionRow {
+                                        source_offset: prefix_offset,
+                                        short_width: 4u64,
+                                        wide_width: 4u64,
+                                        short_max_abs_disp: 0u64,
+                                        fixup_patch_offset: 0u64,
+                                        target_block: 0u32,
+                                        control_kind: |frame_app|::CONTROL_RETURN,
+                                        is_cond_branch: false,
+                                        has_fixup: false
+                                    };
+                                    BodyEncodeOutcome {
+                                        status: EMIT_OK,
+                                        detail_code: 0u32,
+                                        prefix_byte_count: prefix_offset,
+                                        return_byte_count: 4u64,
+                                        row_count: instruction_index + 1u64,
+                                        has_return: true
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Executes the full canonical Stage 04 pipeline: verifies the sealed bound
+// machine body, encodes real x86-64 / AArch64 prologue + body + epilogue bytes,
+// applies canonical frame layout and NOP padding, validates artifact custody,
+// and emits a complete ELF64, PE32+, or SHA-256 signed Mach-O executable image.
+public machine emit_bound_framed_image(
+    request: Stage04EmitRequest,
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    saved_slots: @[BoundFrameSlotSpec],
+    body_instructions: @[BoundBodyInstruction],
+    incoming_homes: @[|structural_validation|::IncomingHomeRow],
+    data_section_bytes: @[u8],
+    workspace: @mutable Stage04EmitWorkspace,
+    output_image: @mutable [u8]
+) -> Stage04EmittedImageResult {
+    let valid_arch: bool = request.target_architecture == |target_profile|::ARCH_X86_64 || request.target_architecture == |target_profile|::ARCH_AARCH64;
+    match !valid_arch {
+        true -> fail_emission(EMIT_ERR_UNSUPPORTED_TARGET, request.target_architecture as u32, request),
+        false -> {
+            let valid_format: bool = request.object_format == |target_profile|::FMT_ELF || request.object_format == |target_profile|::FMT_COFF
+                || request.object_format == |target_profile|::FMT_MACHO;
+            match !valid_format {
+                true -> fail_emission(EMIT_ERR_UNSUPPORTED_FORMAT, request.object_format as u32, request),
+                false -> {
+                    let body_valid: bool = |bound_machine|::bound_function_body_is_valid(request.bound_body, fixed_activations);
+                    let bound_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_bound_form(|resolve_views|::FORM_FUNCTION_BODY, body_valid);
+                    let encoded_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_encoded_form(bound_route.output_kind, bound_route.accepted);
+                    match !body_valid || !bound_route.accepted || !encoded_route.accepted {
+                        true -> fail_emission(EMIT_ERR_UNSEALED_BOUND_FORM, 1u32, request),
+                        false ->
+                            match saved_slots.length > MAX_EMIT_SAVED_SLOTS || body_instructions.length == 0u64 || body_instructions.length > MAX_EMIT_BODY_INSTRUCTIONS {
+                                true -> fail_emission(EMIT_ERR_CAPACITY, 1u32, request),
+                                false ->
+                                    encode_frame_and_body(request, saved_slots, body_instructions, incoming_homes, data_section_bytes, workspace, output_image)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_frame_and_body(
+        request: Stage04EmitRequest,
+        saved_slots: @[BoundFrameSlotSpec],
+        body_instructions: @[BoundBodyInstruction],
+        incoming_homes: @[|structural_validation|::IncomingHomeRow],
+        data_section_bytes: @[u8],
+        workspace: @mutable Stage04EmitWorkspace,
+        output_image: @mutable [u8]
+    ) -> Stage04EmittedImageResult
+        requires saved_slots.length <= MAX_EMIT_SAVED_SLOTS
+        requires body_instructions.length > 0u64 && body_instructions.length <= MAX_EMIT_BODY_INSTRUCTIONS
+    {
+        let slot_count: u64 = saved_slots.length;
+        copy_frame_slots_loop(saved_slots, 0u64, workspace);
+        let frame_pair: |frame_code|::EncodedFramePair = match request.target_architecture == |target_profile|::ARCH_X86_64 {
+            true ->
+                |frame_code|::encode_x86_frame_protocol(
+                    @request.model_identity,
+                    @request.canonical_model_identity,
+                    request.committed_frame_bytes,
+                    request.probe_interval_bytes,
+                    request.probe_touches,
+                    @workspace.frame_slots[0u64..slot_count],
+                    @mutable workspace.prologue_bytes[..],
+                    @mutable workspace.epilogue_bytes[..]
+                ),
+            false ->
+                |frame_code|::encode_arm_frame_protocol(
+                    @request.model_identity,
+                    @request.canonical_model_identity,
+                    request.committed_frame_bytes,
+                    request.probe_interval_bytes,
+                    request.probe_touches,
+                    @workspace.frame_slots[0u64..slot_count],
+                    @mutable workspace.prologue_bytes[..],
+                    @mutable workspace.epilogue_bytes[..]
+                )
+        };
+        match frame_pair.error != |frame_code|::FRAME_CODE_OK {
+            true -> fail_emission(EMIT_ERR_FRAME_ENCODING, frame_pair.error as u32, request),
+            false ->
+                assemble_and_emit(
+                    request,
+                    frame_pair.prologue_len,
+                    frame_pair.epilogue_len,
+                    frame_pair.prologue_step_count,
+                    frame_pair.epilogue_step_count,
+                    body_instructions,
+                    incoming_homes,
+                    data_section_bytes,
+                    workspace,
+                    output_image
+                )
+        }
+    }
+
+    machine assemble_and_emit(
+        request: Stage04EmitRequest,
+        prologue_byte_count: u64,
+        epilogue_byte_count: u64,
+        prologue_step_count: u64,
+        epilogue_step_count: u64,
+        body_instructions: @[BoundBodyInstruction],
+        incoming_homes: @[|structural_validation|::IncomingHomeRow],
+        data_section_bytes: @[u8],
+        workspace: @mutable Stage04EmitWorkspace,
+        output_image: @mutable [u8]
+    ) -> Stage04EmittedImageResult
+        requires body_instructions.length > 0u64 && body_instructions.length <= MAX_EMIT_BODY_INSTRUCTIONS
+    {
+        let body_outcome: BodyEncodeOutcome = encode_body_instructions(request, body_instructions, 0u64, 0u64, workspace);
+        match body_outcome.status != EMIT_OK || !body_outcome.has_return || body_outcome.row_count > MAX_EMIT_BODY_INSTRUCTIONS {
+            true -> fail_emission(body_outcome.status, body_outcome.detail_code, request),
+            false -> {
+                let blocks: [|frame_app|::BlockRange; 1] = [|frame_app|::BlockRange { block_id: 0u32, start_row: 0u64, row_count: body_outcome.row_count }];
+                let layout_summary: |frame_app|::FrameLayoutSummary = |frame_app|::apply_frame_layout(
+                    @blocks[..],
+                    1u64,
+                    @workspace.frame_rows[0u64..body_outcome.row_count],
+                    body_outcome.row_count,
+                    prologue_byte_count,
+                    epilogue_byte_count,
+                    @mutable workspace.frame_widths[..],
+                    @mutable workspace.frame_block_offsets[..],
+                    @mutable workspace.frame_row_offsets[..],
+                    @mutable workspace.applied_epilogues[..]
+                );
+                match layout_summary.status != |frame_app|::FRAME_OK || layout_summary.epilogue_count != 1u64 {
+                    true -> fail_emission(EMIT_ERR_FRAME_APPLICATION, layout_summary.status as u32, request),
+                    false -> {
+                        let applied_epilogue_offset: u64 = workspace.applied_epilogues[0u64].function_offset;
+                        let tpv_arch: u8 = match request.target_architecture == |target_profile|::ARCH_X86_64 {
+                            true -> |text_placement|::ARCH_X86_64,
+                            false -> |text_placement|::ARCH_AARCH64
+                        };
+                        let unpadded_bytes: u64 = layout_summary.total_bytes;
+                        let padded_outcome: |text_placement|::PaddedCountResult = |text_placement|::padded_function_byte_count(tpv_arch, unpadded_bytes);
+                        let expected_sum_ok: bool = prologue_byte_count <= MAX_EMIT_PROLOGUE_BYTES && epilogue_byte_count <= MAX_EMIT_EPILOGUE_BYTES
+                            && body_outcome.prefix_byte_count <= MAX_EMIT_BODY_BYTES && body_outcome.return_byte_count <= 16u64 && prologue_byte_count + body_outcome.prefix_byte_count + epilogue_byte_count + body_outcome.return_byte_count == unpadded_bytes;
+                        match padded_outcome.status != |text_placement|::TPV_OK || !expected_sum_ok || padded_outcome.padded_bytes == 0u64 || padded_outcome.padded_bytes < unpadded_bytes
+                                || padded_outcome.padded_bytes > MAX_EMIT_TEXT_BYTES {
+                            true -> fail_emission(EMIT_ERR_TEXT_ASSEMBLY, padded_outcome.status as u32, request),
+                            false -> {
+                                let copy_prologue_ok: bool = copy_bytes_at(
+                                    @workspace.prologue_bytes[0u64..prologue_byte_count],
+                                    @mutable workspace.assembled_text[..],
+                                    0u64
+                                );
+                                let body_start: u64 = prologue_byte_count;
+                                let copy_body_ok: bool = copy_bytes_at(
+                                    @workspace.body_prefix_bytes[0u64..body_outcome.prefix_byte_count],
+                                    @mutable workspace.assembled_text[..],
+                                    body_start
+                                );
+                                let epilogue_start: u64 = body_start + body_outcome.prefix_byte_count;
+                                let copy_epilogue_ok: bool = copy_bytes_at(
+                                    @workspace.epilogue_bytes[0u64..epilogue_byte_count],
+                                    @mutable workspace.assembled_text[..],
+                                    epilogue_start
+                                );
+                                let return_start: u64 = epilogue_start + epilogue_byte_count;
+                                let copy_return_ok: bool = copy_bytes_at(
+                                    @workspace.return_instruction_bytes[0u64..body_outcome.return_byte_count],
+                                    @mutable workspace.assembled_text[..],
+                                    return_start
+                                );
+                                let padding_bytes: u64 = padded_outcome.padded_bytes - unpadded_bytes;
+                                let padding_ok: bool = match padding_bytes == 0u64 {
+                                    true -> true,
+                                    false ->
+                                        |text_placement|::write_x86_64_nop_padding(@mutable workspace.assembled_text[..], unpadded_bytes, padding_bytes)
+                                            && |text_placement|::matches_x86_64_nop_padding(@workspace.assembled_text[unpadded_bytes..padded_outcome.padded_bytes])
+                                };
+                                match !copy_prologue_ok || !copy_body_ok || !copy_epilogue_ok || !copy_return_ok || !padding_ok || epilogue_start != applied_epilogue_offset {
+                                    true -> fail_emission(EMIT_ERR_TEXT_ASSEMBLY, 2u32, request),
+                                    false ->
+                                        validate_and_emit_container(
+                                            request,
+                                            prologue_byte_count,
+                                            body_outcome.prefix_byte_count + body_outcome.return_byte_count,
+                                            epilogue_byte_count,
+                                            unpadded_bytes,
+                                            padded_outcome.padded_bytes,
+                                            prologue_step_count,
+                                            epilogue_step_count,
+                                            applied_epilogue_offset,
+                                            incoming_homes,
+                                            data_section_bytes,
+                                            workspace,
+                                            output_image
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_and_emit_container(
+        request: Stage04EmitRequest,
+        prologue_byte_count: u64,
+        body_byte_count: u64,
+        epilogue_byte_count: u64,
+        unpadded_text_bytes: u64,
+        padded_text_bytes: u64,
+        prologue_step_count: u64,
+        epilogue_step_count: u64,
+        applied_epilogue_offset: u64,
+        incoming_homes: @[|structural_validation|::IncomingHomeRow],
+        data_section_bytes: @[u8],
+        workspace: @mutable Stage04EmitWorkspace,
+        output_image: @mutable [u8]
+    ) -> Stage04EmittedImageResult
+        requires padded_text_bytes > 0u64 && padded_text_bytes <= MAX_EMIT_TEXT_BYTES
+    {
+        let scope_valid: bool = |artifact_emission|::is_valid_evidence_scope_tag(request.evidence_scope_tag);
+        let empty_targets: [u64; 16] = [
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        ];
+        let coverage_status: u8 = |artifact_emission|::validate_boundary_application_coverage(
+            true,
+            true,
+            request.evidence_scope_tag,
+            true,
+            true,
+            @empty_targets,
+            0u64,
+            @empty_targets,
+            0u64
+        );
+        let homes_status: u32 = validate_incoming_homes_loop(incoming_homes, 0u64);
+        match !scope_valid || coverage_status != |artifact_emission|::ERR_OK || homes_status != |structural_validation|::STATUS_OK {
+            true -> {
+                let validation_detail: u32 = match coverage_status != |artifact_emission|::ERR_OK {
+                    true -> coverage_status as u32,
+                    false -> homes_status
+                };
+                fail_emission(EMIT_ERR_ARTIFACT_VALIDATION, validation_detail, request)
+            },
+            false ->
+                match request.object_format == |target_profile|::FMT_ELF {
+                    true -> {
+                        let elf_result: |image_elf|::StaticEmitResult = |image_elf|::emit_static_elf_executable(
+                            output_image,
+                            request.target_architecture,
+                            @workspace.assembled_text[0u64..padded_text_bytes],
+                            data_section_bytes,
+                            0u64,
+                            request.bss_size,
+                            request.bss_alignment
+                        );
+                        match elf_result.status != |image_elf|::ELF_OK {
+                            true -> {
+                                let mapped_error: u32 = match elf_result.status == |image_elf|::ELF_ERR_BUFFER_TOO_SMALL {
+                                    true -> EMIT_ERR_IMAGE_BUFFER_TOO_SMALL,
+                                    false -> EMIT_ERR_IMAGE_EMISSION
+                                };
+                                fail_emission(mapped_error, elf_result.status as u32, request)
+                            },
+                            false ->
+                                Stage04EmittedImageResult {
+                                    status: EMIT_OK,
+                                    detail_code: 0u32,
+                                    target_architecture: request.target_architecture,
+                                    object_format: request.object_format,
+                                    prologue_byte_count: prologue_byte_count,
+                                    body_byte_count: body_byte_count,
+                                    epilogue_byte_count: epilogue_byte_count,
+                                    unpadded_text_bytes: unpadded_text_bytes,
+                                    padded_text_bytes: padded_text_bytes,
+                                    prologue_step_count: prologue_step_count,
+                                    epilogue_step_count: epilogue_step_count,
+                                    applied_epilogue_offset: applied_epilogue_offset,
+                                    image_byte_count: elf_result.total_bytes,
+                                    entry_virtual_address: elf_result.entry_address,
+                                    text_file_offset: elf_result.sections.text_offset
+                                }
+                        }
+                    },
+                    false ->
+                        match request.object_format == |target_profile|::FMT_COFF {
+                            true -> {
+                                let pe_isa: u8 = match request.target_architecture == |target_profile|::ARCH_X86_64 {
+                                    true -> |pe_headers|::PE_ISA_X86_64,
+                                    false -> |pe_headers|::PE_ISA_AARCH64
+                                };
+                                let pe_spec: |image_pe|::PeContainerSpec = |image_pe|::PeContainerSpec {
+                                    isa: pe_isa,
+                                    kind: |image_pe|::PE_KIND_EXECUTABLE,
+                                    subsystem: request.pe_subsystem,
+                                    stack_reserve: request.pe_stack_reserve,
+                                    entry_text_offset: 0u64,
+                                    bss_size: request.bss_size,
+                                    import_directory_rva: 0u32,
+                                    import_directory_size: 0u32,
+                                    iat_rva: 0u32,
+                                    iat_size: 0u32,
+                                    export_directory_rva: 0u32,
+                                    export_directory_size: 0u32,
+                                    exception_directory_rva: 0u32,
+                                    exception_directory_size: 0u32
+                                };
+                                let empty_section: [u8; 0] = [];
+                                let pe_result: |image_pe|::PeEmitResult = |image_pe|::emit_pe_container(
+                                    pe_spec,
+                                    @workspace.assembled_text[0u64..padded_text_bytes],
+                                    @empty_section[..],
+                                    data_section_bytes,
+                                    @empty_section[..],
+                                    output_image
+                                );
+                                match !pe_result.ok {
+                                    true -> {
+                                        let buffer_short: bool = pe_result.plan.ok && (pe_result.plan.reloc_raw_size > output_image.length || pe_result.plan.reloc_raw > output_image.length - pe_result.plan.reloc_raw_size);
+                                        let mapped_error: u32 = match buffer_short {
+                                            true -> EMIT_ERR_IMAGE_BUFFER_TOO_SMALL,
+                                            false -> EMIT_ERR_IMAGE_EMISSION
+                                        };
+                                        fail_emission(mapped_error, 1u32, request)
+                                    },
+                                    false ->
+                                        Stage04EmittedImageResult {
+                                            status: EMIT_OK,
+                                            detail_code: 0u32,
+                                            target_architecture: request.target_architecture,
+                                            object_format: request.object_format,
+                                            prologue_byte_count: prologue_byte_count,
+                                            body_byte_count: body_byte_count,
+                                            epilogue_byte_count: epilogue_byte_count,
+                                            unpadded_text_bytes: unpadded_text_bytes,
+                                            padded_text_bytes: padded_text_bytes,
+                                            prologue_step_count: prologue_step_count,
+                                            epilogue_step_count: epilogue_step_count,
+                                            applied_epilogue_offset: applied_epilogue_offset,
+                                            image_byte_count: pe_result.bytes_written,
+                                            entry_virtual_address: |pe_headers|::IMAGE_BASE + (pe_result.entry_rva as u64),
+                                            text_file_offset: pe_result.plan.text_raw
+                                        }
+                                }
+                            },
+                            false -> {
+                                let macho_arch_isa: u8 = |macho_isa|::macho_isa_from_format(request.object_format, request.target_architecture);
+                                match macho_arch_isa == |macho_isa|::MACHO_ISA_NONE || request.bss_size > 67108864u64 || request.bss_alignment < 1u64
+                                        || request.bss_alignment > 65536u64 || data_section_bytes.length > 67108864u64 {
+                                    true -> fail_emission(EMIT_ERR_IMAGE_EMISSION, 2u32, request),
+                                    false -> {
+                                        // Canonical macOS system dylib path: `/usr/lib/libSystem.B.dylib` (26 bytes).
+                                        let dylib_path: [u8; 26] = [
+                                            47u8,
+                                            117u8,
+                                            115u8,
+                                            114u8,
+                                            47u8,
+                                            108u8,
+                                            105u8,
+                                            98u8,
+                                            47u8,
+                                            108u8,
+                                            105u8,
+                                            98u8,
+                                            83u8,
+                                            121u8,
+                                            115u8,
+                                            116u8,
+                                            101u8,
+                                            109u8,
+                                            46u8,
+                                            66u8,
+                                            46u8,
+                                            100u8,
+                                            121u8,
+                                            108u8,
+                                            105u8,
+                                            98u8
+                                        ];
+                                        let dylib_spans: [|macho_imports|::TextSpan; 1] = [|macho_imports|::TextSpan { start: 0u64, len: 26u64 }];
+                                        let code_sig_id: [u8; 5] = [111u8, 109u8, 101u8, 103u8, 97u8];
+                                        let empty_bytes: [u8; 0] = [];
+                                        let macho_result: |image_macho|::MachoEmitResult = |image_macho|::emit_macho_executable_image(
+                                            @mutable workspace.macho_sha_state,
+                                            @mutable workspace.macho_signature_scratch[..],
+                                            @workspace.assembled_text[0u64..padded_text_bytes],
+                                            data_section_bytes,
+                                            request.bss_size,
+                                            request.bss_alignment,
+                                            0u64,
+                                            @empty_bytes[..],
+                                            @empty_bytes[..],
+                                            0u64,
+                                            @dylib_path[..],
+                                            @dylib_spans[..],
+                                            @empty_bytes[..],
+                                            @empty_bytes[..],
+                                            0u64,
+                                            @code_sig_id[..],
+                                            macho_arch_isa,
+                                            output_image
+                                        );
+                                        match macho_result.status != |image_macho|::EMIT_OK {
+                                            true -> {
+                                                let mapped_error: u32 = match macho_result.status == |image_macho|::EMIT_ERR_BUFFER_TOO_SMALL {
+                                                    true -> EMIT_ERR_IMAGE_BUFFER_TOO_SMALL,
+                                                    false -> EMIT_ERR_IMAGE_EMISSION
+                                                };
+                                                fail_emission(mapped_error, macho_result.status as u32, request)
+                                            },
+                                            false -> {
+                                                let macho_entry_vaddr: u64 = match macho_result.plan.text_offset <= 1000000000000u64 {
+                                                    true -> 4294967296u64 + macho_result.plan.text_offset,
+                                                    false -> 4294967296u64
+                                                };
+                                                Stage04EmittedImageResult {
+                                                    status: EMIT_OK,
+                                                    detail_code: 0u32,
+                                                    target_architecture: request.target_architecture,
+                                                    object_format: request.object_format,
+                                                    prologue_byte_count: prologue_byte_count,
+                                                    body_byte_count: body_byte_count,
+                                                    epilogue_byte_count: epilogue_byte_count,
+                                                    unpadded_text_bytes: unpadded_text_bytes,
+                                                    padded_text_bytes: padded_text_bytes,
+                                                    prologue_step_count: prologue_step_count,
+                                                    epilogue_step_count: epilogue_step_count,
+                                                    applied_epilogue_offset: applied_epilogue_offset,
+                                                    image_byte_count: macho_result.bytes_written,
+                                                    entry_virtual_address: macho_entry_vaddr,
+                                                    text_file_offset: macho_result.plan.text_offset
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
