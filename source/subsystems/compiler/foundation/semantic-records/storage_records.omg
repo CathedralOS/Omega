@@ -1,6 +1,7 @@
 // Atomic cell legality, structural place kinds, reference origin extents, and target carrier layout.
 // Mirrors `source-rust/subsystems/compiler/foundation/semantic-records/src/storage/{atomic_cell.rs, reference_origins.rs, structural_places.rs, target_carrier_layout.rs}` 1:1.
 
+use numerics/integer_carrier.omg as ic;
 use semantic-records/scalars.omg as sc;
 
 // AtomicCellType tags matching `storage/atomic_cell.rs`.
@@ -47,12 +48,29 @@ public machine atomic_cell_scalar_type(
                 float_format: 0u8,
                 callable_contract_id: 0u64
             },
-        _ ->
+        1u8 ->
             |sc|::ScalarTypeDesc {
                 kind: |sc|::SCALAR_TYPE_INTEGER,
                 int_carrier: cell.int_carrier,
                 int_sign: cell.int_sign,
                 int_bits: cell.int_bits,
+                float_format: 0u8,
+                callable_contract_id: 0u64
+            },
+        2u8 ->
+            |sc|::ScalarTypeDesc {
+                kind: |sc|::SCALAR_TYPE_INTEGER,
+                int_carrier: cell.int_carrier,
+                int_sign: cell.int_sign,
+                int_bits: cell.int_bits,
+                float_format: 0u8,
+                callable_contract_id: 0u64
+            },
+        _ -> |sc|::ScalarTypeDesc {
+                kind: 0u8,
+                int_carrier: 0u8,
+                int_sign: 0u8,
+                int_bits: 0u16,
                 float_format: 0u8,
                 callable_contract_id: 0u64
             }
@@ -72,7 +90,8 @@ public machine atomic_cell_is_supported(
         0u8 -> true,
         1u8 -> |sc|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell)),
         2u8 ->
-            cell.int_carrier == |sc|::INT_CARRIER_FIXED && (cell.int_bits == 8u16 || cell.int_bits == 16u16 || cell.int_bits == 32u16 || cell.int_bits == 64u16),
+            cell.int_carrier == |sc|::INT_CARRIER_FIXED && (cell.int_sign == |ic|::SIGN_SIGNED || cell.int_sign == |ic|::SIGN_UNSIGNED) && (cell.int_bits == 8u16
+                || cell.int_bits == 16u16 || cell.int_bits == 32u16 || cell.int_bits == 64u16) && cell.bounded_min <= cell.bounded_max,
         _ -> false
     }
 }
