@@ -1378,3 +1378,61 @@ public machine test_publish_trapping_shift_sites(
         require_ok(decoded.left == bufs.decoded_ops[0].result.id && decoded.right == bufs.decoded_ops[1].result.id);
     }
 }
+
+public machine test_record_parameters_publish_child_storage_once(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let inner: u32 = insert(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
+    let code: u32 = insert(@mutable resolved, |resolved_table|::KIND_FIELD, inner, "code");
+    let outer: u32 = insert(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Outer");
+    let payload: u32 = insert(@mutable resolved, |resolved_table|::KIND_FIELD, outer, "payload");
+    let child: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, inner, 0, 0);
+    let parent: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, outer, 0, 0);
+    let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    require_ok(inner > 0 && (inner as u64) <= program.records.length && outer > 0 && (outer as u64) <= program.records.length);
+    require_ok(code > 0 && (code as u64) <= typed.sym_types.length && payload > 0 && (payload as u64) <= typed.sym_types.length);
+    typed.sym_types[(code - 1) as u64] = |typed_table|::TYPE_U64;
+    typed.sym_types[(payload - 1) as u64] = child;
+    program.records[(outer - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.records[(inner - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 1, count: 1 };
+    program.fields[0] = |lowered_ir|::SourceField { symbol: payload, type_id: child, .. };
+    program.fields[1] = |lowered_ir|::SourceField { symbol: code, type_id: |typed_table|::TYPE_U64, .. };
+    program.field_count = 2;
+    _ = |lowered_ir|::append_local(@mutable program, 100, borrow, true, false);
+    _ = |lowered_ir|::append_local(@mutable program, 101, child, true, false);
+    program.machines[0].local_count = 2;
+    program.machines[0].param_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_field_count == 2);
+    require_ok(bufs.workspace.input.structural_params[0].structural_type == 2 && bufs.workspace.input.structural_params[0].access == |declaration|::ACCESS_MUTABLE_BORROW);
+    require_ok(bufs.workspace.input.structural_params[1].structural_type == 1 && bufs.workspace.input.structural_params[1].access == |declaration|::ACCESS_OWNED);
+    require_ok(bufs.workspace.input.structural_types[0].first_field == 0 && bufs.workspace.input.structural_types[1].first_field == 1);
+    require_ok(bufs.workspace.input.structural_fields[0].name_len == 4 && bufs.workspace.input.structural_fields[1].name_len == 7);
+
+    // The next publication must derive its own storage, even with reused type IDs.
+    program.fields[1].symbol = payload;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.fields[1].symbol = code;
+    program.records[(inner - 1) as u64] = |lowered_ir|::SourceRecord::Absent;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    machine insert(
+        table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        kind: u8,
+        owner: u32,
+        text: @[u8]
+    ) -> u32 {
+        let name: u32 = |resolved_table|::intern_name(@mutable table.names, text);
+        |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
+    }
+}

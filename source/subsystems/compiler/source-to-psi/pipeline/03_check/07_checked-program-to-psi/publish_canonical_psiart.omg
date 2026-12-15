@@ -7,6 +7,7 @@
 // and verifies closed-module custody and scalar inspection round-trips.
 
 use {psi_artifact_codec}/canonical_publish.omg;
+use storage_types.omg as storage;
 use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
@@ -88,6 +89,7 @@ public data CanonicalPsiClosedVerification [copy] {
 
 public data CanonicalPsiPublishWorkspace {
     input: |canonical_publish|::CanonicalPublishInput;
+    storage_types: |storage|::TypeMap;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     value_places: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
     local_places: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
@@ -343,54 +345,6 @@ machine is_local_integer(
     is_fixed_integer_scalar(scalar_type) || (scalar_type.tag == |scalar_body|::unsigned_type(128u16).tag && scalar_type.width == 128u16)
 }
 
-machine scalar_type_for_type_id(
-    typed: @|typed_table|::TypedSyntaxSideTable,
-    type_id: u32
-) -> |scalar_body|::ScalarType {
-    match {
-        type_id == |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
-        type_id == |typed_table|::TYPE_UNIT || type_id == |typed_table|::TYPE_NONE -> |scalar_body|::unit_result_type(),
-        type_id == |typed_table|::TYPE_U8 -> |scalar_body|::unsigned_type(8u16),
-        type_id == |typed_table|::TYPE_U16 -> |scalar_body|::unsigned_type(16u16),
-        type_id == |typed_table|::TYPE_U32 -> |scalar_body|::unsigned_type(32u16),
-        type_id == |typed_table|::TYPE_U64 || type_id == |typed_table|::TYPE_USIZE || type_id == |typed_table|::TYPE_UNTYPED_INT ->
-            |scalar_body|::unsigned_type(64u16),
-        type_id == |typed_table|::TYPE_I8 -> |scalar_body|::signed_type(8u16),
-        type_id == |typed_table|::TYPE_I16 -> |scalar_body|::signed_type(16u16),
-        type_id == |typed_table|::TYPE_I32 -> |scalar_body|::signed_type(32u16),
-        type_id == |typed_table|::TYPE_I64 || type_id == |typed_table|::TYPE_ISIZE -> |scalar_body|::signed_type(64u16),
-        _ -> {
-            let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
-            match {
-                kind == |typed_table|::TY_KIND_UNIT -> |scalar_body|::unit_result_type(),
-                kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::boolean_type(),
-                kind == |typed_table|::TY_KIND_UNTYPED_INT -> |scalar_body|::unsigned_type(64u16),
-                kind == |typed_table|::TY_KIND_INT -> {
-                    let is_signed: bool = |typed_table|::type_data_a(@typed.pool, type_id) != 0u32;
-                    let raw_width: u32 = |typed_table|::type_data_b(@typed.pool, type_id);
-                    let width_bits: u16 = match raw_width == 0u32 {
-                        true -> 64u16,
-                        false ->
-                            match raw_width <= 64u32 || (raw_width == 128u32 && |typed_table|::type_data_a(@typed.pool, type_id) <= 1u32) {
-                                true -> raw_width as u16,
-                                false -> 0u16
-                            }
-                    };
-                    match width_bits == 0u16 {
-                        true -> |scalar_body|::unknown_type(),
-                        false ->
-                            match is_signed {
-                                true -> |scalar_body|::signed_type(width_bits),
-                                false -> |scalar_body|::unsigned_type(width_bits)
-                            }
-                    }
-                },
-                _ -> |scalar_body|::unknown_type()
-            }
-        }
-    }
-}
-
 machine reset_value_remap(
     places: @mutable [u64; |lowered_ir|::MAX_LOWERED_INSTS],
     remap: @mutable [u64; |lowered_ir|::MAX_LOWERED_INSTS],
@@ -458,80 +412,6 @@ machine lookup_remapped_type(
             transition slot < |lowered_ir|::MAX_LOWERED_INSTS {
                 true -> value_types[slot],
                 false -> |scalar_body|::unknown_type()
-            }
-        }
-    }
-}
-
-data QualifiedNameResult [copy] {
-    error_code: u8;
-    start: u64;
-    len: u64;
-}
-
-machine push_symbol_qualified_name(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    symbol_id: u32,
-    input: @mutable |canonical_publish|::CanonicalPublishInput
-) -> QualifiedNameResult {
-    let invalid: QualifiedNameResult = QualifiedNameResult {
-        error_code: CANONICAL_PUB_INVALID_OPERAND,
-        start: 0u64,
-        len: 0u64
-    };
-    let full: QualifiedNameResult = QualifiedNameResult { error_code: CANONICAL_PUB_CAPACITY, start: 0u64, len: 0u64 };
-    transition symbol_id == 0u32 {
-        true -> invalid,
-        false -> {
-            let symbol_slot: u64 = (symbol_id - 1u32) as u64;
-            transition symbol_slot < |resolved_table|::MAX_SYMBOLS {
-                false -> invalid,
-                true -> {
-                    let name_id: u32 = resolved.symbol_name[symbol_slot];
-                    transition name_id == 0u32 {
-                        true -> invalid,
-                        false -> {
-                            let name_slot: u64 = (name_id - 1u32) as u64;
-                            transition name_slot < |resolved_table|::MAX_NAMES {
-                                false -> invalid,
-                                true -> {
-                                    let name_start: u64 = resolved.names.starts[name_slot] as u64;
-                                    let name_length: u64 = resolved.names.lengths[name_slot] as u64;
-                                    transition name_length > 0u64 && name_start <= |resolved_table|::MAX_NAME_BYTES && name_length <= |resolved_table|::MAX_NAME_BYTES - name_start {
-                                        false -> invalid,
-                                        true -> {
-                                            let prefix_start: u64 = |canonical_publish|::push_name_bytes(input, "root::");
-                                            transition prefix_start >= |canonical_publish|::CANONICAL_MAX_NAMES {
-                                                true -> full,
-                                                false -> {
-                                                    let name_end: u64 = name_start + name_length;
-                                                    transition name_start <= name_end && name_end <= |resolved_table|::MAX_NAME_BYTES {
-                                                        false -> invalid,
-                                                        true -> {
-                                                            let name_push: u64 = |canonical_publish|::push_name_bytes(
-                                                                input,
-                                                                @resolved.names.bytes[name_start..name_end]
-                                                            );
-                                                            transition name_push >= |canonical_publish|::CANONICAL_MAX_NAMES || input.name_len <= prefix_start {
-                                                                true -> full,
-                                                                false ->
-                                                                    QualifiedNameResult {
-                                                                        error_code: CANONICAL_PUB_OK,
-                                                                        start: prefix_start,
-                                                                        len: input.name_len - prefix_start
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -657,7 +537,7 @@ machine emit_trapping_integer(
     let value: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
     let rhs: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
     let shift: bool = primitive == |structural|::TRAPPING_SHIFT_LEFT || primitive == |structural|::TRAPPING_SHIFT_RIGHT;
-    let ty: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+    let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
     transition {
         target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
         left == 0 || right == 0 || !is_local_integer(value) || !is_local_integer(rhs) || !|scalar_body|::same_type(value, ty) || (!shift && !|scalar_body|::same_type(value, rhs)) ->
@@ -812,19 +692,7 @@ machine fixed_scalar_element(
     typed: @|typed_table|::TypedSyntaxSideTable,
     array: u32
 ) -> u32 {
-    fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, array))
-}
-
-// A pointer-sized carrier can have the same value width as a fixed
-// integer but must retain its own identity in storage.
-machine fixed_storage_scalar(
-    element: u32
-) -> u32 {
-    transition {
-        element == |typed_table|::TYPE_BOOL || element == |typed_table|::TYPE_U8 || element == |typed_table|::TYPE_U16 || element == |typed_table|::TYPE_U32 || element == |typed_table|::TYPE_U64 || element == |typed_table|::TYPE_I8 || element == |typed_table|::TYPE_I16 || element == |typed_table|::TYPE_I32 || element == |typed_table|::TYPE_I64 ->
-            element,
-        _ -> |typed_table|::TYPE_NONE
-    }
+    |storage|::fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, array))
 }
 
 machine emit_array_elements(
@@ -881,7 +749,7 @@ machine emit_place(
             transition {
                 element == |typed_table|::TYPE_NONE || !exact_length || !emit_array_elements(program, a, b, workspace) -> invalid,
                 _ -> {
-                    let scalar: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, element);
+                    let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, element);
                     let place: u64 = |canonical_publish|::push_fixed_scalar_array(@mutable workspace.input, state.next_op_id, scalar, first, b);
                     transition place > 0 {
                         false -> block_state_error(CANONICAL_PUB_CAPACITY),
@@ -911,7 +779,7 @@ machine emit_place(
                         _ -> {
                             let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
                                 id: state.next_value_id,
-                                scalar_type: scalar_type_for_type_id(typed, inst.type_id)
+                                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
                             };
                             transition |canonical_publish|::push_fixed_scalar_read(@mutable workspace.input, state.next_op_id, place, index.imm_u64, result) {
                                 false -> block_state_error(CANONICAL_PUB_CAPACITY),
@@ -1059,6 +927,7 @@ public machine publish_for_entry(
                                         true -> failed_custody_result(CANONICAL_PUB_BUFFER_TOO_SMALL, 0u64, machine_count),
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
+                                            workspace.storage_types = zero_value::<|storage|::TypeMap>();
                                             reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
                                             reset_local_bindings(
                                                 @mutable workspace.local_places,
@@ -1145,16 +1014,20 @@ public machine publish_for_entry(
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
                 let machine_id: u64 = machine_slot + 1u64;
                 let declared_mask: u8 = declared_crash_mask(program, machine_id, 0, 0);
-                let return_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, lowered_machine.return_type);
+                let return_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, lowered_machine.return_type);
                 let return_is_unit: bool = is_unit_scalar(return_scalar_type);
                 let return_is_valid: bool = return_is_unit || is_value_scalar(return_scalar_type);
                 transition {
                     declared_mask == INVALID_CRASH_MASK -> CANONICAL_PUB_UNSUPPORTED_OP,
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     _ -> {
-                        let name_result: QualifiedNameResult = push_symbol_qualified_name(resolved, lowered_machine.sym_id, @mutable workspace.input);
-                        transition name_result.error_code != CANONICAL_PUB_OK {
-                            true -> name_result.error_code,
+                        let name_result: |storage|::Name = |storage|::push_name(resolved, lowered_machine.sym_id, "root::", @mutable workspace.input);
+                        transition name_result.len == 0 {
+                            true ->
+                                match name_result.full {
+                                    true -> CANONICAL_PUB_CAPACITY,
+                                    false -> CANONICAL_PUB_INVALID_OPERAND
+                                },
                             false -> {
                                 reset_local_bindings(@mutable workspace.local_places, @mutable workspace.local_val, @mutable workspace.local_types, 0u64);
 
@@ -1170,7 +1043,7 @@ public machine publish_for_entry(
                                     && param_start <= |lowered_ir|::MAX_LOWERED_LOCALS && param_count <= |lowered_ir|::MAX_LOWERED_LOCALS - param_start
                                     && (param_count == 0u64 || (param_start >= local_start && (param_start - local_start) <= local_count && param_count <= local_count - (param_start - local_start)));
                                 let params_error: u8 = match locals_valid {
-                                    true -> emit_params(typed, program, param_start, 0, param_count, first_param, first_storage, workspace),
+                                    true -> emit_params(resolved, typed, program, param_start, 0, param_count, first_param, first_storage, workspace),
                                     false -> CANONICAL_PUB_CAPACITY
                                 };
                                 transition {
@@ -1279,6 +1152,7 @@ public machine publish_for_entry(
     }
 
     machine emit_params(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|lowered_ir|::LoweredProgram,
         base: u64,
@@ -1298,9 +1172,9 @@ public machine publish_for_entry(
             offset == count -> emit_order(base, 0, count, workspace),
             _ -> {
                 let local: |lowered_ir|::LoweredLocal = program.locals[slot];
-                let scalar: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, local.type_id);
+                let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, local.type_id);
                 let error: u8 = match {
-                    !is_value_scalar(scalar) -> storage_parameter(typed, local, slot, first_storage, workspace),
+                    !is_value_scalar(scalar) -> storage_parameter(resolved, typed, program, local, slot, first_storage, workspace),
                     at < first_scalar || at >= workspace.input.params.length -> CANONICAL_PUB_CAPACITY,
                     _ -> {
                         let value: u64 = at - first_scalar + 1;
@@ -1315,7 +1189,7 @@ public machine publish_for_entry(
                     }
                 };
                 transition error == CANONICAL_PUB_OK {
-                    true -> emit_params(typed, program, base, offset + 1, count, first_scalar, first_storage, workspace),
+                    true -> emit_params(resolved, typed, program, base, offset + 1, count, first_scalar, first_storage, workspace),
                     false -> error
                 }
             }
@@ -1344,7 +1218,9 @@ public machine publish_for_entry(
     }
 
     machine storage_parameter(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
         typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
         local: |lowered_ir|::LoweredLocal,
         slot: u64,
         first: u64,
@@ -1364,25 +1240,29 @@ public machine publish_for_entry(
             borrow == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
             _ -> 0
         };
-        let array: bool = |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY;
-        let element: u32 = match array {
-            true -> fixed_scalar_element(typed, ty),
-            false -> fixed_storage_scalar(ty)
-        };
-        let scalar: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, element);
-        let length: u64 = match |typed_table|::array_length(@typed.pool, ty) {
-            |typed_table|::FixedArrayLength::Literal { value } -> value,
-            _ -> 0
-        };
-        transition {
-            !local.is_param || access == 0 || (!array && !reference) || (array && length == 0) || !is_value_scalar(scalar) -> CANONICAL_PUB_UNSUPPORTED_TYPE,
-            _ -> {
-                let storage: u64 = |canonical_publish|::scalar_storage_type(@mutable workspace.input, scalar, array, length);
-                let place: u64 = |canonical_publish|::push_parameter_place(@mutable workspace.input, first, storage, access, local.is_mutable);
-                workspace.local_places[slot] = place;
-                match place == 0 {
-                    true -> CANONICAL_PUB_CAPACITY,
-                    false -> CANONICAL_PUB_OK
+        transition !local.is_param || access == 0 {
+            true -> CANONICAL_PUB_UNSUPPORTED_TYPE,
+            false -> {
+                let selected: |storage|::Declaration = |storage|::declare(
+                    resolved,
+                    typed,
+                    program,
+                    ty,
+                    reference,
+                    @mutable workspace.storage_types,
+                    @mutable workspace.input
+                );
+                transition selected {
+                    |storage|::Declaration::Unsupported -> CANONICAL_PUB_UNSUPPORTED_TYPE,
+                    |storage|::Declaration::Full -> CANONICAL_PUB_CAPACITY,
+                    |storage|::Declaration::Ready { id } -> {
+                        let place: u64 = |canonical_publish|::push_parameter_place(@mutable workspace.input, first, id, access, local.is_mutable);
+                        workspace.local_places[slot] = place;
+                        match place == 0 {
+                            true -> CANONICAL_PUB_CAPACITY,
+                            false -> CANONICAL_PUB_OK
+                        }
+                    }
                 }
             }
         }
@@ -1761,7 +1641,7 @@ public machine publish_for_entry(
                                         let local_type: |scalar_body|::ScalarType = workspace.local_types[local_slot];
                                         transition local_value == 0u64 || !is_local_scalar(local_type) || (local_type.width == 128u16 && !|scalar_body|::same_type(
                                                 local_type,
-                                                scalar_type_for_type_id(typed, instruction.type_id)
+                                                |storage|::scalar_type_for_type_id(typed, instruction.type_id)
                                             )) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
@@ -1779,7 +1659,7 @@ public machine publish_for_entry(
                     // operands. Small literals may use a folded word instead.
                     opcode == |lowered_ir|::OP_CONST_INTEGER128 || ((opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(@typed.pool, instruction.type_id) == 128u32) -> {
                         let target: u64 = workspace.input.op_count;
-                        let carrier: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+                        let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                         transition {
                             target >= |canonical_publish|::CANONICAL_MAX_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
                             carrier.width != 128u16 || !is_local_scalar(carrier) -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
@@ -1807,7 +1687,7 @@ public machine publish_for_entry(
                     },
                     opcode == |lowered_ir|::OP_BLOCK_PARAM -> {
                         let param_slot: u64 = workspace.input.blocks.param_count;
-                        let param_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+                        let param_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                         transition !is_value_scalar(param_type) {
                             true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                             false -> {
@@ -1844,7 +1724,7 @@ public machine publish_for_entry(
                                         let stored_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
                                         transition stored_value == 0u64 || !is_local_scalar(stored_type) || (stored_type.width == 128u16 && !|scalar_body|::same_type(
                                                 stored_type,
-                                                scalar_type_for_type_id(typed, program.locals[local_slot].type_id)
+                                                |storage|::scalar_type_for_type_id(typed, program.locals[local_slot].type_id)
                                             )) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
@@ -1869,8 +1749,11 @@ public machine publish_for_entry(
                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                     false -> {
                                         let callee_machine: |lowered_ir|::LoweredMachine = program.machines[(callee_id - 1u32) as u64];
-                                        let callee_return_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, callee_machine.return_type);
-                                        let result_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+                                        let callee_return_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(
+                                            typed,
+                                            callee_machine.return_type
+                                        );
+                                        let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                                         let is_unit_call: bool = is_unit_scalar(result_scalar_type);
                                         transition {
                                             instruction.imm_u64 != (callee_machine.param_count as u64) -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
@@ -1944,7 +1827,7 @@ public machine publish_for_entry(
                     opcode == |lowered_ir|::OP_CAST -> {
                         let source_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_a);
                         let source_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
-                        let result_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+                        let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                         transition source_value == 0u64 || !is_value_scalar(source_type) {
                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                             false -> {
@@ -2027,7 +1910,7 @@ public machine publish_for_entry(
                                 let right_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
                                 let left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
                                 let right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
-                                let result_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+                                let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                                 let operands_bool: bool = |scalar_body|::is_boolean(left_type) && |scalar_body|::is_boolean(right_type);
                                 let operands_int: bool = is_fixed_integer_scalar(left_type) && is_fixed_integer_scalar(right_type);
                                 transition left_value == 0u64 || right_value == 0u64 || !|scalar_body|::is_boolean(result_scalar_type) || (!operands_bool
@@ -2092,7 +1975,7 @@ public machine publish_for_entry(
                                 transition scalar_kind == 0u8 {
                                     true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
                                     false -> {
-                                        let result_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, instruction.type_id);
+                                        let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                                         transition !is_local_scalar(result_scalar_type) {
                                             true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                                             false -> {
