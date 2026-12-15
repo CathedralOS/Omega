@@ -17,6 +17,9 @@ mod feedback;
 #[cfg(test)]
 #[path = "pressure_order/interactions.rs"]
 mod interactions;
+#[cfg(feature = "schedule-research")]
+#[path = "pressure_order/latency.rs"]
+pub(crate) mod latency;
 #[cfg(test)]
 #[path = "pressure_order/predicates.rs"]
 mod predicates;

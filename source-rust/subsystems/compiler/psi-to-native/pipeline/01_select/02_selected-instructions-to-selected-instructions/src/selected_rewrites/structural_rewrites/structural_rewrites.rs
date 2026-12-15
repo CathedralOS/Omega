@@ -119,6 +119,14 @@ impl StructuralRewrite {
                 Ok(())
             }
             Self::ReductionReassociation | Self::PressureAwareScheduling => {
+                #[cfg(feature = "schedule-research")]
+                if self == Self::PressureAwareScheduling
+                    && environment.target().architecture == target::Architecture::X86_64
+                    && let Some(trial) = crate::pressure_order::latency::trial()
+                {
+                    crate::pressure_order::latency::apply(functions, budget, trial);
+                    return Ok(());
+                }
                 crate::pressure_order::apply(
                     functions,
                     crate::pressure_order::Mode {
