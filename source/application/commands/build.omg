@@ -120,7 +120,7 @@ machine extract_all_root_machines(
     }
 }
 
-machine parse_source(
+public machine parse_source(
     display_path: @[u8],
     source_bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText,
@@ -224,6 +224,18 @@ machine failure(
     false
 }
 
+// Both commands plan the named file using its staged logical name. A Build
+// declaration takes precedence over any application machine in that file.
+public machine select_target(
+    manifest: @|planner|::ParsedBuildManifest,
+    logical_path: @[u8],
+    target: u8,
+    request: |planner|::BuildPlanRequest,
+    plan: @mutable |planner|::ValidatedBuildPlan
+) {
+    |planner|::plan_build_manifest(manifest, logical_path, |targets|::profile_target_name(target), request, plan);
+}
+
 public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
@@ -241,7 +253,7 @@ public machine plan_target(
     plan_request.run_tests = request.tests;
     plan_request.compare_tests = request.compare_tests;
     mutable plan: |planner|::ValidatedBuildPlan;
-    |planner|::plan_build_manifest(@project.manifest, logical_path, |targets|::profile_target_name(directory.target), plan_request, @mutable plan);
+    select_target(@project.manifest, logical_path, directory.target, plan_request, @mutable plan);
     let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
     transition {
         plan.status != |planner|::PLAN_OK -> {
