@@ -89,6 +89,10 @@ machine type_signatures(
                     |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
                 },
                 // A resolved name does not establish the mathematical typing judgment.
+                |parser|::Root::Proposition { declaration } -> {
+                    let span: |rel|::SyntaxSpan = declaration.name.source_span.span;
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, 0, 0);
+                },
                 |parser|::Root::Mathematical { declaration } -> {
                     let span: |rel|::SyntaxSpan = declaration.name.source_span.span;
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, 0, 0);

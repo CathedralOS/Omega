@@ -368,9 +368,17 @@ machine index_generic_parameters(
                 let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, param.name, resolved);
                 transition name_id != 0u32 && is_ok(resolved) {
                     true -> {
+                        // names/symbol_table/children/propositions.rs gives callable
+                        // binders their own symbol kind, outside the type namespace.
+                        let callable: bool = (param.kind in |decl|::TypeParameterKind::Machine || param.kind in |decl|::TypeParameterKind::InferredMachine)
+                            && owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(owner_symbol - 1) as u64] == |rside|::KIND_PROPOSITION;
+                        let kind: u8 = match callable {
+                            true -> |rside|::KIND_PROPOSITION_MACHINE_PARAMETER,
+                            false -> KIND_GENERIC_PARAM
+                        };
                         _ = insert_unique_symbol(
                             resolved,
-                            KIND_GENERIC_PARAM,
+                            kind,
                             owner_symbol,
                             name_id,
                             NS_TYPE | NS_VALUE,
@@ -695,8 +703,65 @@ public machine index_domain_declaration(
     }
 }
 
-// names/symbol_table/children/mathematical.rs keeps a mathematical let
-// separate from runtime machines. Its generic binders precede the parameters.
+// Both mathematical declarations and primitive propositions own their
+// binders. Their parameter annotations live on different syntax pages.
+machine valid_span(
+    span: |rel|::PageHandleSpan,
+    used: u32,
+    capacity: u64
+) -> bool {
+    span.count == 0 || (span.start.arena_index != 0 && (used as u64) <= capacity && (span.start.arena_index as u64) + (span.count as u64) <= (used as u64) + 1)
+}
+
+machine index_mathematical_owner(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    kind: u8,
+    identifier: |ids|::Identifier,
+    is_public: bool,
+    types: |rel|::PageHandleSpan,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let parent: u32 = resolved.active_module;
+    let name: u32 = intern_identifier(source, @tables.type_references.generated_names, identifier, resolved);
+    let span: |rel|::SyntaxSpan = identifier.source_span.span;
+    transition {
+        !is_ok(resolved) || name == 0 -> SYMBOL_NONE,
+        !valid_span(types, tables.generics.type_count, tables.generics.types.length) -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            SYMBOL_NONE
+        },
+        _ -> {
+            let owner: u32 = insert_symbol_raw(resolved, kind, parent, name, is_public, decl_index, span.start, span.end);
+            match owner != SYMBOL_NONE {
+                true -> index_generic_parameters(source, tables, |decl|::GenericParameters { type_parameters: types,.. }, owner, resolved),
+                false -> {}
+            };
+            owner
+        }
+    }
+}
+
+public machine index_proposition(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    declaration: |math|::PrimitiveProposition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    index_mathematical_owner(
+        source,
+        tables,
+        |rside|::KIND_PROPOSITION,
+        declaration.name,
+        declaration.is_public,
+        declaration.type_parameters,
+        decl_index,
+        resolved
+    )
+}
+
 public machine index_mathematical_definition(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -704,45 +769,30 @@ public machine index_mathematical_definition(
     decl_index: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
-    let parent: u32 = resolved.active_module;
-    let name: u32 = intern_identifier(source, @tables.type_references.generated_names, definition.name, resolved);
-    let span: |rel|::SyntaxSpan = definition.name.source_span.span;
-    let types: |rel|::PageHandleSpan = definition.type_parameters;
     let params: |rel|::PageHandleSpan = definition.parameters;
-    transition {
-        !is_ok(resolved) || name == 0 -> SYMBOL_NONE,
-        !valid_span(types, tables.generics.type_count, tables.generics.types.length) || !valid_span(params, tables.mathematics.used.parameters, tables.mathematics.parameters.length) -> {
+    transition valid_span(params, tables.mathematics.used.parameters, tables.mathematics.parameters.length) {
+        false -> {
+            let span: |rel|::SyntaxSpan = definition.name.source_span.span;
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
             SYMBOL_NONE
         },
-        _ -> {
-            let owner: u32 = insert_symbol_raw(
-                resolved,
+        true -> {
+            let owner: u32 = index_mathematical_owner(
+                source,
+                tables,
                 |rside|::KIND_MATHEMATICAL_DEFINITION,
-                parent,
-                name,
+                definition.name,
                 definition.is_public,
+                definition.type_parameters,
                 decl_index,
-                span.start,
-                span.end
+                resolved
             );
-            transition owner == SYMBOL_NONE {
-                true -> SYMBOL_NONE,
-                false -> {
-                    index_generic_parameters(source, tables, |decl|::GenericParameters { type_parameters: types,.. }, owner, resolved);
-                    parameters(source, tables, owner, params, resolved, 0);
-                    owner
-                }
-            }
+            match owner != SYMBOL_NONE {
+                true -> parameters(source, tables, owner, params, resolved, 0),
+                false -> {}
+            };
+            owner
         }
-    }
-
-    machine valid_span(
-        span: |rel|::PageHandleSpan,
-        used: u32,
-        capacity: u64
-    ) -> bool {
-        span.count == 0 || (span.start.arena_index != 0 && (used as u64) <= capacity && (span.start.arena_index as u64) + (span.count as u64) <= (used as u64) + 1)
     }
 
     machine parameters(
@@ -3093,6 +3143,23 @@ machine resolve_single_machine_body(
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
 }
 
+public machine resolve_proposition(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    declaration: |math|::PrimitiveProposition,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    mutable stack: WorkStack;
+    stack.len = 0;
+    enqueue_parameters(source, tables, parameters, declaration.parameters, owner, @mutable stack, resolved);
+    let binders: |rel|::PageHandleSpan = declaration.type_parameters;
+    enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+}
+
 machine enqueue_signature(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3103,7 +3170,18 @@ machine enqueue_signature(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     push_work(stack, WORK_TYPE, declaration.return_type, machine_sym, resolved);
-    let span: |rel|::PageHandleSpan = declaration.parameters;
+    enqueue_parameters(source, tables, parameters, declaration.parameters, machine_sym, stack, resolved)
+}
+
+machine enqueue_parameters(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    parameters: @|machines|::ParameterPage,
+    span: |rel|::PageHandleSpan,
+    owner: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
     let first: u64 = span.start.arena_index as u64;
     let count: u64 = span.count as u64;
     let used: u64 = parameters.used as u64;
@@ -3113,7 +3191,7 @@ machine enqueue_signature(
         _ -> {
             let start_slot: u64 = first - 1;
             transition start_slot <= parameters.items.length && count <= parameters.items.length - start_slot && start_slot + count <= used {
-                true -> walk_params(source, tables, parameters, start_slot, 0u64, count, count, machine_sym, stack, resolved),
+                true -> walk_params(source, tables, parameters, start_slot, 0u64, count, count, owner, stack, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         }
@@ -3127,7 +3205,7 @@ machine enqueue_signature(
         offset: u64,
         count: u64,
         remaining: u64,
-        machine_sym: u32,
+        owner: u32,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     )
@@ -3144,19 +3222,11 @@ machine enqueue_signature(
                 // LIFO worklist reports the first unresolved parameter first.
                 let reverse: u64 = start_slot + (remaining - 1u64);
                 match reverse < parameters.items.length {
-                    true -> push_work(stack, WORK_TYPE, parameters.items[reverse].type_reference, machine_sym, resolved),
+                    true -> push_work(stack, WORK_TYPE, parameters.items[reverse].type_reference, owner, resolved),
                     false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 };
-                bind_runtime_name(
-                    source,
-                    @tables.type_references.generated_names,
-                    param.name,
-                    KIND_PARAMETER,
-                    machine_sym,
-                    (start_slot + offset) as u32,
-                    resolved
-                );
-                walk_params(source, tables, parameters, start_slot, offset + 1u64, count, remaining - 1u64, machine_sym, stack, resolved)
+                bind_runtime_name(source, @tables.type_references.generated_names, param.name, KIND_PARAMETER, owner, (start_slot + offset) as u32, resolved);
+                walk_params(source, tables, parameters, start_slot, offset + 1u64, count, remaining - 1u64, owner, stack, resolved)
             },
             false -> {}
         }
