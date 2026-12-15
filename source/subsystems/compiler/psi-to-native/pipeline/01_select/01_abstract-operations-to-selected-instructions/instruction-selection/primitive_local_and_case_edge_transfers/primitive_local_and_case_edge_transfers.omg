@@ -96,11 +96,9 @@ public machine plan_case_payload_snapshot(
     admits_displacement: bool,
     is_signed_int: bool,
     int_bits: u64
-) -> CasePayloadPlan
-    requires field_offset <= 1073741824u64
-    requires byte_count <= 16u64
-{
-    let bounds_ok: bool = byte_count >= 1u64 && field_offset + byte_count <= byte_bound && (field_offset % byte_count) == 0u64;
+) -> CasePayloadPlan {
+    let width_ok: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
+    let bounds_ok: bool = width_ok && field_offset <= byte_bound && byte_count <= byte_bound - field_offset && (field_offset % byte_count) == 0u64;
     match bounds_ok {
         false -> CasePayloadPlan {
                 valid: false,
@@ -130,10 +128,8 @@ public machine validate_wide_case_payload(
     byte_bound: u64,
     int_bits: u64,
     is_address: bool
-) -> bool
-    requires field_offset <= 1073741824u64
-{
-    int_bits == 128u64 && !is_address && (field_offset % 16u64) == 0u64 && field_offset + 16u64 <= byte_bound
+) -> bool {
+    int_bits == 128u64 && !is_address && (field_offset % 16u64) == 0u64 && field_offset <= byte_bound && 16u64 <= byte_bound - field_offset
 }
 
 public machine plan_scalar_ref_edge_snapshot(

@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -36,24 +35,21 @@ public machine test_primitive_local_inputs()
 
     let acc_ref: |plce|::ResultAccessKind = |plce|::expected_field_read_access(|plce|::ResultShapeFamily::Reference, |plce|::ResultAccessKind::MutableBorrow);
     match acc_ref {
-        |plce|::ResultAccessKind::MutableBorrow -> {
-        },
+        |plce|::ResultAccessKind::MutableBorrow -> {},
         _ -> {
             crash Trap;
         }
     };
     let acc_ev: |plce|::ResultAccessKind = |plce|::expected_field_read_access(|plce|::ResultShapeFamily::ElementView, |plce|::ResultAccessKind::Owned);
     match acc_ev {
-        |plce|::ResultAccessKind::SharedBorrow -> {
-        },
+        |plce|::ResultAccessKind::SharedBorrow -> {},
         _ -> {
             crash Trap;
         }
     };
     let acc_agg: |plce|::ResultAccessKind = |plce|::expected_field_read_access(|plce|::ResultShapeFamily::Aggregate, |plce|::ResultAccessKind::SharedBorrow);
     match acc_agg {
-        |plce|::ResultAccessKind::Owned -> {
-        },
+        |plce|::ResultAccessKind::Owned -> {},
         _ -> {
             crash Trap;
         }
@@ -80,7 +76,15 @@ public machine test_case_payload_and_scalar_ref_edge_snapshots()
     let p_oob: |plce|::CasePayloadPlan = |plce|::plan_case_payload_snapshot(24u64, 4u64, 24u64, true, false, 32u64);
     assert_true(!p_oob.valid);
 
+    // Non-register load widths (3B odd width, 16B wide payload) rejected; >1GB offsets checked overflow-free.
+    assert_true(!|plce|::plan_case_payload_snapshot(6u64, 3u64, 24u64, true, false, 24u64).valid);
+    assert_true(!|plce|::plan_case_payload_snapshot(16u64, 16u64, 32u64, true, false, 128u64).valid);
+    assert_true(|plce|::plan_case_payload_snapshot(2000000000u64, 8u64, 2000000008u64, false, false, 64u64).valid);
+    assert_true(!|plce|::plan_case_payload_snapshot(18446744073709551615u64, 8u64, 18446744073709551615u64, false, false, 64u64).valid);
+
     assert_true(|plce|::validate_wide_case_payload(16u64, 32u64, 128u64, false));
+    assert_true(|plce|::validate_wide_case_payload(2000000000u64, 2000000016u64, 128u64, false));
+    assert_true(!|plce|::validate_wide_case_payload(18446744073709551600u64, 18446744073709551615u64, 128u64, false));
     assert_true(!|plce|::validate_wide_case_payload(8u64, 32u64, 128u64, false));
     assert_true(!|plce|::validate_wide_case_payload(16u64, 32u64, 128u64, true));
 
