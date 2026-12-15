@@ -971,107 +971,78 @@ public const APP_ACTION_REJECT_RUNTIME_IN_STATIC: u8 = 7u8;
 public const APP_ACTION_BIND_PROOF_ONLY: u8 = 8u8;
 public const APP_ACTION_LEAVE_OPEN: u8 = 9u8;
 public const APP_ACTION_GENERATE_OR_REUSE: u8 = 10u8;
+public const APP_ACTION_REJECT_ARITY: u8 = 11u8;
 
 public data ApplicationSiteInfo [copy] {
     selected_otherwise: bool;
     has_valid_application: bool;
     is_static_machine_contract: bool;
-    contract_param_len: u32;
+    contract_parameter_count: u32;
     is_closed_requirement: bool;
     is_bodyless_machine: bool;
     specializes_sealed_header: bool;
     is_trait_requirement: bool;
+    has_owned_proof_parameter: bool;
     is_erased_proof_machine: bool;
     allow_runtime_values: bool;
     open_map: bool;
     open_callback: bool;
-    arg_len: u32;
+    argument_count: u32;
 }
 
-// Classifies a call site and its parameter/binding kinds in one pass (mirroring
-// `application::serve` + `specialize_application_with_mode`).
+// Mirror serve before inspecting specialization operands. An empty call can
+// require an explicit proof even though there are no binding rows to read.
 public machine classify_application_site(
     info: ApplicationSiteInfo,
-    param_kinds: @[u8],
+    parameter_kinds: @[u8],
     binding_kinds: @[u8]
-) -> u8
-    requires param_kinds.length == binding_kinds.length
-{
-    match info.selected_otherwise {
-        true -> APP_ACTION_SKIP,
-        _ ->
-            match !info.has_valid_application {
-                true ->
-                    match info.is_static_machine_contract && info.contract_param_len > 0u32 {
-                        true -> APP_ACTION_REJECT_MISSING_ARGS,
-                        _ -> APP_ACTION_SKIP
-                    },
-                _ ->
-                    match info.is_closed_requirement {
-                        true -> APP_ACTION_VERIFY_CLOSED_REQ,
-                        _ ->
-                            match info.is_bodyless_machine && !info.specializes_sealed_header {
-                                true -> APP_ACTION_BODYLESS_PREPARE,
-                                _ ->
-                                    match info.is_trait_requirement {
-                                        true -> APP_ACTION_APPLY_REQUIREMENT,
-                                        _ ->
-                                            match info.is_static_machine_contract && (info.contract_param_len > 0u32 || info.arg_len > 0u32) {
-                                                true -> APP_ACTION_BIND_CALLABLE_PARAM,
-                                                _ -> scan_params(info, param_kinds, binding_kinds, 0u64, false, false, false)
-                                            }
-                                    }
-                            }
-                    }
-            }
+) -> u8 {
+    transition {
+        info.selected_otherwise -> APP_ACTION_SKIP,
+        !info.has_valid_application && info.is_static_machine_contract && info.contract_parameter_count > 0 -> APP_ACTION_REJECT_MISSING_ARGS,
+        !info.has_valid_application -> APP_ACTION_SKIP,
+        info.is_closed_requirement -> APP_ACTION_VERIFY_CLOSED_REQ,
+        info.is_bodyless_machine && !info.specializes_sealed_header -> APP_ACTION_BODYLESS_PREPARE,
+        info.is_trait_requirement -> APP_ACTION_APPLY_REQUIREMENT,
+        info.is_static_machine_contract && info.contract_parameter_count != info.argument_count -> APP_ACTION_REJECT_ARITY,
+        info.is_static_machine_contract && info.argument_count > 0 -> APP_ACTION_BIND_CALLABLE_PARAM,
+        info.argument_count == 0 && info.has_owned_proof_parameter -> APP_ACTION_REJECT_MISSING_PROOF,
+        info.argument_count == 0 && binding_kinds.length == 0 -> APP_ACTION_SKIP,
+        parameter_kinds.length != binding_kinds.length || parameter_kinds.length != (info.argument_count as u64) -> APP_ACTION_REJECT_ARITY,
+        _ -> scan_parameters(info, parameter_kinds, binding_kinds, 0, false, false, false)
     }
 
-    machine scan_params(
+    machine scan_parameters(
         info: ApplicationSiteInfo,
-        param_kinds: @[u8],
+        parameter_kinds: @[u8],
         binding_kinds: @[u8],
-        idx: u64,
+        position: u64,
         has_proof: bool,
-        has_runtime: bool,
-        has_open: bool
+        has_runtime_value: bool,
+        has_open_operand: bool
     ) -> u8
-        requires param_kinds.length == binding_kinds.length && idx <= param_kinds.length
-        terminates by param_kinds.length - idx
+        requires parameter_kinds.length == binding_kinds.length, position <= parameter_kinds.length
+        terminates by parameter_kinds.length - position
     {
-        transition idx < param_kinds.length {
-            true -> {
-                let pk: u8 = param_kinds[idx];
-                let bk: u8 = binding_kinds[idx];
-                let np: bool = has_proof || pk == PARAM_KIND_PROOF;
-                let nr: bool = has_runtime || (pk != PARAM_KIND_PROOF && bk == BINDING_RUNTIME_VALUE);
-                let no: bool = has_open || (pk != PARAM_KIND_PROOF && bk == BINDING_OPEN);
-                scan_params(info, param_kinds, binding_kinds, idx + 1u64, np, nr, no)
+        transition {
+            position < parameter_kinds.length -> {
+                let proof: bool = parameter_kinds[position] == PARAM_KIND_PROOF;
+                let binding: u8 = binding_kinds[position];
+                scan_parameters(
+                    info,
+                    parameter_kinds,
+                    binding_kinds,
+                    position + 1,
+                    has_proof || proof,
+                    has_runtime_value || (!proof && binding == BINDING_RUNTIME_VALUE),
+                    has_open_operand || (!proof && binding == BINDING_OPEN)
+                )
             },
-            _ ->
-                match info.arg_len == 0u32 {
-                    true ->
-                        match has_proof {
-                            true -> APP_ACTION_REJECT_MISSING_PROOF,
-                            _ -> APP_ACTION_SKIP
-                        },
-                    _ ->
-                        match has_runtime && !info.allow_runtime_values {
-                            true -> APP_ACTION_REJECT_RUNTIME_IN_STATIC,
-                            _ ->
-                                match has_runtime && info.is_erased_proof_machine {
-                                    true -> APP_ACTION_LEAVE_OPEN,
-                                    _ ->
-                                        match has_proof {
-                                            true -> APP_ACTION_BIND_PROOF_ONLY,
-                                            _ ->
-                                                match info.open_map || info.open_callback || has_open {
-                                                    true -> APP_ACTION_LEAVE_OPEN,
-                                                    _ -> APP_ACTION_GENERATE_OR_REUSE
-                                                }
-                                        }
-                                }
-                        }
-                }
+            has_runtime_value && !info.allow_runtime_values -> APP_ACTION_REJECT_RUNTIME_IN_STATIC,
+            has_runtime_value && info.is_erased_proof_machine -> APP_ACTION_LEAVE_OPEN,
+            has_proof -> APP_ACTION_BIND_PROOF_ONLY,
+            info.open_map || info.open_callback || has_open_operand -> APP_ACTION_LEAVE_OPEN,
+            _ -> APP_ACTION_GENERATE_OR_REUSE
         }
     }
 }

@@ -794,6 +794,50 @@ public machine test_callback_binder_conformance_closure_requirements_and_provide
     require_true(miss.count == 0u64);
 }
 
+public machine test_specialization_requires_complete_argument_rows()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let parameters: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_MACHINE];
+    let bindings: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
+    mutable application: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo { has_valid_application: true, argument_count: 3, .. };
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_REJECT_ARITY);
+    application.argument_count = 1;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_REJECT_ARITY);
+    application.argument_count = 2;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..1]) == |hsrf|::APP_ACTION_REJECT_ARITY);
+    require_true(|hsrf|::classify_application_site(application, @parameters[..1], @bindings[..]) == |hsrf|::APP_ACTION_REJECT_ARITY);
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_GENERATE_OR_REUSE);
+
+    application.is_static_machine_contract = true;
+    application.contract_parameter_count = 1;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_REJECT_ARITY);
+    application.contract_parameter_count = 2;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_BIND_CALLABLE_PARAM);
+    application.has_valid_application = false;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..0]) == |hsrf|::APP_ACTION_REJECT_MISSING_ARGS);
+    application.selected_otherwise = true;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..0]) == |hsrf|::APP_ACTION_SKIP);
+}
+
+public machine test_specialization_preserves_proof_and_runtime_precedence()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let parameters: [u8; 2] = [|hsrf|::PARAM_KIND_PROOF, |hsrf|::PARAM_KIND_TYPE];
+    let bindings: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_RUNTIME_VALUE];
+    mutable application: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo { has_valid_application: true, .. };
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..0]) == |hsrf|::APP_ACTION_SKIP);
+    application.has_owned_proof_parameter = true;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..0]) == |hsrf|::APP_ACTION_REJECT_MISSING_PROOF);
+    application.argument_count = 2;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_REJECT_RUNTIME_IN_STATIC);
+    application.allow_runtime_values = true;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_BIND_PROOF_ONLY);
+    application.is_erased_proof_machine = true;
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @bindings[..]) == |hsrf|::APP_ACTION_LEAVE_OPEN);
+}
+
 public machine test_headers_call_sites_application_classification_and_reflected_fields()
     satisfies Stage04PreparationPassesTests::run
     crashes? Trap
@@ -1098,46 +1142,21 @@ public machine test_headers_call_sites_application_classification_and_reflected_
     let rplan1: |hsrf|::RuntimeArgPlan = |hsrf|::plan_runtime_argument_prefix(@bk_mix[..], @be_mix[..], @mutable prefix_out[..]);
     require_true(rplan1.has_runtime_args && rplan1.promoted_count == 2u64 && prefix_out[0] == 42u32 && prefix_out[1] == 99u32);
 
-    // 3. Single-pass application site classification (`application.rs`).
-    let pk_gen: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_CONST_SCALAR];
-    let bk_gen: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
-    let info_gen: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo {
-        selected_otherwise: false,
+    // 3. A proof citation is retained without generating an executable.
+    let parameters: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_CONST_SCALAR];
+    let static_bindings: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
+    mutable application: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo {
         has_valid_application: true,
-        is_static_machine_contract: false,
-        contract_param_len: 0u32,
-        is_closed_requirement: false,
-        is_bodyless_machine: false,
-        specializes_sealed_header: false,
-        is_trait_requirement: false,
-        is_erased_proof_machine: false,
         allow_runtime_values: true,
-        open_map: false,
-        open_callback: false,
-        arg_len: 2u32
+        argument_count: 2,
+        ..
     };
-    require_true(|hsrf|::classify_application_site(info_gen, @pk_gen[..], @bk_gen[..]) == |hsrf|::APP_ACTION_GENERATE_OR_REUSE);
-
-    let pk_proof: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_PROOF];
-    let info_proof: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo {
-        selected_otherwise: false,
-        has_valid_application: true,
-        is_static_machine_contract: false,
-        contract_param_len: 0u32,
-        is_closed_requirement: false,
-        is_bodyless_machine: false,
-        specializes_sealed_header: false,
-        is_trait_requirement: false,
-        is_erased_proof_machine: false,
-        allow_runtime_values: false,
-        open_map: false,
-        open_callback: false,
-        arg_len: 2u32
-    };
-    require_true(|hsrf|::classify_application_site(info_proof, @pk_proof[..], @bk_gen[..]) == |hsrf|::APP_ACTION_BIND_PROOF_ONLY);
-
-    let bk_rt: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_RUNTIME_VALUE];
-    require_true(|hsrf|::classify_application_site(info_proof, @pk_gen[..], @bk_rt[..]) == |hsrf|::APP_ACTION_REJECT_RUNTIME_IN_STATIC);
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @static_bindings[..]) == |hsrf|::APP_ACTION_GENERATE_OR_REUSE);
+    application.allow_runtime_values = false;
+    let proof_parameters: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_PROOF];
+    require_true(|hsrf|::classify_application_site(application, @proof_parameters[..], @static_bindings[..]) == |hsrf|::APP_ACTION_BIND_PROOF_ONLY);
+    let runtime_bindings: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_RUNTIME_VALUE];
+    require_true(|hsrf|::classify_application_site(application, @parameters[..], @runtime_bindings[..]) == |hsrf|::APP_ACTION_REJECT_RUNTIME_IN_STATIC);
 
     // 4. Reflected field target lookup and expansion planning (`reflected_fields.rs`).
     let rtargets: [|hsrf|::ReflectionTargetEntry; 2] = [

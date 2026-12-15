@@ -3403,6 +3403,80 @@ fn nested_const_callback_applications_keep_their_values_in_the_selected_tuple() 
 }
 
 #[test]
+fn specialization_checks_the_complete_tuple_before_closing_callbacks() {
+    let mut source = source();
+    let consumer = callback_consumer(&mut source);
+    let program = &mut source.program;
+    let parameters =
+        program.machine_callable_parameters(program.machine_by_symbol(consumer.machine).unwrap());
+    let supplied = [
+        argument(source.byte, "u8"),
+        applied_callback(
+            program,
+            source.forward.state,
+            vec![argument(source.byte, "u8")],
+        ),
+        argument(source.boolean, "bool"),
+    ];
+    let machine_count = program.machines().len();
+    // The callback in the matching prefix would generate a machine if read.
+    for (argument_count, retained_count) in [(3, 3), (1, 1), (2, 1), (2, 3)] {
+        let retained = &supplied[..retained_count];
+        let application = program.expression_table.retain_static_machine_application(
+            consumer.machine,
+            Identifier::from("consume"),
+            retained,
+        );
+        program
+            .expression_table
+            .static_machine_application_mut(application)
+            .lexical_owner = source.main;
+        let mut arguments = supplied[..argument_count].to_vec();
+        let result = super::application::specialize_application(
+            program,
+            consumer.machine,
+            &parameters,
+            application,
+            &mut arguments,
+            &mut super::GeneratedMachines::default(),
+        );
+        assert_eq!(program.machines().len(), machine_count);
+        assert!(matches!(result, Err(super::Stop::Unserved(_))));
+        assert_eq!(arguments, supplied[..argument_count]);
+        let table = &program.expression_table;
+        assert_eq!(
+            table.static_machine_application_arguments(application),
+            retained
+        );
+        assert!(
+            table
+                .static_machine_application_bindings(application)
+                .is_empty()
+        );
+        assert!(
+            !table
+                .static_machine_application(application)
+                .binding_declaration
+                .is_valid()
+        );
+    }
+    let mut arguments = [supplied[0].clone(), supplied[1].clone()];
+    assert!(matches!(
+        super::application::specialize_application(
+            program,
+            consumer.machine,
+            &parameters,
+            Default::default(),
+            &mut arguments,
+            &mut super::GeneratedMachines::default(),
+        ),
+        Err(super::Stop::Unserved(_))
+    ));
+    assert_eq!(arguments, supplied[..2]);
+    assert_eq!(program.machines().len(), machine_count);
+}
+
+#[test]
 fn open_callback_applications_retain_the_whole_binding_tuple() {
     use super::GeneratedMachines;
     use super::application::specialize_application;
