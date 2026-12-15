@@ -132,15 +132,21 @@ machine any_owner_matches_loop(
     }
 }
 
+machine is_valid_non_cleanup_site(
+    owner_kind: u64
+) -> bool {
+    owner_kind == SITE_OPERATION || owner_kind == SITE_EXTERNAL_COMPLETION || owner_kind == SITE_INVOKE_NO_NORMAL
+}
+
 public machine boundary_internal_call_exists(
     owner_kind: u64,
     owner_id: u64,
     unit_calls: @[CallStackOwnerRow],
     scalar_calls: @[CallStackOwnerRow]
 ) -> bool {
-    match owner_kind == SITE_CLEANUP {
-        true -> false,
-        false -> any_owner_matches_loop(owner_kind, owner_id, unit_calls, 0u64) || any_owner_matches_loop(owner_kind, owner_id, scalar_calls, 0u64)
+    match is_valid_non_cleanup_site(owner_kind) {
+        false -> false,
+        true -> any_owner_matches_loop(owner_kind, owner_id, unit_calls, 0u64) || any_owner_matches_loop(owner_kind, owner_id, scalar_calls, 0u64)
     }
 }
 
@@ -267,9 +273,9 @@ public machine rejoin_call_custody(
     origins: @[CallOriginRecord],
     resolutions: @[PlacedInternalResolution]
 ) -> bool {
-    match owner_kind == SITE_CLEANUP {
-        true -> false,
-        false -> {
+    match is_valid_non_cleanup_site(owner_kind) {
+        false -> false,
+        true -> {
             let origin: OriginMatch = find_sole_origin_loop(owner_kind, owner_id, callee, origins, 0u64, 0u64, false, 0u64, 0u64);
             match origin.ok {
                 false -> false,
@@ -375,6 +381,28 @@ machine callback_materialization_entry_ok(
     }
 }
 
+machine callback_dest_seen_before_loop(
+    callbacks: @[CallbackTargetRow],
+    limit: u64,
+    dest_kind: u64,
+    dest_id: u64,
+    index: u64
+) -> bool
+    requires limit <= callbacks.length && index <= limit
+    terminates by limit - index
+{
+    match index >= limit {
+        true -> false,
+        false -> {
+            let row: CallbackTargetRow = callbacks[index];
+            match row.dest_kind == dest_kind && row.dest_id == dest_id {
+                true -> true,
+                false -> callback_dest_seen_before_loop(callbacks, limit, dest_kind, dest_id, index + 1u64)
+            }
+        }
+    }
+}
+
 machine callback_rejoin_loop(
     callbacks: @[CallbackTargetRow],
     materializations: @[CallbackMaterializationRow],
@@ -386,11 +414,17 @@ machine callback_rejoin_loop(
 {
     match index >= callbacks.length {
         true -> true,
-        false ->
-            match callback_materialization_entry_ok(callbacks[index], materializations[index], plan_dests) {
+        false -> {
+            let cb: CallbackTargetRow = callbacks[index];
+            match !callback_dest_seen_before_loop(callbacks, index, cb.dest_kind, cb.dest_id, 0u64) && callback_materialization_entry_ok(
+                    cb,
+                    materializations[index],
+                    plan_dests
+                ) {
                 false -> false,
                 true -> callback_rejoin_loop(callbacks, materializations, plan_dests, index + 1u64)
             }
+        }
     }
 }
 
@@ -419,9 +453,11 @@ public machine validate_import_field_resolution(
     ordinal: u64,
     foreign_text_offset: u64
 ) -> bool {
-    res.caller == caller && res.owner_kind == owner_kind && res.owner_id == owner_id && res.call_function_offset == call_fn_offset && res.call_section_offset == call_sec_offset
-        && res.call_byte_count == call_byte_count && res.boundary == boundary && res.instruction_id == instruction_id && res.block_id == block_id
-        && res.ordinal == ordinal && res.field_section_offset == foreign_text_offset && res.state == RES_STATE_UNRESOLVED_IMPORT_V1
+    is_valid_non_cleanup_site(owner_kind) && res.caller == caller && res.owner_kind == owner_kind && res.owner_id == owner_id && res.call_function_offset == call_fn_offset
+        && res.call_section_offset == call_sec_offset && res.call_byte_count == call_byte_count && res.call_byte_count > 0u64 && res.boundary == boundary
+        && res.instruction_id == instruction_id && res.block_id == block_id && res.ordinal == ordinal && res.field_section_offset == foreign_text_offset
+        && res.field_section_offset >= res.call_section_offset && res.field_section_offset - res.call_section_offset < res.call_byte_count && res.state == RES_STATE_UNRESOLVED_IMPORT_V1
+        && res.symbol_id != 0u64
 }
 
 public machine validate_fixed_activation_field(
@@ -436,6 +472,7 @@ public machine validate_fixed_activation_field(
     call_sec_offset: u64,
     foreign_text_offset: u64
 ) -> bool {
-    field.caller == caller && field.owner_kind == owner_kind && field.owner_id == owner_id && field.instruction_id == instruction_id && field.block_id == block_id
-        && field.boundary == boundary && field.ordinal == ordinal && field.call_section_offset == call_sec_offset && field.field_section_offset == foreign_text_offset
+    is_valid_non_cleanup_site(owner_kind) && field.caller == caller && field.owner_kind == owner_kind && field.owner_id == owner_id && field.instruction_id == instruction_id
+        && field.block_id == block_id && field.boundary == boundary && field.ordinal == ordinal && field.call_section_offset == call_sec_offset
+        && field.field_section_offset == foreign_text_offset && field.field_section_offset >= field.call_section_offset
 }
