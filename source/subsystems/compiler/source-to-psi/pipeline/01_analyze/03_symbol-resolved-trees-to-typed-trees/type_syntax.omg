@@ -795,15 +795,15 @@ machine push_patterns(
     }
 }
 
-// expression/table/lowerer.rs gives a quoted literal a shared byte
-// slice. Landing an owned fixed array is a separate destination check.
-machine quoted_byte_view(
+// Quoted bytes and builtin ranges both form shared slice references.
+machine shared_slice(
+    element: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let bytes: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
-    let view: u32 = match bytes == |tside|::TYPE_NONE {
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, element, 0, 0);
+    let view: u32 = match slice == |tside|::TYPE_NONE {
         true -> |tside|::TYPE_NONE,
-        false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, bytes, |semantics|::REF_SHARED as u32, 0)
+        false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |semantics|::REF_SHARED as u32, 0)
     };
     match view == |tside|::TYPE_NONE {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
@@ -1013,6 +1013,125 @@ machine deref_once_if_ref(
     transition |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
         true -> |tside|::type_data_a(pool, type_id),
         false -> type_id
+    }
+}
+
+// constructor_applications::retain_borrow_type uses the selected slice as
+// the referent of a direct range borrow. A named view still has its own
+// reference layer, as does an ordinary element whose type is a reference.
+machine borrow_referent(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |rel|::PageHandle
+) -> u32 {
+    let result: u32 = get_expr_type(typed, target);
+    let index: u64 = target.arena_index as u64;
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> result,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Indexed { expression } -> {
+                    let selector: u64 = expression.index.arena_index as u64;
+                    transition selector > 0 && selector <= tables.expressions.count && selector <= tables.expressions.nodes.length {
+                        false -> result,
+                        true ->
+                            match tables.expressions.nodes[selector - 1] {
+                                |exprs|::ExpressionNode::Range { .. } -> deref_once_if_ref(@typed.pool, result),
+                                _ -> result
+                            }
+                    }
+                },
+                _ -> result
+            }
+    }
+}
+
+// A builtin range selects a shared view of the original element type.
+// A scalar selector keeps the ordinary element projection.
+machine indexed_type(
+    tables: @|trees|::SyntaxTreeTables,
+    expression: |exprs|::TableIndexedExpression,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let collection: u32 = deref_once_if_ref(@typed.pool, get_expr_type(typed, expression.collection));
+    let kind: u8 = |tside|::type_kind(@typed.pool, collection);
+    let index: u64 = expression.index.arena_index as u64;
+    transition {
+        kind != |tside|::TY_KIND_SLICE && kind != |tside|::TY_KIND_ARRAY -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_INDEXABLE, start, end, 0, collection);
+            |tside|::TYPE_NONE
+        },
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || expression.index.generation != tables.text.sources[0].generation -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let element: u32 = |tside|::type_data_a(@typed.pool, collection);
+            let selector: u32 = get_expr_type(typed, expression.index);
+            transition tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Range { expression as range } -> {
+                    endpoint(tables, range.start, typed);
+                    endpoint(tables, range.end, typed);
+                    transition |tside|::is_ok(typed) {
+                        true -> shared_slice(element, typed),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                _ ->
+                    match |tside|::is_int_type(@typed.pool, selector) {
+                        true -> element,
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, |tside|::TYPE_U64, selector);
+                            |tside|::TYPE_NONE
+                        }
+                    }
+            }
+        }
+    }
+
+    // collection_window supplies u64 as the literal destination. A named
+    // fixed integer retains its own type until exact_collection_count.
+    machine endpoint(
+        tables: @|trees|::SyntaxTreeTables,
+        handle: |rel|::PageHandle,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let id: u64 = handle.arena_index as u64;
+        transition {
+            id == 0 || !|tside|::is_ok(typed) -> {},
+            id > tables.expressions.count || id > tables.expressions.nodes.length || id > typed.expr_types.length || handle.generation != tables.text.sources[0].generation ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
+                let slot: u64 = id - 1;
+                let actual: u32 = typed.expr_types[slot];
+                let valid: bool = match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Integer { value,.. } ->
+                        !value.negative && !value.is_large && (actual == |tside|::TYPE_U64 || (actual == |tside|::TYPE_UNTYPED_INT && !value.has_landing)),
+                    _ ->
+                        actual == |tside|::TYPE_UNTYPED_INT || (|tside|::type_kind(@typed.pool, actual) == |tside|::TY_KIND_INT && |tside|::type_data_b(
+                            @typed.pool,
+                            actual
+                        ) != 0)
+                };
+                match {
+                    !valid ->
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                            expr_span_start(tables, handle),
+                            expr_span_end(tables, handle),
+                            |tside|::TYPE_U64,
+                            actual
+                        ),
+                    actual == |tside|::TYPE_UNTYPED_INT -> {
+                        typed.expr_types[slot] = |tside|::TYPE_U64;
+                    },
+                    _ -> {}
+                };
+            }
+        }
     }
 }
 
@@ -2433,7 +2552,7 @@ machine finish_expression_type(
                     let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                     let computed: u32 = match node {
                         |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
-                        |exprs|::ExpressionNode::String { .. } -> quoted_byte_view(typed),
+                        |exprs|::ExpressionNode::String { .. } -> shared_slice(|tside|::TYPE_U8, typed),
                         |exprs|::ExpressionNode::Integer { value,.. } -> integer_literal_type(value, typed),
                         |exprs|::ExpressionNode::Float { spelling } ->
                             match spelling.format == |floats|::FLOAT_FMT_F32 {
@@ -2511,7 +2630,7 @@ machine finish_expression_type(
                             }
                         },
                         |exprs|::ExpressionNode::Borrow { expression } -> {
-                            let target_ty: u32 = get_expr_type(typed, expression.target);
+                            let target_ty: u32 = borrow_referent(tables, typed, expression.target);
                             let target_sym: u32 = match expression.target.arena_index > 0u32 {
                                 true -> {
                                     let target_expr_slot: u64 = (expression.target.arena_index - 1u32) as u64;
@@ -2841,26 +2960,7 @@ machine finish_expression_type(
                                 }
                             }
                         },
-                        |exprs|::ExpressionNode::Indexed { expression } -> {
-                            let raw_coll_ty: u32 = get_expr_type(typed, expression.collection);
-                            let coll_ty: u32 = deref_once_if_ref(@typed.pool, raw_coll_ty);
-                            let coll_kind: u8 = |tside|::type_kind(@typed.pool, coll_ty);
-                            let idx_ty: u32 = get_expr_type(typed, expression.index);
-                            match coll_kind == |tside|::TY_KIND_SLICE || coll_kind == |tside|::TY_KIND_ARRAY {
-                                false -> {
-                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_INDEXABLE, span_start, span_end, 0u32, coll_ty);
-                                    |tside|::TYPE_NONE
-                                },
-                                true ->
-                                    match |tside|::is_int_type(@typed.pool, idx_ty) {
-                                        true -> |tside|::type_data_a(@typed.pool, coll_ty),
-                                        false -> {
-                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, |tside|::TYPE_U64, idx_ty);
-                                            |tside|::TYPE_NONE
-                                        }
-                                    }
-                            }
-                        },
+                        |exprs|::ExpressionNode::Indexed { expression } -> indexed_type(tables, expression, span_start, span_end, typed),
                         |exprs|::ExpressionNode::ArrayLiteral { elements } -> unify_array_elements(tables, elements, typed),
                         |exprs|::ExpressionNode::Block { value } ->
                             match value.tail.arena_index != 0u32 {
