@@ -3243,14 +3243,12 @@ machine prescan_result(
         },
         _ -> |acor|::constrain_result(st, index, |acor|::UNIT_RESULT)
     };
-    match index < |acor|::MAX_MACHINES && parameters < |acor|::PKT_CAP && st.tok_start < |acor|::PKT_CAP && |acor|::span_is(
-            st,
-            st.tok_start,
-            st.tok_len,
-            "requires"
-        ) {
+    // Check and pack the same immutable offset. The bootstrap checker
+    // cannot retain the field bound across the keyword lookup.
+    let clause: u64 = st.tok_start;
+    match index < |acor|::MAX_MACHINES && parameters < |acor|::PKT_CAP && clause < |acor|::PKT_CAP && |acor|::span_is(st, clause, st.tok_len, "requires") {
         true -> {
-            st.active[index] = parameters * |acor|::PKT_CAP + st.tok_start;
+            st.active[index] = parameters * |acor|::PKT_CAP + clause;
         },
         _ -> {}
     };
