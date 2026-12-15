@@ -1312,3 +1312,84 @@ public machine test_vec256_promotion_fail_closed()
     ));
     require_true(live_in[0u64] == 18446744073709551615u64);
 }
+
+public machine test_splat_and_block_params_fail_closed()
+    satisfies Vec256PromotionTests::run
+    crashes? Trap
+{
+    // 1. splat_lane_mask and splat_full_mask fail closed to 0 on invalid lane widths.
+    require_true(|sbp|::splat_lane_mask(1u8) == 255u64);
+    require_true(|sbp|::splat_lane_mask(2u8) == 65535u64);
+    require_true(|sbp|::splat_lane_mask(4u8) == 4294967295u64);
+    require_true(|sbp|::splat_lane_mask(8u8) == 18446744073709551615u64);
+    require_true(|sbp|::splat_lane_mask(0u8) == 0u64);
+    require_true(|sbp|::splat_lane_mask(3u8) == 0u64);
+    require_true(|sbp|::splat_lane_mask(16u8) == 0u64);
+
+    require_true(|sbp|::splat_full_mask(1u8) == 4294967295u32);
+    require_true(|sbp|::splat_full_mask(2u8) == 65535u32);
+    require_true(|sbp|::splat_full_mask(4u8) == 255u32);
+    require_true(|sbp|::splat_full_mask(8u8) == 15u32);
+    require_true(|sbp|::splat_full_mask(0u8) == 0u32);
+    require_true(|sbp|::splat_full_mask(3u8) == 0u32);
+    require_true(|sbp|::splat_full_mask(16u8) == 0u32);
+
+    // 2. record_splat_store invalidates all active runs for slot_id on 0-width / invalid lane_bytes
+    // without touching runs on other slots.
+    let empty_run: |sbp|::SlotSplatRun = |sbp|::empty_splat_run();
+    mutable runs: [|sbp|::SlotSplatRun; 2] = [empty_run, empty_run];
+    _ = |sbp|::record_splat_store(@mutable runs[..], false, true, 0u32, 64u32, 0u32, 8u8, 10u32, false, true, 0u64);
+    _ = |sbp|::record_splat_store(@mutable runs[..], false, true, 1u32, 64u32, 0u32, 8u8, 11u32, false, true, 0u64);
+    require_true(runs[0u64].active && runs[1u64].active);
+    let bad_zero: |sbp|::SplatStoreOutcome = |sbp|::record_splat_store(@mutable runs[..], false, true, 0u32, 64u32, 0u32, 0u8, 12u32, false, true, 0u64);
+    require_true(bad_zero.action == |sbp|::SPLAT_ACTION_INVALIDATE_ONLY);
+    require_true(!runs[0u64].active);
+    require_true(runs[1u64].active);
+
+    // 3. plan_wide_block_parameters fails closed (returns 0) when inherits_from_predecessor or
+    // chunk_live_in_masks is shorter than blocks.
+    let blocks: [|sbp|::BlockParamEligibility; 2] = [
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        },
+        |sbp|::BlockParamEligibility {
+            is_reachable: true,
+            in_call_cycle: false,
+            is_source_origin: true,
+            has_existing_param_at_or_above_base: false,
+            written_on_entry_chunk_mask: 0u64
+        }
+    ];
+    let edges: [|sbp|::IncomingEdgeSpec; 2] = [
+        |sbp|::IncomingEdgeSpec {
+            predecessor_block: 0u32,
+            successor_block: 1u32,
+            has_psi_edge: true,
+            is_case_dispatch_continuation: false,
+            structural_ok: true,
+            binding_count: 1u32
+        },
+        |sbp|::IncomingEdgeSpec {
+            predecessor_block: 1u32,
+            successor_block: 1u32,
+            has_psi_edge: true,
+            is_case_dispatch_continuation: false,
+            structural_ok: true,
+            binding_count: 1u32
+        }
+    ];
+    let short_inherits: [u32; 1] = [|sbp|::NO_BLOCK];
+    let full_inherits: [u32; 2] = [|sbp|::NO_BLOCK, |sbp|::NO_BLOCK];
+    let short_live_in: [u64; 1] = [1u64];
+    let full_live_in: [u64; 2] = [0u64, 1u64];
+    let blank: |sbp|::PlannedWideParameter = |sbp|::PlannedWideParameter { block_index: 0u32, chunk_index: 0u32, parameter_index: 0u32 };
+    mutable planned: [|sbp|::PlannedWideParameter; 4] = [blank, blank, blank, blank];
+
+    require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @short_inherits[..], @full_live_in[..], 0u32, 1u32, @mutable planned[..]) == 0u64);
+    require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @short_live_in[..], 0u32, 1u32, @mutable planned[..]) == 0u64);
+    require_true(|sbp|::plan_wide_block_parameters(@blocks[..], @edges[..], @full_inherits[..], @full_live_in[..], 0u32, 1u32, @mutable planned[..]) == 1u64);
+}
