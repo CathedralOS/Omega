@@ -26,6 +26,7 @@ public data TestField [copy] {
 
 public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
+    case ProofSelectors(start: |input|::ParserCursor);
     case Test(field: TestField, start: |input|::ParserCursor);
     case Expected(code: u8, site: |input|::ParserCursor);
     case RetiredCase(site: |input|::ParserCursor);
@@ -59,7 +60,8 @@ machine fields(
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
-        code == |input|::PUNCT_SEMICOLON || remaining == 0 -> Result::Incomplete,
+        code == |input|::PUNCT_SEMICOLON -> Result::ProofSelectors { start: |input|::cursor_advance(stream, cursor) },
+        remaining == 0 -> Result::Incomplete,
         after_field && code != |input|::PUNCT_COMMA -> Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: cursor },
         after_field -> fields(source, stream, |input|::cursor_advance(stream, cursor), pending, frame, first, false, remaining - 1),
         _ -> {
@@ -185,7 +187,7 @@ machine copy_fields(
             let ok: bool = match action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let span: |rel|::SyntaxSpan = binding.source_span.span;
-                    span.end <= 4294967295 && span.start <= span.end && bind(
+                    span.end <= 4294967295 && span.start <= span.end && bind_name(
                         source,
                         bindings,
                         frame,
@@ -206,12 +208,12 @@ machine copy_fields(
 
 // Only bindings in this arm conflict. Syntax errors in the guard come
 // before duplicate-name diagnostics in patterns/rows.rs::into_pattern.
-machine bind(
+public machine bind_name(
     source: @[u8],
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
     saved: |rel|::PageHandle,
-    id: u32,
+    member_id: u32,
     name: |tokens|::TokenSpan
 ) -> bool {
     let count: u64 = pending.bound;
@@ -224,15 +226,42 @@ machine bind(
             transition start <= end && end <= pending.bindings.length {
                 false -> false,
                 true -> {
-                    let prior: |bindings|::FieldRewriteResult = |bindings|::resolve_name_rewrite(source, false, 1, name, @pending.bindings[start..end]);
-                    match prior.kind != |bindings|::REWRITE_IDENTITY && frame.duplicate.end == 0 {
+                    let prior: |tokens|::TokenSpan = first_binding(source, name, @pending.bindings[start..end]);
+                    // patterns/rows.rs::into_pattern reports conflicts in field
+                    // order, even if the selectors name those fields in reverse.
+                    let conflict: |tokens|::TokenSpan = match saved.arena_index == 0 {
+                        true -> prior,
+                        false -> name
+                    };
+                    match prior.end != 0 && (frame.duplicate.end == 0 || conflict.start < frame.duplicate.start) {
                         true -> {
-                            frame.duplicate = name;
+                            frame.duplicate = conflict;
                         },
                         false -> {}
                     };
-                    |arms|::introduce(pending, name, saved, id)
+                    // Evidence names hide outer captures but have no projection.
+                    (saved.arena_index == 0 && base == 0) || |arms|::introduce(pending, name, saved, member_id)
                 }
+            }
+        }
+    }
+}
+
+// The pending stack grows backwards. Start at the oldest binding in this arm.
+machine first_binding(
+    source: @[u8],
+    name: |tokens|::TokenSpan,
+    prior: @[|bindings|::BoundFieldDescriptor]
+) -> |tokens|::TokenSpan
+    terminates by prior.length
+{
+    transition prior.length == 0 {
+        true -> |tokens|::TokenSpan { .. },
+        false -> {
+            let last: u64 = prior.length - 1;
+            transition |tokens|::same_spelling(source, name, prior[last].binding) {
+                true -> prior[last].binding,
+                false -> first_binding(source, name, @prior[..last])
             }
         }
     }

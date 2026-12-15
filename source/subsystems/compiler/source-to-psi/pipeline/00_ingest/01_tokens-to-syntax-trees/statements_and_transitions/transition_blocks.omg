@@ -4,6 +4,7 @@ use {stage01_types_and_cast_entries}/references.omg as refs;
 use transitions.omg as construction;
 use {source_parser_expressions}/paths.omg;
 use {source_parser_expressions}/match_fields.omg as named_fields;
+use {source_parser_expressions}/outcome_proof_selectors.omg;
 use {source_parser_expressions}/match_arms.omg as arms;
 use {source_parser_token_input}/token_input.omg as input;
 use {stage01_pattern_rows}/dispatch_subjects.omg as subjects;
@@ -614,9 +615,16 @@ machine named_or_value(
                                 offset >= row.fields.length || frame.decomposition.head.arena_index == 0 -> |expressions|::ExpressionResult::Incomplete,
                                 !|named_fields|::publish(source, @mutable tables.expressions, @mutable parser.expressions.matches, @mutable frame, @mutable parser.expressions.match_fields, first) ->
                                     |expressions|::ExpressionResult::Incomplete,
+                                !|outcome_proof_selectors|::bind(source, @tables.statements.dispatches, @mutable parser.expressions.matches, @mutable frame) ->
+                                    |expressions|::ExpressionResult::Incomplete,
                                 tuple && frame.duplicate.end > frame.duplicate.start ->
                                     |expressions|::ExpressionResult::Refused {
                                         error: |expressions|::ExpressionError::DuplicateArmBinding { name: frame.duplicate },
+                                        site: cursor
+                                    },
+                                tuple && frame.decomposition.proof_selectors.count != 0 ->
+                                    |expressions|::ExpressionResult::Refused {
+                                        error: |expressions|::ExpressionError::TupleProofSelector,
                                         site: cursor
                                     },
                                 tuple && !defer_bindings(@mutable parser.expressions.matches, frame.binding_base, row) ->
@@ -656,6 +664,8 @@ machine read_fields(
     terminates by remaining
 {
     transition |named_fields|::parse(source, stream, cursor, @mutable parser.expressions.match_fields, frame, first, after_field) {
+        |named_fields|::Result::ProofSelectors { start } ->
+            |outcome_proof_selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, frame),
         |named_fields|::Result::Parsed { rest } -> |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: rest },
         |named_fields|::Result::Incomplete -> |expressions|::ExpressionResult::Incomplete,
         |named_fields|::Result::Expected { code, site } -> |expressions|::ExpressionResult::Expected { code: code, site: site },
