@@ -2168,7 +2168,13 @@ machine check_machine_result(
     transition {
         st.cur_has_ret == 0 -> check_match_result(st, 0),
         st.last_expr_kind == |acor|::EXPR_EXIT_CALL -> {},
-        _ -> |acor|::check_scalar_value(st, slot)
+        _ -> {
+            |acor|::check_scalar_value(st, slot);
+            match st.err == 0 && st.guarantee_start != 0 {
+                true -> |acor|::check_byte_return(st),
+                _ -> {}
+            };
+        }
     }
 }
 
@@ -3034,6 +3040,7 @@ machine parse_signature(
     st.rank_slot = |acor|::MAX_VARS;
     st.rank_increasing = false;
     st.cur_has_ret = 0;
+    st.guarantee_start = 0;
     st.cur_result_slot = 0;
     |acor|::expect(st, |acor|::TK_LPAREN);
     let nparams: u64 = parse_params(st, 0, EXPR_FUEL);
@@ -3346,6 +3353,12 @@ machine skip_clause_tok(
     match |acor|::span_is(st, st.tok_start, st.tok_len, "StandardOutput") {
         true -> {
             st.used_stdout = 1;
+        },
+        _ -> {}
+    };
+    match st.cur_result_slot == |acor|::SCALAR_U8 && st.guarantee_start == 0 && |acor|::tok_is7(st, 101, 110, 115, 117, 114, 101, 115) {
+        true -> {
+            st.guarantee_start = st.pos;
         },
         _ -> {}
     };
