@@ -86,7 +86,8 @@ public machine sort_instruction_rows(
 }
 
 // Returns the contiguous `(start, len)` range of rows in sorted `entries[0..count]`
-// matching `instruction_id`. Mirrors `ForwardingIndex::rows_for`.
+// matching `instruction_id`. Fails closed with an empty span if `entries[0..count]`
+// is not sorted by non-decreasing `instruction_id`. Mirrors `ForwardingIndex::rows_for`.
 public machine lookup_instruction_rows(
     entries: @[InstAccessEntry],
     count: u64,
@@ -94,16 +95,43 @@ public machine lookup_instruction_rows(
 ) -> RowSpan
     requires count <= entries.length
 {
-    let start: u64 = lower_bound(entries, 0u64, count, count, instruction_id);
-    let end: u64 = match start <= count {
-        true -> upper_bound(entries, start, count, count, instruction_id),
-        _ -> start
+    let sorted: bool = match count <= 1u64 {
+        true -> true,
+        false -> is_sorted_by_instruction_id(entries, count, 1u64)
     };
-    let len: u64 = match end >= start {
-        true -> end - start,
-        _ -> 0u64
-    };
-    RowSpan { start: start, len: len }
+    match sorted {
+        false -> RowSpan { start: 0u64, len: 0u64 },
+        true -> {
+            let start: u64 = lower_bound(entries, 0u64, count, count, instruction_id);
+            let end: u64 = match start <= count {
+                true -> upper_bound(entries, start, count, count, instruction_id),
+                _ -> start
+            };
+            let len: u64 = match end >= start {
+                true -> end - start,
+                _ -> 0u64
+            };
+            RowSpan { start: start, len: len }
+        }
+    }
+
+    machine is_sorted_by_instruction_id(
+        entries: @[InstAccessEntry],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= entries.length && index >= 1u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true ->
+                match entries[index - 1u64].instruction_id <= entries[index].instruction_id {
+                    false -> false,
+                    true -> is_sorted_by_instruction_id(entries, count, index + 1u64)
+                }
+        }
+    }
 
     machine lower_bound(
         entries: @[InstAccessEntry],
@@ -211,7 +239,7 @@ public machine sort_constant_carriers(
 }
 
 // Looks up an unambiguous literal constant for `value_id` in sorted `carriers[0..count]`.
-// Rejects duplicate entries for the same `value_id`. Mirrors `ForwardingIndex::constant`.
+// Rejects unsorted slices and duplicate entries for the same `value_id`. Mirrors `ForwardingIndex::constant`.
 public machine lookup_unique_constant(
     carriers: @[ConstantCarrier],
     count: u64,
@@ -219,16 +247,43 @@ public machine lookup_unique_constant(
 ) -> |cb|::OptU64
     requires count <= carriers.length
 {
-    let first: u64 = lower_bound(carriers, 0u64, count, count, value_id);
-    match first >= count {
-        true -> |cb|::OptU64 { some: false, value: 0u64 },
-        _ -> {
-            let entry: ConstantCarrier = carriers[first];
-            let ambiguous: bool = first + 1u64 < count && carriers[first + 1u64].value_id == value_id;
-            match entry.value_id != value_id || ambiguous || !entry.has_literal {
+    let sorted: bool = match count <= 1u64 {
+        true -> true,
+        false -> is_sorted_by_value_id(carriers, count, 1u64)
+    };
+    match sorted {
+        false -> |cb|::OptU64 { some: false, value: 0u64 },
+        true -> {
+            let first: u64 = lower_bound(carriers, 0u64, count, count, value_id);
+            match first >= count {
                 true -> |cb|::OptU64 { some: false, value: 0u64 },
-                _ -> |cb|::OptU64 { some: true, value: entry.literal }
+                _ -> {
+                    let entry: ConstantCarrier = carriers[first];
+                    let ambiguous: bool = first + 1u64 < count && carriers[first + 1u64].value_id == value_id;
+                    match entry.value_id != value_id || ambiguous || !entry.has_literal {
+                        true -> |cb|::OptU64 { some: false, value: 0u64 },
+                        _ -> |cb|::OptU64 { some: true, value: entry.literal }
+                    }
+                }
             }
+        }
+    }
+
+    machine is_sorted_by_value_id(
+        carriers: @[ConstantCarrier],
+        count: u64,
+        index: u64
+    ) -> bool
+        requires count <= carriers.length && index >= 1u64 && index <= count
+        terminates by count - index
+    {
+        transition index < count {
+            false -> true,
+            true ->
+                match carriers[index - 1u64].value_id <= carriers[index].value_id {
+                    false -> false,
+                    true -> is_sorted_by_value_id(carriers, count, index + 1u64)
+                }
         }
     }
 
@@ -306,11 +361,39 @@ public machine build_csr_predecessors(
 {
     init_block_scratch(last_predecessor_scratch, predecessor_offsets_out, block_count, 0u64);
     predecessor_offsets_out[block_count] = 0u64;
-    let total_dedup: u64 = count_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_offsets_out, 0u64, 0u64);
-    prefix_sum_offsets(predecessor_offsets_out, predecessor_write_scratch, block_count, 0u64, 0u64);
-    reset_last_predecessor(last_predecessor_scratch, block_count, 0u64);
-    scatter_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_write_scratch, predecessor_blocks_out, 0u64);
-    total_dedup
+    match edges_valid_and_sorted(edges, edge_count, block_count, 0u64, 0u64) {
+        false -> 0u64,
+        true -> {
+            let total_dedup: u64 = count_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_offsets_out, 0u64, 0u64);
+            prefix_sum_offsets(predecessor_offsets_out, predecessor_write_scratch, block_count, 0u64, 0u64);
+            reset_last_predecessor(last_predecessor_scratch, block_count, 0u64);
+            scatter_dedup_edges(edges, edge_count, block_count, last_predecessor_scratch, predecessor_write_scratch, predecessor_blocks_out, 0u64);
+            total_dedup
+        }
+    }
+
+    machine edges_valid_and_sorted(
+        edges: @[DirectedBlockEdge],
+        edge_count: u64,
+        block_count: u64,
+        edge_index: u64,
+        prev_source: u64
+    ) -> bool
+        requires edge_count <= edges.length && edge_index <= edge_count
+        terminates by edge_count - edge_index
+    {
+        transition edge_index < edge_count {
+            false -> true,
+            true -> {
+                let edge: DirectedBlockEdge = edges[edge_index];
+                let ok: bool = edge.source_block < block_count && edge.target_block < block_count && (edge_index == 0u64 || prev_source <= edge.source_block);
+                match ok {
+                    false -> false,
+                    true -> edges_valid_and_sorted(edges, edge_count, block_count, edge_index + 1u64, edge.source_block)
+                }
+            }
+        }
+    }
 
     machine init_block_scratch(
         last_pred: @mutable [u64],
@@ -510,40 +593,44 @@ public machine is_head_block_in_deferred_cycle(
 {
     init_u64(deferred_index_scratch, block_count, NO_DEFERRED_ENTRY, 0u64);
     init_bool(seen_scratch, block_count, false, 0u64);
-    index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_scratch, 0u64);
-    let head_entry: u64 = deferred_index_scratch[head_block_index];
-    match head_entry < deferred_count {
-        false -> false,
+    match index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_scratch, 0u64) {
+        false -> true,
         true -> {
-            let start_offset: u64 = deferred_pred_offsets[head_entry];
-            let end_offset: u64 = deferred_pred_offsets[head_entry + 1u64];
-            let initial_push: PushPredsResult = push_deferred_predecessors(
-                block_count,
-                head_block_index,
-                deferred_pred_blocks,
-                start_offset,
-                end_offset,
-                deferred_index_scratch,
-                seen_scratch,
-                stack_scratch,
-                0u64
-            );
-            match initial_push.hit_or_overflow {
-                true -> true,
-                false -> {
-                    let max_steps: u64 = block_count + stack_scratch.length;
-                    run_dfs(
+            let head_entry: u64 = deferred_index_scratch[head_block_index];
+            match head_entry < deferred_count {
+                false -> false,
+                true -> {
+                    let start_offset: u64 = deferred_pred_offsets[head_entry];
+                    let end_offset: u64 = deferred_pred_offsets[head_entry + 1u64];
+                    let initial_push: PushPredsResult = push_deferred_predecessors(
                         block_count,
                         head_block_index,
-                        deferred_count,
-                        deferred_pred_offsets,
                         deferred_pred_blocks,
+                        start_offset,
+                        end_offset,
                         deferred_index_scratch,
                         seen_scratch,
                         stack_scratch,
-                        initial_push.depth,
-                        max_steps
-                    )
+                        0u64
+                    );
+                    match initial_push.hit_or_overflow {
+                        true -> true,
+                        false -> {
+                            let max_steps: u64 = block_count + stack_scratch.length;
+                            run_dfs(
+                                block_count,
+                                head_block_index,
+                                deferred_count,
+                                deferred_pred_offsets,
+                                deferred_pred_blocks,
+                                deferred_index_scratch,
+                                seen_scratch,
+                                stack_scratch,
+                                initial_push.depth,
+                                max_steps
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -591,21 +678,25 @@ public machine is_head_block_in_deferred_cycle(
         block_count: u64,
         deferred_index_out: @mutable [u64],
         entry_index: u64
-    )
+    ) -> bool
         requires deferred_count <= deferred_blocks.length && block_count <= deferred_index_out.length && entry_index <= deferred_count
         terminates by deferred_count - entry_index
     {
         transition entry_index < deferred_count {
-            false -> {},
+            false -> true,
             true -> {
                 let block_id: u64 = deferred_blocks[entry_index];
                 match block_id < block_count && block_id < deferred_index_out.length {
-                    true -> {
-                        deferred_index_out[block_id] = entry_index;
-                    },
-                    false -> {}
-                };
-                index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_out, entry_index + 1u64)
+                    false -> false,
+                    true ->
+                        match deferred_index_out[block_id] == NO_DEFERRED_ENTRY {
+                            false -> false,
+                            true -> {
+                                deferred_index_out[block_id] = entry_index;
+                                index_deferred_entries(deferred_blocks, deferred_count, block_count, deferred_index_out, entry_index + 1u64)
+                            }
+                        }
+                }
             }
         }
     }
@@ -652,10 +743,10 @@ public machine is_head_block_in_deferred_cycle(
                 false -> PushPredsResult { hit_or_overflow: false, depth: stack_depth },
                 true -> {
                     let pred_block: u64 = pred_blocks[pred_cursor];
-                    match pred_block == head_block_index {
+                    match pred_block >= block_count || pred_block == head_block_index {
                         true -> PushPredsResult { hit_or_overflow: true, depth: stack_depth },
                         false ->
-                            match pred_block < block_count && pred_block < deferred_index.length && pred_block < seen_scratch.length && deferred_index[pred_block] != NO_DEFERRED_ENTRY
+                            match pred_block < deferred_index.length && pred_block < seen_scratch.length && deferred_index[pred_block] != NO_DEFERRED_ENTRY
                                     && !seen_scratch[pred_block] {
                                 false ->
                                     push_loop(
