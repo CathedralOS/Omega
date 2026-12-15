@@ -142,6 +142,11 @@ public machine test_type_parameter_lowering_and_sparse_reaches()
     params[4u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROPOSITION, has_contract: false };
     let bad_prop: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[..]);
     assert_equal_u8(bad_prop.status, |dl|::TYPE_PARAM_ERR_MISSING_PROPOSITION_CONTRACT);
+
+    // Exhausted reach-ordinal output buffer must fail closed instead of dropping pending reaches.
+    params[4u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROPOSITION, has_contract: true };
+    let reach_overflow: |dl|::TypeParamLoweringSummary = |dl|::classify_type_parameters(@params[..], @mutable reach_ordinals[0u64..1u64]);
+    assert_equal_u8(reach_overflow.status, |dl|::TYPE_PARAM_ERR_CAPACITY);
 }
 
 // 3. Derived const-argument origin walk deduplicates DAG nodes and collects normalization metadata.
@@ -456,6 +461,19 @@ public machine test_wire_schema_eligibility_and_counts()
     };
     let empty_plan: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(empty_input, @good_members[0u64..0u64]);
     assert_equal_bool(empty_plan.eligible, false);
+
+    // Total wire member count overflowing u32 must fail closed instead of wrapping.
+    good_members[1u64] = |ad|::WireCandidateMember { kind: |ad|::WIRE_MEMBER_FIELD, has_identity: true };
+    let overflow_input: |ad|::WireEligibilityInput = |ad|::WireEligibilityInput {
+        type_param_count: 0u32,
+        lifetime_param_count: 0u32,
+        has_default_properties: true,
+        requires_fact_count: 0u32,
+        supply_mode_is_checked_shape: true,
+        retired_identity_count: 4294967295u32
+    };
+    let overflow_plan: |ad|::WireSchemaPlan = |ad|::plan_wire_schema_derivation(overflow_input, @good_members[..]);
+    assert_equal_bool(overflow_plan.eligible, false);
 }
 
 // 13. Mathematical body exposure planning and local assembly block jump label resolution.
