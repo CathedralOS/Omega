@@ -331,7 +331,24 @@ impl Formal {
             .iter()
             .enumerate()
             .filter(|(_, site)| site.kind.contains(&slot));
-        let (position, load) = candidates.next().expect("missing incoming load");
+        let first = candidates.next().expect("missing incoming load");
+        // Selection can emit an unused address before the direct frame load.
+        // Only this exact, adjacent pair may name the same incoming slot.
+        let address = first.1.kind.starts_with("FrameAddress{").then_some(first);
+        let (position, load) = if let Some((prior, row)) = address {
+            assert!(self.scalar.is_none() && row.reads.is_empty());
+            assert_eq!(
+                row.kind,
+                format!(
+                    "FrameAddress{{slot:Incoming{{parameter_index:{index},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
+                )
+            );
+            let next = candidates.next().expect("missing load after address");
+            assert_eq!(next.0, prior + 1, "separated address and load");
+            next
+        } else {
+            first
+        };
         assert!(candidates.next().is_none(), "duplicate incoming load");
         assert_eq!(
             load.kind,
@@ -390,6 +407,14 @@ impl Formal {
             (*destination, None)
         };
         let (raw, place) = writer(position);
+        if let Some((prior, _)) = address {
+            let (temporary, home) = writer(prior);
+            assert_eq!(home, place, "wrong incoming address place");
+            assert_eq!(
+                input.registers[temporary].uses, 0,
+                "incoming address escaped"
+            );
+        }
         if signed && width < 64 {
             let extension = &input.rows[position + 1];
             assert_eq!(
@@ -485,7 +510,7 @@ mod tests {
         );
         let abi = format!("0 0\tSome([])\tSome([{placement}])");
         let arguments = format!(
-            "[Structural {{ target: TargetStructuralArgument {{ destination: {placement} }} }}]"
+            "[Structural {{ target: TargetStructuralArgument {{ source: StructuralHome {{ psi_operation: OperationId(3) }}, destination: {placement} }} }}]"
         );
         let site = "Operation(OperationId(9))";
         let word = "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})";
@@ -493,7 +518,7 @@ mod tests {
             "0~0~{word}~AbiTransport{{instruction:SelectedInstructionId(1),place:PlaceId(5),byte_offset:0}}~None~None~;"
         );
         let caller = format!(
-            "{pointer}1~0~{word}~InstructionScratch{{instruction:SelectedInstructionId(2),operand:1}}~None~None~;!~~0,~;Store64{{slot:Outgoing(OutgoingArgumentSlotId{{invocation_site:{site},argument_index:0,role:Argument}}),byte_offset:0}}#0:8:8~0,~1,~;CallUnit~~~;~~~;!"
+            "{pointer}1~0~{word}~InstructionScratch{{instruction:SelectedInstructionId(2),operand:1}}~None~None~;!FrameAddress{{slot:Local(Structural{{operation:OperationId(3),place:PlaceId(5)}}),byte_offset:0}}#24:8~~0,~;Store64{{slot:Outgoing(OutgoingArgumentSlotId{{invocation_site:{site},argument_index:0,role:Argument}}),byte_offset:0}}#0:8:8~0,~1,~;CallUnit~~~;~~~;!"
         );
         let callee = format!(
             "{pointer}!Load64Frame{{slot:Incoming{{parameter_index:0,abi_stack_byte_offset:0}},byte_offset:0}}~~0,~;~0,~~;!!flow2~0;2~stop~~1~[]~[]~[]~[]~[]~[];"
@@ -505,7 +530,9 @@ mod tests {
                 input.check_stack(outgoing, 2, site, contract, &mut places),
                 0
             );
-            assert_eq!(places, [5]);
+            assert_eq!(places.len(), 1);
+            assert_eq!(places[0].place, 5);
+            places[0].check_origin(0, None, "");
             let mut audit = Incoming::default();
             audit.declare(1, 2, &abi);
             audit.call(1, "Machine(MachineId(2))", contract, 0, 1);
@@ -516,7 +543,33 @@ mod tests {
             audit.finish();
         };
         check(&caller, &callee, &arguments);
+        let temporary = pointer
+            .replace("0~0~", "1~0~")
+            .replace("InstructionId(1)", "InstructionId(0)");
+        let paired = callee.replace(";!Load", &format!(
+            ";{temporary}!FrameAddress{{slot:Incoming{{parameter_index:0,abi_stack_byte_offset:0}},byte_offset:0}}~~1,~;Load"
+        ));
+        let paired_check = |stream: &str| {
+            let input = Input::new(2, 0, "i0,i1,t2,", stream);
+            let mut audit = Incoming::default();
+            audit.declare(1, 2, &abi);
+            audit.check(1, 2, &input, stream, None);
+        };
+        paired_check(&paired);
         for mutation in [
+            paired.replace("FrameAddress", "Load64Frame"),
+            paired.replacen("abi_stack_byte_offset:0", "abi_stack_byte_offset:8", 1),
+            paired.replacen("PlaceId(5)", "PlaceId(6)", 1),
+            paired.replace(";~0,~~;", ";~1,~~;"),
+        ] {
+            assert!(std::panic::catch_unwind(|| paired_check(&mutation)).is_err());
+        }
+        for mutation in [
+            caller.replace("OperationId(3)", "OperationId(4)"),
+            caller.replace("#24:8", "#16:8"),
+            caller.replace("#24:8", "#24:4"),
+            caller.replace("FrameAddress", "Load64Frame"),
+            caller.replace("place:PlaceId(5)})", "place:PlaceId(6)})"),
             caller.replace("#0:8:8", "#8:8:8"),
             caller.replace("~0,~1,", "~1,~1,"),
             caller.replace("Store64", "Store32Frame"),

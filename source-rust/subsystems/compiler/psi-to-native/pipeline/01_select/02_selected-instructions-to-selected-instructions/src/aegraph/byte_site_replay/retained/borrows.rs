@@ -1,6 +1,7 @@
 //! Relate the selected transport place to the sealed caller's typed argument.
 //! Check the intervening Psi operations for shared copies used as stack arguments.
 mod interval;
+use super::super::bindings::Pointer;
 use super::super::visits::{field, list};
 use super::{sealed, source};
 use semantic_vocabulary::{
@@ -17,17 +18,18 @@ struct Call {
     operation: OperationId,
     target: String,
     arguments: String,
-    places: Vec<u64>,
+    places: Vec<Pointer>,
+    signature: String,
 }
 
 impl Borrows {
     pub(in crate::aegraph::byte_site_replay) fn record(
         &mut self,
-        context: (usize, u64),
+        context: (usize, u64, &str),
         site: &str,
         target: &str,
         arguments: &str,
-        places: &[u64],
+        places: &[Pointer],
     ) {
         if places.is_empty() {
             return;
@@ -46,6 +48,16 @@ impl Borrows {
             target: target.into(),
             arguments: arguments.into(),
             places: places.into(),
+            signature: context
+                .2
+                .split('\t')
+                .nth(2)
+                .unwrap()
+                .strip_prefix("Some(")
+                .unwrap()
+                .strip_suffix(')')
+                .unwrap()
+                .into(),
         });
     }
 
@@ -67,6 +79,25 @@ impl Borrows {
         for record in &self.0 {
             let main = inventory.main(record.owner, *fingerprint);
             let caller = module.machine(record.caller).unwrap();
+            let signature = list(&record.signature).collect::<Vec<_>>();
+            let scalars = caller.parameters.len();
+            assert_eq!(
+                signature.len(),
+                scalars + caller.structural_parameters.len(),
+                "wrong caller arity"
+            );
+            for (index, placement) in signature.iter().enumerate() {
+                let shape = field(placement, "shape: ");
+                let locations = field(placement, "locations: ");
+                assert_eq!(list(locations).count(), 1, "split caller parameter");
+                if index < scalars {
+                    assert_eq!(field(shape, "class: "), "Integer");
+                    assert!(matches!(field(shape, "byte_size: "), "1" | "2" | "4" | "8"));
+                } else {
+                    assert_eq!(field(shape, "class: "), "BorrowedReference");
+                    assert!(locations.starts_with("[Indirect { "));
+                }
+            }
             let site = InvocationSite::Operation(record.operation);
             let mut matches = main.invocations.iter().filter(|row| {
                 row.caller == record.caller
@@ -107,7 +138,7 @@ impl Borrows {
                 if !field(destination, "locations: ").contains("pointer: Stack { ") {
                     continue;
                 }
-                let transport = *places.next().expect("missing stack transport");
+                let transport = places.next().expect("missing stack transport");
                 assert_eq!(
                     incoming.pointer_place(record.owner, call.callee.get(), destination),
                     formal.place.get(),
@@ -194,7 +225,22 @@ impl Borrows {
                         format!("EstablishedByteView {{ psi_operation: {:?} }}", literal.id)
                     );
                 }
-                assert_eq!(transport, root.get(), "wrong Psi stack pointer root");
+                assert_eq!(transport.place, root.get(), "wrong Psi stack pointer root");
+                let ordinal = caller
+                    .structural_parameters
+                    .iter()
+                    .position(|parameter| parameter.place == root);
+                if let Some(index) = ordinal {
+                    let placement = signature[scalars + index];
+                    assert_eq!(field(placement, "shape: "), field(destination, "shape: "));
+                    let expected = format!("Placement({placement})");
+                    if root == home {
+                        assert_eq!(origin, expected, "wrong pointer parameter placement");
+                    }
+                    transport.check_origin(scalars, ordinal, &expected);
+                } else {
+                    transport.check_origin(scalars, None, origin);
+                }
                 forwarded += usize::from(actual.place != root);
                 checked += 1;
             }

@@ -409,6 +409,16 @@ uninitialized cycles and missing evidence. The forwarded count covers
 arguments whose Psi place differs from the transport root. The copy count
 covers explicit copies at the argument home.
 
+At the visit and at publication, require the pointer writer itself.
+For the x86 integer convention with one word per argument, derive the
+incoming index from the Psi scalar count and structural parameter order.
+Check the entry copy's exact parameter, place and fixed register view
+or the entry load's index, byte offset and width. For a local address,
+match the structural operation, place, zero offset, size and alignment
+against the call evidence. Compare the storage origins across stages
+without assuming that virtual register numbers survive optimization.
+Older traces that omit a required writer fail this check.
+
 For plain shared copies, require the exact producer before its use in
 the same block. Check the operations between the copy and the call or
 outgoing edge. Allow the audited scalar computations and reads, fresh

@@ -164,6 +164,14 @@ pub(super) fn field<'a>(record: &'a str, name: &str) -> &'a str {
     value
 }
 
+pub(super) const X86_ARGUMENTS: [(&str, u32); 6] = [
+    ("X86Rdi", 24),
+    ("X86Rsi", 20),
+    ("X86Rdx", 15),
+    ("X86Rcx", 10),
+    ("X86R8", 36),
+    ("X86R9", 40),
+];
 impl RegisterInputs {
     // SysV integer argument views in ABI order. A different convention,
     // split scalar or stack value needs separate evidence. Count stack
@@ -179,15 +187,7 @@ impl RegisterInputs {
     ) {
         let mut inputs = call.input_views.iter();
         let mut placements = list(&contract.placements);
-        let mut views = [
-            ("X86Rdi", 24),
-            ("X86Rsi", 20),
-            ("X86Rdx", 15),
-            ("X86Rcx", 10),
-            ("X86R8", 36),
-            ("X86R9", 40),
-        ]
-        .into_iter();
+        let mut views = X86_ARGUMENTS.into_iter();
         assert!(contract.target.starts_with("Machine("), "indirect x86 call");
         let mut offset = 0u64;
         self.calls += 1;
@@ -635,8 +635,8 @@ impl Visits {
         &mut self,
         input: &super::bindings::Input,
         stream: &str,
-        mut audit: Option<((usize, u64), &mut super::retained::Borrows)>,
-    ) -> Vec<u64> {
+        mut audit: Option<((usize, u64, &str), &mut super::retained::Borrows)>,
+    ) -> Vec<super::bindings::Pointer> {
         let mut pointers = Vec::new();
         for call in self.stack.drain(..) {
             let prior = pointers.len();
