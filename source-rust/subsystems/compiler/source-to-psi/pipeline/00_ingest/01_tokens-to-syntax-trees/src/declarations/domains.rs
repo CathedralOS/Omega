@@ -28,12 +28,11 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         ));
     }
     let file_carrier = input.at_punctuation(PunctuationKind::Pipe);
-    let (target_type, bracket_target_label, target_identifier, input) =
+    let (target_type, target_identifier, input) =
         if input.at_punctuation(PunctuationKind::LeftBracket) {
             let (handle, input) =
                 crate::types::references::parse_type_reference_handle(syntax_trees, input)?;
-            let label = type_reference_target_label(syntax_trees, handle);
-            (handle, Some(label), None, input)
+            (handle, None, input)
         } else {
             let (target_name, member, input) = if file_carrier {
                 input.take_file_qualified_head()?
@@ -47,7 +46,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
                 input,
                 crate::types::references::TypePosition::WithoutDomainSuffix,
             )?;
-            (handle, None, Some(member), input)
+            (handle, Some(member), input)
         };
     let input = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
     let (first_segment, mut input) = input.take_identifier()?;
@@ -127,18 +126,30 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     let name = if !include_target && extra_segments.is_empty() {
         first_segment
     } else {
-        let mut qualified_name = String::new();
-        if include_target {
-            if let Some(label) = bracket_target_label.as_deref() {
-                qualified_name.push_str(label);
-            } else if let Some(carrier) = target_identifier.as_ref() {
-                qualified_name.push_str(carrier.as_str(syntax_trees));
-            }
-        }
-        if !qualified_name.is_empty() {
-            qualified_name.push_str("::");
-        }
-        qualified_name.push_str(first_segment.as_str(syntax_trees));
+        let first_name = first_segment.as_str(syntax_trees);
+        let suffix_length = first_name.len()
+            + extra_segments
+                .iter()
+                .map(|(segment, _)| 2 + segment.as_str(syntax_trees).len())
+                .sum::<usize>();
+        let mut qualified_name = if include_target {
+            let mut label = match target_identifier.as_ref() {
+                Some(carrier) => {
+                    let name = carrier.as_str(syntax_trees);
+                    let mut label = String::with_capacity(name.len() + 2 + suffix_length);
+                    label.push_str(name);
+                    label
+                }
+                None => {
+                    type_reference_target_label(syntax_trees, target_type, 0, 2 + suffix_length)
+                }
+            };
+            label.push_str("::");
+            label
+        } else {
+            String::with_capacity(suffix_length)
+        };
+        qualified_name.push_str(first_name);
         for (segment, _) in &extra_segments {
             qualified_name.push_str("::");
             qualified_name.push_str(segment.as_str(syntax_trees));
@@ -302,23 +313,37 @@ fn parse_domain_alias<'tokens, 'source>(
     Ok((DomainAliasDefinition { constituents }, input))
 }
 
-fn type_reference_target_label(syntax_trees: &SyntaxTrees, handle: TypeReferenceHandle) -> String {
-    match syntax_trees.type_references.type_reference(handle) {
-        TypeReferenceNode::Slice { element_type } => {
-            format!(
-                "[{}]",
-                type_reference_target_label(syntax_trees, *element_type)
-            )
+// Size the entire spelling on the way down. Only the exposed name
+// normalizes fixed lengths to N. The original type keeps every bound.
+fn type_reference_target_label(
+    syntax_trees: &SyntaxTrees,
+    handle: TypeReferenceHandle,
+    depth: usize,
+    suffix_length: usize,
+) -> String {
+    let node = syntax_trees.type_references.type_reference(handle);
+    let (element_type, closing) = match node {
+        TypeReferenceNode::Slice { element_type } => (*element_type, "]"),
+        TypeReferenceNode::FixedArray { element_type, .. } => (*element_type, "; N]"),
+        _ => {
+            let element = match node {
+                TypeReferenceNode::Named(name) => name.as_str(syntax_trees),
+                _ => "?",
+            };
+            let mut label = String::with_capacity(depth + element.len() + suffix_length);
+            label.extend(std::iter::repeat_n('[', depth));
+            label.push_str(element);
+            return label;
         }
-        TypeReferenceNode::FixedArray { element_type, .. } => {
-            format!(
-                "[{}; N]",
-                type_reference_target_label(syntax_trees, *element_type)
-            )
-        }
-        TypeReferenceNode::Named(name) => name.as_str(syntax_trees).to_owned(),
-        _ => "?".to_owned(),
-    }
+    };
+    let mut label = type_reference_target_label(
+        syntax_trees,
+        element_type,
+        depth + 1,
+        suffix_length + closing.len(),
+    );
+    label.push_str(closing);
+    label
 }
 
 /*

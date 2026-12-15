@@ -27,6 +27,55 @@ fn assert_path_member_count(
 }
 
 #[test]
+fn domain_target_labels_normalize_only_exposed_array_bounds() {
+    let source = "domain [[[[u8; 31]]; 3]]::Live requires self[0][0][0][0] > 0; domain<Element> [Element]::View;";
+    let parsed = crate::tests::parse_source(source);
+    let domains = crate::tests::root_domains(&parsed);
+    let [fixed, generic] = domains.as_slice() else {
+        panic!("expected two domain declarations");
+    };
+    assert_eq!(fixed.name.as_str(&parsed), "[[[[u8; N]]; N]]::Live");
+    let span = fixed.name.source_span().span;
+    assert_eq!(&source[span.start..span.end], "Live");
+    assert_eq!(generic.name.as_str(&parsed), "View");
+    let mut target = fixed.target_type;
+    for bound in [3, 31] {
+        let TypeReferenceNode::Slice { element_type } =
+            parsed.type_references.type_reference(target)
+        else {
+            panic!("expected a slice");
+        };
+        let TypeReferenceNode::FixedArray {
+            element_type,
+            length: syntax_trees::types::FixedArrayLength::Literal(length),
+        } = parsed.type_references.type_reference(*element_type)
+        else {
+            panic!("expected a fixed array");
+        };
+        assert_eq!(*length, bound);
+        target = *element_type;
+    }
+}
+
+#[test]
+fn domain_target_labels_keep_path_members_and_file_qualifiers() {
+    for (source, expected) in [
+        (
+            "domain [Packet /* gap */ :: Header]::Valid;",
+            "[Packet::Header]::Valid",
+        ),
+        (
+            "domain [|wire|::Byte]::Valid; use wire.omg;",
+            "[|wire|::Byte]::Valid",
+        ),
+    ] {
+        let parsed = crate::tests::parse_source(source);
+        let domain = crate::tests::root_domain(&parsed, "expected an array domain");
+        assert_eq!(domain.name.as_str(&parsed), expected);
+    }
+}
+
+#[test]
 fn logical_domain_subject_preserves_ordinary_machine_operands() {
     let source = r#"
         data Player { health: u64; }
