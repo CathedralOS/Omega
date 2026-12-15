@@ -14,8 +14,9 @@ pub(in crate::aegraph::byte_site_replay) struct Quote {
     operation: OperationId,
     place: u64,
 }
+mod joins;
 struct Index {
-    difference: Option<([ValueId; 2], bool)>,
+    difference: Option<([ValueId; 2], Option<joins::Join>)>,
     values: [ValueId; 3],
     mask: Option<(u8, u64)>,
 }
@@ -109,7 +110,10 @@ impl Input {
             );
             assert!(operands.next().is_none());
             let right = &self.registers[source.reads[1]];
-            let parameter = right.producer.is_none();
+            let parameter = right
+                .producer
+                .is_none()
+                .then(|| self.index_join(source.reads[1]));
             if let Some(position) = right.producer {
                 assert_eq!(right.definitions, 1);
                 assert_eq!(self.rows[position].kind, "Load8Indexed");
@@ -172,15 +176,16 @@ impl Index {
             else {
                 panic!("missing index difference {:?}", definition(machine, source))
             };
-            let (operands, parameter) = self.difference.unwrap();
-            assert_eq!(operands, [*left, *right]);
+            let (operands, parameter) = self.difference.as_ref().unwrap();
+            assert_eq!(*operands, [*left, *right]);
             assert_eq!(
                 machine
                     .blocks
                     .iter()
                     .any(|block| block.parameters.iter().any(|value| value.id == *right)),
-                parameter
+                parameter.is_some()
             );
+            let parameter = parameter.as_ref().map(|join| join.check(machine, *right));
             Calculation::Bias {
                 immediate,
                 parameter,

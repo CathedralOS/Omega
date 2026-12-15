@@ -694,13 +694,21 @@ subtraction for every lookup, in load order, and trace the left operand
 to a zero-extending indexed byte load. Pair live uses in code order
 with selections for each payload. When both selected operands come
 from byte loads, require distinct decoded loads even through copies.
-A jump immediately after another
-jump contributes no path if neither a direct branch nor a call enters
-it. The comparison assumes System V register preservation and private
-spill slots across calls. It checks explicit stack-relative writes,
-including partial overlaps. It does not establish stack non-aliasing,
-external entries, the physical origin of right-hand block parameters or the address
-inputs of the byte load and masked source load.
+For a right-hand block parameter, require `edges1` in the final
+operand evidence. Check exactly two incoming copies, one
+from a signed constant and one from a widened byte read. Compare their
+value IDs with the Psi arguments for that parameter slot. Follow the
+decoded operand to both producers. Check the unsigned branch to the
+byte path, any secondary bounds branch to the fallback, the immediate,
+the byte load and the two stores to the same stack slot. Require
+separate constant and byte producers in subtraction order.
+
+A jump immediately after another jump contributes no path if neither
+a direct branch nor a call enters it. The comparison assumes System V
+register preservation and private spill slots across calls. It checks
+explicit stack-relative writes, including partial overlaps. It does
+not establish stack non-aliasing, external entries, the operands of
+each guard or the address inputs of the byte and masked source loads.
 
 For consecutive byte-array addresses, follow selected copies to a guard
 and two byte loads, or count stack views with matching constant lengths.
