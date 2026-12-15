@@ -1548,3 +1548,49 @@ public machine test_dijkstra_copy_gap()
         }
     }
 }
+
+public machine test_directional_and_aliased_homes()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let views: [|es|::ViewSpec; 3] = [
+        |es|::ViewSpec { read_mask: 1u64, write_mask: 3u64, saved_mask: 0u64 },
+        |es|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 },
+        |es|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 0u64 }
+    ];
+    let masks: [u64; 2] = [1u64, 6u64];
+    let edges: [|es|::SolverEdge; 2] = [
+        |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 },
+        |es|::SolverEdge { left_domain: 1u64, right_domain: 0u64 }
+    ];
+    mutable homes: [u64; 2];
+    require_ok(|production|::place_homes(@views[..], @masks[..], @edges[0u64..0u64], @edges[0u64..1u64], @edges[0u64..0u64], false, @mutable homes[..]));
+    require_ok(homes[1] == 2u64);
+    require_ok(|production|::place_homes(@views[..], @masks[..], @edges[0u64..0u64], @edges[1u64..2u64], @edges[0u64..0u64], false, @mutable homes[..]));
+    require_ok(homes[1] == 1u64);
+    require_ok(!|production|::place_homes(@views[..], @masks[..], @edges[0u64..1u64], @edges[0u64..0u64], @edges[0u64..0u64], true, @mutable homes[..]));
+    require_ok(homes[1] == 1u64);
+    require_ok(|production|::place_homes(@views[..], @masks[..], @edges[0u64..1u64], @edges[0u64..0u64], @edges[0u64..0u64], false, @mutable homes[..]));
+    require_ok(homes[1] == 2u64);
+}
+
+public machine test_fanout_moves_blocker_to_third_view()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let views: [|es|::ViewSpec; 3] = [
+        |es|::ViewSpec { read_mask: 1u64, write_mask: 1u64, saved_mask: 0u64 },
+        |es|::ViewSpec { read_mask: 2u64, write_mask: 2u64, saved_mask: 0u64 },
+        |es|::ViewSpec { read_mask: 4u64, write_mask: 4u64, saved_mask: 0u64 }
+    ];
+    let masks: [u64; 5] = [5u64, 3u64, 1u64, 1u64, 1u64];
+    let edges: [|es|::SolverEdge; 4] = [
+        |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 },
+        |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 },
+        |es|::SolverEdge { left_domain: 1u64, right_domain: 3u64 },
+        |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 }
+    ];
+    mutable homes: [u64; 5] = [0u64, 1u64, 0u64, 0u64, 0u64];
+    require_ok(|production|::place_homes(@views[..], @masks[..], @edges[0u64..1u64], @edges[0u64..0u64], @edges[1u64..4u64], true, @mutable homes[..]));
+    require_ok(homes[0] == 2u64 && homes[1] == 0u64);
+}

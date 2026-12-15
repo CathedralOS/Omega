@@ -14,25 +14,37 @@ use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 use {home_assignment}/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
 
-const MAX_TRACKED_VREGS: u64 = 64u64;
+const MAX_TRACKED_VREGS: u64 = 1025u64;
 const MAX_PHYS_POOL: u64 = 16u64;
 const FRAME_ALIGN_BYTES: u64 = 16u64;
 
+// Scalar selected instructions have at most two incoming operands and
+// one copy per destination. They do not have early-clobber rows.
+data SelectedDomains {
+    domain_count: u64;
+    interference_len: u64;
+    copies_len: u64;
+    domain_masks: [u64; 1024];
+    views: [|exact|::ViewSpec; 16];
+    interference: [|exact|::SolverEdge; 4096];
+    copies: [|exact|::SolverEdge; 1024];
+}
+
 data VregAllocationState {
-    problem: |exact|::SolverProblem;
-    homes: [u64; 32];
+    problem: SelectedDomains;
+    homes: [u64; 1024];
     planned: bool;
-    domain_of: [u64; 64];
-    vregs: [u64; 32];
-    first_point: [u64; 64];
-    copy_from: [u64; 64];
-    across_call: [bool; 64];
+    domain_of: [u64; 1025];
+    vregs: [u64; 1024];
+    first_point: [u64; 1025];
+    copy_from: [u64; 1025];
+    across_call: [bool; 1025];
     last_call: u64;
     saved_views: u64;
-    defined: [bool; 64];
-    last_use: [u64; 64];
-    assigned_preg: [u8; 64];
-    assigned_spill: [u16; 64];
+    defined: [bool; 1025];
+    last_use: [u64; 1025];
+    assigned_preg: [u8; 1025];
+    assigned_spill: [u16; 1025];
     pool_reg_codes: [u8; 16];
     pool_is_callee_saved: [bool; 16];
     pool_in_use_by_vreg: [u64; 16];
@@ -117,7 +129,6 @@ machine init_vreg_state(
     state.problem.domain_count = 0u64;
     state.problem.interference_len = 0u64;
     state.problem.copies_len = 0u64;
-    state.problem.early_len = 0u64;
     state.saved_views = 0u64;
     state.last_call = 0u64;
     state.planned = false;
@@ -215,7 +226,7 @@ machine init_vreg_state(
     {
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
-                target.domain_of[vreg_index] = 32u64;
+                target.domain_of[vreg_index] = 1024u64;
                 target.first_point[vreg_index] = 0u64;
                 target.across_call[vreg_index] = false;
                 target.defined[vreg_index] = false;
@@ -293,7 +304,7 @@ machine record_definition(
     match vreg > 0u64 && vreg < MAX_TRACKED_VREGS {
         true -> {
             let index: u64 = state.problem.domain_count;
-            match index < 32u64 && state.domain_of[vreg] == 32u64 {
+            match index < 1024u64 && state.domain_of[vreg] == 1024u64 {
                 true -> {
                     state.domain_of[vreg] = index;
                     state.vregs[index] = vreg;
@@ -302,7 +313,7 @@ machine record_definition(
                     state.problem.domain_count = index + 1u64;
                 },
                 false -> {
-                    state.problem.domain_count = 33u64;
+                    state.problem.domain_count = 1025u64;
                 }
             };
         },
@@ -339,7 +350,7 @@ machine connect_previous(
     vreg: u64,
     peer: u64
 ) -> bool
-    requires peer <= domain && domain < 32u64 && vreg < MAX_TRACKED_VREGS
+    requires peer <= domain && domain < 1024u64 && vreg < MAX_TRACKED_VREGS
     terminates by domain - peer
 {
     transition peer < domain {
@@ -355,17 +366,17 @@ machine connect_previous(
                     let edge: |exact|::SolverEdge = |exact|::SolverEdge { left_domain: peer, right_domain: domain };
                     let index: u64 = state.problem.interference_len;
                     let vote: u64 = state.problem.copies_len;
-                    transition (overlaps && index >= 128u64) || (copy && vote >= 128u64) {
+                    transition (overlaps && index >= 4096u64) || (copy && vote >= 1024u64) {
                         true -> false,
                         false -> {
-                            match overlaps && index < 128u64 {
+                            match overlaps && index < 4096u64 {
                                 true -> {
                                     state.problem.interference[index] = edge;
                                     state.problem.interference_len = index + 1u64;
                                 },
                                 false -> {}
                             };
-                            match copy && vote < 128u64 {
+                            match copy && vote < 1024u64 {
                                 true -> {
                                     state.problem.copies[vote] = edge;
                                     state.problem.copies_len = vote + 1u64;
@@ -385,10 +396,10 @@ machine build_domains(
     state: @mutable VregAllocationState,
     domain: u64
 ) -> bool
-    requires domain <= 32u64
-    terminates by 32u64 - domain
+    requires domain <= 1024u64
+    terminates by 1024u64 - domain
 {
-    transition domain < state.problem.domain_count && domain < 32u64 {
+    transition domain < state.problem.domain_count && domain < 1024u64 {
         false -> true,
         true -> {
             let vreg: u64 = state.vregs[domain];
@@ -439,14 +450,30 @@ machine plan_registers(
     state: @mutable VregAllocationState
 ) -> bool {
     let count: u64 = state.problem.domain_count;
-    transition count > 32u64 || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
+    transition count > 1024u64 || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
         true -> false,
         false -> {
-            state.problem.view_count = state.pool_len;
             initialize_views(state, 0u64);
             transition build_domains(state, 0u64) {
                 false -> false,
-                true -> |production|::place_scalar_homes(@state.problem, @mutable state.homes[0u64..count])
+                true -> {
+                    let conflicts: u64 = state.problem.interference_len;
+                    let copies: u64 = state.problem.copies_len;
+                    let views: u64 = state.pool_len;
+                    transition conflicts <= 4096u64 && copies <= 1024u64 && views <= MAX_PHYS_POOL {
+                        false -> false,
+                        true ->
+                            |production|::place_homes(
+                                @state.problem.views[0u64..views],
+                                @state.problem.domain_masks[0u64..count],
+                                @state.problem.interference[0u64..conflicts],
+                                @state.problem.interference[0u64..0u64],
+                                @state.problem.copies[0u64..copies],
+                                false,
+                                @mutable state.homes[0u64..count]
+                            )
+                    }
+                }
             }
         }
     }
@@ -572,7 +599,7 @@ machine allocate_destination_vreg(
                             ;
                             let domain: u64 = state.domain_of[vreg_id];
                             let free_slot: u64 = match
-                            state.planned && domain < 32u64 {
+                            state.planned && domain < 1024u64 {
                                 true -> state.homes[domain], false -> find_free_pool_slot(state, 0u64, limit, state.across_call[vreg_id])
                             }
                             ;
