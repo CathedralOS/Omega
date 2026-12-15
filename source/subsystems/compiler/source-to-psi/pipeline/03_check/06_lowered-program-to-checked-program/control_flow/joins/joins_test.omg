@@ -448,6 +448,32 @@ public machine test_forwarded_view_roots_and_monotone_bounds_worklists()
     );
     assert_true(m_left == 0u64);
     assert_true(bound_masks[0u64] == 1u8 && bound_masks[1u64] == 1u8 && bound_masks[2u64] == 1u8 && bound_masks[3u64] == 3u8);
+
+    // Malformed CSR ranges (end > targets.length) must return non-zero instead of falsely reporting convergence.
+    let bad_m_offsets: [u32; 5] = [0u32, 9u32, 9u32, 9u32, 9u32];
+    mutable bad_masks: [u8; 4] = [1u8, 3u8, 3u8, 3u8];
+    let bad_m_left: u64 = |inf|::solve_monotone_bound_drops_worklist(
+        4u64,
+        @bad_m_offsets[..],
+        @m_targets[..],
+        @m_preserves[..],
+        @mutable bad_masks[..],
+        @mutable m_in_wl[..],
+        @mutable m_wl[..]
+    );
+    assert_true(bad_m_left != 0u64);
+
+    let bad_v_offsets: [u32; 6] = [0u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    let bad_v_left: u64 = |inf|::solve_forwarded_view_roots_worklist(
+        5u64,
+        @bad_v_offsets[..],
+        @edge_targets[..],
+        @edge_exacts[..],
+        @mutable roots[..],
+        @mutable in_worklist[..],
+        @mutable worklist[..]
+    );
+    assert_true(bad_v_left != 0u64);
 }
 
 public machine test_dominance_entry_rows_append_and_collect()

@@ -2991,6 +2991,11 @@ public machine check_subslice_goal(
     }
 }
 
+data PredPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine push_cfg_predecessors_step(
     pred_blocks: @[u64],
     edge_start: u64,
@@ -2999,18 +3004,18 @@ machine push_cfg_predecessors_step(
     block_count: u64,
     pending_stack: @mutable [u64],
     pending_count: u64
-) -> u64
+) -> PredPushResult
     requires edge_start <= edge_end && edge_end <= pred_blocks.length && edge_cursor <= edge_end
     requires pending_count <= pending_stack.length
-    ensures result <= pending_stack.length
+    ensures result.len <= pending_stack.length
     terminates by edge_end - edge_cursor
 {
     match edge_cursor < edge_end {
-        false -> pending_count,
+        false -> PredPushResult { ok: true, len: pending_count },
         true -> {
             let pred_block: u64 = pred_blocks[edge_cursor];
             match pred_block < block_count && pending_count < pending_stack.length {
-                false -> push_cfg_predecessors_step(pred_blocks, edge_start, edge_end, edge_cursor + 1u64, block_count, pending_stack, pending_count),
+                false -> PredPushResult { ok: false, len: pending_count },
                 true -> {
                     pending_stack[pending_count] = pred_block;
                     push_cfg_predecessors_step(pred_blocks, edge_start, edge_end, edge_cursor + 1u64, block_count, pending_stack, pending_count + 1u64)
@@ -3034,45 +3039,22 @@ machine repeated_extent_dfs_step(
     requires pending_count <= pending_stack.length
     terminates by steps_remaining
 {
-    match pending_count == 0u64 || steps_remaining == 0u64 {
+    match pending_count == 0u64 {
         true -> false,
-        false -> {
-            let top_index: u64 = pending_count - 1u64;
-            let current_block: u64 = pending_stack[top_index];
-            match current_block == origin_block {
+        false ->
+            match steps_remaining == 0u64 {
                 true -> true,
-                false ->
-                    match current_block < block_count {
+                false -> {
+                    let top_index: u64 = pending_count - 1u64;
+                    let current_block: u64 = pending_stack[top_index];
+                    match current_block == origin_block {
+                        true -> true,
                         false ->
-                            repeated_extent_dfs_step(
-                                origin_block,
-                                block_count,
-                                pred_offsets,
-                                pred_blocks,
-                                seen,
-                                pending_stack,
-                                top_index,
-                                steps_remaining - 1u64
-                            ),
-                        true ->
-                            match seen[current_block] {
+                            match current_block < block_count {
+                                false -> true,
                                 true ->
-                                    repeated_extent_dfs_step(
-                                        origin_block,
-                                        block_count,
-                                        pred_offsets,
-                                        pred_blocks,
-                                        seen,
-                                        pending_stack,
-                                        top_index,
-                                        steps_remaining - 1u64
-                                    ),
-                                false -> {
-                                    seen[current_block] = true;
-                                    let edge_start: u64 = pred_offsets[current_block];
-                                    let edge_end: u64 = pred_offsets[current_block + 1u64];
-                                    match edge_start <= edge_end && edge_end <= pred_blocks.length {
-                                        false ->
+                                    match seen[current_block] {
+                                        true ->
                                             repeated_extent_dfs_step(
                                                 origin_block,
                                                 block_count,
@@ -3083,38 +3065,50 @@ machine repeated_extent_dfs_step(
                                                 top_index,
                                                 steps_remaining - 1u64
                                             ),
-                                        true -> {
-                                            let next_pending: u64 = push_cfg_predecessors_step(
-                                                pred_blocks,
-                                                edge_start,
-                                                edge_end,
-                                                edge_start,
-                                                block_count,
-                                                pending_stack,
-                                                top_index
-                                            );
-                                            repeated_extent_dfs_step(
-                                                origin_block,
-                                                block_count,
-                                                pred_offsets,
-                                                pred_blocks,
-                                                seen,
-                                                pending_stack,
-                                                next_pending,
-                                                steps_remaining - 1u64
-                                            )
+                                        false -> {
+                                            seen[current_block] = true;
+                                            let edge_start: u64 = pred_offsets[current_block];
+                                            let edge_end: u64 = pred_offsets[current_block + 1u64];
+                                            match edge_start <= edge_end && edge_end <= pred_blocks.length {
+                                                false -> true,
+                                                true -> {
+                                                    let pushed: PredPushResult = push_cfg_predecessors_step(
+                                                        pred_blocks,
+                                                        edge_start,
+                                                        edge_end,
+                                                        edge_start,
+                                                        block_count,
+                                                        pending_stack,
+                                                        top_index
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> true,
+                                                        true ->
+                                                            repeated_extent_dfs_step(
+                                                                origin_block,
+                                                                block_count,
+                                                                pred_offsets,
+                                                                pred_blocks,
+                                                                seen,
+                                                                pending_stack,
+                                                                pushed.len,
+                                                                steps_remaining - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
                     }
+                }
             }
-        }
     }
 }
 
 // 1:1 port of `byte_views.rs::repeated_extent`.
 // Returns true iff `origin_block` can reach itself backward through CFG predecessors (is in a cycle).
+// Conservatively returns true on invalid origin/CSR spans, stack overflow, or budget exhaustion.
 public machine is_repeated_extent_block(
     origin_block: u64,
     block_count: u64,
@@ -3126,17 +3120,22 @@ public machine is_repeated_extent_block(
     requires block_count <= seen.length && block_count < pred_offsets.length
 {
     match origin_block < block_count {
-        false -> false,
+        false -> true,
         true -> {
             let _cleared: u64 = zero_bool_array_step(seen, block_count, 0u64);
             let edge_start: u64 = pred_offsets[origin_block];
             let edge_end: u64 = pred_offsets[origin_block + 1u64];
             match edge_start <= edge_end && edge_end <= pred_blocks.length {
-                false -> false,
+                false -> true,
                 true -> {
-                    let initial_pending: u64 = push_cfg_predecessors_step(pred_blocks, edge_start, edge_end, edge_start, block_count, pending_stack, 0u64);
-                    let step_budget: u64 = saturating_add_u64(saturating_add_u64(block_count, pred_blocks.length), 1u64);
-                    repeated_extent_dfs_step(origin_block, block_count, pred_offsets, pred_blocks, seen, pending_stack, initial_pending, step_budget)
+                    let initial: PredPushResult = push_cfg_predecessors_step(pred_blocks, edge_start, edge_end, edge_start, block_count, pending_stack, 0u64);
+                    match initial.ok {
+                        false -> true,
+                        true -> {
+                            let step_budget: u64 = saturating_add_u64(saturating_add_u64(block_count, pred_blocks.length), 1u64);
+                            repeated_extent_dfs_step(origin_block, block_count, pred_offsets, pred_blocks, seen, pending_stack, initial.len, step_budget)
+                        }
+                    }
                 }
             }
         }
