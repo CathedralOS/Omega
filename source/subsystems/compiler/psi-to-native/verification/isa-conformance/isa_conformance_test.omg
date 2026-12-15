@@ -285,4 +285,37 @@ public machine test_system_call_and_effect_catalog_conformance()
         effects_verdict
     );
     require_true(summary.all_passed && summary.architecture == |harness|::ARCH_X86_64);
+
+    // 5. x86_64 r12 narrow load must emit mandatory SIB byte 0x24 (`41 0f b6 04 24` for offset 0).
+    let r12_fp: |narrow|::NarrowLoadFootprint = |narrow|::encode_narrow_load(
+        |harness|::ARCH_X86_64,
+        |narrow|::load_kind_for_width(1u16, 0u32),
+        |harness|::MachineAlternativeKey { family: |harness|::ALTERNATIVE_FAMILY_LOAD8, variant: 0u16 },
+        |harness|::register_view_list_two(12u16, 0u16),
+        0i64
+    );
+    require_true(r12_fp.ok && r12_fp.stream.length == 5u64);
+    require_true(r12_fp.stream.bytes[0u64] == 65u8 && r12_fp.stream.bytes[1u64] == 15u8 && r12_fp.stream.bytes[2u64] == 182u8 && r12_fp.stream.bytes[3u64] == 4u8
+        && r12_fp.stream.bytes[4u64] == 36u8);
+
+    // 6. Unknown architecture, target profile, bit index, over-capacity roster, and over-arity syscall fail closed.
+    let bad_arch_fp: |narrow|::NarrowLoadFootprint = |narrow|::encode_narrow_load(
+        99u8,
+        |narrow|::load_kind_for_width(1u16, 0u32),
+        |harness|::MachineAlternativeKey { family: |harness|::ALTERNATIVE_FAMILY_LOAD8, variant: 0u16 },
+        |harness|::register_view_list_two(1u16, 0u16),
+        0i64
+    );
+    require_true(!bad_arch_fp.ok);
+    require_true(|harness|::target_architecture(99u8) == 0u8);
+    require_true(|harness|::target_operating_system(99u8) == 0u8);
+    require_true(|harness|::single_bit_mask_u8(8u8) == 0u8);
+    require_true(|syscall|::build_linux_syscall_row(|harness|::ARCH_X86_64, 7u64).operand_count == 0u64);
+    require_true(|syscall|::build_linux_syscall_row(99u8, 0u64).operand_count == 0u64);
+
+    mutable over_roster: |narrow|::NarrowLoadRoster;
+    over_roster.base_count = 9u64;
+    mutable dummy_exact: |narrow|::NarrowLoadExact;
+    let over_verdict: |harness|::ConformanceVerdict = |narrow|::run_narrow_load_conformance(|harness|::ARCH_X86_64, over_roster, dummy_exact);
+    require_true(!over_verdict.passed && over_verdict.failure_code == |narrow|::NARROW_LOAD_ERR_ROSTER_CAPACITY);
 }

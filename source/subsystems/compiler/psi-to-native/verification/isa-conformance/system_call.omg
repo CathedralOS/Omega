@@ -151,7 +151,11 @@ public machine expected_linux_syscall_view(
                                                 false ->
                                                     match operand_index == 5u64 {
                                                         true -> 8u16,
-                                                        false -> 9u16
+                                                        false ->
+                                                            match operand_index == 6u64 {
+                                                                true -> 9u16,
+                                                                false -> 65535u16
+                                                            }
                                                     }
                                             }
                                     }
@@ -159,30 +163,38 @@ public machine expected_linux_syscall_view(
                     }
             },
         false ->
-            // AArch64 Linux ABI: x0(0) return, args x0..x5 (represented distinctly as 0..6 for 7-operand slot roster)
-            match operand_index == 0u64 {
-                true -> 0u16,
-                false ->
-                    match operand_index == 1u64 {
-                        true -> 1u16,
+            match architecture == |harness|::ARCH_AARCH64 {
+                true ->
+                    // AArch64 Linux ABI: x0(0) return, args x0..x5 (represented distinctly as 0..6 for 7-operand slot roster)
+                    match operand_index == 0u64 {
+                        true -> 0u16,
                         false ->
-                            match operand_index == 2u64 {
-                                true -> 2u16,
+                            match operand_index == 1u64 {
+                                true -> 1u16,
                                 false ->
-                                    match operand_index == 3u64 {
-                                        true -> 3u16,
+                                    match operand_index == 2u64 {
+                                        true -> 2u16,
                                         false ->
-                                            match operand_index == 4u64 {
-                                                true -> 4u16,
+                                            match operand_index == 3u64 {
+                                                true -> 3u16,
                                                 false ->
-                                                    match operand_index == 5u64 {
-                                                        true -> 5u16,
-                                                        false -> 6u16
+                                                    match operand_index == 4u64 {
+                                                        true -> 4u16,
+                                                        false ->
+                                                            match operand_index == 5u64 {
+                                                                true -> 5u16,
+                                                                false ->
+                                                                    match operand_index == 6u64 {
+                                                                        true -> 6u16,
+                                                                        false -> 65535u16
+                                                                    }
+                                                            }
                                                     }
                                             }
                                     }
                             }
-                    }
+                    },
+                false -> 65535u16
             }
     }
 }
@@ -194,7 +206,11 @@ public machine canonical_linux_syscall_clobbers(
 {
     match architecture == |harness|::ARCH_X86_64 {
         true -> |harness|::register_view_list_two(1u16, 11u16), // rcx, r11
-        false -> |harness|::register_view_list_two(8u16, 16u16) // x8, x16
+        false ->
+            match architecture == |harness|::ARCH_AARCH64 {
+                true -> |harness|::register_view_list_two(8u16, 16u16), // x8, x16
+                false -> |harness|::register_view_list_empty()
+            }
     }
 }
 
@@ -205,16 +221,23 @@ public machine build_linux_syscall_row(
     reaches none
 {
     mutable row: SystemCallConstraintRow;
-    let clamped_arity: u64 = match arity <= 6u64 {
-        true -> arity,
-        false -> 6u64
-    };
-    row.key_family = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
-    row.key_variant = clamped_arity as u16;
-    row.operand_count = clamped_arity + 1u64;
-    row.clobbers = canonical_linux_syscall_clobbers(architecture);
-    fill_operands(architecture, 0u64, row.operand_count, @mutable row);
-    row
+    match (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && arity <= 6u64 {
+        false -> {
+            row.key_family = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+            row.key_variant = 65535u16;
+            row.operand_count = 0u64;
+            row.clobbers = |harness|::register_view_list_empty();
+            row
+        },
+        true -> {
+            row.key_family = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+            row.key_variant = arity as u16;
+            row.operand_count = arity + 1u64;
+            row.clobbers = canonical_linux_syscall_clobbers(architecture);
+            fill_operands(architecture, 0u64, row.operand_count, @mutable row);
+            row
+        }
+    }
 
     machine fill_operands(
         target_arch: u8,
@@ -252,8 +275,8 @@ public machine encode_system_call(
     reaches none
 {
     let architecture: u8 = |harness|::target_architecture(target_profile);
-    let basic_valid: bool = |harness|::target_supports_linux_system_call(target_profile) && syscall_number >= 0i64 && views.count >= 1u64 && views.count <= 7u64
-        && accesses.length == views.count;
+    let basic_valid: bool = |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64)
+        && syscall_number >= 0i64 && views.count >= 1u64 && views.count <= 7u64 && accesses.length == views.count;
     match basic_valid && operands_match_abi(architecture, views, accesses, 0u64, views.count) {
         false -> system_call_encoding_invalid(),
         true -> {

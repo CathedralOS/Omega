@@ -116,7 +116,11 @@ public machine target_architecture(
 {
     match target_profile == TARGET_PROFILE_LINUX_X86_64 || target_profile == TARGET_PROFILE_MACOS_X86_64 || target_profile == TARGET_PROFILE_WINDOWS_X86_64 {
         true -> ARCH_X86_64,
-        false -> ARCH_AARCH64
+        false ->
+            match target_profile == TARGET_PROFILE_LINUX_ARM64 || target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64 {
+                true -> ARCH_AARCH64,
+                false -> 0u8
+            }
     }
 }
 
@@ -130,7 +134,11 @@ public machine target_operating_system(
         false ->
             match target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_MACOS_X86_64 {
                 true -> TARGET_OS_MACOS,
-                false -> TARGET_OS_WINDOWS
+                false ->
+                    match target_profile == TARGET_PROFILE_WINDOWS_X86_64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64 {
+                        true -> TARGET_OS_WINDOWS,
+                        false -> 0u8
+                    }
             }
     }
 }
@@ -291,7 +299,11 @@ public machine single_bit_mask_u8(
                                                 false ->
                                                     match bit_index == 6u8 {
                                                         true -> 64u8,
-                                                        false -> 128u8
+                                                        false ->
+                                                            match bit_index == 7u8 {
+                                                                true -> 128u8,
+                                                                false -> 0u8
+                                                            }
                                                     }
                                             }
                                     }

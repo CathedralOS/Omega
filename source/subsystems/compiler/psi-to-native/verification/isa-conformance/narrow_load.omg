@@ -28,6 +28,7 @@ public const NARROW_LOAD_ERR_EXACT_STREAM_MISMATCH: u32 = 2013u32;
 public const NARROW_LOAD_ERR_SIGNED_OPCODE_ACCEPTED: u32 = 2014u32;
 public const NARROW_LOAD_ERR_INVALID_VIEW_ADMITTED: u32 = 2015u32;
 public const NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED: u32 = 2016u32;
+public const NARROW_LOAD_ERR_ROSTER_CAPACITY: u32 = 2017u32;
 
 public data SelectedLoadKind [copy] {
     kind: u8;
@@ -152,7 +153,11 @@ public machine encode_narrow_load(
             let destination: u16 = operands.views[1u64];
             match architecture == |harness|::ARCH_AARCH64 {
                 true -> encode_aarch64_narrow_load(width, base, destination, kind.byte_offset),
-                false -> encode_x86_64_narrow_load(width, base, destination, kind.byte_offset)
+                false ->
+                    match architecture == |harness|::ARCH_X86_64 {
+                        true -> encode_x86_64_narrow_load(width, base, destination, kind.byte_offset),
+                        false -> footprint_invalid()
+                    }
             }
         }
     }
@@ -244,6 +249,7 @@ public machine encode_narrow_load(
                     false -> 128u8
                 };
                 let modrm: u8 = mod_bits | (reg_bits * 8u8) | rm_bits;
+                let need_sib: bool = rm_bits == 4u8;
 
                 let cursor: u64 = match need_rex {
                     true -> 1u64,
@@ -258,16 +264,23 @@ public machine encode_narrow_load(
                 stream.bytes[cursor] = 15u8; // 0x0f
                 stream.bytes[cursor + 1u64] = opcode_second;
                 stream.bytes[cursor + 2u64] = modrm;
+                let disp_cursor: u64 = match need_sib {
+                    true -> {
+                        stream.bytes[cursor + 3u64] = 36u8; // 0x24 SIB: scale=1, index=none(4), base=4(+REX.B=r12)
+                        cursor + 4u64
+                    },
+                    false -> cursor + 3u64
+                };
                 match use_disp0 {
                     true -> {
-                        stream.length = cursor + 3u64;
+                        stream.length = disp_cursor;
                     },
                     false -> {
-                        stream.bytes[cursor + 3u64] = (byte_offset & 255u32) as u8;
-                        stream.bytes[cursor + 4u64] = ((byte_offset / 256u32) & 255u32) as u8;
-                        stream.bytes[cursor + 5u64] = ((byte_offset / 65536u32) & 255u32) as u8;
-                        stream.bytes[cursor + 6u64] = ((byte_offset / 16777216u32) & 255u32) as u8;
-                        stream.length = cursor + 7u64;
+                        stream.bytes[disp_cursor] = (byte_offset & 255u32) as u8;
+                        stream.bytes[disp_cursor + 1u64] = ((byte_offset / 256u32) & 255u32) as u8;
+                        stream.bytes[disp_cursor + 2u64] = ((byte_offset / 65536u32) & 255u32) as u8;
+                        stream.bytes[disp_cursor + 3u64] = ((byte_offset / 16777216u32) & 255u32) as u8;
+                        stream.length = disp_cursor + 4u64;
                     }
                 };
 
@@ -311,23 +324,33 @@ public machine run_narrow_load_conformance(
 ) -> |harness|::ConformanceVerdict
     reaches none
 {
-    let width1_verdict: |harness|::ConformanceVerdict = check_width_offsets(architecture, 1u16, roster, 0u64, 0u64, 0u64);
-    match width1_verdict.passed {
-        false -> width1_verdict,
-        true -> {
-            let width2_verdict: |harness|::ConformanceVerdict = check_width_offsets(
-                architecture,
-                2u16,
-                roster,
-                0u64,
-                width1_verdict.checked_cases,
-                width1_verdict.checked_mutations
-            );
-            match width2_verdict.passed {
-                false -> width2_verdict,
-                true -> check_exact_and_invalid(architecture, exact, width2_verdict.checked_cases, width2_verdict.checked_mutations)
+    match architecture != |harness|::ARCH_AARCH64 && architecture != |harness|::ARCH_X86_64 {
+        true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
+        false ->
+            match roster.base_count > MAX_NARROW_BASES || roster.offsets_width1_count > MAX_NARROW_OFFSETS || roster.offsets_width2_count > MAX_NARROW_OFFSETS
+                    || exact.invalid_view_count > MAX_INVALID_VIEWS || exact.invalid_offset_count > MAX_INVALID_OFFSETS {
+                true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ROSTER_CAPACITY, 0u64, 0u64, 0u8, 0u64, 0u64),
+                false -> {
+                    let width1_verdict: |harness|::ConformanceVerdict = check_width_offsets(architecture, 1u16, roster, 0u64, 0u64, 0u64);
+                    match width1_verdict.passed {
+                        false -> width1_verdict,
+                        true -> {
+                            let width2_verdict: |harness|::ConformanceVerdict = check_width_offsets(
+                                architecture,
+                                2u16,
+                                roster,
+                                0u64,
+                                width1_verdict.checked_cases,
+                                width1_verdict.checked_mutations
+                            );
+                            match width2_verdict.passed {
+                                false -> width2_verdict,
+                                true -> check_exact_and_invalid(architecture, exact, width2_verdict.checked_cases, width2_verdict.checked_mutations)
+                            }
+                        }
+                    }
+                }
             }
-        }
     }
 
     machine check_width_offsets(

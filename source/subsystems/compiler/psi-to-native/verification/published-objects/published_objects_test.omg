@@ -212,6 +212,68 @@ public machine test_backing_geometry_and_cleanup_sites()
     require_true(|bg|::source_operation_position(@ops_dup[..], 1u64).status == |bg|::POS_DUPLICATE);
     require_true(|bg|::source_operation_position_sorted(@ops_dup[..], 1u64).status == |bg|::POS_DUPLICATE);
 
+    // `has_psi_operation == false` rows inside an equal-`psi_operation` cluster must not hide valid or duplicate entries.
+    let ops_interleaved_dup: [|bg|::SourceOpRow; 3] = [
+        |bg|::SourceOpRow {
+            block_id: 1u32,
+            ordinal: 0u32,
+            has_psi_operation: true,
+            psi_operation: 10u64
+        },
+        |bg|::SourceOpRow {
+            block_id: 1u32,
+            ordinal: 1u32,
+            has_psi_operation: false,
+            psi_operation: 10u64
+        },
+        |bg|::SourceOpRow {
+            block_id: 2u32,
+            ordinal: 0u32,
+            has_psi_operation: true,
+            psi_operation: 10u64
+        }
+    ];
+    require_true(|bg|::source_operation_position_sorted(@ops_interleaved_dup[..], 10u64).status == |bg|::POS_DUPLICATE);
+
+    let ops_false_before_true: [|bg|::SourceOpRow; 2] = [
+        |bg|::SourceOpRow {
+            block_id: 1u32,
+            ordinal: 0u32,
+            has_psi_operation: false,
+            psi_operation: 10u64
+        },
+        |bg|::SourceOpRow {
+            block_id: 3u32,
+            ordinal: 7u32,
+            has_psi_operation: true,
+            psi_operation: 10u64
+        }
+    ];
+    let p10_found: |bg|::SourceOpPositionResult = |bg|::source_operation_position_sorted(@ops_false_before_true[..], 10u64);
+    require_true(p10_found.status == |bg|::POS_OK && p10_found.block_id == 3u32 && p10_found.ordinal == 7u32);
+
+    let ops_unsorted_dup: [|bg|::SourceOpRow; 3] = [
+        |bg|::SourceOpRow {
+            block_id: 1u32,
+            ordinal: 0u32,
+            has_psi_operation: true,
+            psi_operation: 10u64
+        },
+        |bg|::SourceOpRow {
+            block_id: 1u32,
+            ordinal: 1u32,
+            has_psi_operation: true,
+            psi_operation: 5u64
+        },
+        |bg|::SourceOpRow {
+            block_id: 2u32,
+            ordinal: 0u32,
+            has_psi_operation: true,
+            psi_operation: 10u64
+        }
+    ];
+    require_true(|bg|::source_operation_position_sorted(@ops_unsorted_dup[..], 10u64).status == |bg|::POS_DUPLICATE);
+
     // 2. Cleanup source matching rejects changed place, callee, claims, or obligations.
     let site: |bg|::CleanupSiteExpectation = |bg|::CleanupSiteExpectation {
         has_cleanup: true,
@@ -265,6 +327,22 @@ public machine test_backing_geometry_and_cleanup_sites()
     require_true(|bg|::verify_resident_backing_sorted(@res_plans[..], 5u32, 10u32, 888u64) == |bg|::BG_ERR_RESIDENT_NOT_UNIQUE);
     let res_dup: [|bg|::ResidentPlanRow; 2] = [res_plans[1u64], res_plans[1u64]];
     require_true(|bg|::verify_resident_backing_sorted(@res_dup[..], 4u32, 10u32, 888u64) == |bg|::BG_ERR_RESIDENT_NOT_UNIQUE);
+
+    // Unsorted resident plan duplicate still rejected with BG_ERR_RESIDENT_NOT_UNIQUE.
+    let res_unsorted_dup: [|bg|::ResidentPlanRow; 3] = [
+        |bg|::ResidentPlanRow {
+            carrier: 10u32,
+            schema_id: 1u32,
+            placement_commitment: 100u64
+        },
+        |bg|::ResidentPlanRow { carrier: 5u32, schema_id: 2u32, placement_commitment: 200u64 },
+        |bg|::ResidentPlanRow {
+            carrier: 10u32,
+            schema_id: 1u32,
+            placement_commitment: 100u64
+        }
+    ];
+    require_true(|bg|::verify_resident_backing_sorted(@res_unsorted_dup[..], 10u32, 1u32, 100u64) == |bg|::BG_ERR_RESIDENT_NOT_UNIQUE);
 
     // 4. Ordinary RAM backing geometry: alignment modulus, offset residue, and byte bounds.
     let slots: [|bg|::LocalAllocationSlot; 1] = [|bg|::LocalAllocationSlot { has_structural_place: true, structural_place: 5u32, alignment: 16u32, byte_size: 64u32 }];
