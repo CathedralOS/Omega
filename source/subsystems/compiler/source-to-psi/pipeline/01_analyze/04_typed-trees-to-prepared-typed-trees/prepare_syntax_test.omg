@@ -522,6 +522,12 @@ public machine test_const_eval_dependency_group_and_cycles()
     |prep|::prepare_const_dependency_group(@tables, @resolved, @typed, @ordered_group[..], @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::get_sym_const(@prepared, sym_second).u64_val == 42u64);
+    require_ok(prepared.metrics.const_folded_count == 2);
+
+    // A missing input has no path back to the requesting constant.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_dependency_group(@tables, @resolved, @typed, @ordered_group[..1], @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR && prepared.refusal.related_symbol == sym_first);
 
     // Negative twin 1: direct self-cycle fails closed with PREP_REFUSAL_CONST_CYCLE.
     |prep|::init_prepared_side_table(@mutable prepared);
