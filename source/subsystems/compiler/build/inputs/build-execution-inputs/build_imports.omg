@@ -142,7 +142,8 @@ public machine select(
     entry: @EntryImports,
     selection: @mutable Selection
 ) -> bool {
-    entry.count <= entry.targets.length && add_entry(entry, selection, 0) && add_library(selection, 0) && add_core(selection, 0)
+    mutable expanded: [bool; FILE_COUNT];
+    entry.count <= entry.targets.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0) && add_core(selection, 0)
 
     machine add_entry(
         entry: @EntryImports,
@@ -164,9 +165,39 @@ public machine select(
         }
     }
 
-    // Each file's imports are scanned once when its page is reached.
-    machine add_library(
+    // Consume the pending targets in discovery order. Each use remains
+    // distinct, but a shared file contributes its outgoing edges just once.
+    machine expand(
         selection: @mutable Selection,
+        expanded: @mutable [bool; FILE_COUNT],
+        index: u64
+    ) -> bool
+        requires index <= IMPORT_CAPACITY
+        terminates by IMPORT_CAPACITY - index
+    {
+        transition {
+            index == selection.count -> true,
+            index >= selection.edges.length -> false,
+            _ -> {
+                let slot: u64 = selection.edges[index].target_slot;
+                transition {
+                    slot >= expanded.length -> false,
+                    slot < PRELUDE_COUNT || expanded[slot] -> expand(selection, expanded, index + 1),
+                    _ -> {
+                        expanded[slot] = true;
+                        transition add_imports(selection, slot, 0) {
+                            false -> false,
+                            true -> expand(selection, expanded, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_imports(
+        selection: @mutable Selection,
+        slot: u64,
         i: u64
     ) -> bool
         requires i <= |optional_files|::IMPORT_COUNT
@@ -175,12 +206,10 @@ public machine select(
         transition i == |optional_files|::IMPORT_COUNT {
             true -> true,
             false -> {
-                let edge: |optional_files|::LibraryImport = |optional_files|::library_import(i);
-                let source: u64 = PRELUDE_COUNT +| edge.importer;
-                let target: u64 = PRELUDE_COUNT +| edge.target;
-                transition source < selection.active.length && (!selection.active[source] || add(selection, source, edge.ordinal, target)) {
+                let edge: |core|::InstalledImport = |optional_files|::library_import(i);
+                transition edge.importer_slot != slot || (edge.target_slot >= |installed|::UNIT_COUNT && add(selection, slot, edge.ordinal, edge.target_slot)) {
                     false -> false,
-                    true -> add_library(selection, i + 1)
+                    true -> add_imports(selection, slot, i + 1)
                 }
             }
         }

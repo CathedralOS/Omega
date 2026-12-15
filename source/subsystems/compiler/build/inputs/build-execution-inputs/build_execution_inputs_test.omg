@@ -550,6 +550,23 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     require_true(prepared.imports[38].importer_source_id == 26 && prepared.imports[38].declaration_source_id == 28);
     require_true(prepared.imports[39].importer_source_id == 28 && prepared.imports[39].declaration_source_id == 27);
 
+    // The scheduler reaches earlier catalog rows and also references
+    // prelude files. A second root shares the never type with the scheduler.
+    let scheduler: @[u8] = "use {omega}/language/core/concurrency/task_scheduler.omg;";
+    let exit_service: @[u8] = "use {omega}/language/core/process/process_exit.omg;";
+    mutable parts: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 52)];
+    mutable services: |authored|::EntryImports;
+    require_true(|authored|::request(scheduler, 0, 1, root, @parts[..], 0, @mutable services));
+    parts[2] = name(26, 33);
+    parts[3] = name(34, 46);
+    require_true(|authored|::request(exit_service, 0, 1, root, @parts[..], 1, @mutable services));
+    mutable closure: |authored|::Selection;
+    require_true(|authored|::select(@services, @mutable closure));
+    require_true(closure.additional == 6 && closure.count == 51);
+    require_true(closure.edges[2].importer_slot == services.targets[0] && closure.edges[2].ordinal == 0);
+    require_true(closure.edges[3].target_slot == closure.edges[7].target_slot);
+    require_true(closure.edges[4].target_slot < |authored|::PRELUDE_COUNT);
+
     machine name(
         start: u64,
         end: u64
