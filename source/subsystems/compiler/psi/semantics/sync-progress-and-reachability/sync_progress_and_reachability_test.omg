@@ -159,6 +159,44 @@ public machine test_comparison_and_conditions()
         true
     );
     assert_true(inv_pred.valid && !inv_pred.positive && inv_pred.order == |pcc|::ORDER_LESS);
+
+    // Negative twins: signed i64 comparison (-1 < 0), inverted bounds, unknown order, unknown clause kind.
+    let i64_neg1: |pcc|::ScalarFact = |pcc|::ScalarFact {
+        kind: |pcc|::FACT_LITERAL,
+        scalar_type: |pcc|::SCALAR_I64,
+        id_or_val: 18446744073709551615u64,
+        bound_min: 0u64,
+        bound_max: 0u64,
+        pending_provider: false
+    };
+    let i64_zero: |pcc|::ScalarFact = |pcc|::ScalarFact {
+        kind: |pcc|::FACT_LITERAL,
+        scalar_type: |pcc|::SCALAR_I64,
+        id_or_val: 0u64,
+        bound_min: 0u64,
+        bound_max: 0u64,
+        pending_provider: false
+    };
+    assert_true(|pcc|::from_values(i64_neg1, i64_zero, |pcc|::ORDER_LESS, true) == |pcc|::DECISION_TRUE);
+    assert_true(|pcc|::from_values(i64_neg1, i64_zero, |pcc|::ORDER_GREATER, true) == |pcc|::DECISION_FALSE);
+
+    let r_inverted: |pcc|::ScalarFact = bounded_u64(13u64, 9u64, 2u64);
+    assert_true(|pcc|::from_values(r_inverted, r_high, |pcc|::ORDER_LESS, true) == |pcc|::DECISION_UNKNOWN);
+    assert_true(|pcc|::from_values(a0, a0, 99u64, true) == |pcc|::DECISION_UNKNOWN);
+    assert_true(|pcc|::decided(a0, b0, 99u64, true, @guards[..], @empty_guards[..], @empty_props[..]) == |pcc|::DECISION_UNKNOWN);
+
+    let bad_clause: |pcc|::PropClause = |pcc|::PropClause {
+        kind: 99u64,
+        lhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        lhs_type: |pcc|::SCALAR_U64,
+        lhs_val: 1u64,
+        rhs_kind: |pcc|::FACT_ENTRY_INPUT,
+        rhs_type: |pcc|::SCALAR_U64,
+        rhs_val: 2u64,
+        negated: false
+    };
+    assert_true(|pcc|::at_order(a0, b0, |pcc|::ORDER_LESS, bad_clause) == |pcc|::DECISION_UNKNOWN);
+    assert_true(|pcc|::at_order(a0, b0, 99u64, props[0u64]) == |pcc|::DECISION_UNKNOWN);
 }
 
 public machine test_spin_condition_failure_and_equalities()
@@ -183,6 +221,12 @@ public machine test_spin_condition_failure_and_equalities()
     };
     let upd_obs: |pcc|::CellUpdateSpec = |pcc|::CellUpdateSpec { kind: |pcc|::UPDATE_OBSERVE, operand: l0, replacement: l0 };
     assert_true(|pcc|::spin_condition_failure(spin_eq_0, true, l0, false, l0, upd_obs, @empty_guards[..], @empty_guards[..], @empty_props[..], false) == |pcc|::FAILURE_DEADLOCK);
+
+    // Unknown update kind fails closed instead of falling through to bitwise OR.
+    let upd_bad: |pcc|::CellUpdateSpec = |pcc|::CellUpdateSpec { kind: 99u64, operand: l1, replacement: l1 };
+    assert_true(!|pcc|::cell_update_has_next(upd_bad, l0));
+    assert_true(|pcc|::cell_update_next(upd_bad, l0).kind == |pcc|::FACT_OBSERVATION);
+    assert_true(|pcc|::spin_condition_failure(spin_eq_0, true, l0, false, l0, upd_bad, @empty_guards[..], @empty_guards[..], @empty_props[..], false) == |pcc|::FAILURE_UNPROVED);
 
     // Same spin, but CAS(0 -> 1) transitions 0 -> 1 which stops blocking => PROGRESS_OK (even if initial unknown!).
     let upd_cas: |pcc|::CellUpdateSpec = |pcc|::CellUpdateSpec { kind: |pcc|::UPDATE_CAS, operand: l0, replacement: l1 };

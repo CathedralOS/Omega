@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -80,6 +79,8 @@ public machine test_sorted_page_and_branch_joins()
     // Branch join options: identical pointer fast path, missing-side drop in intersect, copy in union.
     let same_j: |sbf|::PageJoinResult = |sbf|::branch_facts_join_pages(true, true, qa, true, qb, false);
     assert_true(same_j.present && same_j.page.len == 3u64);
+    let empty_same_j: |sbf|::PageJoinResult = |sbf|::branch_facts_join_pages(true, true, p0, true, p0, false);
+    assert_true(!empty_same_j.present && empty_same_j.page.len == 0u64);
     let miss_inter: |sbf|::PageJoinResult = |sbf|::branch_facts_join_pages(true, false, qa, false, qb, false);
     assert_true(!miss_inter.present);
     let miss_union: |sbf|::PageJoinResult = |sbf|::branch_facts_join_pages(false, false, qa, true, qb, true);
@@ -200,9 +201,16 @@ public machine test_block_reach_states_and_callee_transitions()
     assert_true(|awm|::reach_state_at(trap_states, 1u64) == |awm|::REACH_CONDITIONAL);
     assert_true(|awm|::reach_state_at(trap_states, 2u64) == |awm|::REACH_CONDITIONAL);
 
-    // Callee state transition across call graph cycles.
+    // Unknown caller_state (e.g. 7 whose low 2 bits equal REACH_ENTRY_MUST) and >32 blocks fail closed.
+    assert_true(|awm|::compute_block_reach_states(@blocks[..], 0u64, 7u64) == 0u64);
+    mutable too_many_blocks: [|awm|::BlockDesc; 33];
+    assert_true(|awm|::compute_block_reach_states(@too_many_blocks[..], 0u64, |awm|::REACH_ENTRY_MUST) == 0u64);
+
+    // Callee state transition across call graph cycles, plus unknown reach states failing closed.
     assert_true(|awm|::callee_reach_state(|awm|::REACH_ENTRY_MUST, true, true) == |awm|::REACH_ENTRY_MUST);
     assert_true(|awm|::callee_reach_state(|awm|::REACH_ENTRY_MUST, false, false) == |awm|::REACH_ENTRY_MUST);
     assert_true(|awm|::callee_reach_state(|awm|::REACH_ENTRY_MUST, false, true) == |awm|::REACH_WAIT_GATED);
     assert_true(|awm|::callee_reach_state(|awm|::REACH_CONDITIONAL, true, false) == |awm|::REACH_CONDITIONAL);
+    assert_true(|awm|::callee_reach_state(7u64, true, false) == |awm|::REACH_UNREACHABLE);
+    assert_true(|awm|::merge_reach_state(7u64, |awm|::REACH_CONDITIONAL) == |awm|::REACH_UNREACHABLE);
 }
