@@ -1,4 +1,5 @@
 use source_to_psi_envelope.omg as pipeline;
+use source-syntax/lower_source_batch.omg as lower_batch;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -192,7 +193,7 @@ machine identity_case(
         true -> identity(workspace, 1, true),
         false -> {}
     };
-    |pipeline|::lower_prepared_file(source, @workspace.parsed.roots, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
+    |lower_batch|::lower_prepared_file(source, @workspace.parsed.roots, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
     check(|ir|::is_ok(@workspace.lowered) && workspace.lowered.identity_count == count && workspace.lowered.residual_requires[0] == residual);
     |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
     transition admit {
