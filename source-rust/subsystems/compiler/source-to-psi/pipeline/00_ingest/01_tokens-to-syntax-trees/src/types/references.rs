@@ -119,21 +119,17 @@ pub(crate) fn parse_domain_argument_handles<'tokens, 'source>(
     let mut arguments = Vec::new();
     loop {
         let (argument, rest) = parse_static_argument_reference(syntax_trees, input)?;
-        input = rest;
-        arguments.push(argument);
-        if input.at_punctuation(PunctuationKind::Comma) {
-            input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+        if let Some(next) = rest.take_comma()? {
+            arguments.push(argument);
+            input = next;
             continue;
         }
-        input = input.take_punctuation(PunctuationKind::Greater, ">")?;
-        break;
-    }
-    Ok((
-        syntax_trees
+        let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
+        let handles = syntax_trees
             .type_references
-            .insert_type_reference_handles(arguments),
-        input,
-    ))
+            .insert_type_reference_handles(arguments.into_iter().chain([argument]));
+        return Ok((handles, rest));
+    }
 }
 
 pub(crate) fn parse_type_reference_handle_allowing_borrow<'tokens, 'source>(
@@ -194,8 +190,8 @@ enum Step {
     Unwind(TypeReferenceHandle),
 }
 
-// A frame owns the suffix starting at its saved offset. Completing a
-// nested list drains only that suffix into the corresponding syntax arena.
+// Only arguments followed by a comma need scratch space. Each frame
+// drains its own suffix and publishes the final handle directly.
 #[derive(Default)]
 pub(crate) struct TypeParser<'tokens, 'source> {
     frames: Vec<TypeFrame<'tokens, 'source>>,
@@ -280,7 +276,8 @@ fn finish_generic_arguments<'tokens, 'source>(
     base_name: Identifier,
     position: TypePosition,
     lifetime_arguments: Vec<Identifier>,
-    arguments: std::vec::Drain<'_, TypeReferenceHandle>,
+    preceding: std::vec::Drain<'_, TypeReferenceHandle>,
+    last: TypeReferenceHandle,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, Step> {
     let input = input.take_punctuation(PunctuationKind::Greater, ">")?;
@@ -291,18 +288,23 @@ fn finish_generic_arguments<'tokens, 'source>(
                  settle it with `finish()` or transfer it to another owner",
             ));
         }
-        "Slice" if lifetime_arguments.is_empty() && arguments.len() == 1 => syntax_trees
-            .type_references
-            .insert(TypeReferenceNode::Slice {
-                element_type: arguments.as_slice()[0],
-            }),
+        "Slice"
+            if lifetime_arguments.is_empty()
+                && preceding.as_slice().is_empty()
+                && last.is_valid() =>
+        {
+            syntax_trees
+                .type_references
+                .insert(TypeReferenceNode::Slice { element_type: last })
+        }
         _ => {
-            let arguments = if arguments.as_slice().is_empty() {
-                HandleSpan::empty()
-            } else {
+            let arguments = if last.is_valid() {
                 syntax_trees
                     .type_references
-                    .insert_type_reference_handles(arguments)
+                    .insert_type_reference_handles(preceding.chain([last]))
+            } else {
+                debug_assert!(preceding.as_slice().is_empty());
+                HandleSpan::empty()
             };
             syntax_trees
                 .type_references
@@ -507,6 +509,7 @@ fn run_type_parser<'tokens, 'source>(
                             position,
                             lifetime_arguments,
                             pending_arguments.drain(argument_start..),
+                            TypeReferenceHandle::invalid(),
                             input,
                         )?;
                         input = rest;
@@ -524,36 +527,21 @@ fn run_type_parser<'tokens, 'source>(
                         ));
                     }
                     let (name, rest) = input.take_contextual("some")?.take_identifier()?;
-                    pending_arguments.push(
+                    input = rest;
+                    step = Step::Unwind(
                         syntax_trees
                             .type_references
                             .insert(TypeReferenceNode::SomeOpening(name)),
                     );
-                    input = rest;
-                    let Some(next) = input.take_comma()? else {
-                        let (next_step, rest) = finish_generic_arguments(
-                            syntax_trees,
-                            base_name,
-                            position,
-                            lifetime_arguments,
-                            pending_arguments.drain(argument_start..),
-                            input,
-                        )?;
-                        input = rest;
-                        step = next_step;
-                        break;
-                    };
-                    input = next;
-                    continue;
+                } else {
+                    step = Step::StaticArg;
                 }
-
                 frames.push(TypeFrame::GenericArg {
                     base_name,
                     position,
                     lifetime_arguments,
                     argument_start,
                 });
-                step = Step::StaticArg;
                 break;
             },
             Step::StaticArg => {
@@ -790,8 +778,8 @@ fn run_type_parser<'tokens, 'source>(
                         lifetime_arguments,
                         argument_start,
                     } => {
-                        pending_arguments.push(current);
                         if let Some(next) = input.take_comma()? {
+                            pending_arguments.push(current);
                             input = next;
                             step = Step::NextGenericArg {
                                 base_name,
@@ -806,6 +794,7 @@ fn run_type_parser<'tokens, 'source>(
                                 position,
                                 lifetime_arguments,
                                 pending_arguments.drain(argument_start..),
+                                current,
                                 input,
                             )?;
                             input = rest;
@@ -818,9 +807,9 @@ fn run_type_parser<'tokens, 'source>(
                         domain_name,
                         argument_start,
                     } => {
-                        pending_arguments.push(current);
-                        if input.at_punctuation(PunctuationKind::Comma) {
-                            input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+                        if let Some(next) = input.take_comma()? {
+                            pending_arguments.push(current);
+                            input = next;
                             frames.push(TypeFrame::DomainArg {
                                 base_type,
                                 constraint_start,
@@ -832,7 +821,7 @@ fn run_type_parser<'tokens, 'source>(
                             input = input.take_punctuation(PunctuationKind::Greater, ">")?;
                             let arguments =
                                 syntax_trees.type_references.insert_type_reference_handles(
-                                    pending_arguments.drain(argument_start..),
+                                    pending_arguments.drain(argument_start..).chain([current]),
                                 );
                             (step, input) = finish_domain(
                                 syntax_trees,
