@@ -562,8 +562,10 @@ public machine test_prepare_data_layout_and_specs()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
 {
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    // Put the second field at the final ID the resolver can issue.
+    mutable resolved: |rside|::ResolvedSyntaxSideTable = zero_value::<|rside|::ResolvedSyntaxSideTable>();
     |rside|::init_side_table(@mutable resolved);
+    resolved.symbol_count = (|rside|::MAX_SYMBOLS - 3) as u32;
     let point_name: u32 = |rside|::intern_name(@mutable resolved.names, "Point");
     let field_x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
     let field_y_name: u32 = |rside|::intern_name(@mutable resolved.names, "y");
@@ -571,6 +573,7 @@ public machine test_prepare_data_layout_and_specs()
     let field_x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_sym, field_x_name, true, 0u32, 6u64, 7u64);
     let field_y_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_sym, field_y_name, true, 1u32, 8u64, 9u64);
 
+    require_ok(field_y_sym as u64 == |rside|::MAX_SYMBOLS && |rside|::is_ok(@resolved));
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     tables.data_members[0] = |decl|::DataMember::Field { value: |decl|::DataField { .. } };
@@ -595,6 +598,42 @@ public machine test_prepare_data_layout_and_specs()
     require_ok(|pside|::get_sym_field_offset(@prepared, field_x_sym) == 0u32);
     require_ok(|pside|::get_sym_field_offset(@prepared, field_y_sym) == 1u32);
     require_ok(|pside|::has_sym_flag_bits(@prepared, point_sym, |pside|::SYM_FLAG_COPYABLE));
+
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::get_sym_field_count(@prepared, point_sym) == 0);
+    require_ok(|pside|::get_sym_field_offset(@prepared, field_y_sym) == 0);
+    require_ok(|pside|::get_sym_flags(@prepared, point_sym) == |pside|::SYM_FLAG_NONE);
+}
+
+public machine test_prepared_symbols_reset_and_refuse_past_the_resolved_page()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    let last: u32 = |rside|::MAX_SYMBOLS as u32;
+    let extra: u32 = (|rside|::MAX_SYMBOLS + 1) as u32;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |pside|::set_sym_const(@mutable prepared, last, |pside|::const_uint(42));
+    |pside|::set_const_eval_state(@mutable prepared, last, |pside|::CONST_STATE_EVALUATED);
+    |pside|::set_sym_param_count(@mutable prepared, last, 7);
+    |pside|::set_sym_generic_param_count(@mutable prepared, last, 3);
+    |pside|::set_sym_lifetime_param_count(@mutable prepared, last, 2);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_sym_const(@prepared, last).u64_val == 42);
+    require_ok(|pside|::get_const_eval_state(@prepared, last) == |pside|::CONST_STATE_EVALUATED);
+    require_ok(|pside|::get_sym_param_count(@prepared, last) == 7 && |pside|::has_sym_flag_bits(@prepared, last, |pside|::SYM_FLAG_PARAM_COUNT_KNOWN));
+    require_ok(|pside|::get_sym_generic_param_count(@prepared, last) == 3 && |pside|::get_sym_lifetime_param_count(@prepared, last) == 2);
+
+    |pside|::set_sym_param_count(@mutable prepared, extra, 1);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CAPACITY && prepared.refusal.related_symbol == extra);
+    require_ok(|pside|::get_sym_param_count(@prepared, last) == 7);
+
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_sym_const(@prepared, last).kind == |pside|::CONST_NONE);
+    require_ok(|pside|::get_const_eval_state(@prepared, last) == |pside|::CONST_STATE_UNVISITED);
+    require_ok(|pside|::get_sym_param_count(@prepared, last) == 0 && |pside|::get_sym_flags(@prepared, last) == |pside|::SYM_FLAG_NONE);
+    require_ok(|pside|::get_sym_generic_param_count(@prepared, last) == 0 && |pside|::get_sym_lifetime_param_count(@prepared, last) == 0);
 }
 
 public machine test_call_site_binding_arity_and_runtime_merge()

@@ -1962,7 +1962,7 @@ CLI_DEPENDENCIES = {
     'lowered_program_contracts_and_math': (),
     'lowered_program_width_inventory': (),
     'lowered_source_publication': (),
-    'prepared_source': (),
+    'prepared_source': ('symbol_table',),
     'provider_choice_inputs': ('compiler_foundation', 'omega_source_text', 'source_admission', 'source_declarations',),
     'published_source_invocation': (),
     'published_target_program': ('compiler_foundation', 'omega_source_text', 'source_admission',),
