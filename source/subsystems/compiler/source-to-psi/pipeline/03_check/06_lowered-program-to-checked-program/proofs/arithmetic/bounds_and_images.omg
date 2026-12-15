@@ -3638,8 +3638,124 @@ machine apply_fact_to_subject(
                         DIRECTION_LOWER
                     )
             };
+            // 3. Strict-difference positive lower bound (`bounds.rs` #17904):
+            //    When `subject == ExactIntegerSubtract(upper, lower)` and facts
+            //    establish `lower < upper`, preserve `1 <= subject` even when
+            //    the independent operand intervals overlap.
+            let positive_diff_changed: bool = apply_positive_difference_lower_bound(
+                nodes,
+                node_count,
+                facts,
+                fact_count,
+                fact,
+                slots,
+                slot_count,
+                subject_term,
+                subject_value_id,
+                subject_carrier
+            );
             upper_direct_changed || lower_direct_changed || compound_upper_changed || compound_lower_changed || reversed_eq_upper_changed || reversed_eq_lower_changed
+                || positive_diff_changed
         }
+    }
+}
+
+machine has_strict_less_fact_step(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    fact_index: u64,
+    lower_term: u64,
+    upper_term: u64
+) -> bool
+    requires node_count <= nodes.length
+    requires fact_count <= facts.length
+    requires fact_index <= fact_count
+    requires lower_term < node_count
+    requires upper_term < node_count
+    terminates by fact_count - fact_index
+{
+    match fact_index < fact_count {
+        false -> false,
+        true -> {
+            let f: BoundFact = facts[fact_index];
+            let matched: bool = !f.is_arm_only && (f.kind == FACT_LESS_THAN || f.kind == FACT_MATH_LESS_THAN) && f.left_term < node_count && f.right_term < node_count
+                && terms_structurally_equal(nodes, node_count, f.left_term, lower_term) && terms_structurally_equal(nodes, node_count, f.right_term, upper_term);
+            match matched {
+                true -> true,
+                false -> has_strict_less_fact_step(nodes, node_count, facts, fact_count, fact_index + 1u64, lower_term, upper_term)
+            }
+        }
+    }
+}
+
+// Mirrors `bounds.rs` (#17904): when a definition equation binds `subject` to
+// `ExactIntegerSubtract(upper, lower)` and `lower < upper` holds, return the
+// stepped literal lower bound (`0 + 1 = 1` in `subject_carrier`).
+public machine prove_positive_difference_lower_bound(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    def_fact: BoundFact,
+    subject_term: u64,
+    subject_carrier: IntegerCarrierSpec
+) -> ExactIntegerResult
+    requires node_count <= nodes.length
+    requires fact_count <= facts.length
+{
+    let is_def_eq: bool = def_fact.is_definition_axiom && (def_fact.kind == FACT_EQUAL || def_fact.kind == FACT_MATH_EQUAL) && def_fact.left_term < node_count
+        && def_fact.right_term < node_count;
+    match is_def_eq {
+        false -> exact_fail(),
+        true -> {
+            let expr_term: u64 = match terms_structurally_equal(nodes, node_count, def_fact.left_term, subject_term) {
+                true -> def_fact.right_term,
+                false ->
+                    match terms_structurally_equal(nodes, node_count, def_fact.right_term, subject_term) {
+                        true -> def_fact.left_term,
+                        false -> INVALID_NODE_ID
+                    }
+            };
+            match expr_term < node_count {
+                false -> exact_fail(),
+                true -> {
+                    let expr_node: ArithTermNode = nodes[expr_term];
+                    match expr_node.kind == TERM_EXACT_SUB && expr_node.left_child < node_count && expr_node.right_child < node_count {
+                        false -> exact_fail(),
+                        true ->
+                            match has_strict_less_fact_step(nodes, node_count, facts, fact_count, 0u64, expr_node.right_child, expr_node.left_child) {
+                                false -> exact_fail(),
+                                true -> step_strict_bound(exact_zero(), subject_carrier, DIRECTION_LOWER)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_positive_difference_lower_bound(
+    nodes: @[ArithTermNode],
+    node_count: u64,
+    facts: @[BoundFact],
+    fact_count: u64,
+    def_fact: BoundFact,
+    slots: @mutable [ValueBoundSlot],
+    slot_count: u64,
+    subject_term: u64,
+    subject_value_id: u64,
+    subject_carrier: IntegerCarrierSpec
+) -> bool
+    requires node_count <= nodes.length
+    requires fact_count <= facts.length
+    requires slot_count <= slots.length
+{
+    let one: ExactIntegerResult = prove_positive_difference_lower_bound(nodes, node_count, facts, fact_count, def_fact, subject_term, subject_carrier);
+    match one.valid {
+        true -> tighten_slot_endpoint(slots, slot_count, subject_value_id, DIRECTION_LOWER, one.value),
+        false -> false
     }
 }
 
