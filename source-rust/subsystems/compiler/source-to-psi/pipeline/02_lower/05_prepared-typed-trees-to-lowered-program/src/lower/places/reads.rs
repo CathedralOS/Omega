@@ -549,11 +549,10 @@ impl<'a> Lowering<'a> {
         Ok((source, field, length))
     }
 
-    fn measured_byte_view_length(
-        &mut self,
-        at: &Located,
-        source: SourceOrigin,
-    ) -> Checked<(Option<semantic_vocabulary::StructuralFieldId>, ValueId)> {
+    // A byte observation also reads each descriptor on the way to its
+    // operand. Measure those after the selectors have been evaluated and
+    // before forming the inner length's own runtime-index obligations.
+    fn measure_byte_view_path(&mut self, at: &Located, source: SourceOrigin) -> Checked<()> {
         if !matches!(
             self.record_type(at.record)?.shape,
             StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
@@ -563,6 +562,15 @@ impl<'a> Lowering<'a> {
         ) {
             return Err(self.internal("a byte observation has no byte descriptor"));
         }
+        self.measure_indexed_views(at.root, &at.path, source)
+    }
+
+    fn measured_byte_view_length(
+        &mut self,
+        at: &Located,
+        source: SourceOrigin,
+    ) -> Checked<(Option<semantic_vocabulary::StructuralFieldId>, ValueId)> {
+        self.measure_byte_view_path(at, source)?;
         self.collection_length_value(at, source)
     }
 
@@ -572,15 +580,7 @@ impl<'a> Lowering<'a> {
         source: SourceOrigin,
     ) -> Checked<terminal_psi::control_flow::ByteSequenceOperand> {
         use terminal_psi::control_flow::ByteSequenceOperand;
-        if !matches!(
-            self.record_type(at.record)?.shape,
-            StorageShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
-                access: None
-                    | Some(StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow),
-            })
-        ) {
-            return Err(self.internal("a byte observation has no byte descriptor"));
-        }
+        self.measure_byte_view_path(at, source)?;
         let (source, field, length) = self.collection_length_at(at, source)?;
         Ok(match field {
             Some(field) => ByteSequenceOperand::Field {
@@ -809,6 +809,22 @@ impl<'a> Lowering<'a> {
         Ok(Reached::Value(Value::Scalar(result)))
     }
 
+    // A runtime-index obligation belongs to one execution site. Capture
+    // the selected element on a shared edge before observing the pair:
+    // both adjacent lengths and the equality can then refer to the same
+    // descriptors without reusing a length operation's selector proof.
+    fn byte_comparison_operand(&mut self, expression: &Expression) -> Evaluation<Located> {
+        let mut at = continuing!(self.located(expression));
+        (at.root, at.path, at.place) = self.capture_view_element(
+            at.root,
+            at.path,
+            at.place,
+            StructuralAccess::SharedBorrow,
+            expression.source,
+        )?;
+        Ok(Reached::Value(at))
+    }
+
     /// `left == right` on two borrowed byte views. Each operand is located
     /// in source order, then each is measured, then the two are compared:
     /// the comparison names each measurement as the length of its operand
@@ -820,8 +836,8 @@ impl<'a> Lowering<'a> {
         right: &Expression,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
-        let left = continuing!(self.located(left));
-        let right = continuing!(self.located(right));
+        let left = continuing!(self.byte_comparison_operand(left));
+        let right = continuing!(self.byte_comparison_operand(right));
         let left = self.measured_byte_view(&left, source)?;
         let right = self.measured_byte_view(&right, source)?;
         let operation = self.operation_identity(source);
