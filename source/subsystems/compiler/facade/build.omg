@@ -12,7 +12,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/publication" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/targets/target" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/driver/saved_psi_to_native" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/driver/canonical_native_pipeline" }));
     _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();
     _ = builder.tests.group::<|facade_tests|::CompilerFacadePipelineTests::run, |facade_tests|::with_facade_test_buffers>();
 }
