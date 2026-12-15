@@ -5,12 +5,13 @@
 use keywords.omg;
 use punctuation.omg;
 
-// One Stage 00 batch slot of kinds, one start per kind plus the sentinel,
-// and a kind-column-sized budget each for decoded bytes and their index.
+// One Stage 00 batch slot of kinds and one start per kind plus the sentinel.
 public const COMPACT_MAX_TOKENS: u64 = 131072u64;
 public const COMPACT_MAX_STARTS: u64 = COMPACT_MAX_TOKENS + 1u64;
 public const COMPACT_MAX_LITERALS: u64 = COMPACT_MAX_TOKENS / 8u64;
-public const COMPACT_MAX_LITERAL_BYTES: u64 = COMPACT_MAX_TOKENS;
+// Decoded payload size is independent of token count. Installed Build
+// sources pack over 200 KiB into only a few dozen quoted strings.
+public const COMPACT_MAX_LITERAL_BYTES: u64 = 262144u64;
 
 public const KIND_IDENTIFIER: u8 = 0u8;
 public const KIND_STRING_LITERAL: u8 = 1u8;
