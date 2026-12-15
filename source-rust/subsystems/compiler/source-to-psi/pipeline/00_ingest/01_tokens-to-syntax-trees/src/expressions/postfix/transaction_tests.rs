@@ -257,7 +257,25 @@ fn standalone_static_integers_need_no_expression_or_type_rows() {
 
 #[test]
 fn static_addition_keeps_both_operands_and_the_operator() {
-    let source = "machine prepare_buffer() { reserve_bytes::<42 + 1>() }";
+    check_static_addition(
+        "machine prepare_buffer() { reserve_bytes::<42 + 1>() }",
+        &[],
+        42,
+        1,
+    );
+}
+
+#[test]
+fn static_integer_values_rewind_the_expression_probe() {
+    check_static_addition(
+        "machine prepare_buffer() { reserve_bytes::<(42), -7, (1 + 2)>() }",
+        &[42, -7],
+        1,
+        2,
+    );
+}
+
+fn check_static_addition(source: &str, inline_values: &[i64], left: i64, right: i64) {
     let parsed = crate::tests::parse_source(source);
     let call = parsed
         .expressions
@@ -267,7 +285,19 @@ fn static_addition_keeps_both_operands_and_the_operator() {
             _ => None,
         })
         .unwrap();
-    let argument = &call.machine_arguments[0];
+    // The callee, two operands, addition and call are the only expression rows.
+    assert_eq!(parsed.expressions.iter_expressions().count(), 5);
+    assert_eq!(parsed.type_references.type_reference_count(), 1);
+    let (argument, literals) = call.machine_arguments.split_last().unwrap();
+    assert_eq!(literals.len(), inline_values.len());
+    for (literal, &expected) in literals.iter().zip(inline_values) {
+        assert_eq!(
+            literal.const_literal.as_ref().unwrap().value_i64(),
+            Some(expected)
+        );
+        assert!(!literal.type_reference.is_valid());
+        assert!(literal.path.is_empty());
+    }
     assert!(argument.const_literal.is_none());
     let syntax_trees::types::TypeReferenceNode::ConstExpression(expression) = parsed
         .type_references
@@ -282,11 +312,39 @@ fn static_addition_keeps_both_operands_and_the_operator() {
         addition.operator,
         syntax_trees::expression::BinaryOperator::Add
     );
-    for (operand, expected_value) in [(addition.left, 42), (addition.right, 1)] {
+    for (operand, expected_value) in [(addition.left, left), (addition.right, right)] {
         let ExpressionNode::Integer(literal) = parsed.expressions.expression(operand) else {
             panic!("expected an integer operand");
         };
         assert_eq!(literal.value_i64(), Some(expected_value));
+    }
+}
+
+#[test]
+fn rejected_member_arguments_identify_the_unconsumed_separator() {
+    let owner_separator = "machine select_field() { Layout".len();
+    let member_separator = "machine select_field() { Layout::<2>::Field".len();
+    for (source, expected_start) in [
+        (
+            "machine select_field() { Layout::<2>::Field::<width +> }",
+            member_separator,
+        ),
+        (
+            "machine select_field() { Layout::<2>::Field::<width +>() }",
+            owner_separator,
+        ),
+        (
+            "machine select_field() { Layout::<2>::Field::<@> }",
+            owner_separator,
+        ),
+        (
+            "machine select_field() { Layout::<2>::Field::<[> }",
+            member_separator,
+        ),
+    ] {
+        let span = crate::tests::parse_error(source).source_span.span;
+        assert_eq!(span.start, expected_start, "{source}");
+        assert_eq!(&source[span.start..span.end], "::", "{source}");
     }
 }
 
@@ -532,6 +590,7 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<Entry, 'late>()",
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
+        "::<Header, Buffer<Base + 1>, 4 + >()",
         "::<42, 0xffu0>()",
     ] {
         let tokens = crate::frontend_fixture::Lexer::new(spelling)
