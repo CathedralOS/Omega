@@ -68,15 +68,19 @@ public machine read_bounded_tag(
     bytes: @[u8],
     max_tag: u8
 ) -> ReadTagResult {
+    let saved_pos: u64 = r.position;
     let res: |rr|::ReadU8Res = |rr|::rr_read_u8(r, bytes);
     match res.status.code == |lim|::REC_OK {
         true ->
             match res.value <= max_tag {
                 true -> ReadTagResult { status: res.status, tag: res.value },
-                false -> ReadTagResult {
-                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                false -> {
+                    r.position = saved_pos;
+                    ReadTagResult {
+                        status: |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, saved_pos),
                         tag: 0u8
                     }
+                }
             },
         false -> ReadTagResult { status: res.status, tag: 0u8 }
     }
@@ -110,6 +114,44 @@ public machine read_subject_validation(
     bytes: @[u8]
 ) -> ReadTagResult {
     read_bounded_tag(r, bytes, |cfg|::SUBJECT_CHECKED)
+}
+
+machine byte_range_valid(
+    pool_len: u64,
+    range: ByteRange
+) -> bool {
+    range.offset <= pool_len && range.len <= pool_len - range.offset
+}
+
+machine validate_expectations_entries_loop(
+    pool_len: u64,
+    entries: @[TestFileExpectationEntry],
+    count: u64,
+    entry_index: u64,
+    err_pos: u64
+) -> |lim|::RecordStatus
+    requires count <= entries.length
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        false -> |lim|::status_ok(err_pos),
+        true -> {
+            let entry: TestFileExpectationEntry = entries[entry_index];
+            match !byte_range_valid(pool_len, entry.path) {
+                true -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, err_pos),
+                false ->
+                    match entry.kind > FILE_EXPECT_BYTES {
+                        true -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, err_pos),
+                        false ->
+                            match entry.kind == FILE_EXPECT_BYTES && !byte_range_valid(pool_len, entry.bytes) {
+                                true -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, err_pos),
+                                false -> validate_expectations_entries_loop(pool_len, entries, count, entry_index + 1u64, err_pos)
+                            }
+                    }
+            }
+        }
+    }
 }
 
 machine write_byte_range(
@@ -202,18 +244,35 @@ public machine write_test_file_expectations(
 ) -> |lim|::RecordStatus {
     match count <= entries.length {
         true -> {
-            let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
-            match enter.code == |lim|::REC_OK {
-                true -> {
-                    let st_len: |lim|::RecordStatus = |rw|::rw_sequence(w, out, count);
-                    let res: |lim|::RecordStatus = match st_len.code == |lim|::REC_OK {
-                        true -> write_expectations_loop(w, out, pool, entries, count, 0u64),
-                        false -> st_len
-                    };
-                    |rw|::rw_leave_record(w);
-                    res
-                },
-                false -> enter
+            let saved_pos: u64 = w.pos;
+            let saved_elements: u64 = w.remaining_elements;
+            let saved_depth: u64 = w.remaining_depth;
+            let pre: |lim|::RecordStatus = validate_expectations_entries_loop(pool.length, entries, count, 0u64, saved_pos);
+            match pre.code != |lim|::REC_OK {
+                true -> pre,
+                false -> {
+                    let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+                    match enter.code == |lim|::REC_OK {
+                        true -> {
+                            let st_len: |lim|::RecordStatus = |rw|::rw_sequence(w, out, count);
+                            let res: |lim|::RecordStatus = match st_len.code == |lim|::REC_OK {
+                                true -> write_expectations_loop(w, out, pool, entries, count, 0u64),
+                                false -> st_len
+                            };
+                            |rw|::rw_leave_record(w);
+                            match res.code == |lim|::REC_OK {
+                                true -> res,
+                                false -> {
+                                    w.pos = saved_pos;
+                                    w.remaining_elements = saved_elements;
+                                    w.remaining_depth = saved_depth;
+                                    res
+                                }
+                            }
+                        },
+                        false -> enter
+                    }
+                }
             }
         },
         false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos)
@@ -296,6 +355,28 @@ machine read_one_file_expectation(
     }
 }
 
+machine probe_expectations_loop(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    count: u64,
+    entry_index: u64
+) -> |lim|::RecordStatus
+    requires entry_index <= count
+    terminates by count - entry_index
+{
+    match entry_index < count {
+        true -> {
+            mutable item: TestFileExpectationEntry;
+            let st: |lim|::RecordStatus = read_one_file_expectation(r, bytes, @mutable item);
+            match st.code == |lim|::REC_OK {
+                true -> probe_expectations_loop(r, bytes, count, entry_index + 1u64),
+                false -> st
+            }
+        },
+        false -> |lim|::status_ok(r.position)
+    }
+}
+
 machine read_expectations_loop(
     r: @mutable |rr|::RecordReader,
     bytes: @[u8],
@@ -328,6 +409,10 @@ public machine read_test_file_expectations(
     bytes: @[u8],
     out_entries: @mutable [TestFileExpectationEntry]
 ) -> ReadExpectationsResult {
+    let saved_pos: u64 = r.position;
+    let saved_alloc: u64 = r.remaining_allocation;
+    let saved_elements: u64 = r.remaining_elements;
+    let saved_depth: u64 = r.remaining_depth;
     let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
     match enter.code == |lim|::REC_OK {
         true -> {
@@ -336,10 +421,24 @@ public machine read_test_file_expectations(
                 true ->
                     match lr.value <= out_entries.length {
                         true -> {
-                            let st: |lim|::RecordStatus = read_expectations_loop(r, bytes, out_entries, lr.value, 0u64);
-                            match st.code == |lim|::REC_OK {
-                                true -> ReadExpectationsResult { status: st, count: lr.value },
-                                false -> ReadExpectationsResult { status: st, count: 0u64 }
+                            let after_seq_pos: u64 = r.position;
+                            let after_seq_alloc: u64 = r.remaining_allocation;
+                            let after_seq_elements: u64 = r.remaining_elements;
+                            let after_seq_depth: u64 = r.remaining_depth;
+                            let probe: |lim|::RecordStatus = probe_expectations_loop(r, bytes, lr.value, 0u64);
+                            match probe.code != |lim|::REC_OK {
+                                true -> ReadExpectationsResult { status: probe, count: 0u64 },
+                                false -> {
+                                    r.position = after_seq_pos;
+                                    r.remaining_allocation = after_seq_alloc;
+                                    r.remaining_elements = after_seq_elements;
+                                    r.remaining_depth = after_seq_depth;
+                                    let st: |lim|::RecordStatus = read_expectations_loop(r, bytes, out_entries, lr.value, 0u64);
+                                    match st.code == |lim|::REC_OK {
+                                        true -> ReadExpectationsResult { status: st, count: lr.value },
+                                        false -> ReadExpectationsResult { status: st, count: 0u64 }
+                                    }
+                                }
                             }
                         },
                         false -> ReadExpectationsResult {
@@ -350,7 +449,16 @@ public machine read_test_file_expectations(
                 false -> ReadExpectationsResult { status: lr.status, count: 0u64 }
             };
             |rr|::rr_leave_record(r);
-            res
+            match res.status.code == |lim|::REC_OK {
+                true -> res,
+                false -> {
+                    r.position = saved_pos;
+                    r.remaining_allocation = saved_alloc;
+                    r.remaining_elements = saved_elements;
+                    r.remaining_depth = saved_depth;
+                    res
+                }
+            }
         },
         false -> ReadExpectationsResult { status: enter, count: 0u64 }
     }

@@ -186,8 +186,8 @@ public machine same_evaluated_build_observations(
 ) -> bool {
     let scalar_eq: bool = same_computed_config_observations(a.configuration, b.configuration) && a_prep_count == b_prep_count && a_dep_count == b_dep_count
         && a.restricted_requests_hash == b.restricted_requests_hash && a.has_base_commitment == b.has_base_commitment && a.base_commitment_hash == b.base_commitment_hash
-        && a.subject_validation == b.subject_validation && a.constants_folded_under_providers == b.constants_folded_under_providers && a.constants_read_hash == b.constants_read_hash
-        && a.interpreter_providers_hash == b.interpreter_providers_hash;
+        && a.subject_validation <= SUBJECT_CHECKED && a.subject_validation == b.subject_validation && a.constants_folded_under_providers == b.constants_folded_under_providers
+        && a.constants_read_hash == b.constants_read_hash && a.interpreter_providers_hash == b.interpreter_providers_hash;
     match scalar_eq {
         true ->
             match a_prep_count <= a_preps.length {
