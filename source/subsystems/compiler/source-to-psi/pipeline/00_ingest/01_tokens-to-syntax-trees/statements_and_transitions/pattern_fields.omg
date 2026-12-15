@@ -1,7 +1,6 @@
 // statements/destructuring.rs::named_rows and patterns/positional.rs.
 // Both spellings append to the match-field page covered by the sequence checkpoint.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {stage01_destructuring_and_local_data}/destructuring_and_local_data.omg as locals;
 use {source_parser_patterns}/positional.omg as pos;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
@@ -142,10 +141,11 @@ public machine named(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> Result {
-    mutable bindings: [|tokens|::TokenSpan; 128];
+    let first: u64 = table.match_field_count as u64;
+    let capacity: u64 = table.match_fields.length;
     transition |input|::cursor_code(stream, opening) == |input|::PUNCT_LEFT_BRACE {
         false -> Result::Refused { issue: Issue::MissingBrace, site: opening },
-        true -> fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, @mutable bindings[..], 0, 0)
+        true -> fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, first, capacity)
     }
 }
 
@@ -155,12 +155,10 @@ machine fields(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    bindings: @mutable [|tokens|::TokenSpan],
-    bound: u64,
-    count: u64
+    first: u64,
+    remaining: u64
 ) -> Result
-    requires bound <= count && count <= bindings.length
-    terminates by bindings.length - count
+    terminates by remaining
 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
@@ -179,30 +177,53 @@ machine fields(
                 _ -> Result::Parsed { rest: |input|::cursor_advance(stream, close) }
             }
         },
-        count >= bindings.length -> Result::Incomplete,
+        remaining == 0 -> Result::Incomplete,
         _ -> {
-            transition field(source, stream, cursor, generation, table, bindings, bound) {
-                Field::Stop { result } -> result,
-                Field::Parsed { rest, binds } -> {
-                    let next: u8 = |input|::cursor_code(stream, rest);
-                    let used: u64 = match binds {
-                        true -> bound + 1,
-                        false -> bound
-                    };
-                    transition next {
+            let parsed: Result = field(source, stream, cursor, generation, table, first);
+            transition parsed {
+                Result::Parsed { rest } -> {
+                    transition |input|::cursor_code(stream, rest) {
                         |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
-                        |input|::PUNCT_COMMA -> fields(source, stream, |input|::cursor_advance(stream, rest), generation, table, bindings, used, count + 1),
+                        |input|::PUNCT_COMMA -> fields(source, stream, |input|::cursor_advance(stream, rest), generation, table, first, remaining - 1),
                         _ -> Result::Refused { issue: Issue::FieldSeparator, site: rest }
                     }
-                }
+                },
+                _ -> parsed
             }
         }
     }
 }
 
-data Field [copy] {
-    case Stop(result: Result);
-    case Parsed(rest: |input|::ParserCursor, binds: bool);
+// patterns/fields.rs::check_pattern_binding. Only bindings written since
+// this pattern's opening brace introduce names. A waiver has no binding.
+machine has_duplicate_binding(
+    source: @[u8],
+    earlier: @[|values|::TableMatchField],
+    name: |tokens|::TokenSpan
+) -> bool
+    terminates by earlier.length
+{
+    transition earlier.length == 0 {
+        true -> false,
+        false -> {
+            let action: |values|::MatchFieldAction = earlier[0].action;
+            let duplicate: bool = match action {
+                |values|::MatchFieldAction::Bind { binding } -> {
+                    let span: |spans|::SyntaxSpan = binding.source_span.span;
+                    span.start < span.end && span.end <= 4294967295 && |tokens|::same_spelling(
+                        source,
+                        |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 },
+                        name
+                    )
+                },
+                _ -> false
+            };
+            transition duplicate {
+                true -> true,
+                false -> has_duplicate_binding(source, @earlier[1..], name)
+            }
+        }
+    }
 }
 
 machine field(
@@ -211,13 +232,10 @@ machine field(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    bindings: @mutable [|tokens|::TokenSpan],
-    bound: u64
-) -> Field
-    requires bound < bindings.length
-{
+    first: u64
+) -> Result {
     transition |input|::take_identifier(stream, cursor, generation) {
-        |input|::IdentifierResult::Refused { .. } -> Field::Stop { result: Result::ExpectedIdentifier { site: cursor } },
+        |input|::IdentifierResult::Refused { .. } -> Result::ExpectedIdentifier { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             let rename: bool = code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS;
@@ -227,30 +245,31 @@ machine field(
             };
             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, binding.pos);
             let binds: bool = !rename || !|keywords|::lexeme_equals(|text|::spelling(source, name), "_");
+            let end: u64 = table.match_field_count as u64;
             transition {
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Field::Stop {
-                        result: Result::Refused { issue: Issue::FieldTest, site: rest }
-                    },
-                !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, binding)) ->
-                    Field::Stop { result: Result::ExpectedIdentifier { site: binding } },
-                binds && |locals|::has_duplicate_pattern_binding(source, @bindings[..bound], name) ->
-                    Field::Stop {
-                        result: Result::Refused { issue: Issue::Duplicate { name: name }, site: cursor }
-                    },
+                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Refused { issue: Issue::FieldTest, site: rest },
+                rename && !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, binding)) -> Result::ExpectedIdentifier { site: binding },
+                first > end || end > table.match_fields.length -> Result::Incomplete,
+                binds && first < end && has_duplicate_binding(source, @table.match_fields[first..end], name) ->
+                    Result::Refused { issue: Issue::Duplicate { name: name }, site: cursor },
                 _ -> {
-                    let action: |values|::MatchFieldAction = match binds {
-                        true -> {
-                            bindings[bound] = name;
-                            |values|::MatchFieldAction::Bind {
+                    let action: |values|::MatchFieldAction = match {
+                        !rename -> |values|::MatchFieldAction::Bind { binding: member },
+                        !binds -> |values|::MatchFieldAction::Waive,
+                        _ -> |values|::MatchFieldAction::Bind {
                                 binding: |ids|::ident_source_backed(generation, location(cursor.source_id, name))
                             }
-                        },
-                        false -> |values|::MatchFieldAction::Waive
                     };
                     let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_NAME, .. };
                     transition append(table, selector, member, action) {
-                        true -> Field::Parsed { rest: |input|::cursor_advance(stream, binding), binds: binds },
-                        false -> Field::Stop { result: Result::Incomplete }
+                        false -> Result::Incomplete,
+                        true -> {
+                            let after: |input|::ParserCursor = match rename {
+                                true -> |input|::cursor_advance(stream, binding),
+                                false -> rest
+                            };
+                            Result::Parsed { rest: after }
+                        }
                     }
                 }
             }

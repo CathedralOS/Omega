@@ -272,7 +272,9 @@ fn named_rows<'tokens, 'source>(
             } else {
                 (MatchFieldAction::Bind(field.clone()), after_field)
             };
-            if let MatchFieldAction::Bind(binding) = &action {
+            if let MatchFieldAction::Bind(binding) = &action
+                && !rows.inserted().is_empty()
+            {
                 crate::patterns::fields::check_pattern_binding(
                     row_start,
                     rows.inserted(),
@@ -448,8 +450,25 @@ mod tests {
     }
 
     #[test]
+    fn named_patterns_compare_only_bound_names_in_the_current_pattern() {
+        crate::tests::parse_source(
+            "machine inspect() { let { item } = first; let { item as _, ignored as _, items, entry as item } = second; }",
+        );
+        let error = crate::tests::parse_error(
+            "machine inspect() { let { item, ignored as _, items, entry as item } = packet; }",
+        );
+        assert_eq!(
+            error.message,
+            "pattern binding `item` is introduced more than once in this pattern",
+        );
+        assert_eq!(error.source_span.span, source_text::Span::new(53, 58));
+    }
+
+    #[test]
     fn named_rows_limit_duplicate_checks_to_the_current_pattern() {
-        let tokens = Lexer::new("{a}{a,a}{b as a}").tokenize().unwrap();
+        let tokens = Lexer::new("{item}{item,item}{entry as item}")
+            .tokenize()
+            .unwrap();
         let source_id = SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
         let input = Input::new(source_id, &tokens, &mut syntax);
@@ -457,13 +476,13 @@ mod tests {
         let Err(error) = named_rows(&mut syntax, duplicate) else {
             panic!("a repeated binding must reject the pattern");
         };
-        assert_eq!(error.source_span.span.start, 6);
+        assert_eq!(error.source_span.span.start, 12);
         let (last, _) = named_rows(&mut syntax, duplicate.restarted_from(5)).unwrap();
         assert_eq!(first.start().arena_index() + 1, last.start().arena_index());
         let renamed = syntax.expressions.match_field(last.start());
-        assert_eq!(renamed.member.as_str(&syntax), "b");
+        assert_eq!(renamed.member.as_str(&syntax), "entry");
         assert!(
-            matches!(&renamed.action, MatchFieldAction::Bind(binding) if binding.as_str(&syntax) == "a")
+            matches!(&renamed.action, MatchFieldAction::Bind(binding) if binding.as_str(&syntax) == "item")
         );
     }
 

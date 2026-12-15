@@ -146,15 +146,6 @@ public machine classify_let_statement_head(
     }
 }
 
-// The caller passes only earlier bindings, excluding waived fields.
-public machine has_duplicate_pattern_binding(
-    source: @[u8],
-    earlier: @[|cm|::TokenSpan],
-    candidate: |cm|::TokenSpan
-) -> bool {
-    |cm|::contains_spelling(source, earlier, candidate)
-}
-
 // Mirrors `reject_retired_root_receiver` cheap-first predicate ordering.
 public machine is_retired_root_receiver_call(
     call: CallDescriptor
