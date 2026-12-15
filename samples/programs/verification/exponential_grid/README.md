@@ -74,9 +74,14 @@ Both `encloses` and `inside` use `embed` on the individual executable inputs
 before multiplication. Omega checks that successful u64 and u128 comparisons
 imply the corresponding unbounded integer inequalities. In particular,
 `encloses` ties the previous term to the index and `inside` excludes ties
-on both sides. The remaining mathematical argument interprets the integer
-gaps as the natural witnesses above and passes the uniform bounds to the
-real limit of the squared partial sums.
+on both sides. Before accepting, `inside` calls `margins`. Its two u128
+fields are the predecessors of the strict gaps. Omega checks both
+`Identity<Nat>` contracts using the actual endpoints and answer. Adding
+one to each field gives the positive margin used by `stable_rounding`.
+
+The executable and recursive proofs still run separately. Connecting the
+term bounds to the recursive witnesses and identifying the limit with
+the real exponential remain mathematical steps outside those checks.
 The independent theorem below covers the real-valued error of the full grid.
 
 [Exponential.lean](Exponential.lean) proves a strict error below 1/2000000000 for the

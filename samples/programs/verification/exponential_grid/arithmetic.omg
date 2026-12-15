@@ -1,3 +1,5 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/math/exponential.omg;
 
 // Independently sum the series forward. Round each term outward.
@@ -136,7 +138,19 @@ machine inside(
         lower > upper -> false,
         center + 1 > lower * lower + half -> false,
         upper * upper + 1 > center + half -> false,
-        _ -> true
+        _ -> verified(answer, lower, upper)
+    }
+    machine verified(
+        answer: u128,
+        lower: u128,
+        upper: u128
+    ) -> bool
+        requires answer <= 9000000000, lower <= 100000000000000000, upper <= 100000000000000000, answer * 1000000000000000000000 + 1 <= lower * lower + 500000000000000000000, upper * upper + 1 <= answer * 1000000000000000000000 + 500000000000000000000
+    {
+        _ = margins(answer, lower, upper);
+        transition {
+            _ -> true
+        }
     }
 }
 
@@ -150,5 +164,28 @@ machine check_range(
         upper > 100000000000000000 -> false,
         answer > 9000000000 -> false,
         _ -> inside(lower, upper, answer)
+    }
+}
+
+// Each field is the predecessor of a positive rounding margin.
+public data Margins {
+    left: u128;
+    right: u128;
+}
+public machine margins(
+    answer: u128,
+    lower: u128,
+    upper: u128
+) -> Margins
+    requires answer <= 9000000000, lower <= 100000000000000000, upper <= 100000000000000000, answer * 1000000000000000000000 + 1 <= lower * lower + 500000000000000000000, upper * upper + 1 <= answer * 1000000000000000000000 + 500000000000000000000
+    ensures |proof|::Identity::<|nat|::Nat>((embed(lower) * embed(lower) + 500000000000000000000) as |nat|::Nat, (embed(answer) * 1000000000000000000000 + 1 + embed(result.left)) as |nat|::Nat), |proof|::Identity::<|nat|::Nat>((embed(answer) * 1000000000000000000000 + 500000000000000000000) as |nat|::Nat, (embed(upper) * embed(upper) + 1 + embed(result.right)) as |nat|::Nat)
+{
+    let center: u128 = answer * 1000000000000000000000;
+    let half: u128 = 500000000000000000000;
+    transition {
+        _ -> Margins {
+                left: lower * lower + half - (center + 1),
+                right: center + half - (upper * upper + 1)
+            }
     }
 }
