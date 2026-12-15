@@ -1,0 +1,40 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+
+use physics.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    let apex: |physics|::Ball = |physics|::step(10000, 100, true, 1000000000);
+    let exact: |physics|::Ball = |physics|::step(10000, 0, false, 1000000000);
+    let crossing: |physics|::Ball = |physics|::step(9999, 0, false, 1000000000);
+    let rest: |physics|::Ball = |physics|::step(0, 0, false, 1000000000);
+    transition {
+        apex.valid && apex.speed == 0 && apex.energy == 10000 && exact.valid && exact.rising && exact.speed == 80 && exact.energy == 6400 && crossing.valid && crossing.rising && crossing.speed == 79 && crossing.energy == 6241 && rest.valid && rest.speed == 0 && rest.energy == 0 ->
+            publish(builder),
+        _ -> refuse()
+    }
+    machine refuse() {
+    }
+}
+
+machine publish(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "bouncing_ball" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @system_reach[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}

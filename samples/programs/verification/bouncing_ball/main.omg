@@ -1,0 +1,139 @@
+use physics.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/math/exponential.omg;
+use {omega}/language/core/numeric/numeric_conversion.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {system}/console.omg;
+
+machine main()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let divisor: u64 = |exponential|::exp_q8_billionths(1);
+    |console|::Console::write_line("tick  height_mm  velocity_mm_s  twice_energy_per_mass");
+    transition {
+        _ -> simulate(650, 100000000, 0, false, divisor)
+    }
+}
+
+machine simulate(
+    remaining: u64,
+    energy: u64,
+    speed: u64,
+    rising: bool,
+    divisor: u64
+)
+    requires remaining <= 650, energy <= 100000000, speed <= 10000, divisor >= 1000000000
+    terminates by remaining
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    report(650 - remaining, energy, speed, rising);
+    transition {
+        remaining == 0 && energy == 0 && speed == 0 -> done(),
+        remaining == 0 -> fail(),
+        _ -> advance(remaining, energy, speed, rising, divisor)
+    }
+    machine advance(
+        remaining: u64,
+        energy: u64,
+        speed: u64,
+        rising: bool,
+        divisor: u64
+    )
+        requires remaining > 0, remaining <= 650, energy <= 100000000, speed <= 10000, divisor >= 1000000000
+    {
+        let next: |physics|::Ball = |physics|::step(energy, speed, rising, divisor);
+        transition {
+            next.valid -> simulate(remaining - 1, next.energy, next.speed, next.rising, divisor),
+            _ -> fail()
+        }
+    }
+    machine done() {
+    }
+}
+
+machine fail()
+    reaches |process_exit|::ProcessExit
+{
+    |process_exit|::ProcessExit::exit_process(1);
+}
+
+machine report(
+    tick: u64,
+    energy: u64,
+    speed: u64,
+    rising: bool
+)
+    requires speed <= 10000
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    let kinetic: u64 = speed * speed;
+    transition {
+        kinetic > energy -> fail(),
+        tick % 50 == 0 || (energy == kinetic && speed > 0) -> row(tick, (energy - kinetic) / 20000, speed, rising, energy),
+        _ -> skip()
+    }
+    machine skip() {
+    }
+    machine row(
+        tick: u64,
+        height: u64,
+        speed: u64,
+        rising: bool,
+        energy: u64
+    ) {
+        decimal(tick, 100);
+        |console|::Console::write("  ");
+        decimal(height, 1000);
+        |console|::Console::write("  ");
+        sign(speed, rising);
+        decimal(speed, 10000);
+        |console|::Console::write("  ");
+        decimal(energy, 100000000);
+        |console|::Console::write_byte(10);
+    }
+    machine sign(
+        speed: u64,
+        rising: bool
+    ) {
+        transition {
+            speed > 0 && rising == false -> minus(),
+            _ -> skip()
+        }
+    }
+    machine minus() {
+        |console|::Console::write_byte(45);
+    }
+}
+
+machine decimal(
+    value: u64,
+    place: u64
+)
+    requires place > 0
+    terminates by place
+    reaches |process_authority|::StandardOutput
+{
+    digit(value, place);
+    transition {
+        place < 10 -> done(),
+        _ -> decimal(value, place / 10)
+    }
+    machine done() {
+    }
+    machine digit(
+        value: u64,
+        place: u64
+    )
+        requires place > 0
+    {
+        transition {
+            value >= place || place == 1 -> write(value / place),
+            _ -> done()
+        }
+    }
+    machine write(
+        number: u64
+    ) {
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + number % 10));
+    }
+}
