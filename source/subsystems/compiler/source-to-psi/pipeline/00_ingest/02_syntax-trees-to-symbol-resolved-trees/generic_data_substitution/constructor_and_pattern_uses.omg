@@ -8,6 +8,7 @@ use {syntax_trees_text}/relocation.omg;
 // As in declarations/constructor_aliases.rs, resolve the authored path
 // against the published members of its syntax page.
 public machine constructor_path_name(
+    source: @[u8],
     arena: @mutable |identifiers|::IdentifierTextArena,
     members: @[|identifiers|::Identifier],
     generation: u32,
@@ -18,7 +19,7 @@ public machine constructor_path_name(
     transition {
         first == 0 || count == 0 || path.start.generation != generation -> |identifiers|::ident_missing(),
         first > members.length || count > members.length - (first - 1) -> |identifiers|::ident_missing(),
-        _ -> |identifiers|::ident_from_path(arena, @members[first - 1..first - 1 + count])
+        _ -> |identifiers|::ident_from_path(source, arena, @members[first - 1..first - 1 + count])
     }
 }
 

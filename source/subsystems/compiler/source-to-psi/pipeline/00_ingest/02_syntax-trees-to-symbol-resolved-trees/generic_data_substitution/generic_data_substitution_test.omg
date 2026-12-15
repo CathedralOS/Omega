@@ -939,21 +939,21 @@ public machine test_constructor_names_retain_exact_paths_and_normalize_spaced_pa
 {
     mutable arena: |identifiers|::IdentifierTextArena;
     |identifiers|::ident_text_arena_init(@mutable arena);
-    assert_true(|identifiers|::ident_arena_set_source(@mutable arena, "Queue::Ready Queue :: Ready"));
+    let authored: @[u8] = "Queue::Ready Queue :: Ready";
     let members: [|identifiers|::Identifier; 4] = [member(0, 5), member(7, 12), member(13, 18), member(22, 27)];
     mutable path: |relocation|::PageHandleSpan = |relocation|::PageHandleSpan { .. };
-    let empty: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 7u32, path);
+    let empty: |identifiers|::Identifier = |constructors|::constructor_path_name(authored, @mutable arena, @members[..], 7u32, path);
     assert_true(empty.kind == |identifiers|::IDENT_KIND_MISSING);
     path.start = |relocation|::PageHandle { arena_index: 1u32, generation: 7u32 };
     path.count = 2u32;
-    let exact: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 7u32, path);
+    let exact: |identifiers|::Identifier = |constructors|::constructor_path_name(authored, @mutable arena, @members[..], 7u32, path);
     assert_true(exact.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && exact.source_gen == 3 && arena.owned_len == 0);
     assert_true(|relocation|::same_source_span(exact.source_span, location(0, 12)));
     path.start.arena_index = 3u32;
-    let stale: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 8u32, path);
-    let truncated: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..3], 7u32, path);
+    let stale: |identifiers|::Identifier = |constructors|::constructor_path_name(authored, @mutable arena, @members[..], 8u32, path);
+    let truncated: |identifiers|::Identifier = |constructors|::constructor_path_name(authored, @mutable arena, @members[..3], 7u32, path);
     assert_true(stale.kind == |identifiers|::IDENT_KIND_MISSING && truncated.kind == |identifiers|::IDENT_KIND_MISSING && arena.owned_len == 0);
-    let normalized: |identifiers|::Identifier = |constructors|::constructor_path_name(@mutable arena, @members[..], 7u32, path);
+    let normalized: |identifiers|::Identifier = |constructors|::constructor_path_name(authored, @mutable arena, @members[..], 7u32, path);
     assert_true(|relocation|::same_source_span(normalized.source_span, location(13, 27)));
     assert_true(normalized.kind == |identifiers|::IDENT_KIND_OWNED && normalized.owned_start == 0 && normalized.owned_len == 12);
     assert_true(arena.owned_len == 12 && same_spelling(@arena.owned_bytes[..12], "Queue::Ready", 0));

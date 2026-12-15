@@ -544,6 +544,72 @@ public data StaticMachineArgument [copy] {
     case ConstLiteral(value: |numbers|::IntegerLiteral, digits: |rel|::SyntaxSpan);
 }
 
+// expressions/values.rs::StaticMachineArgument::selected_name. The slices
+// contain the published rows of one syntax page. Follow only member links,
+// leaving each application's arguments out of the selected spelling.
+public machine selected_name(
+    source: @[u8],
+    arena: @mutable |identifiers|::IdentifierTextArena,
+    selection: StaticMachineArgument,
+    paths: @[|identifiers|::Identifier],
+    members: @[StaticMachineArgument]
+) -> |identifiers|::Identifier {
+    let base: u64 = arena.owned_len;
+    select_path(source, arena, selection, paths, members, base, |rel|::SyntaxSourceSpan { .. }, members.length)
+
+    machine select_path(
+        source: @[u8],
+        arena: @mutable |identifiers|::IdentifierTextArena,
+        selection: StaticMachineArgument,
+        paths: @[|identifiers|::Identifier],
+        members: @[StaticMachineArgument],
+        cursor: u64,
+        location: |rel|::SyntaxSourceSpan,
+        remaining: u64
+    ) -> |identifiers|::Identifier
+        terminates by remaining
+    {
+        transition selection {
+            StaticMachineArgument::Name { path, application } -> {
+                let first: u64 = path.start.arena_index as u64;
+                let count: u64 = path.count as u64;
+                let next: u64 = application.member.arena_index as u64;
+                transition {
+                    first == 0 || count == 0 || first > paths.length || count > paths.length - (first - 1) -> |identifiers|::ident_missing(),
+                    next > members.length || (next > 0 && (remaining == 0 || application.member.generation != path.start.generation)) ->
+                        |identifiers|::ident_missing(),
+                    _ -> {
+                        let start: u64 = first - 1;
+                        let end: u64 = start + count;
+                        let fragment: @[|identifiers|::Identifier] = @paths[start..end];
+                        transition remaining == members.length && next == 0 {
+                            true -> |identifiers|::ident_from_path(source, arena, fragment),
+                            false -> {
+                                let span: |rel|::SyntaxSourceSpan = match remaining == members.length {
+                                    true -> paths[start].source_span,
+                                    false -> location
+                                };
+                                transition |identifiers|::write_path_fragment(source, arena, fragment, "::", cursor) {
+                                    |identifiers|::PathWrite::Invalid -> |identifiers|::ident_missing(),
+                                    |identifiers|::PathWrite::Written { written } -> {
+                                        transition {
+                                            next > 0 && next <= members.length && remaining > 0 ->
+                                                select_path(source, arena, members[next - 1], paths, members, written, span, remaining - 1),
+                                            next == 0 -> |identifiers|::finish_path(arena, span, fragment, written),
+                                            _ -> |identifiers|::ident_missing()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> |identifiers|::ident_missing()
+        }
+    }
+}
+
 public machine insert_static_argument(
     table: @mutable ExpressionTable,
     generation: u32,

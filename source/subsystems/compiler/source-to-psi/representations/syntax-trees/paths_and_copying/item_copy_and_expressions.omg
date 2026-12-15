@@ -1,5 +1,3 @@
-use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/identifiers.omg;
 use {syntax_trees_text}/relocation.omg;
 
 public data LifetimeSubRow [copy] {
@@ -109,70 +107,6 @@ public machine plan_binder_shadowing(
     BinderShadowingPlan {
         filter_scoped_args: scoped_arg_count > 0u64 && param_count > 0u64,
         filter_scoped_lifetimes: scoped_lifetime_count > 0u64 && lifetime_count > 0u64
-    }
-}
-
-// expressions/values.rs::StaticMachineArgument::selected_name. The slices
-// contain the published rows of one syntax page. Follow only member links,
-// leaving each application's arguments out of the selected spelling.
-public machine selected_name(
-    arena: @mutable |identifiers|::IdentifierTextArena,
-    selection: |values|::StaticMachineArgument,
-    paths: @[|identifiers|::Identifier],
-    members: @[|values|::StaticMachineArgument]
-) -> |identifiers|::Identifier {
-    let base: u64 = arena.owned_len;
-    select_path(arena, selection, paths, members, base, |relocation|::SyntaxSourceSpan { .. }, members.length)
-
-    machine select_path(
-        arena: @mutable |identifiers|::IdentifierTextArena,
-        selection: |values|::StaticMachineArgument,
-        paths: @[|identifiers|::Identifier],
-        members: @[|values|::StaticMachineArgument],
-        cursor: u64,
-        location: |relocation|::SyntaxSourceSpan,
-        remaining: u64
-    ) -> |identifiers|::Identifier
-        terminates by remaining
-    {
-        transition selection {
-            |values|::StaticMachineArgument::Name { path, application } -> {
-                let first: u64 = path.start.arena_index as u64;
-                let count: u64 = path.count as u64;
-                let next: u64 = application.member.arena_index as u64;
-                transition {
-                    first == 0 || count == 0 || first > paths.length || count > paths.length - (first - 1) -> |identifiers|::ident_missing(),
-                    next > members.length || (next > 0 && (remaining == 0 || application.member.generation != path.start.generation)) ->
-                        |identifiers|::ident_missing(),
-                    _ -> {
-                        let start: u64 = first - 1;
-                        let end: u64 = start + count;
-                        let fragment: @[|identifiers|::Identifier] = @paths[start..end];
-                        transition remaining == members.length && next == 0 {
-                            true -> |identifiers|::ident_from_path(arena, fragment),
-                            false -> {
-                                let span: |relocation|::SyntaxSourceSpan = match remaining == members.length {
-                                    true -> paths[start].source_span,
-                                    false -> location
-                                };
-                                transition |identifiers|::write_path_fragment(arena, fragment, "::", cursor) {
-                                    |identifiers|::PathWrite::Invalid -> |identifiers|::ident_missing(),
-                                    |identifiers|::PathWrite::Written { written } -> {
-                                        transition {
-                                            next > 0 && next <= members.length && remaining > 0 ->
-                                                select_path(arena, members[next - 1], paths, members, written, span, remaining - 1),
-                                            next == 0 -> |identifiers|::finish_path(arena, span, fragment, written),
-                                            _ -> |identifiers|::ident_missing()
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> |identifiers|::ident_missing()
-        }
     }
 }
 

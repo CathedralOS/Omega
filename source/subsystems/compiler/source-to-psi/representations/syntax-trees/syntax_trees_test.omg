@@ -173,22 +173,27 @@ public machine test_relocation_and_identifier_paths(
 
     // Exact paths retain the source generation and consume no owned bytes.
     |id|::ident_text_arena_init(@mutable buffers.arena);
-    require_true(|id|::ident_arena_set_source(@mutable buffers.arena, "catalog::Batch::encode"));
+    let authored: @[u8] = "catalog::Batch::encode";
     let catalog: |id|::Identifier = source_member(0u64, 7u64);
     let batch: |id|::Identifier = source_member(9u64, 14u64);
     let encode: |id|::Identifier = source_member(16u64, 22u64);
     let single: [|id|::Identifier; 1] = [catalog];
-    let name: |id|::Identifier = |id|::ident_from_path(@mutable buffers.arena, @single[..]);
+    let name: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @single[..]);
     require_true(name.kind == |id|::IDENT_KIND_SOURCE_BACKED);
     require_true(buffers.arena.owned_len == 0u64);
     require_true(|id|::ident_is_source_backed(name));
 
     let members: [|id|::Identifier; 3] = [catalog, batch, encode];
-    let path: |id|::Identifier = |id|::ident_from_path(@mutable buffers.arena, @members[..]);
+    let path: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @members[..]);
     require_true(path.kind == |id|::IDENT_KIND_SOURCE_BACKED && path.source_gen == catalog.source_gen);
     require_true(path.source_span.span.start == 0u64 && path.source_span.span.end == 22u64);
     require_true(buffers.arena.owned_len == 0u64);
-    require_true(text_matches(@buffers.arena.source_bytes[0u64..22u64], "catalog::Batch::encode", 0u64));
+    let first_byte: u64 = path.source_span.span.start;
+    let end_byte: u64 = path.source_span.span.end;
+    match first_byte <= end_byte && end_byte <= authored.length {
+        true -> require_true(text_matches(@authored[first_byte..end_byte], "catalog::Batch::encode", 0u64)),
+        false -> require_true(false)
+    };
 
     let tail: |rel|::SyntaxSourceSpan = |id|::ident_trailing_span(path, 6u64);
     require_true(tail.span.start == 16u64 && tail.span.end == 22u64);
@@ -227,13 +232,13 @@ public machine test_static_paths_borrow_exact_spelling_and_keep_normalized_range
     crashes? Trap
 {
     |id|::ident_text_arena_init(@mutable buffers.arena);
-    require_true(|id|::ident_arena_set_source(@mutable buffers.arena, "Map<catalog::Entry, catalog :: Entry>"));
+    let authored: @[u8] = "Map<catalog::Entry, catalog :: Entry>";
     let exact: [|id|::Identifier; 2] = [source_member(4, 11), source_member(13, 18)];
-    let name: |id|::Identifier = |id|::ident_from_path(@mutable buffers.arena, @exact[..]);
+    let name: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @exact[..]);
     require_true(name.kind == |id|::IDENT_KIND_SOURCE_BACKED && buffers.arena.owned_len == 0);
     require_true(name.source_span.span.start == 4 && name.source_span.span.end == 18);
     let spaced: [|id|::Identifier; 2] = [source_member(20, 27), source_member(31, 36)];
-    let normalized: |id|::Identifier = |id|::ident_from_path(@mutable buffers.arena, @spaced[..]);
+    let normalized: |id|::Identifier = |id|::ident_from_path(authored, @mutable buffers.arena, @spaced[..]);
     require_true(normalized.kind == |id|::IDENT_KIND_OWNED && buffers.arena.owned_len == 14);
     require_true(text_matches(@buffers.arena.owned_bytes[0..14], "catalog::Entry", 0));
     require_true(normalized.source_span.span.start == 20 && normalized.source_span.span.end == 36);
@@ -246,13 +251,13 @@ public machine test_only_exact_paths_reuse_source(
     crashes? Trap
 {
     |id|::ident_text_arena_init(@mutable bufs.arena);
-    require_true(|id|::ident_arena_set_source(@mutable bufs.arena, "root::one..two"));
+    let authored: @[u8] = "root::one..two";
     let members: [|id|::Identifier; 3] = [
         source_member(0, 4),
         source_member(6, 9),
         source_member(11, 14)
     ];
-    let normalized: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @members[..]);
+    let normalized: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @members[..]);
     require_true(normalized.kind == |id|::IDENT_KIND_OWNED && normalized.owned_len == 14);
     require_true(text_matches(@bufs.arena.owned_bytes[0..14], "root::one::two", 0));
 
@@ -260,18 +265,18 @@ public machine test_only_exact_paths_reuse_source(
         members[0],
         |id|::ident_source_backed(2u32, members[1].source_span)
     ];
-    let mixed: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @different[..]);
+    let mixed: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @different[..]);
     require_true(mixed.kind == |id|::IDENT_KIND_OWNED && mixed.owned_len == 9);
 
     let replacement: |id|::Identifier = |id|::ident_new_owned(@mutable bufs.arena, "two", members[1].source_span);
     let renamed: [|id|::Identifier; 2] = [members[0], replacement];
-    let joined: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @renamed[..]);
+    let joined: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @renamed[..]);
     require_true(joined.kind == |id|::IDENT_KIND_OWNED && joined.owned_len == 9);
     let start: u64 = joined.owned_start;
     require_true(start <= |id|::IDENT_TEXT_CAP - 9 && text_matches(@bufs.arena.owned_bytes[start..start + 9], "root::two", 0));
 
     bufs.arena.owned_len = |id|::IDENT_TEXT_CAP;
-    let exact: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @members[0..2]);
+    let exact: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @members[0..2]);
     require_true(exact.kind == |id|::IDENT_KIND_SOURCE_BACKED && exact.source_gen == 1u32);
     require_true(exact.source_span.span.start == 0 && exact.source_span.span.end == 9);
     require_true(bufs.arena.owned_len == |id|::IDENT_TEXT_CAP);
@@ -307,19 +312,19 @@ public machine test_selected_path_across_arguments(
     crashes? Trap
 {
     |id|::ident_text_arena_init(@mutable bufs.arena);
-    require_true(|id|::ident_arena_set_source(@mutable bufs.arena, "Envelope::<u32>::Body::<bool>::Value"));
+    let authored: @[u8] = "Envelope::<u32>::Body::<bool>::Value";
     let members: [|id|::Identifier; 3] = [
         source_member(0u64, 8u64),
         source_member(17u64, 21u64),
         source_member(31u64, 36u64)
     ];
-    let selected: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @members[..]);
+    let selected: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @members[..]);
     require_true(selected.kind == |id|::IDENT_KIND_OWNED && selected.owned_len == 21u64);
     require_true(selected.source_span.span.start == 0u64 && selected.source_span.span.end == 36u64);
     require_true(text_matches(@bufs.arena.owned_bytes[0u64..21u64], "Envelope::Body::Value", 0u64));
 
     let mixed: [|id|::Identifier; 2] = [selected, members[2]];
-    let dotted: |id|::Identifier = |id|::ident_join_path_with(@mutable bufs.arena, @mixed[..], ".");
+    let dotted: |id|::Identifier = |id|::ident_join_path_with(authored, @mutable bufs.arena, @mixed[..], ".");
     require_true(dotted.owned_start == 21u64 && dotted.owned_len == 27u64);
     require_true(text_matches(@bufs.arena.owned_bytes[21u64..48u64], "Envelope::Body::Value.Value", 0u64));
 
@@ -330,7 +335,7 @@ public machine test_selected_path_across_arguments(
         ..
     };
     let invalid: [|id|::Identifier; 2] = [selected, unpublished];
-    let rejected: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @invalid[..]);
+    let rejected: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @invalid[..]);
     require_true(rejected.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 48u64);
     require_true(text_matches(@bufs.arena.owned_bytes[0u64..21u64], "Envelope::Body::Value", 0u64));
 }
@@ -342,23 +347,22 @@ public machine test_join_rejects_partial_names(
     crashes? Trap
 {
     |id|::ident_text_arena_init(@mutable bufs.arena);
-    require_true(|id|::ident_arena_set_source(@mutable bufs.arena, "a"));
+    let authored: @[u8] = "a";
     let invalid: [|id|::Identifier; 2] = [source_member(0u64, 1u64), source_member(1u64, 2u64)];
-    let missing: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @invalid[..]);
+    let missing: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @invalid[..]);
     require_true(missing.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
 
     mutable full: [u8; 1024];
     full[1023] = 122u8;
-    require_true(|id|::ident_arena_set_source(@mutable bufs.arena, @full[..]));
     let suffix: |id|::Identifier = source_member(1022u64, 1024u64);
     let no_separator_room: [|id|::Identifier; 2] = [source_member(0u64, 1023u64), source_member(1023u64, 1024u64)];
-    let truncated: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @no_separator_room[..]);
+    let truncated: |id|::Identifier = |id|::ident_from_path(@full[..], @mutable bufs.arena, @no_separator_room[..]);
     require_true(truncated.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
     let oversized: [|id|::Identifier; 2] = [source_member(0u64, 1021u64), suffix];
-    let rejected: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @oversized[..]);
+    let rejected: |id|::Identifier = |id|::ident_from_path(@full[..], @mutable bufs.arena, @oversized[..]);
     require_true(rejected.kind == |id|::IDENT_KIND_MISSING && bufs.arena.owned_len == 0u64);
     let exact: [|id|::Identifier; 2] = [source_member(0u64, 1020u64), suffix];
-    let accepted: |id|::Identifier = |id|::ident_from_path(@mutable bufs.arena, @exact[..]);
+    let accepted: |id|::Identifier = |id|::ident_from_path(@full[..], @mutable bufs.arena, @exact[..]);
     require_true(accepted.owned_len == 1024u64 && bufs.arena.owned_len == 1024u64);
     require_true(bufs.arena.owned_bytes[1020] == 58u8 && bufs.arena.owned_bytes[1023] == 122u8);
 }
@@ -389,4 +393,25 @@ public machine test_expression_page_keeps_last_node_and_span_together(
     |values|::rewind(@mutable table, before);
     let again: |rel|::PageHandle = |values|::insert(@mutable table, 3, |rel|::SyntaxSourceSpan { .. }, node);
     require_true(again.arena_index == last.arena_index && table.spans[table.spans.length - 1].span.start == 0);
+}
+
+public machine test_path_offsets_beyond_the_owned_text_capacity(
+    bufs: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+{
+    |id|::ident_text_arena_init(@mutable bufs.arena);
+    mutable source: [u8; 2052];
+    source[2048] = 65u8;
+    source[2049] = 58u8;
+    source[2050] = 58u8;
+    source[2051] = 66u8;
+    let members: [|id|::Identifier; 2] = [source_member(2048, 2049), source_member(2051, 2052)];
+    let exact: |id|::Identifier = |id|::ident_from_path(@source[..], @mutable bufs.arena, @members[..]);
+    require_true(exact.kind == |id|::IDENT_KIND_SOURCE_BACKED && bufs.arena.owned_len == 0);
+    source[2049] = 32u8;
+    let normalized: |id|::Identifier = |id|::ident_from_path(@source[..], @mutable bufs.arena, @members[..]);
+    require_true(normalized.kind == |id|::IDENT_KIND_OWNED && bufs.arena.owned_len == 4);
+    require_true(text_matches(@bufs.arena.owned_bytes[0..4], "A::B", 0));
 }
