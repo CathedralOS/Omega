@@ -145,13 +145,11 @@ machine clear_block_scratch(
                     offsets[reg] = IndexOffset { known: false, index: 0u32, offset: 0u32 };
                     uses[reg] = 0u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             clear_block_scratch(rows, offsets, uses, pos + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -176,8 +174,7 @@ machine collect(
                 true -> {
                     offsets[dst] = IndexOffset { known: true, index: inst.base, offset: inst.offset as u32 };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let candidate: Candidate = make_candidate(inst, facts, offsets);
             candidates[pos] = candidate;
@@ -254,16 +251,13 @@ machine sift_down(
                             order[child] = saved;
                             sift_down(candidates, order, child, end)
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -281,8 +275,7 @@ machine heapify(
             sift_down(candidates, order, root, end);
             heapify(candidates, order, root)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -302,8 +295,7 @@ machine sort_order(
             sift_down(candidates, order, 0u64, last);
             sort_order(candidates, order, last)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -325,12 +317,11 @@ machine count_group(
                 true -> {
                     let old: u32 = rows[at].index;
                     let reg: u64 = old as u64;
-                    match old != first.index && reg < uses.length {
+                    match old != first.index && reg < uses.length && uses[reg] < 18446744073709551615u64 {
                         true -> {
-                            uses[reg] = uses[reg] +% 1u64;
+                            uses[reg] = uses[reg] + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     count_group(rows, candidates, order, uses, first, pos + 1u64)
                 },
@@ -395,8 +386,7 @@ machine finish_group(
                         true -> {
                             uses[reg] = 0u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                     candidates[at] = Candidate {
                         valid: candidate.valid,
@@ -410,8 +400,7 @@ machine finish_group(
                         folded: first.folded
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let later: Candidate = Candidate {
                 valid: first.valid,
@@ -426,8 +415,7 @@ machine finish_group(
             };
             finish_group(rows, candidates, order, uses, later, pos + 1u64, end)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -448,7 +436,8 @@ machine group_accesses(
     transition pos < order.length {
         true -> {
             let at: u64 = order[pos];
-            transition at < candidates.length && candidates[at].valid && groups <= 4294967295u64 - (next_register as u64) && groups <= 4294967295u64 - (next_instruction as u64) {
+            transition at < candidates.length && candidates[at].valid && groups <= 4294967295u64 && groups <= 4294967295u64 - (next_register as u64)
+                    && groups <= 4294967295u64 - (next_instruction as u64) {
                 true -> {
                     let candidate: Candidate = candidates[at];
                     let end: u64 = count_group(rows, candidates, order, uses, candidate, pos);
@@ -465,19 +454,31 @@ machine group_accesses(
                         folded: fold
                     };
                     finish_group(rows, candidates, order, uses, first, pos, end);
-                    let added: u64 = match fold {
-                        true -> 1u64,
-                        _ -> 0u64
+                    let next_groups: u64 = match fold {
+                        true -> groups + 1u64,
+                        _ -> groups
                     };
                     transition end > pos && end <= order.length && order.length - end < order.length - pos {
-                        true -> group_accesses(rows, facts, candidates, order, uses, next_register, next_instruction, end, groups +% added),
-                        _ -> groups
+                        true -> group_accesses(rows, facts, candidates, order, uses, next_register, next_instruction, end, next_groups),
+                        _ -> next_groups
                     }
                 },
                 _ -> groups
             }
         },
         _ -> groups
+    }
+}
+
+machine scale_to_shift(
+    scale: u8
+) -> i64 {
+    match scale {
+        1u8 -> 0i64,
+        2u8 -> 1i64,
+        4u8 -> 2i64,
+        8u8 -> 3i64,
+        _ -> -1i64
     }
 }
 
@@ -492,72 +493,97 @@ machine emit_rows(
     requires pos <= rows.length
     terminates by rows.length - pos
 {
-    transition pos < rows.length && pos < candidates.length && out < output.length {
+    transition pos < rows.length {
+        false -> out,
         true -> {
-            let original: Instruction = rows[pos];
-            let candidate: Candidate = candidates[pos];
-            let access_position: u64 = match candidate.insert {
+            transition pos < candidates.length && out < output.length {
+                false -> 0u64,
                 true -> {
-                    let shift: i64 = match candidate.scale {
-                        2u8 -> 1i64,
-                        4u8 -> 2i64,
-                        8u8 -> 3i64,
-                        _ -> 0i64
-                    };
-                    output[out] = Instruction {
-                        id: candidate.add_id,
-                        kind: match shift == 0i64 {
-                            true -> ADD,
-                            _ -> ADD_SHIFTED
+                    let original: Instruction = rows[pos];
+                    let candidate: Candidate = candidates[pos];
+                    match candidate.insert {
+                        true -> {
+                            let shift: i64 = scale_to_shift(candidate.scale);
+                            transition shift >= 0i64 && out + 1u64 < output.length {
+                                false -> 0u64,
+                                true -> {
+                                    output[out] = Instruction {
+                                        id: candidate.add_id,
+                                        kind: match shift == 0i64 {
+                                            true -> ADD,
+                                            _ -> ADD_SHIFTED
+                                        },
+                                        operand_count: 3u8,
+                                        base: candidate.base,
+                                        index: candidate.index,
+                                        value: candidate.shared,
+                                        width: 0u8,
+                                        scale: 0u8,
+                                        offset: shift,
+                                        signed: false,
+                                        constraint: add_constraint,
+                                        can_fold: false,
+                                        immediate_admitted: false,
+                                        immediate_constraint: 0u32
+                                    };
+                                    let access_position: u64 = out + 1u64;
+                                    output[access_position] = match candidate.folded {
+                                        true ->
+                                            Instruction {
+                                                id: original.id,
+                                                kind: match original.kind == STORE_INDEXED {
+                                                    true -> STORE_IMMEDIATE,
+                                                    _ -> LOAD_IMMEDIATE
+                                                },
+                                                operand_count: 2u8,
+                                                base: candidate.shared,
+                                                index: 0u32,
+                                                value: original.value,
+                                                width: original.width,
+                                                scale: 0u8,
+                                                offset: candidate.offset as i64,
+                                                signed: false,
+                                                constraint: original.immediate_constraint,
+                                                can_fold: original.can_fold,
+                                                immediate_admitted: false,
+                                                immediate_constraint: 0u32
+                                            },
+                                        _ -> original
+                                    };
+                                    emit_rows(rows, candidates, output, add_constraint, pos + 1u64, access_position + 1u64)
+                                }
+                            }
                         },
-                        operand_count: 3u8,
-                        base: candidate.base,
-                        index: candidate.index,
-                        value: candidate.shared,
-                        width: 0u8,
-                        scale: 0u8,
-                        offset: shift,
-                        signed: false,
-                        constraint: add_constraint,
-                        can_fold: false,
-                        immediate_admitted: false,
-                        immediate_constraint: 0u32
-                    };
-                    out + 1u64
-                },
-                _ -> out
-            };
-            transition access_position < output.length {
-                true -> {
-                    output[access_position] = match candidate.folded {
-                        true ->
-                            Instruction {
-                                id: original.id,
-                                kind: match original.kind == STORE_INDEXED {
-                                    true -> STORE_IMMEDIATE,
-                                    _ -> LOAD_IMMEDIATE
-                                },
-                                operand_count: 2u8,
-                                base: candidate.shared,
-                                index: 0u32,
-                                value: original.value,
-                                width: original.width,
-                                scale: 0u8,
-                                offset: candidate.offset as i64,
-                                signed: false,
-                                constraint: original.immediate_constraint,
-                                can_fold: original.can_fold,
-                                immediate_admitted: false,
-                                immediate_constraint: 0u32
-                            },
-                        _ -> original
-                    };
-                    emit_rows(rows, candidates, output, add_constraint, pos + 1u64, access_position + 1u64)
-                },
-                _ -> out
+                        _ -> {
+                            output[out] = match candidate.folded {
+                                true ->
+                                    Instruction {
+                                        id: original.id,
+                                        kind: match original.kind == STORE_INDEXED {
+                                            true -> STORE_IMMEDIATE,
+                                            _ -> LOAD_IMMEDIATE
+                                        },
+                                        operand_count: 2u8,
+                                        base: candidate.shared,
+                                        index: 0u32,
+                                        value: original.value,
+                                        width: original.width,
+                                        scale: 0u8,
+                                        offset: candidate.offset as i64,
+                                        signed: false,
+                                        constraint: original.immediate_constraint,
+                                        can_fold: original.can_fold,
+                                        immediate_admitted: false,
+                                        immediate_constraint: 0u32
+                                    },
+                                _ -> original
+                            };
+                            emit_rows(rows, candidates, output, add_constraint, pos + 1u64, out + 1u64)
+                        }
+                    }
+                }
             }
-        },
-        _ -> out
+        }
     }
 }
 
@@ -594,10 +620,13 @@ public machine fold_aarch64_common_base(
                     sort_order(candidates, @mutable order[0u64..len], len);
                     let groups: u64 = group_accesses(rows, facts, candidates, @order[0u64..len], uses, next_register, next_instruction, 0u64, 0u64);
                     transition groups > 0u64 {
-                        true -> Result {
-                                groups: groups,
-                                length: emit_rows(rows, candidates, output, add_constraint, 0u64, 0u64)
-                            },
+                        true -> {
+                            let emitted: u64 = emit_rows(rows, candidates, output, add_constraint, 0u64, 0u64);
+                            transition emitted >= count {
+                                true -> Result { groups: groups, length: emitted },
+                                _ -> Result { groups: 0u64, length: 0u64 }
+                            }
+                        },
                         _ -> Result { groups: 0u64, length: 0u64 }
                     }
                 },

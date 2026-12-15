@@ -163,7 +163,7 @@ public machine test_prune_dead_metadata_and_renumber_function(
     bufs.func.settlement_count = 1u64;
     bufs.func.settlement_blocks[0u64] = 12u32;
 
-    |comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch);
+    require_true(|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
     require_true(bufs.func.slot_count == 2u64 && bufs.func.slots[0u64].id == 1u32 && bufs.func.slots[1u64].id == 5u32);
     require_true(bufs.func.vreg_count == 4u64);
     require_true(bufs.func.vregs[0u64].id == 0u32 && bufs.func.vregs[1u64].id == 1u32 && bufs.func.vregs[2u64].id == 2u32 && bufs.func.vregs[3u64].id == 3u32);
@@ -173,11 +173,11 @@ public machine test_prune_dead_metadata_and_renumber_function(
     require_true(bufs.func.succs[0u64].arg_vreg == 3u32 && bufs.func.succs[0u64].param_vreg == 0u32);
 
     // Calling prune_dead_metadata a second time hits the `all_dense` fast path with identical state.
-    |comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch);
+    require_true(|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
     require_true(bufs.func.vreg_count == 4u64 && bufs.func.vregs[1u64].spill_target_vreg == 2u32);
 
     // Renumber blocks (7->0, 12->1) and instructions (10->0, 20->1, 30->2).
-    |comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch);
+    require_true(|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
     require_true(bufs.func.entry_block == 0u32);
     require_true(bufs.func.blocks[0u64].id == 0u32 && bufs.func.blocks[1u64].id == 1u32);
     require_true(bufs.func.insts[0u64].id == 0u32 && bufs.func.insts[1u64].id == 1u32 && bufs.func.insts[2u64].id == 2u32);
@@ -190,8 +190,43 @@ public machine test_prune_dead_metadata_and_renumber_function(
     require_true(bufs.func.settlement_blocks[0u64] == 1u32);
 
     // Calling renumber_function a second time hits the dense fast path without altering ids.
-    |comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch);
+    require_true(|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
     require_true(bufs.func.entry_block == 0u32 && bufs.func.blocks[0u64].id == 0u32 && bufs.func.blocks[1u64].id == 1u32);
     require_true(bufs.func.insts[0u64].id == 0u32 && bufs.func.insts[1u64].id == 1u32 && bufs.func.insts[2u64].id == 2u32);
     require_true(bufs.func.call_insts[0u64] == 1u32 && bufs.func.settlement_blocks[0u64] == 1u32);
+
+    // Negative twin 1: OOB vreg ID (>= COMP_MAX_IDS) in prune_dead_metadata fails closed without mutation.
+    bufs.func.vregs[0u64].id = 600u32;
+    require_true(!|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
+    require_true(bufs.func.vregs[0u64].id == 600u32 && bufs.func.vreg_count == 4u64);
+    bufs.func.vregs[0u64].id = 0u32;
+
+    // Negative twin 2: unknown vreg origin_kind fails closed in both prune_dead_metadata and renumber_function.
+    bufs.func.vregs[0u64].origin_kind = 99u8;
+    require_true(!|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
+    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
+    bufs.func.vregs[0u64].origin_kind = |comp|::ORIGIN_BLOCK_PARAMETER;
+
+    // Negative twin 3: OOB block ID (>= COMP_MAX_IDS) in renumber_function fails closed without partial mutation.
+    bufs.func.blocks[1u64].id = 700u32;
+    bufs.func.entry_block = 0u32;
+    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
+    require_true(bufs.func.blocks[1u64].id == 700u32 && bufs.func.entry_block == 0u32);
+    bufs.func.blocks[1u64].id = 1u32;
+
+    // Negative twin 4: unmapped successor target_block fails closed without corrupting entry_block or block IDs.
+    bufs.func.blocks[0u64].id = 7u32;
+    bufs.func.entry_block = 7u32;
+    bufs.func.succs[0u64].target_block = 99u32;
+    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
+    require_true(bufs.func.blocks[0u64].id == 7u32 && bufs.func.entry_block == 7u32 && bufs.func.succs[0u64].target_block == 99u32);
+    bufs.func.blocks[0u64].id = 0u32;
+    bufs.func.entry_block = 0u32;
+    bufs.func.succs[0u64].target_block = 1u32;
+
+    // Negative twin 5: OOB block terminator index fails closed in both passes.
+    bufs.func.blocks[1u64].term_inst_idx = 10u32;
+    require_true(!|comp|::prune_dead_metadata(@mutable bufs.func, @mutable bufs.scratch));
+    require_true(!|comp|::renumber_function(@mutable bufs.func, @mutable bufs.scratch));
+    bufs.func.blocks[1u64].term_inst_idx = 2u32;
 }

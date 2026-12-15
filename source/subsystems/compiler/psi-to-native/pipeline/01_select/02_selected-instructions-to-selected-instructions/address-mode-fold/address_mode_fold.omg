@@ -81,7 +81,10 @@ public machine in_frame_range(
         true -> end64 <= (slot_size as u64),
         _ -> end64 <= (I32_MAX_U32 as u64)
     };
-    within_size && (arch != ARCH_X86_64 || sum <= I32_MAX_U32)
+    match arch == ARCH_AARCH64 {
+        true -> within_size,
+        _ -> arch == ARCH_X86_64 && within_size && sum <= I32_MAX_U32
+    }
 }
 
 // Mirrors the 8-byte Store64 alignment and pair-preservation guard.
@@ -237,11 +240,9 @@ public machine propagate_copy_addr_off(
             true ->
                 match pass_once(copies, n, table, 0u64, false) {
                     true -> run_rounds(copies, n, table, rem - 1u64),
-                    _ -> {
-                    }
+                    _ -> {}
                 },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -275,7 +276,7 @@ public machine check_x86_load8_cmp_imm_flags_safe(
                 match row.removed {
                     true -> scan(effects, i + 1u64, term_ok),
                     _ ->
-                        match row.read_kind == FLAG_READ_OTHER {
+                        match row.read_kind != FLAG_READ_NONE && row.read_kind != FLAG_READ_UNSIGNED_OR_EQ {
                             true -> false,
                             _ ->
                                 match row.writes_or_clobbers_flags {
@@ -357,8 +358,7 @@ public machine compute_live_implicit_after_masks(
         terminates by remaining_count
     {
         transition remaining_count > 0u64 {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let inst_index: u64 = remaining_count - 1u64;
                 live_after_out[inst_index] = live_mask;
