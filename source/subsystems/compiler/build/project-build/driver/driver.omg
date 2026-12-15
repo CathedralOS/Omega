@@ -1,7 +1,7 @@
 // Canonical project-build, provider-admission, build-time evaluation,
 // test-group planning, and product publication orchestration driver.
 //
-// Composes 19 canonical `compiler/build` subpackages (plus `wire`,
+// Composes 20 canonical `compiler/build` subpackages (plus `wire`,
 // `backend_target`, and `compiler_foundation`):
 // 1. Settings resolution & conflict detection:
 //    - `compiler_build_settings` (`normalized_settings`, `optimization_requests`, `settings_extract`)
@@ -12,6 +12,7 @@
 //    - `build_provider_closure_recovery` (`closure_recovery`)
 // 3. Build-time evaluation admission, sponsor budgeting & capability/path guards:
 //    - `compiler_build_model` (`contracts`, `accounting`)
+//    - `build_inputs_build_execution_inputs` (`execution_and_snapshot`)
 //    - `build_time_evaluation` (`demand`, `scalars`, `scopes`)
 //    - `build_evaluation_admission` (`checking_and_admission`, `provider_execution`)
 //    - `compiler_build_consent` (`requests`)
@@ -28,6 +29,7 @@
 // 5. Output-directory preparation & atomic product publication staging:
 //    - `product_publication` (`output`, `output_directory`, `publication`, `components_wasm`)
 
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use {wire}/digest_encoder.omg as digest_enc;
 use {backend_target}/target_profile.omg;
 use {backend_target}/elf_loader.omg;
@@ -113,6 +115,7 @@ public const DRIVER_ERR_HOST_BINDING_CONFLICT: u8 = 30u8;
 public const DRIVER_ERR_STAGING_PATH_ESCAPE: u8 = 31u8;
 public const DRIVER_ERR_PROGRAM_PATH_UNSAFE: u8 = 32u8;
 public const DRIVER_ERR_RECEIPT_INVALID: u8 = 33u8;
+public const DRIVER_ERR_BUILD_MACHINE: u8 = 34u8;
 
 // Phase 4: Project-build planning, source join, recheck & test-group refusals.
 public const DRIVER_ERR_PROJECT_BUILD_STAGE: u8 = 40u8;
@@ -800,8 +803,12 @@ public data EvaluationPhaseRequest [copy] {
     has_packages_custody: bool;
     packages_root_id: u64;
     has_anonymous_source: bool;
+    has_entry_span: bool;
+    entry_span_start: u64;
+    entry_span_end: u64;
     entry_span_source_id: u32;
     selected_source_id: u32;
+    has_source_selections: bool;
     selections_admitted: bool;
     artifact_only: bool;
     required_output_count: u64;
@@ -832,6 +839,7 @@ public data EvaluationPhaseResult [copy] {
     executed_entries: u64;
     charged_work_units: u64;
     unique_host_bindings: u64;
+    build_machine_symbol_id: u64;
     scope_capture_required: bool;
     compile_failure: |eval_failure|::CompileFailureSummary;
 }
@@ -858,10 +866,63 @@ machine charge_fs_attempts_loop(
     }
 }
 
+machine refused_build_entry(
+    status: u8,
+    detail_code: u8
+) -> EvaluationPhaseResult {
+    EvaluationPhaseResult {
+        status: status,
+        detail_code: detail_code,
+        scheduled_jobs: 0u64,
+        executed_entries: 0u64,
+        charged_work_units: 0u64,
+        unique_host_bindings: 0u64,
+        build_machine_symbol_id: 0u64,
+        scope_capture_required: false,
+        compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
+    }
+}
+
 public machine admit_build_time_evaluation(
     session_root_path: @[u8],
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
+    build_machines: @[|execution_inputs|::TypedMachineCandidate],
+    request: @EvaluationPhaseRequest
+) -> EvaluationPhaseResult {
+    let guard_status: u8 = |eval_checking|::validate_admit_build_program_guards(
+        request.has_entry_span,
+        request.entry_span_source_id,
+        request.selected_source_id,
+        request.has_source_selections,
+        request.selections_admitted,
+        request.artifact_only,
+        request.required_output_count,
+        request.has_executable_roots_or_providers
+    );
+    transition guard_status != |eval_checking|::CHECK_OK {
+        true -> refused_build_entry(DRIVER_ERR_BUILD_PROGRAM_GUARDS, guard_status),
+        false -> {
+            let selected: |execution_inputs|::BuildMachineSelectResult = |execution_inputs|::select_unique_build_machine(
+                build_machines,
+                build_machines.length,
+                request.entry_span_source_id as u64,
+                request.entry_span_start,
+                request.entry_span_end
+            );
+            transition selected.status != |execution_inputs|::ADMIT_OK {
+                true -> refused_build_entry(DRIVER_ERR_BUILD_MACHINE, selected.status),
+                false -> evaluate_selected_build(session_root_path, candidate_staging_path, tool_relative_path, selected.symbol_id, request)
+            }
+        }
+    }
+}
+
+machine evaluate_selected_build(
+    session_root_path: @[u8],
+    candidate_staging_path: @[u8],
+    tool_relative_path: @[u8],
+    build_machine_symbol_id: u64,
     request: @EvaluationPhaseRequest
 ) -> EvaluationPhaseResult {
     let empty_failure: |eval_failure|::CompileFailureSummary = |eval_failure|::failure_from_diagnostics(0u64);
@@ -876,6 +937,7 @@ public machine admit_build_time_evaluation(
                 executed_entries: 0u64,
                 charged_work_units: 0u64,
                 unique_host_bindings: 0u64,
+                build_machine_symbol_id: 0u64,
                 scope_capture_required: false,
                 compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
             },
@@ -899,6 +961,7 @@ public machine admit_build_time_evaluation(
                         executed_entries: 0u64,
                         charged_work_units: 0u64,
                         unique_host_bindings: 0u64,
+                        build_machine_symbol_id: 0u64,
                         scope_capture_required: false,
                         compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                     },
@@ -926,6 +989,7 @@ public machine admit_build_time_evaluation(
                                 executed_entries: 0u64,
                                 charged_work_units: 0u64,
                                 unique_host_bindings: 0u64,
+                                build_machine_symbol_id: 0u64,
                                 scope_capture_required: false,
                                 compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                             },
@@ -958,6 +1022,7 @@ public machine admit_build_time_evaluation(
                                         executed_entries: 0u64,
                                         charged_work_units: sponsor.work_units,
                                         unique_host_bindings: 0u64,
+                                        build_machine_symbol_id: 0u64,
                                         scope_capture_required: false,
                                         compile_failure: |eval_failure|::failure_from_source_completion(1u64, 1u64)
                                     },
@@ -986,6 +1051,7 @@ public machine admit_build_time_evaluation(
                                                 executed_entries: 0u64,
                                                 charged_work_units: sponsor.work_units,
                                                 unique_host_bindings: 0u64,
+                                                build_machine_symbol_id: 0u64,
                                                 scope_capture_required: false,
                                                 compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                             },
@@ -1004,6 +1070,7 @@ public machine admit_build_time_evaluation(
                                                         executed_entries: 0u64,
                                                         charged_work_units: sponsor.work_units,
                                                         unique_host_bindings: 0u64,
+                                                        build_machine_symbol_id: 0u64,
                                                         scope_capture_required: false,
                                                         compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                     },
@@ -1017,6 +1084,7 @@ public machine admit_build_time_evaluation(
                                                                 executed_entries: 0u64,
                                                                 charged_work_units: sponsor.work_units,
                                                                 unique_host_bindings: 0u64,
+                                                                build_machine_symbol_id: 0u64,
                                                                 scope_capture_required: false,
                                                                 compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                             },
@@ -1063,6 +1131,7 @@ public machine admit_build_time_evaluation(
                                                                         executed_entries: 0u64,
                                                                         charged_work_units: sponsor.work_units,
                                                                         unique_host_bindings: 0u64,
+                                                                        build_machine_symbol_id: 0u64,
                                                                         scope_capture_required: false,
                                                                         compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                                     },
@@ -1085,239 +1154,222 @@ public machine admit_build_time_evaluation(
                                                                                 executed_entries: schedule.executed_entries,
                                                                                 charged_work_units: sponsor.work_units,
                                                                                 unique_host_bindings: 0u64,
+                                                                                build_machine_symbol_id: 0u64,
                                                                                 scope_capture_required: false,
                                                                                 compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                                             },
                                                                         false -> {
-                                                                            let program_guard_status: u8 = |eval_checking|::validate_admit_build_program_guards(
-                                                                                true,
-                                                                                request.entry_span_source_id,
-                                                                                request.selected_source_id,
-                                                                                true,
-                                                                                request.selections_admitted,
-                                                                                request.artifact_only,
-                                                                                request.required_output_count,
-                                                                                request.has_executable_roots_or_providers
-                                                                            );
-                                                                            transition program_guard_status != |eval_checking|::CHECK_OK {
+                                                                            transition request.host_binding_count > 4u64 {
                                                                                 true ->
                                                                                     EvaluationPhaseResult {
-                                                                                        status: DRIVER_ERR_BUILD_PROGRAM_GUARDS,
-                                                                                        detail_code: program_guard_status,
+                                                                                        status: DRIVER_ERR_HOST_BINDING_CONFLICT,
+                                                                                        detail_code: |eval_provider_exec|::ADMISSION_CONFLICTING_HOST_BINDING,
                                                                                         scheduled_jobs: schedule.total_jobs,
                                                                                         executed_entries: schedule.executed_entries,
                                                                                         charged_work_units: sponsor.work_units,
                                                                                         unique_host_bindings: 0u64,
+                                                                                        build_machine_symbol_id: 0u64,
                                                                                         scope_capture_required: false,
                                                                                         compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                                                     },
                                                                                 false -> {
-                                                                                    transition request.host_binding_count > 4u64 {
+                                                                                    mutable host_bindings_copy: [|eval_provider_exec|::BoundaryHostBinding; 4] = request.host_bindings;
+                                                                                    let binding_dedup: |eval_provider_exec|::DedupHostBindingsResult = |eval_provider_exec|::dedup_and_check_sorted_host_bindings(
+                                                                                        @mutable host_bindings_copy[..],
+                                                                                        request.host_binding_count
+                                                                                    );
+                                                                                    transition binding_dedup.status != |eval_provider_exec|::ADMISSION_OK {
                                                                                         true ->
                                                                                             EvaluationPhaseResult {
                                                                                                 status: DRIVER_ERR_HOST_BINDING_CONFLICT,
-                                                                                                detail_code: |eval_provider_exec|::ADMISSION_CONFLICTING_HOST_BINDING,
+                                                                                                detail_code: binding_dedup.status,
                                                                                                 scheduled_jobs: schedule.total_jobs,
                                                                                                 executed_entries: schedule.executed_entries,
                                                                                                 charged_work_units: sponsor.work_units,
-                                                                                                unique_host_bindings: 0u64,
+                                                                                                unique_host_bindings: binding_dedup.unique_count,
+                                                                                                build_machine_symbol_id: 0u64,
                                                                                                 scope_capture_required: false,
                                                                                                 compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                                                             },
                                                                                         false -> {
-                                                                                            mutable host_bindings_copy: [|eval_provider_exec|::BoundaryHostBinding; 4] = request.host_bindings;
-                                                                                            let binding_dedup: |eval_provider_exec|::DedupHostBindingsResult = |eval_provider_exec|::dedup_and_check_sorted_host_bindings(
-                                                                                                @mutable host_bindings_copy[..],
-                                                                                                request.host_binding_count
+                                                                                            let net_status: u8 = |eval_provider_exec|::validate_network_demand(
+                                                                                                request.demands_live_datagram,
+                                                                                                request.network_grant_kind
                                                                                             );
-                                                                                            transition binding_dedup.status != |eval_provider_exec|::ADMISSION_OK {
+                                                                                            let peer_res: |consent_requests|::NetworkPeerResult = match request.demands_live_datagram {
                                                                                                 true ->
+                                                                                                    |consent_requests|::peer_new_v4(
+                                                                                                        request.network_peer_v4,
+                                                                                                        request.network_peer_port,
+                                                                                                        request.network_peer_max_bytes
+                                                                                                    ),
+                                                                                                false ->
+                                                                                                    |consent_requests|::peer_new_v4(
+                                                                                                        [127u8, 0u8, 0u8, 1u8],
+                                                                                                        8080u16,
+                                                                                                        1024u16
+                                                                                                    )
+                                                                                            };
+                                                                                            let peer_auth_mask: u8 = |consent_requests|::peer_physical_authority_mask(@peer_res.peer);
+                                                                                            let off_machine_unconsented: bool = request.demands_live_datagram
+                                                                                                && (peer_auth_mask & |consent_requests|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT) != 0u8
+                                                                                                && !request.off_machine_consent_granted;
+                                                                                            transition net_status != |eval_provider_exec|::ADMISSION_OK
+                                                                                                    || peer_res.err != |consent_requests|::PEER_OK
+                                                                                                    || off_machine_unconsented {
+                                                                                                true -> {
+                                                                                                    let failure_summary: |eval_failure|::CompileFailureSummary = match off_machine_unconsented {
+                                                                                                        true ->
+                                                                                                            |eval_failure|::failure_from_consent_required(
+                                                                                                                1u64,
+                                                                                                                1u64,
+                                                                                                                1u64
+                                                                                                            ),
+                                                                                                        false -> |eval_failure|::failure_from_diagnostics(1u64)
+                                                                                                    };
                                                                                                     EvaluationPhaseResult {
-                                                                                                        status: DRIVER_ERR_HOST_BINDING_CONFLICT,
-                                                                                                        detail_code: binding_dedup.status,
+                                                                                                        status: DRIVER_ERR_CAPABILITY_NETWORK,
+                                                                                                        detail_code: match net_status != |eval_provider_exec|::ADMISSION_OK {
+                                                                                                            true -> net_status,
+                                                                                                            false -> peer_res.err
+                                                                                                        },
                                                                                                         scheduled_jobs: schedule.total_jobs,
                                                                                                         executed_entries: schedule.executed_entries,
                                                                                                         charged_work_units: sponsor.work_units,
                                                                                                         unique_host_bindings: binding_dedup.unique_count,
+                                                                                                        build_machine_symbol_id: 0u64,
                                                                                                         scope_capture_required: false,
-                                                                                                        compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
-                                                                                                    },
+                                                                                                        compile_failure: failure_summary
+                                                                                                    }
+                                                                                                },
                                                                                                 false -> {
-                                                                                                    let net_status: u8 = |eval_provider_exec|::validate_network_demand(
-                                                                                                        request.demands_live_datagram,
-                                                                                                        request.network_grant_kind
+                                                                                                    let sink_status: u8 = |eval_provider_exec|::validate_diagnostic_sink_demand(
+                                                                                                        request.demands_sandbox_write,
+                                                                                                        request.has_diagnostic_output_limit
                                                                                                     );
-                                                                                                    let peer_res: |consent_requests|::NetworkPeerResult = match request.demands_live_datagram {
-                                                                                                        true ->
-                                                                                                            |consent_requests|::peer_new_v4(
-                                                                                                                request.network_peer_v4,
-                                                                                                                request.network_peer_port,
-                                                                                                                request.network_peer_max_bytes
-                                                                                                            ),
-                                                                                                        false ->
-                                                                                                            |consent_requests|::peer_new_v4(
-                                                                                                                [127u8, 0u8, 0u8, 1u8],
-                                                                                                                8080u16,
-                                                                                                                1024u16
-                                                                                                            )
+                                                                                                    let fs_demand_status: u8 = |eval_provider_exec|::validate_filesystem_demand(
+                                                                                                        request.filesystem_action,
+                                                                                                        request.has_captured_files,
+                                                                                                        request.has_private_staging
+                                                                                                    );
+                                                                                                    let staging_state: |fs_staging|::StagingAccountState = |fs_staging|::StagingAccountState {
+                                                                                                        limits: |fs_staging|::default_sponsor_limits(),
+                                                                                                        entries: 0u64,
+                                                                                                        logical_bytes: 0u64
                                                                                                     };
-                                                                                                    let peer_auth_mask: u8 = |consent_requests|::peer_physical_authority_mask(@peer_res.peer);
-                                                                                                    let off_machine_unconsented: bool = request.demands_live_datagram
-                                                                                                        && (peer_auth_mask & |consent_requests|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT) != 0u8
-                                                                                                        && !request.off_machine_consent_granted;
-                                                                                                    transition net_status != |eval_provider_exec|::ADMISSION_OK
-                                                                                                            || peer_res.err != |consent_requests|::PEER_OK
-                                                                                                            || off_machine_unconsented {
-                                                                                                        true -> {
-                                                                                                            let failure_summary: |eval_failure|::CompileFailureSummary = match off_machine_unconsented {
-                                                                                                                true ->
-                                                                                                                    |eval_failure|::failure_from_consent_required(
-                                                                                                                        1u64,
-                                                                                                                        1u64,
-                                                                                                                        1u64
-                                                                                                                    ),
-                                                                                                                false ->
-                                                                                                                    |eval_failure|::failure_from_diagnostics(1u64)
-                                                                                                            };
+                                                                                                    let growth_status: u8 = |fs_staging|::admit_growth(
+                                                                                                        staging_state,
+                                                                                                        request.staging_add_entries,
+                                                                                                        request.staging_add_bytes,
+                                                                                                        request.staging_object_extent
+                                                                                                    );
+                                                                                                    transition sink_status != |eval_provider_exec|::ADMISSION_OK
+                                                                                                            || fs_demand_status != |eval_provider_exec|::ADMISSION_OK
+                                                                                                            || growth_status != |fs_staging|::STAGING_OK {
+                                                                                                        true ->
                                                                                                             EvaluationPhaseResult {
-                                                                                                                status: DRIVER_ERR_CAPABILITY_NETWORK,
-                                                                                                                detail_code: match net_status != |eval_provider_exec|::ADMISSION_OK {
-                                                                                                                    true -> net_status,
-                                                                                                                    false -> peer_res.err
+                                                                                                                status: DRIVER_ERR_CAPABILITY_FILESYSTEM_OR_SINK,
+                                                                                                                detail_code: match sink_status != |eval_provider_exec|::ADMISSION_OK {
+                                                                                                                    true -> sink_status,
+                                                                                                                    false ->
+                                                                                                                        match fs_demand_status != |eval_provider_exec|::ADMISSION_OK {
+                                                                                                                            true -> fs_demand_status,
+                                                                                                                            false -> growth_status
+                                                                                                                        }
                                                                                                                 },
                                                                                                                 scheduled_jobs: schedule.total_jobs,
                                                                                                                 executed_entries: schedule.executed_entries,
                                                                                                                 charged_work_units: sponsor.work_units,
                                                                                                                 unique_host_bindings: binding_dedup.unique_count,
+                                                                                                                build_machine_symbol_id: 0u64,
                                                                                                                 scope_capture_required: false,
-                                                                                                                compile_failure: failure_summary
-                                                                                                            }
-                                                                                                        },
+                                                                                                                compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
+                                                                                                            },
                                                                                                         false -> {
-                                                                                                            let sink_status: u8 = |eval_provider_exec|::validate_diagnostic_sink_demand(
-                                                                                                                request.demands_sandbox_write,
-                                                                                                                request.has_diagnostic_output_limit
+                                                                                                            mutable normalized_staging_buf: [u8; MAX_DRIVER_PATH_BYTES];
+                                                                                                            let norm_res: |fs_staging|::PathNormalizeResult = |fs_staging|::normalize_absolute_posix(
+                                                                                                                candidate_staging_path,
+                                                                                                                @mutable normalized_staging_buf[..]
                                                                                                             );
-                                                                                                            let fs_demand_status: u8 = |eval_provider_exec|::validate_filesystem_demand(
-                                                                                                                request.filesystem_action,
-                                                                                                                request.has_captured_files,
-                                                                                                                request.has_private_staging
-                                                                                                            );
-                                                                                                            let staging_state: |fs_staging|::StagingAccountState = |fs_staging|::StagingAccountState {
-                                                                                                                limits: |fs_staging|::default_sponsor_limits(),
-                                                                                                                entries: 0u64,
-                                                                                                                logical_bytes: 0u64
+                                                                                                            let bind_res: |fs_staging|::BindPathResult = match norm_res.status == |fs_staging|::STAGING_OK {
+                                                                                                                true ->
+                                                                                                                    |fs_staging|::bind_normalized_path(
+                                                                                                                        session_root_path,
+                                                                                                                        @normalized_staging_buf[0u64..norm_res.len]
+                                                                                                                    ),
+                                                                                                                false ->
+                                                                                                                    |fs_staging|::BindPathResult {
+                                                                                                                        status: norm_res.status,
+                                                                                                                        rel_start: 0u64,
+                                                                                                                        rel_len: 0u64
+                                                                                                                    }
                                                                                                             };
-                                                                                                            let growth_status: u8 = |fs_staging|::admit_growth(
-                                                                                                                staging_state,
-                                                                                                                request.staging_add_entries,
-                                                                                                                request.staging_add_bytes,
-                                                                                                                request.staging_object_extent
-                                                                                                            );
-                                                                                                            transition sink_status != |eval_provider_exec|::ADMISSION_OK
-                                                                                                                    || fs_demand_status != |eval_provider_exec|::ADMISSION_OK
-                                                                                                                    || growth_status != |fs_staging|::STAGING_OK {
+                                                                                                            transition bind_res.status != |fs_staging|::STAGING_OK {
                                                                                                                 true ->
                                                                                                                     EvaluationPhaseResult {
-                                                                                                                        status: DRIVER_ERR_CAPABILITY_FILESYSTEM_OR_SINK,
-                                                                                                                        detail_code: match sink_status != |eval_provider_exec|::ADMISSION_OK {
-                                                                                                                            true -> sink_status,
-                                                                                                                            false ->
-                                                                                                                                match fs_demand_status != |eval_provider_exec|::ADMISSION_OK {
-                                                                                                                                    true -> fs_demand_status,
-                                                                                                                                    false -> growth_status
-                                                                                                                                }
-                                                                                                                        },
+                                                                                                                        status: DRIVER_ERR_STAGING_PATH_ESCAPE,
+                                                                                                                        detail_code: bind_res.status,
                                                                                                                         scheduled_jobs: schedule.total_jobs,
                                                                                                                         executed_entries: schedule.executed_entries,
                                                                                                                         charged_work_units: sponsor.work_units,
                                                                                                                         unique_host_bindings: binding_dedup.unique_count,
+                                                                                                                        build_machine_symbol_id: 0u64,
                                                                                                                         scope_capture_required: false,
                                                                                                                         compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                                                                                     },
                                                                                                                 false -> {
-                                                                                                                    mutable normalized_staging_buf: [u8; MAX_DRIVER_PATH_BYTES];
-                                                                                                                    let norm_res: |fs_staging|::PathNormalizeResult = |fs_staging|::normalize_absolute_posix(
-                                                                                                                        candidate_staging_path,
-                                                                                                                        @mutable normalized_staging_buf[..]
+                                                                                                                    let tool_path_status: u8 = |program_guards|::validate_safe_relative_path(tool_relative_path);
+                                                                                                                    let rel_canonical: bool = |fs_grants|::filesystem_root_relative_path_is_canonical(
+                                                                                                                        tool_relative_path,
+                                                                                                                        false
                                                                                                                     );
-                                                                                                                    let bind_res: |fs_staging|::BindPathResult = match norm_res.status == |fs_staging|::STAGING_OK {
-                                                                                                                        true ->
-                                                                                                                            |fs_staging|::bind_normalized_path(
-                                                                                                                                session_root_path,
-                                                                                                                                @normalized_staging_buf[0u64..norm_res.len]
-                                                                                                                            ),
-                                                                                                                        false ->
-                                                                                                                            |fs_staging|::BindPathResult {
-                                                                                                                                status: norm_res.status,
-                                                                                                                                rel_start: 0u64,
-                                                                                                                                rel_len: 0u64
-                                                                                                                            }
-                                                                                                                    };
-                                                                                                                    transition bind_res.status != |fs_staging|::STAGING_OK {
+                                                                                                                    transition tool_path_status != |program_guards|::PATH_OK
+                                                                                                                            || !rel_canonical {
                                                                                                                         true ->
                                                                                                                             EvaluationPhaseResult {
-                                                                                                                                status: DRIVER_ERR_STAGING_PATH_ESCAPE,
-                                                                                                                                detail_code: bind_res.status,
+                                                                                                                                status: DRIVER_ERR_PROGRAM_PATH_UNSAFE,
+                                                                                                                                detail_code: tool_path_status,
                                                                                                                                 scheduled_jobs: schedule.total_jobs,
                                                                                                                                 executed_entries: schedule.executed_entries,
                                                                                                                                 charged_work_units: sponsor.work_units,
                                                                                                                                 unique_host_bindings: binding_dedup.unique_count,
+                                                                                                                                build_machine_symbol_id: 0u64,
                                                                                                                                 scope_capture_required: false,
                                                                                                                                 compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                                                                                             },
                                                                                                                         false -> {
-                                                                                                                            let tool_path_status: u8 = |program_guards|::validate_safe_relative_path(tool_relative_path);
-                                                                                                                            let rel_canonical: bool = |fs_grants|::filesystem_root_relative_path_is_canonical(
-                                                                                                                                tool_relative_path,
-                                                                                                                                false
+                                                                                                                            let attribution_units: [u64; 1] = [request.work_units_to_charge];
+                                                                                                                            let receipt_status: u8 = |build_scalars|::validate_accounted_entry_receipt(
+                                                                                                                                true,
+                                                                                                                                request.work_units_to_charge,
+                                                                                                                                @attribution_units[..],
+                                                                                                                                request.is_evaluate_entry
                                                                                                                             );
-                                                                                                                            transition tool_path_status != |program_guards|::PATH_OK
-                                                                                                                                    || !rel_canonical {
+                                                                                                                            transition receipt_status != 0u8 {
                                                                                                                                 true ->
                                                                                                                                     EvaluationPhaseResult {
-                                                                                                                                        status: DRIVER_ERR_PROGRAM_PATH_UNSAFE,
-                                                                                                                                        detail_code: tool_path_status,
+                                                                                                                                        status: DRIVER_ERR_RECEIPT_INVALID,
+                                                                                                                                        detail_code: receipt_status,
                                                                                                                                         scheduled_jobs: schedule.total_jobs,
                                                                                                                                         executed_entries: schedule.executed_entries,
                                                                                                                                         charged_work_units: sponsor.work_units,
                                                                                                                                         unique_host_bindings: binding_dedup.unique_count,
+                                                                                                                                        build_machine_symbol_id: 0u64,
                                                                                                                                         scope_capture_required: false,
                                                                                                                                         compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
                                                                                                                                     },
-                                                                                                                                false -> {
-                                                                                                                                    let attribution_units: [u64; 1] = [request.work_units_to_charge];
-                                                                                                                                    let receipt_status: u8 = |build_scalars|::validate_accounted_entry_receipt(
-                                                                                                                                        true,
-                                                                                                                                        request.work_units_to_charge,
-                                                                                                                                        @attribution_units[..],
-                                                                                                                                        request.is_evaluate_entry
-                                                                                                                                    );
-                                                                                                                                    transition receipt_status != 0u8 {
-                                                                                                                                        true ->
-                                                                                                                                            EvaluationPhaseResult {
-                                                                                                                                                status: DRIVER_ERR_RECEIPT_INVALID,
-                                                                                                                                                detail_code: receipt_status,
-                                                                                                                                                scheduled_jobs: schedule.total_jobs,
-                                                                                                                                                executed_entries: schedule.executed_entries,
-                                                                                                                                                charged_work_units: sponsor.work_units,
-                                                                                                                                                unique_host_bindings: binding_dedup.unique_count,
-                                                                                                                                                scope_capture_required: false,
-                                                                                                                                                compile_failure: |eval_failure|::failure_from_diagnostics(1u64)
-                                                                                                                                            },
-                                                                                                                                        false ->
-                                                                                                                                            EvaluationPhaseResult {
-                                                                                                                                                status: DRIVER_OK,
-                                                                                                                                                detail_code: 0u8,
-                                                                                                                                                scheduled_jobs: schedule.total_jobs,
-                                                                                                                                                executed_entries: schedule.executed_entries,
-                                                                                                                                                charged_work_units: sponsor.work_units,
-                                                                                                                                                unique_host_bindings: binding_dedup.unique_count,
-                                                                                                                                                scope_capture_required: |build_scopes|::needs_canonical_scope_capture(schedule.executed_entries),
-                                                                                                                                                compile_failure: empty_failure
-                                                                                                                                            }
+                                                                                                                                false ->
+                                                                                                                                    EvaluationPhaseResult {
+                                                                                                                                        status: DRIVER_OK,
+                                                                                                                                        detail_code: 0u8,
+                                                                                                                                        scheduled_jobs: schedule.total_jobs,
+                                                                                                                                        executed_entries: schedule.executed_entries,
+                                                                                                                                        charged_work_units: sponsor.work_units,
+                                                                                                                                        unique_host_bindings: binding_dedup.unique_count,
+                                                                                                                                        build_machine_symbol_id: build_machine_symbol_id,
+                                                                                                                                        scope_capture_required: |build_scopes|::needs_canonical_scope_capture(schedule.executed_entries),
+                                                                                                                                        compile_failure: empty_failure
                                                                                                                                     }
-                                                                                                                                }
                                                                                                                             }
                                                                                                                         }
                                                                                                                     }
@@ -2064,6 +2116,7 @@ public machine execute_project_build_pipeline(
     session_root_path: @[u8],
     candidate_staging_path: @[u8],
     tool_relative_path: @[u8],
+    build_machines: @[|execution_inputs|::TypedMachineCandidate],
     evaluation_request: @EvaluationPhaseRequest,
     test_group_tag: @[u8],
     wasi_private_relative_path: @[u8],
@@ -2109,6 +2162,7 @@ public machine execute_project_build_pipeline(
                         session_root_path,
                         candidate_staging_path,
                         tool_relative_path,
+                        build_machines,
                         evaluation_request
                     );
                     out_report.evaluation = evaluation_res;

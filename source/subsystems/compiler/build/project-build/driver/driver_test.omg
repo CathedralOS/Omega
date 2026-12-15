@@ -4,6 +4,7 @@
 // evaluation & capability/budget guards, project-build & test-group planning,
 // and output-directory preparation & product publication staging.
 
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use driver.omg as drv;
 use {backend_target}/target_profile.omg;
 use {compiler_build_settings}/normalized_settings.omg as settings_norm;
@@ -237,6 +238,55 @@ machine make_valid_provider_request(
     }
 }
 
+machine build_candidate(
+    symbol_id: u64
+) -> |execution_inputs|::TypedMachineCandidate {
+    |execution_inputs|::TypedMachineCandidate {
+        symbol_id: symbol_id,
+        source_is_selected: true,
+        has_source_span: true,
+        source_id: 9u64,
+        span_start: 25u64,
+        span_end: 62u64
+    }
+}
+
+machine check_entry(
+    request: @|drv|::EvaluationPhaseRequest,
+    candidates: @[|execution_inputs|::TypedMachineCandidate]
+) -> |drv|::EvaluationPhaseResult {
+    |drv|::admit_build_time_evaluation("/workspace/staging", "/workspace/staging/pkg/out.psi", "tools/codegen", candidates, request)
+}
+
+public machine test_build_entry_requires_one_selected_typed_machine()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    mutable request: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    mutable candidates: [|execution_inputs|::TypedMachineCandidate; 2] = [build_candidate(11u64), build_candidate(87u64)];
+    let duplicate: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    require_true(duplicate.status == |drv|::DRIVER_ERR_BUILD_MACHINE && duplicate.detail_code == |execution_inputs|::ADMIT_ERR_AMBIGUOUS);
+    require_true(duplicate.executed_entries == 0u64 && duplicate.charged_work_units == 0u64 && duplicate.build_machine_symbol_id == 0u64);
+    candidates[0].source_is_selected = false;
+    let unique: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    require_true(unique.status == |drv|::DRIVER_OK && unique.build_machine_symbol_id == 87u64);
+    candidates[1].span_end = 63u64;
+    let missing: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    require_true(missing.status == |drv|::DRIVER_ERR_BUILD_MACHINE && missing.detail_code == |execution_inputs|::ADMIT_ERR_NO_MATCH);
+    candidates[1].span_end = 62u64;
+    request.has_entry_span = false;
+    let absent_span: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    require_true(absent_span.status == |drv|::DRIVER_ERR_BUILD_PROGRAM_GUARDS);
+    request.has_entry_span = true;
+    request.has_source_selections = false;
+    let absent_selection: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    require_true(absent_selection.status == |drv|::DRIVER_ERR_BUILD_PROGRAM_GUARDS);
+    request.has_source_selections = true;
+    request.selected_source_id = 8u32;
+    let mismatch: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    require_true(mismatch.status == |drv|::DRIVER_ERR_BUILD_PROGRAM_GUARDS);
+}
+
 machine make_valid_evaluation_request(
 ) -> |drv|::EvaluationPhaseRequest {
     let empty_job: |build_demand|::Job = |build_demand|::Job {
@@ -300,6 +350,10 @@ machine make_valid_evaluation_request(
         has_packages_custody: true,
         packages_root_id: 42u64,
         has_anonymous_source: false,
+        has_entry_span: true,
+        entry_span_start: 25u64,
+        entry_span_end: 62u64,
+        has_source_selections: true,
         entry_span_source_id: 9u32,
         selected_source_id: 9u32,
         selections_admitted: true,
@@ -524,6 +578,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
 {
     let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
     let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     let project_req: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
     let pub_req: |drv|::PublicationPhaseRequest = make_valid_publication_request();
@@ -541,6 +596,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        @candidates[..],
         @evaluation_req,
         "unit_suite",
         "fixtures/data.bin",
@@ -564,6 +620,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
     require_true(report.settings.x86_feature_bits != 0u32);
     require_true(report.providers.admitted_plan_count == 2u64);
     require_true(report.providers.settled_roster_count == 1u64);
+    require_true(report.evaluation.build_machine_symbol_id == 87u64);
     require_true(report.evaluation.scheduled_jobs == 2u64);
     require_true(report.evaluation.executed_entries == 1u64);
     require_true(report.evaluation.charged_work_units == 120u64);
@@ -640,6 +697,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
     satisfies ProjectBuildDriverTests::run
     crashes? Trap
 {
+    let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     // Negative twin 1: work units exceeding sponsor/invocation budget fails closed.
     mutable over_budget_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     over_budget_req.work_units_to_charge = 600u64;
@@ -647,6 +705,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        @candidates[..],
         @over_budget_req
     );
     require_true(over_budget_res.status == |drv|::DRIVER_ERR_BUDGET_EXHAUSTED);
@@ -661,6 +720,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        @candidates[..],
         @cyclic_req
     );
     require_true(cyclic_res.status == |drv|::DRIVER_ERR_DEMAND_CYCLE_OR_ORDER);
@@ -675,6 +735,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        @candidates[..],
         @net_req
     );
     require_true(net_res.status == |drv|::DRIVER_ERR_CAPABILITY_NETWORK);
@@ -687,6 +748,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        @candidates[..],
         @conflict_binding_req
     );
     require_true(conflict_binding_res.status == |drv|::DRIVER_ERR_HOST_BINDING_CONFLICT);
@@ -697,6 +759,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/../../etc/passwd",
         "tools/codegen",
+        @candidates[..],
         @base_eval_req
     );
     require_true(escape_res.status == |drv|::DRIVER_ERR_STAGING_PATH_ESCAPE);
@@ -706,6 +769,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "../outside/tool",
+        @candidates[..],
         @base_eval_req
     );
     require_true(unsafe_tool_res.status == |drv|::DRIVER_ERR_PROGRAM_PATH_UNSAFE);
@@ -781,6 +845,7 @@ public machine test_negative_project_build_and_publication_twins()
     // Negative twin 7: end-to-end pipeline stops immediately at Publication phase on unsafe path.
     let settings_req: |drv|::SettingsPhaseRequest = make_valid_settings_request();
     let provider_req: |drv|::ProviderPhaseRequest = make_valid_provider_request();
+    let candidates: [|execution_inputs|::TypedMachineCandidate; 1] = [build_candidate(87u64)];
     let evaluation_req: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
     mutable failed_report: |drv|::ProjectBuildPipelineReport;
     |drv|::execute_project_build_pipeline(
@@ -794,6 +859,7 @@ public machine test_negative_project_build_and_publication_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        @candidates[..],
         @evaluation_req,
         "unit_suite",
         "fixtures/data.bin",

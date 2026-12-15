@@ -208,3 +208,24 @@ distinguish invalid slot rejection from an unrelated later failure.
 For multiple bindings, use the same machine name in two files. Verify
 the exact slot and symbol returned for each occurrence and require empty
 results after any subsequent refusal. See [driver settlement](https://github.com/CathedralOS/Omega/pull/16981).
+
+When moving a guard out of nested transitions, move the complete expression
+including both the branch and transition delimiters. Check parameter commas
+and each forwarding call, including final arguments without a trailing comma.
+Run `omega source format` on the batch and inspect `git diff -w` before
+compiling. Formatting can hide a changed branch under indentation churn.
+
+After an interrupted compile, a busy build directory can reflect an abandoned
+`.omega-occupant`. Compare the recorded root, host and PID with the stopped
+job. Only move that exact marker aside after confirming the local process
+exited and the marker still belongs to it. Preserve live or uncertain locks.
+Retry just the affected packages and keep completed comparisons.
+
+If a package exhausts memory before printing a test plan, compare its
+direct consumer with the full facade under the same memory limit. Filtering
+test groups can still load the entire dependency graph. Trace broad
+`Build::dependency` edges through implementation and test imports and check
+their history. In [host requests](https://github.com/CathedralOS/Omega/pull/17007),
+the checked-request test and publisher moved out in 74f9ad7ff97 while
+the dependency on the whole Psi package remained. Vary one edge, preserve
+the registered groups, then rerun the unfiltered package and its consumer.
