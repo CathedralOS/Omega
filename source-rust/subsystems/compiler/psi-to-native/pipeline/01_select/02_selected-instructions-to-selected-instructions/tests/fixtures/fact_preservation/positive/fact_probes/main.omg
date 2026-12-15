@@ -1,0 +1,180 @@
+// A mask that skips bit eight preserves a whole nonzero block.
+machine masked(
+    word: u64
+) -> u64
+    requires word >= 512 && word < 768
+{
+    transition {
+        _ -> word & 767
+    }
+}
+
+machine masked_wider(
+    word: u64
+) -> u64
+    requires word >= 512 && word < 769
+{
+    transition {
+        _ -> word & 767
+    }
+}
+
+// Strictness must come from one of the two premises.
+machine ordered(
+    low: u64,
+    middle: u64,
+    high: u64
+) -> bool
+    requires low < middle && middle <= high
+{
+    transition {
+        _ -> low < high
+    }
+}
+
+machine ordered_equal(
+    low: u64,
+    middle: u64,
+    high: u64
+) -> bool
+    requires low <= middle && middle <= high
+{
+    transition {
+        _ -> low < high
+    }
+}
+
+// An access at index proves nothing about the following position.
+machine read_here(
+    bytes: @[u8],
+    index: u64
+) -> u8
+    requires index < bytes.length
+{
+    let value: u8 = bytes[index];
+    transition index < bytes.length {
+        true -> value,
+        false -> 0
+    }
+}
+
+machine read_next(
+    bytes: @[u8],
+    index: u64
+) -> u8
+    requires index < bytes.length
+{
+    let value: u8 = bytes[index];
+    transition index + 1 < bytes.length {
+        true -> value,
+        false -> 0
+    }
+}
+
+data Pair {
+    left: u64;
+    right: u64;
+}
+
+machine sibling(
+    pair: @mutable Pair,
+    value: u64
+) -> u64 {
+    let before: u64 = pair.right;
+    pair.left = value;
+    transition {
+        _ -> before ^ pair.right
+    }
+}
+
+machine same_field(
+    pair: @mutable Pair,
+    value: u64
+) -> u64 {
+    let before: u64 = pair.right;
+    pair.right = value;
+    transition {
+        _ -> before ^ pair.right
+    }
+}
+
+machine invariant(
+    word: u64,
+    count: u64
+) -> u64 {
+    transition {
+        _ -> accumulate(word, count, 0)
+    }
+    machine accumulate(
+        word: u64,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let bits: u64 = (word >> 3) & 255;
+        transition remaining > 0 {
+            true -> accumulate(word, remaining - 1, total ^ bits),
+            false -> total
+        }
+    }
+}
+
+machine varying(
+    word: u64,
+    count: u64
+) -> u64 {
+    transition {
+        _ -> accumulate(word, count, 0)
+    }
+    machine accumulate(
+        word: u64,
+        remaining: u64,
+        total: u64
+    ) -> u64
+        terminates by remaining
+    {
+        let bits: u64 = (word >> 3) & 255;
+        transition remaining > 0 {
+            true -> accumulate(word >> 1, remaining - 1, total ^ bits),
+            false -> total
+        }
+    }
+}
+
+public trait FactTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies FactTests::run
+    crashes? Trap
+{
+    let masks: bool = masked(512) == 512 && masked(767) == 767 && masked_wider(768) == 512;
+    let order: bool = ordered(4, 5, 5) && ordered_equal(5, 5, 5) == false && ordered_equal(4, 5, 5);
+    let bytes: [u8; 2] = [7, 9];
+    let bounds: bool = read_here(@bytes[..], 1) == 9 && read_next(@bytes[..], 1) == 0 && read_next(@bytes[..], 0) == 7;
+    mutable pair: Pair = Pair { left: 1, right: 10 };
+    let first: u64 = sibling(@mutable pair, 5);
+    let second: u64 = same_field(@mutable pair, 6);
+    let fields: bool = first == 0 && second == 12 && pair.left == 5 && pair.right == 6;
+    let loops: bool = invariant(56, 0) == 0 && invariant(56, 3) == 7 && invariant(56, 2) == 0 && varying(56, 2) == 4;
+    transition masks && order && bounds && fields && loops {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}
