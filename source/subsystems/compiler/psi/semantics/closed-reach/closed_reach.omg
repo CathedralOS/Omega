@@ -117,7 +117,7 @@ machine validate_telescope_loop(
         false -> CR_OK,
         true -> {
             let p: TelescopeParam = params[idx];
-            match kinds[idx] == p.kind {
+            match p.kind <= PARAM_MACHINE && kinds[idx] == p.kind {
                 false -> CR_TELESCOPE_MISMATCH,
                 true ->
                     match p.kind == PARAM_CONST && !p.const_is_canonical {
@@ -414,28 +414,20 @@ data BlockParamHit [copy] {
 }
 
 machine find_in_block_params_loop(
-    block_params: @[u64],
-    start: u64,
-    len: u64,
+    params: @[u64],
     value_id: u64,
     off: u64
 ) -> LookupU64
-    requires off <= len
-    terminates by len - off
+    requires off <= params.length
+    terminates by params.length - off
 {
-    match off < len {
+    match off < params.length {
         false -> LookupU64 { found: false, value: 0u64 },
-        true -> {
-            let pi: u64 = start +% off;
-            match pi < block_params.length {
-                false -> LookupU64 { found: false, value: 0u64 },
-                true ->
-                    match block_params[pi] == value_id {
-                        true -> LookupU64 { found: true, value: off },
-                        false -> find_in_block_params_loop(block_params, start, len, value_id, off + 1u64)
-                    }
+        true ->
+            match params[off] == value_id {
+                true -> LookupU64 { found: true, value: off },
+                false -> find_in_block_params_loop(params, value_id, off + 1u64)
             }
-        }
     }
 }
 
@@ -454,10 +446,21 @@ machine find_block_param_loop(
         false -> BlockParamHit { found: false, block_id: 0u64, position: 0u64 },
         true -> {
             let b: BlockRow = blocks[idx];
-            let hit: LookupU64 = find_in_block_params_loop(block_params, b.params_start, b.params_len, value_id, 0u64);
-            match hit.found {
-                true -> BlockParamHit { found: true, block_id: b.id, position: hit.value },
-                false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64)
+            match b.params_start <= block_params.length {
+                false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64),
+                true -> {
+                    let tail: @[u64] = @block_params[b.params_start..];
+                    match b.params_len <= tail.length {
+                        false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64),
+                        true -> {
+                            let hit: LookupU64 = find_in_block_params_loop(@tail[..b.params_len], value_id, 0u64);
+                            match hit.found {
+                                true -> BlockParamHit { found: true, block_id: b.id, position: hit.value },
+                                false -> find_block_param_loop(blocks, block_params, value_id, idx + 1u64)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -496,37 +499,45 @@ machine push_incoming_edges_loop(
                 false ->
                     push_incoming_edges_loop(edges, edge_args, target_block, position, next_budget, stack_val, stack_bud, stack_len, matched_any, idx + 1u64),
                 true ->
-                    match e.edge_kind == EDGE_STRUCTURAL_CASE {
-                        true -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
-                        false ->
-                            match position < e.args_len {
+                    match e.edge_kind == EDGE_FORWARD && e.args_start <= edge_args.length {
+                        false -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
+                        true -> {
+                            let tail: @[u64] = @edge_args[e.args_start..];
+                            match e.args_len <= tail.length && position < e.args_len && position < tail.length && stack_len < stack_val.length
+                                    && stack_len < stack_bud.length {
                                 false -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
                                 true -> {
-                                    let ai: u64 = e.args_start +% position;
-                                    match ai < edge_args.length && stack_len < stack_val.length && stack_len < stack_bud.length {
-                                        false -> PushEdgesOutcome { ok: false, matched_any: false, stack_len: stack_len },
-                                        true -> {
-                                            stack_val[stack_len] = edge_args[ai];
-                                            stack_bud[stack_len] = next_budget;
-                                            push_incoming_edges_loop(
-                                                edges,
-                                                edge_args,
-                                                target_block,
-                                                position,
-                                                next_budget,
-                                                stack_val,
-                                                stack_bud,
-                                                stack_len + 1u64,
-                                                true,
-                                                idx + 1u64
-                                            )
-                                        }
-                                    }
+                                    stack_val[stack_len] = tail[position];
+                                    stack_bud[stack_len] = next_budget;
+                                    push_incoming_edges_loop(
+                                        edges,
+                                        edge_args,
+                                        target_block,
+                                        position,
+                                        next_budget,
+                                        stack_val,
+                                        stack_bud,
+                                        stack_len + 1u64,
+                                        true,
+                                        idx + 1u64
+                                    )
                                 }
                             }
+                        }
                     }
             }
         }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> LookupU64 {
+    let prod: u128 = (a as u128) * (b as u128);
+    match prod <= 0xFFFF_FFFF_FFFF_FFFFu128 {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> LookupU64 { found: true, value: prod as u64 }
     }
 }
 
@@ -541,10 +552,10 @@ machine checked_pow_u64(
     match exp == 0u64 {
         true -> LookupU64 { found: true, value: acc },
         false -> {
-            let max_acc: u64 = 0xFFFF_FFFF_FFFF_FFFFu64 / base;
-            match acc <= max_acc {
+            let next: LookupU64 = checked_mul_u64(acc, base);
+            match next.found {
                 false -> LookupU64 { found: false, value: 0u64 },
-                true -> checked_pow_u64(base, exp - 1u64, acc *% base)
+                true -> checked_pow_u64(base, exp - 1u64, next.value)
             }
         }
     }
@@ -625,14 +636,14 @@ machine trace_received_dfs(
                                                         true -> {
                                                             let pushed_k: u64 = pushed.stack_len - top;
                                                             let w_child: LookupU64 = checked_pow_u64(base, bud - 1u64, 1u64);
-                                                            match w_child.found && pushed_k < base && w_child.value <= 0xFFFF_FFFF_FFFF_FFFFu64 / base {
+                                                            match w_child.found && pushed_k < base {
                                                                 false -> LookupU64 { found: false, value: 0u64 },
                                                                 true -> {
-                                                                    let added: u64 = pushed_k *% w_child.value;
-                                                                    match added < w_cur.value {
+                                                                    let added: LookupU64 = checked_mul_u64(pushed_k, w_child.value);
+                                                                    match added.found && added.value < w_cur.value {
                                                                         false -> LookupU64 { found: false, value: 0u64 },
                                                                         true -> {
-                                                                            let diff: u64 = w_cur.value - added;
+                                                                            let diff: u64 = w_cur.value - added.value;
                                                                             trace_received_dfs(
                                                                                 formals,
                                                                                 blocks,
@@ -779,29 +790,25 @@ machine check_ext_args_loop(
     block_params: @[u64],
     edges: @[IncomingEdgeRow],
     edge_args: @[u64],
-    ext_args: @[u64],
-    start: u64,
-    len: u64,
+    ext_slice: @[u64],
     off: u64
 ) -> bool
-    requires off <= len
-    terminates by len - off
+    requires off <= ext_slice.length
+    terminates by ext_slice.length - off
 {
-    match off < len {
+    match off < ext_slice.length {
         false -> true,
-        true -> {
-            let ai: u64 = start +% off;
-            match ai < ext_args.length && off < formals.length {
+        true ->
+            match off < formals.length {
                 false -> false,
                 true -> {
-                    let traced: LookupU64 = trace_received_value(formals, blocks, block_params, edges, edge_args, ext_args[ai], blocks.length);
+                    let traced: LookupU64 = trace_received_value(formals, blocks, block_params, edges, edge_args, ext_slice[off], blocks.length);
                     match traced.found && traced.value == formals[off] {
                         false -> false,
-                        true -> check_ext_args_loop(formals, blocks, block_params, edges, edge_args, ext_args, start, len, off + 1u64)
+                        true -> check_ext_args_loop(formals, blocks, block_params, edges, edge_args, ext_slice, off + 1u64)
                     }
                 }
             }
-        }
     }
 }
 
@@ -830,35 +837,39 @@ machine validate_ext_blocks_loop(
                     match b.term_kind == TERM_RETURN {
                         true -> EXT_RETURNS,
                         false ->
-                            match b.term_kind == TERM_UNFOLLOWED {
-                                true -> EXT_UNFOLLOWED,
-                                false ->
+                            match b.term_kind == TERM_EXTERNAL {
+                                false -> EXT_UNFOLLOWED,
+                                true ->
                                     match b.ext_kind == required_kind {
                                         false -> EXT_OTHER_KIND,
                                         true ->
-                                            match !b.ext_has_struct_args && b.ext_args_len == formals.length && check_ext_args_loop(
-                                                    formals,
-                                                    blocks,
-                                                    block_params,
-                                                    edges,
-                                                    edge_args,
-                                                    ext_args,
-                                                    b.ext_args_start,
-                                                    b.ext_args_len,
-                                                    0u64
-                                                ) {
+                                            match !b.ext_has_struct_args && b.ext_args_len == formals.length && b.ext_args_start <= ext_args.length {
                                                 false -> EXT_CHANGED_ARGS,
-                                                true ->
-                                                    validate_ext_blocks_loop(
-                                                        required_kind,
-                                                        formals,
-                                                        blocks,
-                                                        block_params,
-                                                        edges,
-                                                        edge_args,
-                                                        ext_args,
-                                                        idx + 1u64
-                                                    )
+                                                true -> {
+                                                    let ext_tail: @[u64] = @ext_args[b.ext_args_start..];
+                                                    match b.ext_args_len <= ext_tail.length && check_ext_args_loop(
+                                                            formals,
+                                                            blocks,
+                                                            block_params,
+                                                            edges,
+                                                            edge_args,
+                                                            @ext_tail[..b.ext_args_len],
+                                                            0u64
+                                                        ) {
+                                                        false -> EXT_CHANGED_ARGS,
+                                                        true ->
+                                                            validate_ext_blocks_loop(
+                                                                required_kind,
+                                                                formals,
+                                                                blocks,
+                                                                block_params,
+                                                                edges,
+                                                                edge_args,
+                                                                ext_args,
+                                                                idx + 1u64
+                                                            )
+                                                    }
+                                                }
                                             }
                                     }
                             }
