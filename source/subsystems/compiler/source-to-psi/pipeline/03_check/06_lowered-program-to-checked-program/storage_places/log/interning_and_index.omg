@@ -204,7 +204,7 @@ machine verify_places_step(
             let row: PlaceRow = places[place_id];
             let listed: bool = match row.origin_kind == ORIGIN_ROOT {
                 true -> find_root_place(roots, row.origin_root_or_parent, 0u64) == place_id,
-                false -> row.origin_root_or_parent < place_id && indexed[place_id]
+                false -> row.origin_kind == ORIGIN_PROJECTION && row.origin_root_or_parent < place_id && indexed[place_id]
             };
             match listed {
                 false -> INTERN_UNLISTED_PLACE,

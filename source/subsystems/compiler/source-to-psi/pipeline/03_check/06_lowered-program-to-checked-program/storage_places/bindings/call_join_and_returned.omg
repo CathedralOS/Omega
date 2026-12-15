@@ -113,18 +113,22 @@ public machine structural_access_covers(
     have: u64,
     need: u64
 ) -> bool {
-    match have == need {
-        true -> true,
-        false ->
-            match need == |base|::ACCESS_SHARED {
-                true -> have == |base|::ACCESS_OWNED || have == |base|::ACCESS_MUTABLE,
+    match have <= |base|::ACCESS_WRITE_ONLY && need <= |base|::ACCESS_WRITE_ONLY {
+        false -> false,
+        true ->
+            match have == need {
+                true -> true,
                 false ->
-                    match need == |base|::ACCESS_MUTABLE {
-                        true -> have == |base|::ACCESS_OWNED,
+                    match need == |base|::ACCESS_SHARED {
+                        true -> have == |base|::ACCESS_OWNED || have == |base|::ACCESS_MUTABLE,
                         false ->
-                            match need == |base|::ACCESS_WRITE_ONLY {
-                                true -> have == |base|::ACCESS_OWNED || have == |base|::ACCESS_MUTABLE,
-                                false -> false
+                            match need == |base|::ACCESS_MUTABLE {
+                                true -> have == |base|::ACCESS_OWNED,
+                                false ->
+                                    match need == |base|::ACCESS_WRITE_ONLY {
+                                        true -> have == |base|::ACCESS_OWNED || have == |base|::ACCESS_MUTABLE,
+                                        false -> false
+                                    }
                             }
                     }
             }
@@ -581,12 +585,12 @@ public machine returned_field_policy(
 ) -> u64 {
     match is_result {
         true ->
-            match version == |base|::VERSION_ENTRY {
-                true -> RET_ROUTE_REFUSED,
-                false -> RET_ROUTE_RESULT_COMPLETION
+            match version == |base|::VERSION_CURRENT {
+                true -> RET_ROUTE_RESULT_COMPLETION,
+                false -> RET_ROUTE_REFUSED
             },
         false ->
-            match has_formal {
+            match has_formal && formal_access <= |base|::ACCESS_WRITE_ONLY && (version == |base|::VERSION_CURRENT || version == |base|::VERSION_ENTRY) {
                 false -> RET_ROUTE_REFUSED,
                 true ->
                     match version == |base|::VERSION_ENTRY || formal_access == |base|::ACCESS_OWNED {
@@ -606,7 +610,7 @@ public machine returned_structural_read_policy(
     match is_result {
         true -> RET_ROUTE_RESULT_COMPLETION,
         false ->
-            match has_formal {
+            match has_formal && formal_access <= |base|::ACCESS_WRITE_ONLY {
                 false -> RET_ROUTE_REFUSED,
                 true ->
                     match formal_access == |base|::ACCESS_OWNED {
@@ -630,7 +634,7 @@ public machine returned_byte_predicate_policy(
     match is_result {
         true -> RET_ROUTE_RESULT_COMPLETION,
         false ->
-            match has_formal {
+            match has_formal && formal_access <= |base|::ACCESS_WRITE_ONLY {
                 false -> RET_ROUTE_REFUSED,
                 true ->
                     match formal_access == |base|::ACCESS_OWNED || formal_access == |base|::ACCESS_SHARED {
@@ -650,7 +654,7 @@ public machine returned_extent_or_case_policy(
     match is_result {
         true -> RET_ROUTE_RESULT_COMPLETION,
         false ->
-            match has_formal {
+            match has_formal && formal_access <= |base|::ACCESS_WRITE_ONLY {
                 false -> RET_ROUTE_REFUSED,
                 true ->
                     match formal_access == |base|::ACCESS_OWNED {

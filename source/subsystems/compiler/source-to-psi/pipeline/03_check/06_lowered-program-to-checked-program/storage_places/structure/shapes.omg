@@ -265,26 +265,30 @@ machine shape_for_type(
         false -> shape_err(),
         true -> {
             let td: StructuralTypeDecl = lk.decl;
-            match td.shape_kind == TYPE_ATOMIC_CELL {
-                true -> ShapeValue {
-                        valid: true,
-                        refusal_code: REFUSAL_NONE,
-                        kind: SHAPE_ATOMIC,
-                        id: td.target_id
-                    },
-                false ->
-                    match td.shape_kind == TYPE_PRIMITIVE_SCALAR {
+            match td.shape_kind <= TYPE_BYTE_VIEW {
+                false -> shape_err(),
+                true ->
+                    match td.shape_kind == TYPE_ATOMIC_CELL {
                         true -> ShapeValue {
                                 valid: true,
                                 refusal_code: REFUSAL_NONE,
-                                kind: SHAPE_SCALAR,
+                                kind: SHAPE_ATOMIC,
                                 id: td.target_id
                             },
-                        false -> ShapeValue {
-                                valid: true,
-                                refusal_code: REFUSAL_NONE,
-                                kind: SHAPE_TYPED,
-                                id: type_id
+                        false ->
+                            match td.shape_kind == TYPE_PRIMITIVE_SCALAR {
+                                true -> ShapeValue {
+                                        valid: true,
+                                        refusal_code: REFUSAL_NONE,
+                                        kind: SHAPE_SCALAR,
+                                        id: td.target_id
+                                    },
+                                false -> ShapeValue {
+                                        valid: true,
+                                        refusal_code: REFUSAL_NONE,
+                                        kind: SHAPE_TYPED,
+                                        id: type_id
+                                    }
                             }
                     }
             }
@@ -493,6 +497,8 @@ machine step_segment(
     }
 }
 
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
 machine resolve_shape_step(
     types: @[StructuralTypeDecl],
     fields: @[StructuralFieldDecl],
@@ -503,10 +509,11 @@ machine resolve_shape_step(
     seg_len: u64,
     step: u64
 ) -> ShapeValue
+    requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
     terminates by seg_len - step
 {
-    match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
+    match step < seg_len {
         false -> cur,
         true -> {
             let next: ShapeValue = step_segment(types, fields, cases, cur, segments[seg_off + step]);
@@ -533,12 +540,17 @@ public machine resolve_shape(
     seg_off: u64,
     seg_len: u64
 ) -> ShapeValue {
-    let rt: RootTypeResult = resolve_root_type(places, params, has_result, result_place, result_type, root_place);
-    match rt.valid {
+    match seg_off <= segments.length && seg_len <= segments.length - seg_off {
         false -> shape_err(),
         true -> {
-            let init: ShapeValue = shape_for_type(types, rt.type_id);
-            resolve_shape_step(types, fields, cases, init, segments, seg_off, seg_len, 0u64)
+            let rt: RootTypeResult = resolve_root_type(places, params, has_result, result_place, result_type, root_place);
+            match rt.valid {
+                false -> shape_err(),
+                true -> {
+                    let init: ShapeValue = shape_for_type(types, rt.type_id);
+                    resolve_shape_step(types, fields, cases, init, segments, seg_off, seg_len, 0u64)
+                }
+            }
         }
     }
 }
@@ -552,18 +564,23 @@ machine collect_referent_prefixes_step(
     out_prefix_lens: @mutable [u64],
     written: u64
 ) -> u64
+    requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
     terminates by seg_len - step
 {
-    match step < seg_len && seg_off <= segments.length && step < segments.length - seg_off {
+    match step < seg_len {
         false -> written,
         true ->
-            match segments[seg_off + step].kind == SEG_REFERENT && written < out_prefix_lens.length {
-                true -> {
-                    out_prefix_lens[written] = step;
-                    collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written + 1u64)
-                },
-                false -> collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written)
+            match segments[seg_off + step].kind == SEG_REFERENT {
+                false -> collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written),
+                true ->
+                    match written < out_prefix_lens.length {
+                        false -> NOT_FOUND,
+                        true -> {
+                            out_prefix_lens[written] = step;
+                            collect_referent_prefixes_step(segments, seg_off, seg_len, step + 1u64, out_prefix_lens, written + 1u64)
+                        }
+                    }
             }
     }
 }
@@ -574,5 +591,8 @@ public machine collect_backing_pointer_prefixes(
     seg_len: u64,
     out_prefix_lens: @mutable [u64]
 ) -> u64 {
-    collect_referent_prefixes_step(segments, seg_off, seg_len, 0u64, out_prefix_lens, 0u64)
+    match seg_off <= segments.length && seg_len <= segments.length - seg_off {
+        false -> NOT_FOUND,
+        true -> collect_referent_prefixes_step(segments, seg_off, seg_len, 0u64, out_prefix_lens, 0u64)
+    }
 }

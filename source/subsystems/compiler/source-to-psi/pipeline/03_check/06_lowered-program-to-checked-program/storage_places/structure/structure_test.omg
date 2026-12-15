@@ -473,4 +473,62 @@ public machine test_entry_content_and_case_snapshot_authentication()
     assert_true(!|ct|::authenticate_case_snapshot(true, false, |sh|::ROOT_BLOCK_PARAMETER, false, sum_shape, @types[..], @cases[..], 5u64));
     assert_true(|ct|::authenticate_case_snapshot(true, true, |sh|::ROOT_OP_RESULT, true, sum_shape, @types[..], @cases[..], 5u64));
     assert_true(!|ct|::authenticate_case_snapshot(true, false, |sh|::ROOT_PARAMETER, false, sum_shape, @types[..], @cases[..], 9u64));
+
+    // Out-of-bounds segment slice in authenticate_entry_content_snapshot refuses instead of succeeding.
+    let oob_entry: |ct|::SnapshotAuthResult = |ct|::authenticate_entry_content_snapshot(
+        |sh|::ROOT_PARAMETER,
+        |ct|::ACCESS_OWNED,
+        false,
+        @segs_ok[..],
+        0u64,
+        5u64,
+        scalar_shape,
+        10u64
+    );
+    assert_true(!oob_entry.valid && oob_entry.refusal_code == |sh|::REFUSAL_FOREIGN_IDENTITY);
+
+    // Out-of-bounds segment slice and unknown shape_kind in resolve_shape fail closed.
+    let bad_types: [|sh|::StructuralTypeDecl; 1] = [|sh|::StructuralTypeDecl { type_id: 1u64, shape_kind: 99u64, target_id: 0u64, has_literal_length: false, literal_length: 0u64, fields_off: 0u64, fields_len: 0u64, cases_off: 0u64, cases_len: 0u64 }];
+    let places: [|sh|::StructuralPlaceDecl; 1] = [|sh|::StructuralPlaceDecl { place_id: 1u64, kind: |sh|::ROOT_OP_RESULT, structural_type: 1u64, producer_or_block: 10u64, position: 0u64 }];
+    let params: [|sh|::StructuralParamDecl; 1] = [|sh|::StructuralParamDecl { place_id: 0u64, block_id: 0u64, position: 0u64, structural_type: 0u64, access: 0u64 }];
+    let fields: [|sh|::StructuralFieldDecl; 1] = [|sh|::StructuralFieldDecl { field_id: 1u64, field_kind: |sh|::FIELD_SCALAR, target_id: 10u64 }];
+    let bad_kind: |sh|::ShapeValue = |sh|::resolve_shape(
+        @places[..],
+        @params[..],
+        false,
+        0u64,
+        0u64,
+        @bad_types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        @segs_ok[..],
+        0u64,
+        0u64
+    );
+    assert_true(!bad_kind.valid);
+    let oob_shape: |sh|::ShapeValue = |sh|::resolve_shape(
+        @places[..],
+        @params[..],
+        false,
+        0u64,
+        0u64,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        1u64,
+        @segs_ok[..],
+        0u64,
+        5u64
+    );
+    assert_true(!oob_shape.valid);
+
+    // Referent prefix collection fails closed (NOT_FOUND) on OOB slice or tiny output buffer.
+    let two_refs: [|sh|::PathSegment; 2] = [
+        |sh|::PathSegment { kind: |sh|::SEG_REFERENT, primary: 0u64, secondary: 0u64 },
+        |sh|::PathSegment { kind: |sh|::SEG_REFERENT, primary: 0u64, secondary: 0u64 }
+    ];
+    mutable tiny_prefixes: [u64; 1] = [0u64];
+    assert_true(|sh|::collect_backing_pointer_prefixes(@two_refs[..], 0u64, 5u64, @mutable tiny_prefixes[..]) == |sh|::NOT_FOUND);
+    assert_true(|sh|::collect_backing_pointer_prefixes(@two_refs[..], 0u64, 2u64, @mutable tiny_prefixes[..]) == |sh|::NOT_FOUND);
 }
