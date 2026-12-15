@@ -248,7 +248,14 @@ public machine test_primitive_proposition_parameters_use_their_own_scope()
 
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
-    check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS && typed.refusal.span_start == 19);
+    check(|typed_side|::is_ok(@typed));
+    check(a > 0 && (a as u64) <= |typed_side|::MAX_TYPED_SYMBOLS && b > 0 && (b as u64) <= |typed_side|::MAX_TYPED_SYMBOLS);
+    check(first > 0 && (first as u64) <= |typed_side|::MAX_TYPED_SYMBOLS && second > 0 && (second as u64) <= |typed_side|::MAX_TYPED_SYMBOLS);
+    let ty: u32 = typed.sym_types[(a - 1) as u64];
+    check(|typed_side|::type_kind(@typed.pool, ty) == |typed_side|::TY_KIND_GENERIC_PARAM && |typed_side|::type_data_a(@typed.pool, ty) == generic);
+    check(typed.sym_types[(b - 1) as u64] == |typed_side|::TYPE_U16);
+    check(typed.sym_types[(first - 1) as u64] == |typed_side|::TYPE_NONE && typed.sym_types[(second - 1) as u64] == |typed_side|::TYPE_NONE);
+    check(typed.pool.args_count == 0);
 }
 
 public machine test_primitive_proposition_refuses_invalid_signatures()
