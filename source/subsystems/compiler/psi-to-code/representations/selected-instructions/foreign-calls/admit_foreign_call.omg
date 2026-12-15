@@ -122,10 +122,10 @@ public machine template_init(
         true -> {
             t.kind = kind;
             t.alternative = alternative;
-            copy_views(@mutable t.operand_views, operand_views, 0u64);
+            copy_views(@mutable t.operand_views[..], operand_views, 0u64);
             t.operand_view_count = operand_views.length;
             t.effects_digest = effects_digest;
-            copy_bytes(@mutable t.bytes, bytes, 0u64);
+            copy_bytes(@mutable t.bytes[..], bytes, 0u64);
             t.byte_len = bytes.length;
             copy_fixup(@mutable t.fixup, fixup);
             true
@@ -134,11 +134,11 @@ public machine template_init(
     }
 
     machine copy_views(
-        dst: @mutable [u32; 16],
+        dst: @mutable [u32],
         src: @[u32],
         i: u64
     )
-        requires i <= src.length && src.length <= NFC_MAX_OPERANDS
+        requires i <= src.length && src.length <= dst.length
         terminates by src.length - i
     {
         transition i < src.length {
@@ -152,11 +152,11 @@ public machine template_init(
     }
 
     machine copy_bytes(
-        dst: @mutable [u8; 256],
+        dst: @mutable [u8],
         src: @[u8],
         i: u64
     )
-        requires i <= src.length && src.length <= NFC_MAX_TEMPLATE_BYTES
+        requires i <= src.length && src.length <= dst.length
         terminates by src.length - i
     {
         transition i < src.length {

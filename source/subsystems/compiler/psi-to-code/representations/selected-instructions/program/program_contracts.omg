@@ -200,14 +200,14 @@ machine validate_abi_rows_and_hash(
 }
 
 machine bsearch_abi_range(
-    abis: @[FunctionAbiContractRow; 16],
+    abis: @[FunctionAbiContractRow],
     lo: u64,
     hi: u64,
     target_machine: u64,
     remaining: u64
 ) -> u64
-    requires lo <= hi && hi <= MAX_CONTRACT_FUNCTIONS
-    ensures result <= MAX_CONTRACT_FUNCTIONS
+    requires lo <= hi && hi <= abis.length
+    ensures result <= abis.length
     terminates by remaining
 {
     transition lo < hi && remaining > 0u64 {
@@ -224,17 +224,17 @@ machine bsearch_abi_range(
                 }
             }
         },
-        _ -> MAX_CONTRACT_FUNCTIONS
+        _ -> abis.length
     }
 }
 
 machine copy_abi_rows(
-    src: @[FunctionAbiContractRow; 16],
-    dst: @mutable [FunctionAbiContractRow; 16],
+    src: @[FunctionAbiContractRow],
+    dst: @mutable [FunctionAbiContractRow],
     i: u64,
     count: u64
 )
-    requires i <= count && count <= MAX_CONTRACT_FUNCTIONS
+    requires i <= count && count <= src.length && count <= dst.length
     terminates by count - i
 {
     transition i < count {
@@ -284,7 +284,7 @@ public machine contracts_seal(
                                             let entry_ok: bool = match input.has_execution {
                                                 true ->
                                                     bsearch_abi_range(
-                                                        @input.function_abis,
+                                                        @input.function_abis[..],
                                                         0u64,
                                                         input.function_count,
                                                         input.execution_entry,
@@ -299,7 +299,7 @@ public machine contracts_seal(
                                                     out.has_profile = input.has_profile;
                                                     out.profile_id = input.profile_id;
                                                     out.function_count = input.function_count;
-                                                    copy_abi_rows(@input.function_abis, @mutable out.function_abis, 0u64, input.function_count);
+                                                    copy_abi_rows(@input.function_abis[..], @mutable out.function_abis[..], 0u64, input.function_count);
                                                     out.publication_digest = input.publication_digest;
                                                     out.has_execution = input.has_execution;
                                                     out.execution_entry = input.execution_entry;
@@ -339,15 +339,15 @@ public machine contracts_init_empty(
 }
 
 machine abi_rows_strictly_ordered(
-    abis: @[FunctionAbiContractRow; 16],
+    abis: @[FunctionAbiContractRow],
     i: u64,
     count: u64
 ) -> bool
-    requires count <= MAX_CONTRACT_FUNCTIONS
+    requires count <= abis.length
     requires i <= count
     terminates by count - i
 {
-    transition i + 1u64 < count {
+    transition count >= 2u64 && i < count - 1u64 {
         true -> {
             transition abis[i].machine_id >= abis[i + 1u64].machine_id {
                 true -> false,
@@ -368,8 +368,8 @@ public machine contracts_find_function_abi(
     ensures result <= MAX_CONTRACT_FUNCTIONS
 {
     let count: u64 = contracts.function_count;
-    transition count <= MAX_CONTRACT_FUNCTIONS && abi_rows_strictly_ordered(@contracts.function_abis, 0u64, count) {
-        true -> bsearch_abi_range(@contracts.function_abis, 0u64, count, machine_id, count),
+    transition count <= MAX_CONTRACT_FUNCTIONS && abi_rows_strictly_ordered(@contracts.function_abis[..], 0u64, count) {
+        true -> bsearch_abi_range(@contracts.function_abis[..], 0u64, count, machine_id, count),
         _ -> MAX_CONTRACT_FUNCTIONS
     }
 }

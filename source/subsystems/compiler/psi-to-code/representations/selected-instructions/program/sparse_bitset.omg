@@ -72,14 +72,14 @@ public machine bitset_builder_init(
 }
 
 machine bsearch_word(
-    words: @[SparseWord; 128],
+    words: @[SparseWord],
     lo: u64,
     hi: u64,
     n: u64,
     target: u32,
     remaining: u64
 ) -> WordAndRank
-    requires lo <= hi && hi <= n && n <= 128u64
+    requires lo <= hi && hi <= n && n <= words.length
     ensures result.word_index <= n
     terminates by remaining
 {
@@ -101,11 +101,11 @@ machine bsearch_word(
 }
 
 machine shift_right_words(
-    words: @mutable [SparseWord; 128],
+    words: @mutable [SparseWord],
     pos: u64,
     end: u64
 )
-    requires pos <= end && end < 128u64
+    requires pos <= end && end < words.length
     terminates by end - pos
 {
     transition end > pos {
@@ -147,7 +147,7 @@ public machine sparse_bitset_set(
                                         _ -> false
                                     },
                                 _ -> {
-                                    let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word, n);
+                                    let res: WordAndRank = bsearch_word(@s.words[..], 0u64, n, n, word, n);
                                     match res.present && res.word_index < n {
                                         true -> {
                                             s.words[res.word_index].bits = s.words[res.word_index].bits | mask;
@@ -156,7 +156,7 @@ public machine sparse_bitset_set(
                                         _ ->
                                             match !res.present && n < BITSET_MAX_WORDS && res.word_index <= n {
                                                 true -> {
-                                                    shift_right_words(@mutable s.words, res.word_index, n);
+                                                    shift_right_words(@mutable s.words[..], res.word_index, n);
                                                     s.words[res.word_index] = SparseWord { word: word, bits: mask };
                                                     s.len = n + 1u64;
                                                     true
@@ -195,7 +195,7 @@ public machine sparse_bitset_find_word(
                             match s.words[dist].word == word {
                                 true -> OptionalU64 { present: true, value: dist },
                                 _ -> {
-                                    let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word, n);
+                                    let res: WordAndRank = bsearch_word(@s.words[..], 0u64, n, n, word, n);
                                     match res.present && res.word_index < n {
                                         true -> OptionalU64 { present: true, value: res.word_index },
                                         _ -> OptionalU64 { present: false, value: 0u64 }
@@ -203,7 +203,7 @@ public machine sparse_bitset_find_word(
                                 }
                             },
                         _ -> {
-                            let res: WordAndRank = bsearch_word(@s.words, 0u64, n, n, word, n);
+                            let res: WordAndRank = bsearch_word(@s.words[..], 0u64, n, n, word, n);
                             match res.present && res.word_index < n {
                                 true -> OptionalU64 { present: true, value: res.word_index },
                                 _ -> OptionalU64 { present: false, value: 0u64 }
@@ -267,18 +267,18 @@ public machine sparse_bitset_max_word_count(
     }
 }
 
-machine zero_u64_range_64(
-    buf: @mutable [u64; 64],
+machine zero_u64_range(
+    buf: @mutable [u64],
     lo: u64,
     hi: u64
 )
-    requires lo <= hi && hi <= 64u64
+    requires lo <= hi && hi <= buf.length
     terminates by hi - lo
 {
     transition lo < hi {
         true -> {
             buf[lo] = 0u64;
-            zero_u64_range_64(buf, lo + 1u64, hi)
+            zero_u64_range(buf, lo + 1u64, hi)
         },
         _ -> {}
     }
@@ -298,7 +298,7 @@ public machine bitset_builder_set(
                     let target_len: u64 = word + 1u64;
                     match dlen < target_len && target_len <= BITSET_MAX_DENSE_WORDS {
                         true -> {
-                            zero_u64_range_64(@mutable b.dense, dlen, target_len);
+                            zero_u64_range(@mutable b.dense[..], dlen, target_len);
                             b.dense_len = target_len;
                         },
                         _ -> {}

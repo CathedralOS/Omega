@@ -30,41 +30,41 @@ public data CompactionWorkspace {
     remap: [u32; 64];
 }
 
-machine clear_bool64(
-    buf: @mutable [bool; 64],
+machine clear_bool_slice(
+    buf: @mutable [bool],
     idx: u64
 ) -> u64
-    requires idx <= 64u64
-    terminates by 64u64 - idx
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
-    transition idx < 64u64 {
+    transition idx < buf.length {
         true -> {
             buf[idx] = false;
-            clear_bool64(buf, idx + 1u64)
+            clear_bool_slice(buf, idx + 1u64)
         },
-        _ -> 64u64
+        _ -> buf.length
     }
 }
 
 machine fill_remap_absent(
-    buf: @mutable [u32; 64],
+    buf: @mutable [u32],
     idx: u64
 ) -> u64
-    requires idx <= 64u64
-    terminates by 64u64 - idx
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
-    transition idx < 64u64 {
+    transition idx < buf.length {
         true -> {
             buf[idx] = REMAP_ABSENT;
             fill_remap_absent(buf, idx + 1u64)
         },
-        _ -> 64u64
+        _ -> buf.length
     }
 }
 
 machine mark_ids_loop(
     ids: @[u32],
-    marks: @mutable [bool; 64],
+    marks: @mutable [bool],
     idx: u64
 ) -> u64
     requires idx <= ids.length
@@ -73,7 +73,7 @@ machine mark_ids_loop(
     transition idx < ids.length {
         true -> {
             let v: u64 = ids[idx] as u64;
-            match v < 64u64 {
+            match v < marks.length {
                 true -> {
                     marks[v] = true;
                     mark_ids_loop(ids, marks, idx + 1u64)
@@ -198,7 +198,7 @@ machine retain_and_renumber_vregs_loop(
 machine remap_spill_targets_loop(
     vregs: @mutable [VregMeta],
     len: u64,
-    remap: @[u32; 64],
+    remap: @[u32],
     idx: u64
 ) -> u64
     requires len <= vregs.length && idx <= len
@@ -210,7 +210,7 @@ machine remap_spill_targets_loop(
             match r.origin_kind == ORIGIN_SPILL_ADDRESS {
                 true -> {
                     let tid: u64 = r.spill_target_vreg as u64;
-                    match tid < 64u64 {
+                    match tid < remap.length {
                         true -> {
                             vregs[idx] = VregMeta {
                                 id: r.id,
@@ -242,14 +242,14 @@ public machine prune_and_renumber_vregs(
     requires vreg_len <= vregs.length
     ensures result <= vreg_len
 {
-    _ = clear_bool64(@mutable ws.live_vregs, 0u64);
-    _ = clear_bool64(@mutable ws.live_insts, 0u64);
-    _ = fill_remap_absent(@mutable ws.remap, 0u64);
-    _ = mark_ids_loop(used_vreg_ids, @mutable ws.live_vregs, 0u64);
-    _ = mark_ids_loop(live_inst_ids, @mutable ws.live_insts, 0u64);
+    _ = clear_bool_slice(@mutable ws.live_vregs[..], 0u64);
+    _ = clear_bool_slice(@mutable ws.live_insts[..], 0u64);
+    _ = fill_remap_absent(@mutable ws.remap[..], 0u64);
+    _ = mark_ids_loop(used_vreg_ids, @mutable ws.live_vregs[..], 0u64);
+    _ = mark_ids_loop(live_inst_ids, @mutable ws.live_insts[..], 0u64);
     _ = mark_spill_targets_loop(vregs, vreg_len, ws, 0u64);
     let new_len: u64 = retain_and_renumber_vregs_loop(vregs, vreg_len, ws, 0u64, 0u64);
-    _ = remap_spill_targets_loop(vregs, new_len, @ws.remap, 0u64);
+    _ = remap_spill_targets_loop(vregs, new_len, @ws.remap[..], 0u64);
     new_len
 }
 

@@ -185,10 +185,10 @@ machine push_u64_le(
 
 machine encode_u16_list(
     out: @mutable EncodedEffectBytes,
-    buf: @[u16; 16],
+    buf: @[u16],
     count: u64
 ) {
-    match count > EFFECTS_MAX_LIST {
+    match count > buf.length {
         true -> mark_failed(out),
         false -> {
             push_u64_le(out, count);
@@ -198,11 +198,11 @@ machine encode_u16_list(
 
     machine emit(
         out: @mutable EncodedEffectBytes,
-        buf: @[u16; 16],
+        buf: @[u16],
         i: u64,
         n: u64
     )
-        requires i <= n && n <= EFFECTS_MAX_LIST
+        requires i <= n && n <= buf.length
         terminates by n - i
     {
         transition i < n {
@@ -426,11 +426,11 @@ public machine encode_machine_encoded_effects_identity(
 ) {
     out.len = 0u64;
     out.failed = false;
-    encode_u16_list(out, @effects.external_operand_reads, effects.read_count);
-    encode_u16_list(out, @effects.external_operand_writes, effects.write_count);
-    encode_u16_list(out, @effects.implicit_unit_uses, effects.use_unit_count);
-    encode_u16_list(out, @effects.implicit_unit_defs, effects.def_unit_count);
-    encode_u16_list(out, @effects.implicit_unit_clobbers, effects.clobber_unit_count);
+    encode_u16_list(out, @effects.external_operand_reads[..], effects.read_count);
+    encode_u16_list(out, @effects.external_operand_writes[..], effects.write_count);
+    encode_u16_list(out, @effects.implicit_unit_uses[..], effects.use_unit_count);
+    encode_u16_list(out, @effects.implicit_unit_defs[..], effects.def_unit_count);
+    encode_u16_list(out, @effects.implicit_unit_clobbers[..], effects.clobber_unit_count);
     encode_memory_effect(out, effects.memory);
     encode_stack_effect(out, effects.stack);
     match effects.trap == 4u8 || effects.trap > TRAP_TRAPPING_INTEGER {
