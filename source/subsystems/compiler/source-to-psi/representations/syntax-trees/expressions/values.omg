@@ -140,17 +140,19 @@ public const EXPRESSION_HANDLE_CAPACITY: u64 = 5120u64;
 // The saved Psi driver needs over 12,300 nodes and matching source spans.
 public const EXPRESSION_CAPACITY: u64 = 12544u64;
 // A qualified call can use several path members per expression.
+// The integer order proofs use more than 6,300 members on one page.
+const PATH_MEMBER_CAPACITY: u64 = 6656u64;
 // The system provider manifest has over 500 static applications in one file.
-const PATH_MEMBER_CAPACITY: u64 = 6144u64;
 public const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
 // Matches and transition dispatches share the file's subject captures.
-public const SUBJECT_CAPTURE_CAPACITY: u64 = 512u64;
+public const SUBJECT_CAPTURE_CAPACITY: u64 = 576u64;
 // A constructor reserves unfinished fields from the back of the same
 // page. Its value publishes only the rows between its base and the top.
 public const STRUCT_FIELD_CAPACITY: u64 = 2048u64;
-// A match in the compiler can have hundreds of arms on one subject.
+// The access and calling catalog uses over 1,100 arms across more
+// than 500 captures. A tuple can also use several patterns per arm.
 // Published arms grow from the front and pending arms from the back.
-public const MATCH_ARM_CAPACITY: u64 = 1024u64;
+public const MATCH_ARM_CAPACITY: u64 = 1280u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];
