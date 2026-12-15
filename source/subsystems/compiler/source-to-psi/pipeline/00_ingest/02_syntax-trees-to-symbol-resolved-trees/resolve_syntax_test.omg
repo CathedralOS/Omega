@@ -1,4 +1,5 @@
 use resolve_syntax.omg as resolver;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -69,6 +70,7 @@ public machine test_seed_builtins_and_domains()
     require_ok(u64_sym != |resolver|::SYMBOL_NONE);
     require_ok(bool_sym != |resolver|::SYMBOL_NONE && bool_sym != u64_sym);
     require_ok(wrap_sym != |resolver|::SYMBOL_NONE);
+    require_ok(|rside|::find_child_by_decl_and_kind(@resolved, |resolver|::ROOT_SYMBOL, 0, |rside|::KIND_DOMAIN) == |resolver|::SYMBOL_NONE);
 
     // Builtin type is not found in value namespace; domain is not found in type namespace.
     require_ok(|resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_VALUE) == |resolver|::SYMBOL_NONE);

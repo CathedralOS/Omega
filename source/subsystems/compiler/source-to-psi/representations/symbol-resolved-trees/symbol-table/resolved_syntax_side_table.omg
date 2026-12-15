@@ -579,13 +579,17 @@ public machine insert_symbol_raw(
     }
 }
 
+// Root declaration indices are zero-based. Seeds must never satisfy a
+// lookup for the first authored domain.
+const NO_ROOT_DECLARATION: u32 = 4294967295u32;
+
 machine seed_builtin_symbol(
     resolved: @mutable ResolvedSyntaxSideTable,
     kind: u8,
     name_text: @[u8]
 ) {
     let name_id: u32 = intern_name(@mutable resolved.names, name_text);
-    _ = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name_id, true, 0u32, 0u64, 0u64);
+    _ = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name_id, true, NO_ROOT_DECLARATION, 0u64, 0u64);
 }
 
 public machine init_side_table(
