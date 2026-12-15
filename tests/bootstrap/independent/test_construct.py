@@ -527,6 +527,10 @@ class GenerationBehaviorTests(unittest.TestCase):
         self.assertEqual(entries['scalar_constants-word-byte-cast'][3], (249,))
         self.assertEqual(entries['byte_literals-over-local'][3], (249,))
         self.assertEqual(entries['word_literal_overflow-over-word'][3], (246,))
+        self.assertEqual(entries['blocking_calls-direct-missing'][3], (247,))
+        self.assertEqual(entries['construction_codegen-subject-needs-console'][3], (247,))
+        self.assertEqual(entries['directory_aliases-repeated-alias-in-second-file'][3], (248,))
+        self.assertEqual(entries['directory_aliases-same-alias-independent-files'][2], 42)
         program = next(row for row in cases if row[0].startswith('byte_literals-') and row[2] is not None)
 
         def run(runner, packet, label):
