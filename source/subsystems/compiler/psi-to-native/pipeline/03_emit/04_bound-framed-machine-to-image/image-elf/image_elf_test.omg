@@ -76,9 +76,27 @@ public machine test_static_elf_sections_and_emission(
     require_ok(s_arm.data_address == 4259840u64);
     require_ok(s_arm.data_offset % 65536u64 == s_arm.data_address % 65536u64);
 
+    // Negative twins: unknown architecture, zero alignment, and non-power-of-two alignment fail closed.
+    require_ok(!|se|::checked_align_u64(16u64, 0u64).some);
+    require_ok(!|se|::checked_align_u64(16u64, 3u64).some);
+    require_ok(|se|::checked_align_u64(16u64, 1u64).some);
+    require_ok(!|se|::plan_elf_sections(99u8, 16u64, 8u64, 16u64, 8u64).ok);
+    require_ok(!|se|::plan_elf_sections(|tp|::ARCH_X86_64, 16u64, 8u64, 16u64, 0u64).ok);
+    require_ok(!|se|::plan_elf_sections(|tp|::ARCH_X86_64, 16u64, 8u64, 16u64, 3u64).ok);
+
     // Emit complete x86-64 static ET_EXEC image with 4-byte text and 8-byte data (total 8200 bytes).
     let text: [u8; 4] = [144u8, 144u8, 144u8, 195u8];
     let data: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    let bad_align: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
+        @mutable bufs.file_buf[..],
+        |tp|::ARCH_X86_64,
+        @text[..],
+        @data [..],
+        0u64,
+        16u64,
+        0u64
+    );
+    require_ok(bad_align.status == |se|::ELF_ERR_INVALID_ALIGNMENT);
     let too_small: |se|::StaticEmitResult = |se|::emit_static_elf_executable(
         @mutable bufs.file_buf[0u64..8192u64],
         |tp|::ARCH_X86_64,

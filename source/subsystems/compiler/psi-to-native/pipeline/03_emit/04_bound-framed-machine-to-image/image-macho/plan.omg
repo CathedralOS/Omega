@@ -175,7 +175,8 @@ public machine plan_macho_container(
         false -> MACHO_EXECUTABLE_BASE + bind_offset
     };
     let linkedit_offset: u64 = rebase_offset;
-    let plan_ok: bool = code_signature_offset <= 268435456u64 && code_signature_offset >= linkedit_offset && code_signature_offset - linkedit_offset <= 1073741824u64;
+    let isa_valid: bool = inp.isa == |misa|::MACHO_ISA_AARCH64 || inp.isa == |misa|::MACHO_ISA_X86_64;
+    let plan_ok: bool = isa_valid && code_signature_offset <= 268435456u64 && code_signature_offset >= linkedit_offset && code_signature_offset - linkedit_offset <= 1073741824u64;
     let cs_limit: u64 = match code_signature_offset <= 268435456u64 {
         true -> code_signature_offset,
         false -> 268435456u64
