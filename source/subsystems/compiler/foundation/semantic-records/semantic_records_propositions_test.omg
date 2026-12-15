@@ -97,6 +97,7 @@ machine reset_scalar_arena(
     arena.projection_len = 0u64;
     arena.path_segment_len = 0u64;
     arena.argument_len = 0u64;
+    arena.limb_len = 0u64;
 }
 
 machine reset_prop_arena(
@@ -355,7 +356,7 @@ public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     reset_scalar_arena(@mutable buffers.scalars_b);
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 257u16).value;
-    // The Rust comparison suite uses 2^200 and its two signed neighbors.
+    // Match the Rust cases for 2^200 and 2^200 + 1 with both signs.
     let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
     let adjacent: [u64; 4] = [1u64, 0u64, 0u64, 256u64];
     let higher: [u64; 4] = [0u64, 0u64, 1u64, 256u64];
@@ -386,6 +387,75 @@ public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     ) == |scalar_terms|::SCALAR_OK);
     require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, positive, @buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
     require_true(original == |expression_ops|::scalar_term_hash(@buffers.scalars_b, 1u16, @mutable buffers.expr_scratch));
+}
+
+public machine test_wide_scalar_limbs_enforce_canonical_ranges(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    reset_scalar_arena(@mutable buffers.scalars_b);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 201u16).value;
+    let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
+    let excess: [u64; 4] = [0u64, 1u64, 0u64, 256u64];
+    let redundant: [u64; 3] = [1u64, 1u64, 0u64];
+    let invalid: u8 = |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL;
+    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @excess[..]).status == invalid);
+    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, false, @power[..]).status == invalid);
+    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @redundant[..]).status == invalid);
+    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, signed, true, @redundant[0u64..1u64]).status == invalid);
+    require_true(buffers.scalars_a.node_len == 0u64 && buffers.scalars_a.limb_len == 0u64);
+    let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @power[..]);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, minimum, minimum, true);
+    buffers.scalars_a.nodes[0u64].child_start = 1u16;
+    require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, 0u64) == invalid);
+    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(!buffers.eval_table.booleans[1u64].some);
+    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
+        @buffers.scalars_a,
+        @mutable buffers.scalars_b,
+        @mutable buffers.expr_scratch,
+        false,
+        0u64,
+        0u16
+    ) == invalid);
+    require_true(buffers.scalars_b.node_len == 0u64 && buffers.scalars_b.limb_len == 0u64);
+}
+
+public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 4096u16).value;
+    mutable magnitude: [u64; 64];
+    fill_maximum(@mutable magnitude, 0u64);
+    let maximum: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]);
+    magnitude[0u64] = 0xfffffffffffffffeu64;
+    let adjacent: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]);
+    require_true(|scalar_terms|::scalar_push_wide_integer(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]).status == |scalar_terms|::SCALAR_ERR_CAPACITY);
+    require_true(buffers.scalars_a.limb_len == |scalar_terms|::MAX_FULL_SCALAR_LIMBS && buffers.scalars_a.node_len == 2u64);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, unsigned, adjacent, maximum, true);
+
+    machine fill_maximum(
+        limbs: @mutable [u64; 64],
+        position: u64
+    )
+        requires position <= 64u64
+        terminates by 64u64 - position
+    {
+        match position < 64u64 {
+            false -> {},
+            true -> {
+                limbs[position] = 0xffffffffffffffffu64;
+                fill_maximum(limbs, position + 1u64)
+            }
+        }
+    }
 }
 
 machine push_limbs(
@@ -447,12 +517,12 @@ public machine test_wide_comparisons_check_the_signed_endpoint_and_operand_types
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_LESS_THAN, signed, minimum, zero.node_index, true);
     let index: u64 = require_index(minimum as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
     // The previous comparison becomes unknown if the literal no longer
-    // fits its carrier, even if its stored admission flag remains set.
-    buffers.scalars_a.nodes[index].wide_low_bits = 1u64;
+    // fits its carrier after a limb changes.
+    buffers.scalars_a.limbs[0u64] = 1u64;
     require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
     |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
     require_true(!buffers.eval_table.booleans[2u64].some);
-    buffers.scalars_a.nodes[index].wide_low_bits = 0u64;
+    buffers.scalars_a.limbs[0u64] = 0u64;
     buffers.scalars_a.nodes[index].wide_is_negative = false;
     require_true(|scalar_terms|::validate_full_scalar_node(@buffers.scalars_a, index) == |scalar_terms|::SCALAR_ERR_INVALID_WIDE_LITERAL);
     buffers.scalars_a.nodes[index].wide_is_negative = true;
@@ -471,16 +541,11 @@ machine push_wide(
 ) -> u16
     crashes? Trap
 {
-    mutable node: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
-    node.kind = |scalar_terms|::SCALAR_KIND_WIDE_INTEGER;
-    node.primary_int_type = carrier;
-    node.wide_admitted = true;
-    node.wide_is_negative = negative;
-    node.wide_high_bits = high;
-    node.wide_low_bits = low;
-    let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_arena_push_checked(arena, node);
-    require_true(literal.status == |scalar_terms|::SCALAR_OK);
-    literal.node_index
+    let limbs: [u64; 2] = [low, high];
+    match high == 0u64 {
+        true -> push_limbs(arena, carrier, negative, @limbs[0u64..1u64]),
+        false -> push_limbs(arena, carrier, negative, @limbs[..])
+    }
 }
 
 machine check_order(

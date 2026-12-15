@@ -455,42 +455,63 @@ public machine int_type_widen_val(
     }
 }
 
-// The wide scalar record stores a sign and two magnitude limbs. Compact
-// operands use this representation only when paired with a wide literal.
-public data SignedMagnitude [copy] {
-    negative: bool;
-    high: u64;
-    low: u64;
-}
+// Little-endian magnitudes have no redundant high zero. Compact operands
+// use one limb (including zero) only when compared with a wide literal.
+public machine compare_signed_magnitudes(
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64]
+) -> u8 {
+    transition {
+        left.length == 0u64 || right.length == 0u64 -> INT_CMP_INVALID,
+        left_negative != right_negative -> order(left_negative),
+        left.length != right.length -> order((left.length < right.length) != left_negative),
+        _ -> compare_limbs(left, right, left_negative, left.length)
+    }
 
-public machine compact_magnitude(
-    value: IntegerVal
-) -> SignedMagnitude {
-    SignedMagnitude {
-        negative: value.is_signed && value.signed_val < 0i64,
-        high: 0u64,
-        low: absolute_value(value)
+    machine order(
+        smaller: bool
+    ) -> u8 {
+        match smaller {
+            true -> INT_CMP_LT,
+            false -> INT_CMP_GT
+        }
+    }
+
+    machine compare_limbs(
+        left: @[u64],
+        right: @[u64],
+        negative: bool,
+        remaining: u64
+    ) -> u8
+        requires remaining <= left.length && remaining <= right.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> INT_CMP_EQ,
+            _ -> {
+                let position: u64 = remaining - 1u64;
+                match left[position] == right[position] {
+                    true -> compare_limbs(left, right, negative, position),
+                    false -> order((left[position] < right[position]) != negative)
+                }
+            }
+        }
     }
 }
 
-public machine compare_signed_magnitudes(
-    left: SignedMagnitude,
-    right: SignedMagnitude
+public machine compare_wide_with_compact(
+    negative: bool,
+    limbs: @[u64],
+    compact: IntegerVal,
+    wide_on_left: bool
 ) -> u8 {
-    transition {
-        left.negative != right.negative ->
-            match left.negative {
-                true -> INT_CMP_LT,
-                false -> INT_CMP_GT
-            },
-        left.high == right.high && left.low == right.low -> INT_CMP_EQ,
-        _ -> {
-            let smaller: bool = left.high < right.high || (left.high == right.high && left.low < right.low);
-            match smaller != left.negative {
-                true -> INT_CMP_LT,
-                false -> INT_CMP_GT
-            }
-        }
+    let single: [u64; 1] = [absolute_value(compact)];
+    let compact_negative: bool = compact.is_signed && compact.signed_val < 0i64;
+    match wide_on_left {
+        true -> compare_signed_magnitudes(negative, limbs, compact_negative, @single[..]),
+        false -> compare_signed_magnitudes(compact_negative, @single[..], negative, limbs)
     }
 }
 
@@ -498,36 +519,55 @@ public machine compare_signed_magnitudes(
 // negative endpoint of a signed range is inclusive.
 public machine int_type_admits_wide(
     carrier: IntegerType,
-    value: SignedMagnitude
+    negative: bool,
+    limbs: @[u64]
 ) -> bool {
     let signed: bool = carrier.sign == |ic|::SIGN_SIGNED;
     let width: u64 = carrier.width.bits as u64;
-    let compact_limit: u64 = match value.negative {
+    let compact_limit: u64 = match negative {
         true -> 0x8000000000000000u64,
         false -> 0x7fffffffffffffffu64
     };
     transition {
         carrier.width.is_param || (!signed && carrier.sign != |ic|::SIGN_UNSIGNED) -> false,
-        !signed && (value.negative || value.high == 0u64) -> false,
-        signed && value.high == 0u64 && value.low <= compact_limit -> false,
+        limbs.length == 0u64 || limbs[limbs.length - 1u64] == 0u64 -> false,
+        !signed && (negative || limbs.length == 1u64) -> false,
+        signed && limbs.length == 1u64 && limbs[0u64] <= compact_limit -> false,
         int_type_is_unbounded(carrier) -> true,
         width <= 64u64 -> false,
-        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH && fits_high(value, width - 64u64),
+        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH && fits(limbs, false, width),
         carrier.carrier != |sc|::INT_CARRIER_FIXED || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> false,
-        signed -> fits_high(value, width - 65u64),
-        _ -> fits_high(value, width - 64u64)
+        signed -> fits(limbs, negative, width - 1u64),
+        _ -> fits(limbs, false, width)
     }
 
-    machine fits_high(
-        value: SignedMagnitude,
+    machine fits(
+        limbs: @[u64],
+        inclusive: bool,
         bits: u64
     ) -> bool {
+        let boundary: u64 = bits / 64u64;
         transition {
-            bits >= 64u64 -> true,
+            limbs.length <= boundary -> true,
+            limbs.length - 1u64 > boundary -> false,
             _ -> {
-                let limit: u64 = 1u64 << bits;
-                value.high < limit || (value.negative && value.high == limit && value.low == 0u64)
+                let limit: u64 = 1u64 << (bits % 64u64);
+                limbs[boundary] < limit || (inclusive && limbs[boundary] == limit && lower_limbs_zero(limbs, boundary))
             }
+        }
+    }
+
+    machine lower_limbs_zero(
+        limbs: @[u64],
+        remaining: u64
+    ) -> bool
+        requires remaining <= limbs.length
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u64 -> true,
+            limbs[remaining - 1u64] != 0u64 -> false,
+            _ -> lower_limbs_zero(limbs, remaining - 1u64)
         }
     }
 }

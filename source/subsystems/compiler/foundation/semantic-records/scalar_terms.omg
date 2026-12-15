@@ -124,6 +124,8 @@ public const MAX_FULL_SCALAR_NODES: u64 = 32u64;
 public const MAX_FULL_SCALAR_PROJECTIONS: u64 = 32u64;
 public const MAX_FULL_SCALAR_PATH_SEGMENTS: u64 = 32u64;
 public const MAX_FULL_SCALAR_ARGUMENTS: u64 = 32u64;
+// Enough shared storage for two maximum-width fixed operands.
+public const MAX_FULL_SCALAR_LIMBS: u64 = 128u64;
 public const MAX_MATH_NODES: u64 = 32u64;
 public const MAX_INLINE_PATH_SEGMENTS: u64 = 8u64;
 
@@ -177,16 +179,12 @@ public data FullScalarNode [copy] {
     float_format: u8;
     byte_predicate: u8;
     wide_is_negative: bool;
-    wide_fits_compact: bool;
-    wide_admitted: bool;
     left_node: u16;
     right_node: u16;
     child_start: u16;
     child_len: u16;
     identifier: u64;
     float_bits: u64;
-    wide_low_bits: u64;
-    wide_high_bits: u64;
     integer_value: |integer_types|::IntegerVal;
     primary_int_type: |integer_types|::IntegerType;
     secondary_int_type: |integer_types|::IntegerType;
@@ -202,6 +200,8 @@ public data FullScalarArena {
     path_segment_len: u64;
     arguments: [u16; 32];
     argument_len: u64;
+    limbs: [u64; 128];
+    limb_len: u64;
 }
 
 public data ScalarBuildResult [copy] {
@@ -652,16 +652,12 @@ public machine zero_scalar_node(
         float_format: 0u8,
         byte_predicate: 0u8,
         wide_is_negative: false,
-        wide_fits_compact: false,
-        wide_admitted: false,
         left_node: 0u16,
         right_node: 0u16,
         child_start: 0u16,
         child_len: 0u16,
         identifier: 0u64,
         float_bits: 0u64,
-        wide_low_bits: 0u64,
-        wide_high_bits: 0u64,
         integer_value: |integer_types|::int_val_u(0u64),
         primary_int_type: |integer_types|::int_type_width_binder(),
         secondary_int_type: |integer_types|::int_type_width_binder(),
@@ -950,23 +946,26 @@ machine validate_float_bits_operand(
     }
 }
 
-public machine wide_magnitude(
+// Wide literals use child_start and child_len as a range in the limb
+// table. An empty range cannot denote a wide integer.
+public machine wide_magnitude<'storage>(
+    arena: @'storage FullScalarArena,
     node: @FullScalarNode
-) -> |integer_types|::SignedMagnitude {
-    |integer_types|::SignedMagnitude {
-        negative: node.wide_is_negative,
-        high: node.wide_high_bits,
-        low: node.wide_low_bits
+) -> @'storage[u64] {
+    let start: u64 = node.child_start as u64;
+    let count: u64 = node.child_len as u64;
+    let end: u64 = start + count;
+    match node.kind == SCALAR_KIND_WIDE_INTEGER && start <= end && end <= arena.limb_len && arena.limb_len <= MAX_FULL_SCALAR_LIMBS && end <= MAX_FULL_SCALAR_LIMBS {
+        true -> @arena.limbs[start..end],
+        false -> @arena.limbs[0u64..0u64]
     }
 }
 
 machine valid_wide_literal(
+    arena: @FullScalarArena,
     node: @FullScalarNode
 ) -> bool {
-    node.kind == SCALAR_KIND_WIDE_INTEGER && node.wide_admitted && !node.wide_fits_compact && |integer_types|::int_type_admits_wide(
-        node.primary_int_type,
-        wide_magnitude(node)
-    )
+    |integer_types|::int_type_admits_wide(node.primary_int_type, node.wide_is_negative, wide_magnitude(arena, node))
 }
 
 public machine validate_full_scalar_node(
@@ -1435,7 +1434,7 @@ public machine validate_full_scalar_node(
     ) -> u8
         requires node_index < MAX_FULL_SCALAR_NODES
     {
-        match valid_wide_literal(@arena.nodes[node_index]) {
+        match valid_wide_literal(arena, @arena.nodes[node_index]) {
             true -> SCALAR_OK,
             false -> SCALAR_ERR_INVALID_WIDE_LITERAL
         }
@@ -1531,6 +1530,57 @@ public machine scalar_push_integer(
     node.primary_int_type = integer_type;
     node.integer_value = value;
     scalar_arena_push_checked(arena, node)
+}
+
+public machine scalar_push_wide_integer(
+    arena: @mutable FullScalarArena,
+    carrier: |integer_types|::IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> ScalarBuildResult {
+    match arena.limb_len > MAX_FULL_SCALAR_LIMBS || limbs.length > MAX_FULL_SCALAR_LIMBS || limbs.length > MAX_FULL_SCALAR_LIMBS - arena.limb_len {
+        true -> ScalarBuildResult { status: SCALAR_ERR_CAPACITY, node_index: 0u16 },
+        false -> {
+            let start: u64 = arena.limb_len;
+            copy_limbs(arena, limbs, start, 0u64);
+            arena.limb_len = start + limbs.length;
+            mutable node: FullScalarNode = zero_scalar_node();
+            node.kind = SCALAR_KIND_WIDE_INTEGER;
+            node.primary_int_type = carrier;
+            node.wide_is_negative = negative;
+            node.child_start = start as u16;
+            node.child_len = limbs.length as u16;
+            let result: ScalarBuildResult = scalar_arena_push_checked(arena, node);
+            match result.status == SCALAR_OK {
+                true -> result,
+                false -> {
+                    arena.limb_len = start;
+                    result
+                }
+            }
+        }
+    }
+
+    machine copy_limbs(
+        arena: @mutable FullScalarArena,
+        source: @[u64],
+        base: u64,
+        offset: u64
+    )
+        requires base <= MAX_FULL_SCALAR_LIMBS
+            && source.length <= MAX_FULL_SCALAR_LIMBS
+            && offset <= source.length
+            && base <= MAX_FULL_SCALAR_LIMBS - source.length
+        terminates by source.length - offset
+    {
+        match offset < source.length {
+            false -> {},
+            true -> {
+                arena.limbs[base + offset] = source[offset];
+                copy_limbs(arena, source, base, offset + 1u64)
+            }
+        }
+    }
 }
 
 public machine scalar_push_value(
@@ -2208,7 +2258,7 @@ public machine eval_full_scalar_arena(
                             true -> |integer_types|::int_type_compare_with(lhs.integer_type, lhs.value, rhs.integer_type, rhs.value),
                             false -> |integer_types|::INT_CMP_INVALID
                         },
-                    false -> compare_wide_operands(carrier, @arena.nodes[left_index], lhs, @arena.nodes[right_index], rhs)
+                    false -> compare_wide_operands(arena, carrier, @arena.nodes[left_index], lhs, @arena.nodes[right_index], rhs)
                 };
                 transition {
                     order == |integer_types|::INT_CMP_INVALID -> none_bool(),
@@ -2221,6 +2271,7 @@ public machine eval_full_scalar_arena(
     }
 
     machine compare_wide_operands(
+        arena: @FullScalarArena,
         carrier: |integer_types|::IntegerType,
         left: @FullScalarNode,
         left_value: ScalarOptTypedInt,
@@ -2228,28 +2279,27 @@ public machine eval_full_scalar_arena(
         right_value: ScalarOptTypedInt
     ) -> u8 {
         transition {
-            !closed_operand(left, left_value) || !closed_operand(right, right_value) -> |integer_types|::INT_CMP_INVALID,
+            !closed_operand(arena, left, left_value) || !closed_operand(arena, right, right_value) -> |integer_types|::INT_CMP_INVALID,
             !integer_comparison_operands_match(carrier, full_scalar_node_type(left), full_scalar_node_type(right)) -> |integer_types|::INT_CMP_INVALID,
-            _ -> |integer_types|::compare_signed_magnitudes(operand_magnitude(left, left_value), operand_magnitude(right, right_value))
+            left_value.some -> |integer_types|::compare_wide_with_compact(right.wide_is_negative, wide_magnitude(arena, right), left_value.value, false),
+            right_value.some -> |integer_types|::compare_wide_with_compact(left.wide_is_negative, wide_magnitude(arena, left), right_value.value, true),
+            _ ->
+                |integer_types|::compare_signed_magnitudes(
+                    left.wide_is_negative,
+                    wide_magnitude(arena, left),
+                    right.wide_is_negative,
+                    wide_magnitude(arena, right)
+                )
         }
 
         machine closed_operand(
+            arena: @FullScalarArena,
             node: @FullScalarNode,
             compact: ScalarOptTypedInt
         ) -> bool {
             match compact.some {
                 true -> |integer_types|::int_type_admits_val(compact.integer_type, compact.value),
-                false -> valid_wide_literal(node)
-            }
-        }
-
-        machine operand_magnitude(
-            node: @FullScalarNode,
-            compact: ScalarOptTypedInt
-        ) -> |integer_types|::SignedMagnitude {
-            match compact.some {
-                true -> |integer_types|::compact_magnitude(compact.value),
-                false -> wide_magnitude(node)
+                false -> valid_wide_literal(arena, node)
             }
         }
     }
