@@ -1847,3 +1847,145 @@ public machine test_resolve_layout_stage04_body_and_entry_pipelines()
     );
     require_true(entry_bad_fa.status == |rl|::STAGE04_ERR_FIXED_ACTIVATION_FIELD);
 }
+
+public machine test_spill_reload_fail_closed_sp_writes_untracked_copy_and_oob_succ()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let no_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: false, unknown_escape: false };
+    let no_ranges: [|sr|::EscapeRange; 0] = [];
+    let slot16: |sr|::SlotKey = |sr|::SlotKey { offset: 16i32, size: 8u8 };
+
+    // 1. Copying from an untracked register (e.g., AArch64 xzr = 31) into dst clears dst's stale slot binding.
+    mutable st_copy: |sr|::SlotState = |sr|::slot_state_empty();
+    |sr|::slot_state_set(@mutable st_copy, 0u8, slot16);
+    require_true(|sr|::slot_state_has_key(@st_copy, 0u8, slot16));
+    |sr|::slot_state_copy_reg(@mutable st_copy, 31u8, 0u8);
+    require_true(!|sr|::slot_state_has_key(@st_copy, 0u8, slot16));
+
+    // 2. SR_ROW_WRITE_GPRS touching x86 RSP bit (1 << 4 = 16) clears all tracked stack-slot bindings.
+    mutable st_sp_write: |sr|::SlotState = |sr|::slot_state_empty();
+    |sr|::slot_state_set(@mutable st_sp_write, 0u8, slot16);
+    |sr|::step_spill_row_analyze(
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_WRITE_GPRS,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 16u32
+        },
+        @mutable st_sp_write,
+        |tp|::ARCH_X86_64,
+        no_esc,
+        @no_ranges[..]
+    );
+    require_true(st_sp_write.occupied == 0u32);
+
+    // 3. Zero-size stack store conservatively clears all tracked stack-slot bindings.
+    mutable st_zero_store: |sr|::SlotState = |sr|::slot_state_empty();
+    |sr|::slot_state_set(@mutable st_zero_store, 0u8, slot16);
+    |sr|::step_spill_row_analyze(
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 1u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 0u8,
+            written_mask: 0u32
+        },
+        @mutable st_zero_store,
+        |tp|::ARCH_X86_64,
+        no_esc,
+        @no_ranges[..]
+    );
+    require_true(st_zero_store.occupied == 0u32);
+
+    // 4. Dataflow with SP load clears prior slot facts and refuses to rewrite the SP load itself.
+    let sp_load_rows: [|sr|::SpillRowSpec; 3] = [
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: |sr|::X86_RSP,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        }
+    ];
+    let single_block: [|sr|::SpillBlockSpec; 1] = [|sr|::SpillBlockSpec { row_start: 0u64, row_len: 3u64, succ_start: 0u64, succ_len: 0u64 }];
+    let no_succs: [u64; 0] = [];
+    mutable in_init: [bool; 1] = [false];
+    mutable in_states: [|sr|::SlotState; 1] = [|sr|::slot_state_empty()];
+    mutable work_queue: [u64; 1] = [0u64];
+    mutable in_queue: [bool; 1] = [false];
+    let zero_rw: |sr|::SpillRewriteOut = |sr|::SpillRewriteOut { kind: |sr|::REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
+    mutable rewrites: [|sr|::SpillRewriteOut; 3] = [zero_rw, zero_rw, zero_rw];
+    let res_sp: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @single_block[..],
+        @sp_load_rows[..],
+        @no_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable work_queue[..],
+        @mutable in_queue[..],
+        @mutable rewrites[..]
+    );
+    require_true(res_sp.ok && !res_sp.changed && res_sp.deleted_count == 0u64 && res_sp.forwarded_count == 0u64);
+
+    // 5. Unknown architecture and out-of-bounds CFG successor fail closed with ok == false.
+    let res_bad_arch: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        99u8,
+        @single_block[..],
+        @sp_load_rows[..],
+        @no_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable work_queue[..],
+        @mutable in_queue[..],
+        @mutable rewrites[..]
+    );
+    require_true(!res_bad_arch.ok);
+
+    let oob_succ_block: [|sr|::SpillBlockSpec; 1] = [|sr|::SpillBlockSpec { row_start: 0u64, row_len: 1u64, succ_start: 0u64, succ_len: 1u64 }];
+    let oob_succs: [u64; 1] = [99u64];
+    let res_oob_succ: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @oob_succ_block[..],
+        @sp_load_rows[..],
+        @oob_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable work_queue[..],
+        @mutable in_queue[..],
+        @mutable rewrites[..]
+    );
+    require_true(!res_oob_succ.ok);
+}
