@@ -241,6 +241,59 @@ public TestImage satisfies |image|::ProgramImage {
     );
 }
 
+#[test]
+fn discarded_dependency_products_still_validate_every_test_group() {
+    configure();
+    let scratch = TemporaryDirectory::create("dependency-groups", false).unwrap();
+    let client = scratch.path().join("client");
+    write_package(
+        &client,
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "client" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "library" }));
+}"#,
+        "public machine value() -> i32 { 7 }",
+    );
+    let registration = "_ = builder.tests.group::<|app|::Tests::run>();";
+    for duplicate in [false, true] {
+        let second = if duplicate { registration } else { "" };
+        write_package(
+            &client.join("library"),
+            &format!(
+                r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "library" }};
+    {registration}
+    {second}
+}}"#
+            ),
+            "public trait Tests { machine run(); }",
+        );
+        let result = open_products(
+            ProjectInput::File(&client.join("build.omg")),
+            &[TargetProfile::host_if_supported().unwrap()],
+            true,
+            false,
+            &scratch.path().join("out"),
+            Default::default(),
+        );
+        if duplicate {
+            let Err(errors) = result else {
+                panic!("accepted a duplicate test group in an unused dependency");
+            };
+            assert!(
+                errors.iter().any(|error| error
+                    .message
+                    .contains("test group registration repeats the same requirement")),
+                "{errors:#?}"
+            );
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
 fn open_recheck_case(
     entry: &Path,
     target: TargetProfile,
