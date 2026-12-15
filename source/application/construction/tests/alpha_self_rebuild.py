@@ -1682,6 +1682,7 @@ def verify_word_returns(native: Path, rebuilt: Path) -> None:
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     for suite, names in (
         ("parameter_order", {
+            "unsupported-entry-predicate", "order-unsigned-carrier-mismatch",
             "order-u32-successor", "order-u32-successor-inclusive",
             "order-u32-successor-wrong-base", "order-u32-successor-two",
         }),
@@ -1719,6 +1720,18 @@ def verify_word_returns(native: Path, rebuilt: Path) -> None:
     # Validate the declared parameter domain even if the body returns a
     # different type and no caller happens to use this machine.
     endpoints = [
+        ("x:u32,y:u64", "(x as u64)<y", 0),
+        ("x:u32,y:u64", "x<=3,y>0", 0),
+        ("x:u32,y:u64", "x<5 && x<y", 247),
+        ("x:u32,y:u64", "x<y,y>0", 247),
+        ("x:u64,y:u64", "x+y<=4", 0),
+        ("x:u64,y:u64", "x+1<=y", 0),
+        ("x:u64,y:u64", "x<=y && y>4", 0),
+        ("x:u64,y:u64", "x+1u64", 247),
+        ("x:u64,y:u64", "x>0,x-1", 247),
+        ("x:u64,y:u64", "x*y", 247),
+        ("x:u8,y:u8", "x<y", 0),
+        ("x:u8,y:u8", "x+y", 247),
         ("x:i32,n:u32", "x<0,n<123", 0),
         ("x:i32,n:u32", "x<0,n<0", 247),
         ("a:u32,b:u64", "a<=4294967295,b>0", 0),
@@ -1737,6 +1750,7 @@ def verify_word_returns(native: Path, rebuilt: Path) -> None:
             ("n >= 0", 0), (f"n <= {maximum}", 0), ("n < 1", 0),
             ("n > 8 && n < 30", 0), ("n > 8 && n < 0", 247),
         ))
+    endpoints.extend(("x:u32,y:u64", f"x{op}y", 247) for op in ("<", "<=", ">", ">=", "==", "!="))
     for params, rule, status in endpoints:
         source = f"machine read({params})->u8 requires {rule} {{42}} machine main()->u8 {{42}}"
         packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
