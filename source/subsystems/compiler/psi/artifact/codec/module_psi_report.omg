@@ -5923,12 +5923,12 @@ public data LocalPublication {
     case Admitted(module: |closed|::ClosedTerminalModuleMeta);
 }
 
-machine local_declarations(
+machine uninstalled_declarations(
     counts: @|catalog|::ModuleSectionCounts
 ) -> bool {
-    counts.service_count == 0 && counts.boundary_machine_count == 0 && counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0
-        && counts.boundary_envelope_count == 0 && counts.provider_selection_count == 0 && counts.provider_export_count == 0 && counts.external_provider_count == 0
-        && counts.provider_candidate_count == 0 && counts.provider_instance_requirements_count == 0 && counts.callable_descriptor_count == 0
+    counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0 && counts.boundary_envelope_count == 0 && counts.provider_selection_count == 0
+        && counts.provider_export_count == 0 && counts.external_provider_count == 0 && counts.provider_candidate_count == 0 && counts.provider_instance_requirements_count == 0
+        && counts.callable_descriptor_count == 0
 }
 
 public machine admit_local_publication(
@@ -5937,6 +5937,27 @@ public machine admit_local_publication(
     entry: u64,
     machines: u64
 ) -> LocalPublication {
+    match reopen_publication(bytes, expected, entry, machines, 0, 0) {
+        ReopenedPublication::Refused -> LocalPublication::Refused,
+        ReopenedPublication::Checked { module } -> LocalPublication::Admitted { module: module }
+    }
+}
+
+public data ReopenedPublication {
+    case Refused;
+    case Checked(module: |closed|::ClosedTerminalModuleMeta);
+}
+
+// Reopen the sealed bytes once. A source artifact can describe unresolved
+// service requirements. Only a local image can be admitted for execution.
+public machine reopen_publication(
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64,
+    services: u64,
+    requirements: u64
+) -> ReopenedPublication {
     mutable identities: [|prefix|::IdentitySlot; 8192];
     mutable declarations: [u8; 65536];
     mutable metadata: |publication|::PublishedEntryMetadata;
@@ -5954,18 +5975,28 @@ public machine admit_local_publication(
                 program_fingerprint: summary.identity.program_fingerprint
             };
             transition {
-                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> LocalPublication::Refused,
-                start > bytes.length || len == 0 || len > bytes.length - start -> LocalPublication::Refused,
-                entry == 0 || selected != entry || summary.counts.machine_count != machines -> LocalPublication::Refused,
-                !|closed|::psi_identity_eq(@identity, expected) || !local_declarations(@summary.counts) -> LocalPublication::Refused,
-                !synchronization_free(@bytes[start..start + len], @summary, @tables) -> LocalPublication::Refused,
+                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> ReopenedPublication::Refused,
+                start > bytes.length || len == 0 || len > bytes.length - start -> ReopenedPublication::Refused,
+                entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenedPublication::Refused,
+                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@summary.counts) -> ReopenedPublication::Refused,
+                summary.counts.service_count != services || summary.counts.boundary_machine_count != requirements -> ReopenedPublication::Refused,
+                // The checked wire image still needs a provider. It cannot
+                // satisfy local execution or preparation without installation.
+                services != 0 || requirements != 0 -> {
+                    let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0 };
+                    let work: |closed|::LoadAccount = |closed|::LoadAccount { limit: summary.work.limit, used: summary.work.used };
+                    ReopenedPublication::Checked {
+                        module: |closed|::closed_received(identity, scope, start, len, work, false)
+                    }
+                },
+                !synchronization_free(@bytes[start..start + len], @summary, @tables) -> ReopenedPublication::Refused,
                 _ -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
-                    LocalPublication::Admitted { module: |closed|::closed_local(identity, scope, start, len) }
+                    ReopenedPublication::Checked { module: |closed|::closed_local(identity, scope, start, len) }
                 }
             }
         },
-        _ -> LocalPublication::Refused
+        _ -> ReopenedPublication::Refused
     }
 }
 

@@ -160,6 +160,28 @@ public machine test_boundary_requirement_retains_its_argument_and_result()
     check(workspace.lowered.machine_count == 1);
 }
 
+public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Device { machine read(index: u64, value: @u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.boundary_machine_count == 1 && publication.input.service_count == 1);
+    check(publication.input.boundary_machines[0].scalar_param_count == 1 && publication.input.boundary_machines[0].struct_param_count == 1);
+    check(publication.input.args[0] == publication.input.params[0].value.id);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+    check(result.machine_count == 1 && result.entry_machine_id == 1);
+}
+
 public machine test_boundary_argument_lends_shared_access_only()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
