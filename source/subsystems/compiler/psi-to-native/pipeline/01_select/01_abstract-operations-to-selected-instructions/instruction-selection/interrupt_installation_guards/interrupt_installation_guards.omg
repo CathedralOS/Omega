@@ -157,7 +157,10 @@ public machine binary_search_placement(
     sorted: @[u64],
     target: u64
 ) -> bool {
-    binary_search_loop(sorted, 0u64, sorted.length, sorted.length, target)
+    match is_strictly_increasing(sorted) {
+        false -> false,
+        true -> binary_search_loop(sorted, 0u64, sorted.length, sorted.length, target)
+    }
 }
 
 public machine validate_simultaneous_pair_relation(
@@ -202,10 +205,10 @@ public machine validate_arrival_frame_agreement(
     frame_kind: u64
 ) -> ArrivalFrameResult {
     let vector: u64 = gate_byte_offset / 16u64;
+    let bad_tag: bool = (gate_byte_offset & 15u64) != 0u64 || vector > 255u64 || protocol > PROTOCOL_ACKNOWLEDGEMENT || frame_kind > FRAME_OPAQUE_FATAL;
     let expects_error: bool = x86_vector_has_error_code(vector);
-    let bad_ack: bool = protocol == PROTOCOL_ACKNOWLEDGEMENT && (vector > 255u64 || (expects_error && frame_kind != FRAME_ERROR_CODE) || (!expects_error
-        && frame_kind != FRAME_NO_ERROR_CODE));
-    match bad_ack {
+    let bad_ack: bool = protocol == PROTOCOL_ACKNOWLEDGEMENT && ((expects_error && frame_kind != FRAME_ERROR_CODE) || (!expects_error && frame_kind != FRAME_NO_ERROR_CODE));
+    match bad_tag || bad_ack {
         true -> ArrivalFrameResult { valid: false, vector: 0u64 },
         false -> ArrivalFrameResult { valid: true, vector: vector }
     }
@@ -234,7 +237,8 @@ public machine validate_runtime_stack_bounds(
     prior_root: u64
 ) -> RuntimeStackCheckResult {
     let invalid: RuntimeStackCheckResult = RuntimeStackCheckResult { valid: false, root_word: 0u64 };
-    match ist == 0u64 || ist > 7u64 || backing == 0u64 || words > 1073741824u64 || backing > 4294967296u64 || alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
+    match ist == 0u64 || ist > 7u64 || backing == 0u64 || words > 1073741824u64 || backing > 4294967296u64 || alignment < 16u64 || (alignment & (alignment - 1u64)) != 0u64
+            || (has_root_interval && root_start > root_end) {
         true -> invalid,
         false -> {
             let end_addr: u64 = backing + words * 8u64;
