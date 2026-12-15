@@ -1220,7 +1220,7 @@ machine walk_build_statements(
 
 // Extracts declarations from one top-level Stage 01 `Machine` AST node into
 // `manifest` using `tables`, `root_members`, and `parameters`.
-// Callers (`source/application/commands/build.omg` after `source_syntax::parse_text`)
+// Callers (`source/application/commands/build_command.omg` after `source_syntax::parse_text`)
 // initialize `manifest` via `manifest_init` and `context` via `extract_context_init`,
 // then pass each `Root::Machine { declaration }` in source order.
 public machine extract_root_machine_into_manifest(
