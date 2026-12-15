@@ -279,6 +279,102 @@ public machine test_bundled_record_streaming_expectations()
                 true -> {},
                 false -> fail()
             };
+
+            // Invalid tag rolls back reader.position.
+            let bad_tag_wire: [u8; 1] = [99u8];
+            mutable bad_tag_reader: |rr|::RecordReader;
+            _ = |rr|::rr_init(@mutable bad_tag_reader, 1u64, limits);
+            let bad_tag_r: |br|::ReadTagResult = |br|::read_test_engine_policy(@mutable bad_tag_reader, @bad_tag_wire[..]);
+            match bad_tag_r.status.code == |lim|::REC_ERR_INVALID_TAG && bad_tag_reader.position == 0u64 {
+                true -> {},
+                false -> fail()
+            };
+
+            // Write error (invalid entry tag or short output buffer) rolls back writer.pos.
+            mutable bad_writer: |rw|::RecordWriter;
+            |rw|::rw_init(@mutable bad_writer, limits);
+            bad_writer.pos = 2u64;
+            let bad_entries: [|br|::TestFileExpectationEntry; 2] = [
+                entries[0u64],
+                |br|::TestFileExpectationEntry {
+                    path: |br|::ByteRange { offset: 5u64, len: 5u64 },
+                    kind: 99u8,
+                    bytes: |br|::ByteRange { offset: 0u64, len: 0u64 }
+                }
+            ];
+            let st_bad_tag: |lim|::RecordStatus = |br|::write_test_file_expectations(@mutable bad_writer, @mutable wire[..], @pool[..], @bad_entries[..], 2u64);
+            match st_bad_tag.code == |lim|::REC_ERR_INVALID_TAG && bad_writer.pos == 2u64 {
+                true -> {},
+                false -> fail()
+            };
+            let st_short_buf: |lim|::RecordStatus = |br|::write_test_file_expectations(
+                @mutable bad_writer,
+                @mutable wire[0u64..8u64],
+                @pool[..],
+                @entries[..],
+                3u64
+            );
+            match st_short_buf.code != |lim|::REC_OK && bad_writer.pos == 2u64 {
+                true -> {},
+                false -> fail()
+            };
+
+            // Truncated stream rolls back reader.position and leaves out_entries untouched.
+            match written >= 3u64 {
+                true -> {
+                    mutable trunc_reader: |rr|::RecordReader;
+                    let exp_start: u64 = 2u64;
+                    let trunc_len: u64 = written - 1u64;
+                    _ = |rr|::rr_init(@mutable trunc_reader, trunc_len, limits);
+                    trunc_reader.position = exp_start;
+                    let sentinel_exp: |br|::TestFileExpectationEntry = |br|::TestFileExpectationEntry {
+                        path: |br|::ByteRange { offset: 77u64, len: 7u64 },
+                        kind: 77u8,
+                        bytes: |br|::ByteRange { offset: 77u64, len: 7u64 }
+                    };
+                    mutable preserved_out: [|br|::TestFileExpectationEntry; 4] = [sentinel_exp, sentinel_exp, sentinel_exp, sentinel_exp];
+                    let trunc_r: |br|::ReadExpectationsResult = |br|::read_test_file_expectations(
+                        @mutable trunc_reader,
+                        @wire[0u64..trunc_len],
+                        @mutable preserved_out[..]
+                    );
+                    match trunc_r.status.code != |lim|::REC_OK && trunc_r.count == 0u64 && trunc_reader.position == exp_start && preserved_out[0u64].kind == 77u8 {
+                        true -> {},
+                        false -> fail()
+                    };
+                },
+                false -> fail()
+            };
+
+            // Invalid subject_validation > SUBJECT_CHECKED fails closed in same_evaluated_build_observations.
+            mutable zero_cfg: |cfg|::ComputedBuildConfigSummary;
+            let bad_eval: |cfg|::EvaluatedBuildSummary = |cfg|::EvaluatedBuildSummary {
+                configuration: zero_cfg,
+                restricted_requests_hash: 0u64,
+                has_base_commitment: false,
+                base_commitment_hash: 0u64,
+                subject_validation: 99u8,
+                constants_folded_under_providers: false,
+                constants_read_hash: 0u64,
+                interpreter_providers_hash: 0u64
+            };
+            let empty_preps: [|cfg|::PreparationEntry; 0] = [];
+            let empty_deps: [|cfg|::DependencyValidationEntry; 0] = [];
+            match !|cfg|::same_evaluated_build_observations(
+                    bad_eval,
+                    @empty_preps[..],
+                    0u64,
+                    @empty_deps[..],
+                    0u64,
+                    bad_eval,
+                    @empty_preps[..],
+                    0u64,
+                    @empty_deps[..],
+                    0u64
+                ) {
+                true -> {},
+                false -> fail()
+            };
         },
         false -> fail()
     };

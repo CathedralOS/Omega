@@ -152,6 +152,29 @@ machine lookup_descending_marker_loop(
     }
 }
 
+machine markers_strictly_descending_loop(
+    markers: @[DescendingMarkerEntry],
+    marker_count: u64,
+    idx: u64
+) -> bool
+    requires marker_count <= markers.length
+    requires idx <= marker_count
+    terminates by marker_count - idx
+{
+    match marker_count <= 1u64 {
+        true -> true,
+        false ->
+            match idx >= marker_count - 1u64 {
+                true -> true,
+                false ->
+                    match markers[idx].opaque_identity > markers[idx + 1u64].opaque_identity {
+                        true -> markers_strictly_descending_loop(markers, marker_count, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
 public machine lookup_descending_marker(
     markers: @[DescendingMarkerEntry],
     marker_count: u64,
@@ -160,7 +183,10 @@ public machine lookup_descending_marker(
 ) -> MarkerLookupResult
     requires marker_count <= markers.length
 {
-    lookup_descending_marker_loop(markers, 0u64, marker_count, target_identity, expected_type_id)
+    match !markers_strictly_descending_loop(markers, marker_count, 0u64) {
+        true -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 },
+        false -> lookup_descending_marker_loop(markers, 0u64, marker_count, target_identity, expected_type_id)
+    }
 }
 
 public machine is_guest_default_filesystem_identity(
@@ -174,9 +200,10 @@ public machine validate_filesystem_dispatch_operands(
     has_mutable_byte_buffers: bool,
     has_storage_buffers: bool
 ) -> bool {
+    let known_action: bool = action <= FS_ACTION_REQUIRE_OUTPUT;
     let byte_buffers_allowed: bool = !has_mutable_byte_buffers || action == FS_ACTION_READ_ALL || action == FS_ACTION_READ_FILE || action == FS_ACTION_MEMORY_READ;
     let storage_buffers_allowed: bool = !has_storage_buffers || action == FS_ACTION_READ_FILE || action == FS_ACTION_CLOSE_FILE;
-    byte_buffers_allowed && storage_buffers_allowed
+    known_action && byte_buffers_allowed && storage_buffers_allowed
 }
 
 public machine classify_binding_storage_requirements(
@@ -230,7 +257,11 @@ public machine resolve_targeted_provider_composition_mode(
     match tail_length == 0u64 {
         true ->
             match has_explicit_mode && !has_test_group {
-                true -> explicit_mode,
+                true ->
+                    match explicit_mode == COMPOSITION_MODE_FUSED || explicit_mode == COMPOSITION_MODE_INDEPENDENT {
+                        true -> explicit_mode,
+                        false -> COMPOSITION_MODE_INVALID
+                    },
                 false ->
                     match !has_explicit_mode && has_test_group {
                         true -> COMPOSITION_MODE_FUSED,

@@ -157,6 +157,7 @@ machine scan_admission_calls(
                 true -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc),
                 _ ->
                     match call.action {
+                        0u8 -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc),
                         1u8 ->
                             match !allow_launch {
                                 true -> empty_admission(ADMIT_ERR_NO_PERMISSION),
@@ -207,7 +208,7 @@ machine scan_admission_calls(
                             };
                             scan_admission_calls(calls, imports, allow_launch, idx + 1u64, next)
                         },
-                        _ -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc)
+                        _ -> empty_admission(ADMIT_ERR_INVALID_RESULT)
                     }
             }
         },
@@ -447,6 +448,25 @@ machine child_has_path(
     }
 }
 
+machine req_has_remapped_path(
+    reqs: @[DelegatePathRequest],
+    n: u64,
+    child_path_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= n && n <= reqs.length
+    terminates by n - idx
+{
+    transition idx < n {
+        true ->
+            match reqs[idx].remapped_path_id == child_path_id {
+                true -> true,
+                _ -> req_has_remapped_path(reqs, n, child_path_id, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
 // Mirrors `ProgramInstallation::delegate`.
 public machine delegate_program_grants(
     parent_grants: @[ProgramGrantSummary],
@@ -458,8 +478,55 @@ public machine delegate_program_grants(
         _ ->
             match requests.length > out.length {
                 true -> DelegateGrantsOutcome { status: DELEGATE_ERR_CAPACITY, count: 0u64 },
-                _ -> walk(parent_grants, requests, out, 0u64)
+                _ -> {
+                    let valid_st: u8 = validate_reqs(parent_grants, requests, 0u64);
+                    match valid_st != DELEGATE_OK {
+                        true -> DelegateGrantsOutcome { status: valid_st, count: 0u64 },
+                        _ -> walk(parent_grants, requests, out, 0u64)
+                    }
+                }
             }
+    }
+
+    machine validate_reqs(
+        parents: @[ProgramGrantSummary],
+        reqs: @[DelegatePathRequest],
+        idx: u64
+    ) -> u8
+        requires idx <= reqs.length
+        terminates by reqs.length - idx
+    {
+        transition idx < reqs.length {
+            true -> {
+                let req: DelegatePathRequest = reqs[idx];
+                match !req.logical_path_valid {
+                    true -> DELEGATE_ERR_INVALID_PATH,
+                    _ -> {
+                        let pidx: u64 = find_parent_grant(parents, req.parent_path_id, 0u64);
+                        match pidx < parents.length {
+                            true ->
+                                match !req.remap_valid {
+                                    true -> DELEGATE_ERR_REMAP_FAILED,
+                                    _ -> {
+                                        let pg: ProgramGrantSummary = parents[pidx];
+                                        let needs_new_forward: bool = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
+                                        match needs_new_forward && !req.filesystem_forward_ok {
+                                            true -> DELEGATE_ERR_FILE_FORWARD_FAILED,
+                                            _ ->
+                                                match req_has_remapped_path(reqs, idx, req.remapped_path_id, 0u64) {
+                                                    true -> DELEGATE_ERR_DUPLICATE_CHILD_PATH,
+                                                    _ -> validate_reqs(parents, reqs, idx + 1u64)
+                                                }
+                                        }
+                                    }
+                                },
+                            _ -> DELEGATE_ERR_UNGRANTED_PATH
+                        }
+                    }
+                }
+            },
+            _ -> DELEGATE_OK
+        }
     }
 
     machine walk(
@@ -475,21 +542,21 @@ public machine delegate_program_grants(
             true -> {
                 let req: DelegatePathRequest = reqs[idx];
                 match !req.logical_path_valid {
-                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_INVALID_PATH, count: idx },
+                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_INVALID_PATH, count: 0u64 },
                     _ -> {
                         let pidx: u64 = find_parent_grant(parents, req.parent_path_id, 0u64);
                         match pidx < parents.length {
                             true ->
                                 match !req.remap_valid {
-                                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_REMAP_FAILED, count: idx },
+                                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_REMAP_FAILED, count: 0u64 },
                                     _ -> {
                                         let pg: ProgramGrantSummary = parents[pidx];
                                         let needs_new_forward: bool = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
                                         match needs_new_forward && !req.filesystem_forward_ok {
-                                            true -> DelegateGrantsOutcome { status: DELEGATE_ERR_FILE_FORWARD_FAILED, count: idx },
+                                            true -> DelegateGrantsOutcome { status: DELEGATE_ERR_FILE_FORWARD_FAILED, count: 0u64 },
                                             _ ->
                                                 match child_has_path(@dst[..], idx, req.remapped_path_id, 0u64) {
-                                                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_DUPLICATE_CHILD_PATH, count: idx },
+                                                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_DUPLICATE_CHILD_PATH, count: 0u64 },
                                                     _ -> {
                                                         let mode: u8 = match pg.has_forwarded_files {
                                                             true -> FORWARD_CLONE_EXISTING,
@@ -510,7 +577,7 @@ public machine delegate_program_grants(
                                         }
                                     }
                                 },
-                            _ -> DelegateGrantsOutcome { status: DELEGATE_ERR_UNGRANTED_PATH, count: idx }
+                            _ -> DelegateGrantsOutcome { status: DELEGATE_ERR_UNGRANTED_PATH, count: 0u64 }
                         }
                     }
                 }

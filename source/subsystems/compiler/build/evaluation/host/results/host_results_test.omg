@@ -489,4 +489,59 @@ public machine test_program_installation_admission_delegation_and_dispatch()
     ) == |program_installation|::RUN_DISPATCH_START_FAILED);
     require_true(|program_installation|::validate_program_run_dispatch(true, true, true, true, |program_result|::BYTE_VIEWS_OK, true, true, false, 1u64, 1u64) == |program_installation|::RUN_DISPATCH_ERR_NO_OUTPUT_SINK);
     require_true(|program_installation|::validate_program_run_dispatch(true, true, true, true, |program_result|::BYTE_VIEWS_OK, true, false, false, 2u64, 1u64) == |program_installation|::RUN_DISPATCH_ERR_OUTPUT_COUNT_MISMATCH);
+
+    // 5. Fail-closed checks for unsorted markers, unknown FS actions, invalid composition modes, unknown call actions, and clean delegation errors.
+    let unsorted_markers: [|filesystem_and_bindings_dispatch|::DescendingMarkerEntry; 2] = [
+        |filesystem_and_bindings_dispatch|::DescendingMarkerEntry {
+            opaque_identity: 998u64,
+            structural_type_id: 1u64,
+            marker_kind: 1u8
+        },
+        |filesystem_and_bindings_dispatch|::DescendingMarkerEntry {
+            opaque_identity: 1000u64,
+            structural_type_id: 1u64,
+            marker_kind: 2u8
+        }
+    ];
+    require_true(!|filesystem_and_bindings_dispatch|::lookup_descending_marker(@unsorted_markers[..], 2u64, 998u64, 1u64).found);
+    require_true(!|filesystem_and_bindings_dispatch|::lookup_descending_marker(@unsorted_markers[..], 2u64, 1000u64, 1u64).found);
+    require_true(!|filesystem_and_bindings_dispatch|::validate_filesystem_dispatch_operands(99u8, false, false));
+    require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(0u64, false, false, true, 99u8, false) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INVALID);
+
+    let unknown_action_calls: [|program_installation|::BuildCallSite; 1] = [|program_installation|::BuildCallSite { boundary_id: 10u32, action: 99u8, has_boundary_signature: true, result_is_structural: true, shape_status: |program_result|::RESULT_SHAPE_OK, shape_type_id: 1u64, shape_exited_case: 10u64, shape_status_field: 20u64, shape_failed_case: 11u64, shape_abnormal_case: 12u64, shape_timeout_case: 13u64 }];
+    require_true(|program_installation|::admit_program_installation(
+        true,
+        @unknown_action_calls[..],
+        @imports[..],
+        true,
+        0u64,
+        @grants_ok[0u64..0u64],
+        false,
+        false
+    ).status == |program_installation|::ADMIT_ERR_INVALID_RESULT);
+
+    // Late delegation failure must leave out untouched and report count == 0.
+    let sentinel_row: |program_installation|::DelegatedGrantRow = |program_installation|::DelegatedGrantRow {
+        child_path_id: 7777u64,
+        parent_index: 77u64,
+        forward_mode: 0u8
+    };
+    mutable clean_del_out: [|program_installation|::DelegatedGrantRow; 2] = [sentinel_row, sentinel_row];
+    let late_fail_reqs: [|program_installation|::DelegatePathRequest; 2] = [
+        del_reqs[0u64],
+        |program_installation|::DelegatePathRequest {
+            parent_path_id: 999u64,
+            logical_path_valid: true,
+            remap_valid: true,
+            remapped_path_id: 2000u64,
+            filesystem_forward_ok: true
+        }
+    ];
+    let late_fail_res: |program_installation|::DelegateGrantsOutcome = |program_installation|::delegate_program_grants(
+        @grants_ok[..],
+        @late_fail_reqs[..],
+        @mutable clean_del_out[..]
+    );
+    require_true(late_fail_res.status == |program_installation|::DELEGATE_ERR_UNGRANTED_PATH && late_fail_res.count == 0u64);
+    require_true(clean_del_out[0u64].child_path_id == 7777u64);
 }
