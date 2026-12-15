@@ -196,6 +196,17 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     require_true(source_id == 126 + 1536 && names.byte_len == 2336 + 20480);
     require_true(|side|::name_equals(@names, source_id, "tail"));
 
+    // ProcessExit is indexed after the Build vocabulary and its imports.
+    // A long spelling in the entry file pushed return_code across 24 KiB.
+    names = |side|::NamePool { .. };
+    names.byte_len = 24570;
+    let parameter: u32 = |side|::intern_name(@mutable names, "return_code");
+    let following: u32 = |side|::intern_name(@mutable names, "entry_start");
+    require_true(parameter == 1 && following == 2);
+    require_true(|side|::name_equals(@names, parameter, "return_code"));
+    require_true(|side|::lookup_name_id(@names, "entry_start") == following);
+    require_true(|side|::intern_name(@mutable names, "return_code") == parameter);
+
     names = |side|::NamePool { .. };
     names.byte_len = (|side|::MAX_NAME_BYTES - 2) as u32;
     require_true(|side|::intern_name(@mutable names, "ab") == 1);

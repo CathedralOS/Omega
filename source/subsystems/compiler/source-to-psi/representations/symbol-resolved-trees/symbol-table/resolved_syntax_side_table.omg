@@ -11,11 +11,11 @@ use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 
-// The 25 installed Build pages and compiler declarations share one pool.
-// The function roster adds 126 names (2,336 bytes) before source indexing.
-// Keep the former 1,536 slots and 20 KiB available in addition to those names.
-public const MAX_NAME_BYTES: u64 = 24576u64;
+// A module interns the installed Build declarations, imports and authored
+// spellings together. Keep the 38 KiB budget for bytes and slot metadata.
+// Both offsets and lengths fit in u16 because they index only this pool.
 public const MAX_NAMES: u64 = 1792u64;
+public const MAX_NAME_BYTES: u64 = 38u64 * 1024u64 - 4u64 * MAX_NAMES;
 public const MAX_SYMBOLS: u64 = 4096u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_LOCAL_SYMS: u64 = |flow|::STATEMENT_CAPACITY;
@@ -108,8 +108,8 @@ public const REFUSAL_INVALID_COMPUTED_MEASURE: u8 = 18u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
-    starts: [u32; MAX_NAMES];
-    lengths: [u32; MAX_NAMES];
+    starts: [u16; MAX_NAMES];
+    lengths: [u16; MAX_NAMES];
     count: u32;
     byte_len: u32;
 }
@@ -373,8 +373,8 @@ public machine intern_name(
                 false -> 0u32,
                 true -> {
                     copy_slice_into_pool(@mutable pool.bytes, base, text, 0u64);
-                    pool.starts[slot] = base as u32;
-                    pool.lengths[slot] = text.length as u32;
+                    pool.starts[slot] = base as u16;
+                    pool.lengths[slot] = text.length as u16;
                     pool.count = (slot + 1u64) as u32;
                     pool.byte_len = (base + text.length) as u32;
                     (slot + 1u64) as u32
