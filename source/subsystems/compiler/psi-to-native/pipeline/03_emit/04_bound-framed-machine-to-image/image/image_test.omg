@@ -830,3 +830,120 @@ public machine test_final_image_exports_layout_and_state_digests(
     |fel|::state_effects_evidence_digest(@mutable bufs.enc, @bufs.digest_a[..], @regs_a[..], 1u32, @mutable bufs.digest_b[..]);
     require_ok(bufs.digest_a[0u64] != bufs.digest_b[0u64] || bufs.digest_a[1u64] != bufs.digest_b[1u64]);
 }
+
+public machine test_relocation_envelope_above_64_dirty_scratch_and_fail_closed(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    bufs.seen_slots[0u64] = 0u8;
+    // 70 reverse-ordered `.data` relocations (> MAX_ENVELOPE_RELOCS = 64) across 560 bytes.
+    mutable data_enc: [u8; 560];
+    mutable data_fin: [u8; 560];
+    mutable data_relocs: [|rel|::RelocationRecord; 70];
+    mutable spans: [|rel|::SpanEntry; 70];
+    init_data_case(@mutable data_enc[..], @mutable data_fin[..], @mutable data_relocs[..], @mutable spans[..], 0u64);
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(
+        @data_enc[..],
+        @data_fin[..],
+        @data_relocs[..],
+        @mutable spans[..]
+    ) == |rel|::REL_OK);
+    // Undersized scratch (69 < 70) fails closed with REL_ERR_RANGE.
+    mutable short_spans: [|rel|::SpanEntry; 69];
+    require_ok(|rel|::validate_final_initialized_data_relocation_envelope_with_scratch(
+        @data_enc[..],
+        @data_fin[..],
+        @data_relocs[..],
+        @mutable short_spans[..]
+    ) == |rel|::REL_ERR_RANGE);
+
+    // 70 reverse-ordered `.text` relative32 relocations (> 64) with untouched 4-byte opcodes between fields.
+    mutable text_enc: [u8; 560];
+    mutable text_fin: [u8; 560];
+    mutable text_relocs: [|rel|::RelocationRecord; 70];
+    init_text_case(@mutable text_enc[..], @mutable text_fin[..], @mutable text_relocs[..], @mutable spans[..], 0u64);
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @text_enc[..],
+        @text_fin[..],
+        @text_relocs[..],
+        @mutable spans[..]
+    ) == |rel|::REL_OK);
+    // Mutating an untouched opcode byte outside all 70 spans fails closed.
+    text_fin[552u64] = 0xffu8;
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @text_enc[..],
+        @text_fin[..],
+        @text_relocs[..],
+        @mutable spans[..]
+    ) == |rel|::REL_ERR_OUTSIDE_ENVELOPE);
+    text_fin[552u64] = text_enc[552u64];
+    // Undersized scratch (69 < 70) fails closed with REL_ERR_RANGE.
+    require_ok(|rel|::validate_final_text_relocation_envelope_with_scratch(
+        @text_enc[..],
+        @text_fin[..],
+        @text_relocs[..],
+        @mutable short_spans[..]
+    ) == |rel|::REL_ERR_RANGE);
+
+    machine init_data_case(
+        enc: @mutable [u8],
+        fin: @mutable [u8],
+        relocs: @mutable [|rel|::RelocationRecord],
+        spans: @mutable [|rel|::SpanEntry],
+        i: u64
+    )
+        requires enc.length == 560u64 && fin.length == 560u64 && relocs.length == 70u64 && spans.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let rev: u64 = 69u64 - i;
+                let off: u64 = rev * 8u64;
+                enc[off] = 0x11u8;
+                fin[off] = 0x99u8;
+                relocs[i] = |rel|::RelocationRecord {
+                    section: |rel|::SEC_DATA,
+                    offset: off,
+                    byte_width: 8u64,
+                    kind: |rel|::REL_KIND_ABSOLUTE64
+                };
+                spans[i] = |rel|::SpanEntry { offset: 999u64, end: 999u64, mask: 0u64 };
+                init_data_case(enc, fin, relocs, spans, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_text_case(
+        enc: @mutable [u8],
+        fin: @mutable [u8],
+        relocs: @mutable [|rel|::RelocationRecord],
+        spans: @mutable [|rel|::SpanEntry],
+        i: u64
+    )
+        requires enc.length == 560u64 && fin.length == 560u64 && relocs.length == 70u64 && spans.length == 70u64 && i <= 70u64
+        terminates by 70u64 - i
+    {
+        transition i < 70u64 {
+            true -> {
+                let rev: u64 = 69u64 - i;
+                let base: u64 = rev * 8u64;
+                enc[base] = 0xe8u8;
+                fin[base] = 0xe8u8;
+                enc[base + 4u64] = 0x00u8;
+                fin[base + 4u64] = 0x5au8;
+                relocs[i] = |rel|::RelocationRecord {
+                    section: |rel|::SEC_TEXT,
+                    offset: base + 4u64,
+                    byte_width: 4u64,
+                    kind: |rel|::REL_KIND_X86_64_RELATIVE32
+                };
+                spans[i] = |rel|::SpanEntry { offset: 888u64, end: 888u64, mask: 0u64 };
+                init_text_case(enc, fin, relocs, spans, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
