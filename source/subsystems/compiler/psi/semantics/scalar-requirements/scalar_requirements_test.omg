@@ -80,6 +80,86 @@ machine scalar_field_requirements_zero_and_entailment_test()
     };
     expect(!|sfr|::scalar_domain_admits_zero(routed_dom));
     expect(|sfr|::scalar_domain_admits_zero(open_dom));
+
+    // Unknown/other scalar kinds, unknown carriers, and inverted/atomic bounds fail closed.
+    let other_field: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_OTHER,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 0i64,
+        max_val: 0i64,
+        refined_admits_zero: true
+    };
+    let bad_kind: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: 99u8,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 0i64,
+        max_val: 0i64,
+        refined_admits_zero: true
+    };
+    let bad_carrier: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_SCALAR,
+        carrier_kind: 99u8,
+        carrier_tag: 32u32,
+        min_val: 0i64,
+        max_val: 0i64,
+        refined_admits_zero: true
+    };
+    let inverted_bounded: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_BOUNDED_INTEGER,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 50i64,
+        max_val: 10i64,
+        refined_admits_zero: false
+    };
+    let atomic_a: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_ATOMIC_BOUNDED_INTEGER,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 1i64,
+        max_val: 10i64,
+        refined_admits_zero: false
+    };
+    let atomic_b: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
+        kind: |sfr|::SF_ATOMIC_BOUNDED_INTEGER,
+        carrier_kind: |sfr|::CARRIER_INT,
+        carrier_tag: 32u32,
+        min_val: 1i64,
+        max_val: 20i64,
+        refined_admits_zero: false
+    };
+    expect(|sfr|::scalar_field_accepts_literal(plain_u32, |sfr|::CARRIER_INT, 32u32, 0i64));
+    expect(!|sfr|::scalar_field_accepts_literal(other_field, |sfr|::CARRIER_INT, 32u32, 0i64));
+    expect(!|sfr|::scalar_field_accepts_literal(bad_kind, |sfr|::CARRIER_INT, 32u32, 0i64));
+    expect(!|sfr|::scalar_field_accepts_literal(bad_carrier, 99u8, 32u32, 0i64));
+    expect(!|sfr|::scalar_field_accepts_zero(other_field));
+    expect(!|sfr|::scalar_field_accepts_zero(bad_kind));
+    expect(!|sfr|::scalar_field_accepts_zero(bad_carrier));
+    expect(!|sfr|::scalar_field_entails(other_field, other_field));
+    expect(!|sfr|::scalar_field_entails(bad_kind, bad_kind));
+    expect(!|sfr|::scalar_field_entails(bad_carrier, plain_u32));
+    expect(!|sfr|::scalar_field_entails(inverted_bounded, pos_u32));
+    expect(|sfr|::scalar_field_entails(atomic_a, atomic_a));
+    expect(!|sfr|::scalar_field_entails(atomic_a, atomic_b));
+    expect(!|sfr|::scalar_field_entails(plain_u32, atomic_a));
+    expect(|sfr|::scalar_field_entails(atomic_a, plain_u32));
+
+    let none_dom: |sfr|::ScalarDomainZeroSpec = |sfr|::ScalarDomainZeroSpec {
+        carrier_kind: |sfr|::CARRIER_NONE,
+        has_establishment_routes: false,
+        has_predicate: false,
+        predicate_holds_at_zero: true
+    };
+    let unknown_dom: |sfr|::ScalarDomainZeroSpec = |sfr|::ScalarDomainZeroSpec {
+        carrier_kind: 99u8,
+        has_establishment_routes: false,
+        has_predicate: false,
+        predicate_holds_at_zero: true
+    };
+    expect(!|sfr|::scalar_domain_admits_zero(none_dom));
+    expect(!|sfr|::scalar_domain_admits_zero(unknown_dom));
 }
 
 machine scalar_conditions_provider_edges_and_apps_test()
@@ -93,11 +173,17 @@ machine scalar_conditions_provider_edges_and_apps_test()
         callable_id: 20u32,
         proof_decl_id: 200u32
     };
-    mutable providers: [|sc|::ProviderPairRow; 1];
+    mutable providers: [|sc|::ProviderPairRow; 2];
     providers[0u64] = |sc|::ProviderPairRow { boundary_id: 10u32, machine_id: 20u32 };
+    providers[1u64] = |sc|::ProviderPairRow { boundary_id: 10u32, machine_id: 999u32 };
     mutable out_edges: [|sc|::ProofProviderEdgeRow; 2];
     expect(|sc|::resolve_proof_provider_edges(@bindings[..], 2u64, @providers[..], 1u64, @mutable out_edges[..]) == |sc|::SC_OK);
     expect(out_edges[0u64].requirement_decl_id == 100u32 && out_edges[0u64].realization_decl_id == 200u32);
+
+    // Failed second provider must not partially mutate out_edges[0].
+    out_edges[0u64] = |sc|::ProofProviderEdgeRow { requirement_decl_id: 555u32, realization_decl_id: 666u32 };
+    expect(|sc|::resolve_proof_provider_edges(@bindings[..], 2u64, @providers[..], 2u64, @mutable out_edges[..]) == |sc|::SC_ERR_MISSING_DECL);
+    expect(out_edges[0u64].requirement_decl_id == 555u32 && out_edges[0u64].realization_decl_id == 666u32);
 
     mutable obs: [|sc|::ConditionObsRow; 3];
     obs[0u64] = |sc|::ConditionObsRow { kind: |sc|::OBS_LITERAL, app_id: 0u32 };
@@ -117,9 +203,15 @@ machine scalar_conditions_provider_edges_and_apps_test()
     expect(res.status == |sc|::SC_OK && res.count == 3u64 && res.target_dep_count == 2u64);
     expect(out_apps[0u64] == 7u32 && out_apps[1u64] == 9u32 && out_apps[2u64] == 11u32);
 
-    // Missing observation rejected.
-    obs[1u64] = |sc|::ConditionObsRow { kind: |sc|::OBS_MISSING, app_id: 0u32 };
+    // Missing or unknown observation rejected without partially mutating out_apps.
+    out_apps[0u64] = 888u32;
+    obs[2u64] = |sc|::ConditionObsRow { kind: |sc|::OBS_MISSING, app_id: 0u32 };
     expect(|sc|::collect_condition_applications(@ranges[..], 1u64, @obs[..], @comps[..], 1u64, @mutable out_apps[..]).status == |sc|::SC_ERR_MISSING_OBSERVATION);
+    expect(out_apps[0u64] == 888u32);
+
+    obs[2u64] = |sc|::ConditionObsRow { kind: 99u8, app_id: 9u32 };
+    expect(|sc|::collect_condition_applications(@ranges[..], 1u64, @obs[..], @comps[..], 1u64, @mutable out_apps[..]).status == |sc|::SC_ERR_MISSING_OBSERVATION);
+    expect(out_apps[0u64] == 888u32);
 }
 
 machine arrival_storage_view_and_descriptor_access_test()
@@ -128,7 +220,8 @@ machine arrival_storage_view_and_descriptor_access_test()
 {
     // T1: canonical ElementView (owned value access = Mutable)
     // T2: stored reference cell (non-canonical view, stored_ref_access = Mutable, has_declared_access = true)
-    mutable types: [|arr|::ArrivalTypeRow; 2];
+    // T3: corrupted stored_ref_access / descriptor_value_access tags
+    mutable types: [|arr|::ArrivalTypeRow; 3];
     types[0u64] = |arr|::ArrivalTypeRow {
         type_id: 1u32,
         is_element_view: true,
@@ -151,6 +244,17 @@ machine arrival_storage_view_and_descriptor_access_test()
         descriptor_value_access: |arr|::ARR_ACCESS_NONE,
         has_declared_access: true
     };
+    types[2u64] = |arr|::ArrivalTypeRow {
+        type_id: 3u32,
+        is_element_view: false,
+        is_canonical_view_descriptor: false,
+        is_view_descriptor: true,
+        has_stored_ref_access: true,
+        stored_ref_access: 99u8,
+        has_descriptor_value_access: true,
+        descriptor_value_access: 99u8,
+        has_declared_access: true
+    };
 
     // Owned ElementView with element-membership projected quals -> Mutable.
     let p_owned: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
@@ -160,7 +264,7 @@ machine arrival_storage_view_and_descriptor_access_test()
         has_projected_quals: true,
         all_projected_are_element_membership: true
     };
-    expect(|arr|::descriptor_parameter_access(p_owned, @types[..], 2u64) == |arr|::ARR_ACCESS_MUTABLE);
+    expect(|arr|::descriptor_parameter_access(p_owned, @types[..], 3u64) == |arr|::ARR_ACCESS_MUTABLE);
 
     // SharedBorrow of T2 (stored Mutable ref) -> downgraded to SharedBorrow!
     let p_shared_ref: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
@@ -170,7 +274,7 @@ machine arrival_storage_view_and_descriptor_access_test()
         has_projected_quals: false,
         all_projected_are_element_membership: true
     };
-    expect(|arr|::descriptor_parameter_access(p_shared_ref, @types[..], 2u64) == |arr|::ARR_ACCESS_SHARED);
+    expect(|arr|::descriptor_parameter_access(p_shared_ref, @types[..], 3u64) == |arr|::ARR_ACCESS_SHARED);
 
     // MutableBorrow of T2 (stored Mutable ref) -> preserves MutableBorrow!
     let p_mut_ref: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
@@ -180,7 +284,33 @@ machine arrival_storage_view_and_descriptor_access_test()
         has_projected_quals: false,
         all_projected_are_element_membership: true
     };
-    expect(|arr|::descriptor_parameter_access(p_mut_ref, @types[..], 2u64) == |arr|::ARR_ACCESS_MUTABLE);
+    expect(|arr|::descriptor_parameter_access(p_mut_ref, @types[..], 3u64) == |arr|::ARR_ACCESS_MUTABLE);
+
+    // Unknown parameter access or unknown stored/descriptor access tags fail closed.
+    let p_unknown_access: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
+        structural_type_id: 2u32,
+        access: 99u8,
+        multiplicity: |arr|::ARR_MULT_UNRESTRICTED,
+        has_projected_quals: false,
+        all_projected_are_element_membership: true
+    };
+    let p_bad_stored: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
+        structural_type_id: 3u32,
+        access: |arr|::ARR_ACCESS_MUTABLE,
+        multiplicity: |arr|::ARR_MULT_UNRESTRICTED,
+        has_projected_quals: false,
+        all_projected_are_element_membership: true
+    };
+    let p_bad_owned: |arr|::ArrivalParamRow = |arr|::ArrivalParamRow {
+        structural_type_id: 3u32,
+        access: |arr|::ARR_ACCESS_OWNED,
+        multiplicity: |arr|::ARR_MULT_AFFINE,
+        has_projected_quals: false,
+        all_projected_are_element_membership: true
+    };
+    expect(|arr|::descriptor_parameter_access(p_unknown_access, @types[..], 3u64) == |arr|::ARR_ACCESS_NONE);
+    expect(|arr|::descriptor_parameter_access(p_bad_stored, @types[..], 3u64) == |arr|::ARR_ACCESS_NONE);
+    expect(|arr|::descriptor_parameter_access(p_bad_owned, @types[..], 3u64) == |arr|::ARR_ACCESS_NONE);
 
     // SeenBlockRootsTable open-addressed dedup + single final sort (mirrors arrival_storage.rs).
     mutable seen: |arr|::SeenBlockRootsTable = |arr|::seen_block_roots_new();

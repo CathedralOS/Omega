@@ -46,10 +46,11 @@ machine find_field_pos_loop(
 ) -> u64
     requires len <= fields.length
     requires idx <= len
+    ensures result <= len
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> 999u64,
+        true -> len,
         false -> {
             transition (fields[idx] == target) {
                 true -> idx,
@@ -60,7 +61,7 @@ machine find_field_pos_loop(
 }
 
 // Mirrors MemberFields::path: remaps leading Field(id) on self (root == 1);
-// returns 0 if self field is absent from public/supplied tables.
+// returns 0 if self field is absent from public/supplied tables or lengths differ.
 public machine remap_self_field_id(
     root_place: u64,
     field_id: u64,
@@ -75,10 +76,15 @@ public machine remap_self_field_id(
     transition (root_place != 1u64) {
         true -> field_id,
         false -> {
-            let pos: u64 = find_field_pos_loop(public_fields, pub_len, 0u64, field_id);
-            transition (pos >= sup_len) {
+            transition (pub_len != sup_len) {
                 true -> 0u64,
-                false -> supplied_fields[pos]
+                false -> {
+                    let pos: u64 = find_field_pos_loop(public_fields, pub_len, 0u64, field_id);
+                    transition (pos >= sup_len) {
+                        true -> 0u64,
+                        false -> supplied_fields[pos]
+                    }
+                }
             }
         }
     }
@@ -102,10 +108,11 @@ machine find_unused_matching_clause_loop(
     requires len <= actual.length
     requires len <= 16u64
     requires idx <= len
+    ensures result <= len
     terminates by len - idx
 {
     transition (idx >= len) {
-        true -> 999u64,
+        true -> len,
         false -> {
             let bit: u64 = 1u64 << idx;
             let c: FieldClause = actual[idx];
@@ -366,14 +373,56 @@ machine lender_linear_lookup(
     }
 }
 
+machine lender_slots_valid(
+    slots: @[u64],
+    len: u64,
+    slot_index: u64
+) -> bool
+    requires slots.length == LENDER_SLOT_COUNT
+    requires len <= LENDER_MAX_ENTRIES
+    requires slot_index <= LENDER_SLOT_COUNT
+    terminates by LENDER_SLOT_COUNT - slot_index
+{
+    transition slot_index < LENDER_SLOT_COUNT {
+        false -> true,
+        true -> {
+            let entry_index: u64 = slots[slot_index];
+            match entry_index == LENDER_EMPTY_SLOT || entry_index < len {
+                false -> false,
+                true -> lender_slots_valid(slots, len, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine lender_has_empty_slot(
+    slots: @[u64],
+    slot_index: u64
+) -> bool
+    requires slots.length == LENDER_SLOT_COUNT
+    requires slot_index <= LENDER_SLOT_COUNT
+    terminates by LENDER_SLOT_COUNT - slot_index
+{
+    transition slot_index < LENDER_SLOT_COUNT {
+        false -> false,
+        true ->
+            match slots[slot_index] == LENDER_EMPTY_SLOT {
+                true -> true,
+                false -> lender_has_empty_slot(slots, slot_index + 1u64)
+            }
+    }
+}
+
 machine lender_open_lookup(
     entries: @[LenderKey],
+    len: u64,
     slots: @[u64],
     slot_index: u64,
     probes_done: u64,
     key: LenderKey
 ) -> u64
     requires entries.length == LENDER_MAX_ENTRIES
+    requires len <= LENDER_MAX_ENTRIES
     requires slots.length == LENDER_SLOT_COUNT
     requires slot_index < LENDER_SLOT_COUNT
     requires probes_done <= LENDER_SLOT_COUNT
@@ -386,12 +435,12 @@ machine lender_open_lookup(
             match entry_index == LENDER_EMPTY_SLOT {
                 true -> LENDER_EMPTY_SLOT,
                 false ->
-                    match entry_index < LENDER_MAX_ENTRIES {
+                    match entry_index < len {
                         false -> LENDER_EMPTY_SLOT,
                         true ->
                             match lender_key_eq(entries[entry_index], key) {
                                 true -> entry_index,
-                                false -> lender_open_lookup(entries, slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, key)
+                                false -> lender_open_lookup(entries, len, slots, (slot_index + 1u64) & 31u64, probes_done + 1u64, key)
                             }
                     }
             }
@@ -408,40 +457,58 @@ public machine lender_interner_intern(
     match len <= LENDER_MAX_ENTRIES {
         false -> LenderInternOutcome { ok: false, entry_index: 0u64 },
         true -> {
-            let existing: u64 = match interner.using_open_slots {
-                true -> {
-                    let start_slot: u64 = lender_key_hash(key) & 31u64;
-                    lender_open_lookup(@interner.entries[..], @interner.slots[..], start_slot, 0u64, key)
-                },
-                false -> lender_linear_lookup(@interner.entries[..], len, 0u64, key)
+            let slots_ok: bool = match interner.using_open_slots {
+                true -> lender_slots_valid(@interner.slots[..], len, 0u64),
+                false -> true
             };
-            match existing != LENDER_EMPTY_SLOT {
-                true -> LenderInternOutcome { ok: true, entry_index: existing },
-                false ->
-                    match len < LENDER_MAX_ENTRIES {
-                        false -> LenderInternOutcome { ok: false, entry_index: 0u64 },
+            match slots_ok {
+                false -> LenderInternOutcome { ok: false, entry_index: 0u64 },
+                true -> {
+                    let existing: u64 = match interner.using_open_slots {
                         true -> {
-                            interner.entries[len] = key;
-                            let next_len: u64 = len + 1u64;
-                            interner.len = next_len;
-                            match interner.using_open_slots {
+                            let start_slot: u64 = lender_key_hash(key) & 31u64;
+                            lender_open_lookup(@interner.entries[..], len, @interner.slots[..], start_slot, 0u64, key)
+                        },
+                        false -> lender_linear_lookup(@interner.entries[..], len, 0u64, key)
+                    };
+                    match existing != LENDER_EMPTY_SLOT {
+                        true -> LenderInternOutcome { ok: true, entry_index: existing },
+                        false ->
+                            match len < LENDER_MAX_ENTRIES {
+                                false -> LenderInternOutcome { ok: false, entry_index: 0u64 },
                                 true -> {
-                                    let start_slot: u64 = lender_key_hash(key) & 31u64;
-                                    lender_place_slot(@mutable interner.slots[..], start_slot, 0u64, len);
-                                },
-                                false ->
-                                    match next_len > LENDER_INLINE_LIMIT {
+                                    let can_place_open: bool = match interner.using_open_slots {
+                                        true -> lender_has_empty_slot(@interner.slots[..], 0u64),
+                                        false -> true
+                                    };
+                                    match can_place_open {
+                                        false -> LenderInternOutcome { ok: false, entry_index: 0u64 },
                                         true -> {
-                                            lender_clear_slots(@mutable interner.slots[..], 0u64);
-                                            lender_rebuild_slots(interner, 0u64, next_len);
-                                            interner.using_open_slots = true;
-                                        },
-                                        false -> {}
+                                            interner.entries[len] = key;
+                                            let next_len: u64 = len + 1u64;
+                                            interner.len = next_len;
+                                            match interner.using_open_slots {
+                                                true -> {
+                                                    let start_slot: u64 = lender_key_hash(key) & 31u64;
+                                                    lender_place_slot(@mutable interner.slots[..], start_slot, 0u64, len);
+                                                },
+                                                false ->
+                                                    match next_len > LENDER_INLINE_LIMIT {
+                                                        true -> {
+                                                            lender_clear_slots(@mutable interner.slots[..], 0u64);
+                                                            lender_rebuild_slots(interner, 0u64, next_len);
+                                                            interner.using_open_slots = true;
+                                                        },
+                                                        false -> {}
+                                                    }
+                                            };
+                                            LenderInternOutcome { ok: true, entry_index: len }
+                                        }
                                     }
-                            };
-                            LenderInternOutcome { ok: true, entry_index: len }
-                        }
+                                }
+                            }
                     }
+                }
             }
         }
     }

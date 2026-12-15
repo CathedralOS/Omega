@@ -103,13 +103,25 @@ machine view_descriptor_matches(
     reading && mult_ok && proj_ok && shape_ok
 }
 
+machine is_valid_borrow_access(
+    access: u8
+) -> bool {
+    access == ARR_ACCESS_SHARED || access == ARR_ACCESS_MUTABLE || access == ARR_ACCESS_WRITE_ONLY
+}
+
+machine is_valid_descriptor_access(
+    access: u8
+) -> bool {
+    access == ARR_ACCESS_OWNED || is_valid_borrow_access(access)
+}
+
 // Single-lookup helper mirroring `borrowed_storage_reference_ceiling`.
 machine borrowed_storage_ceiling_for_decl(
     param: ArrivalParamRow,
     decl: ArrivalTypeRow
 ) -> u8 {
     let borrowed_ok: bool = param.access != ARR_ACCESS_OWNED && param.multiplicity == ARR_MULT_UNRESTRICTED && !decl.is_canonical_view_descriptor
-        && decl.has_stored_ref_access;
+        && decl.has_stored_ref_access && is_valid_borrow_access(decl.stored_ref_access);
     transition !borrowed_ok {
         true -> ARR_ACCESS_NONE,
         false -> {
@@ -143,7 +155,7 @@ public machine descriptor_parameter_access(
             transition param.access == ARR_ACCESS_OWNED {
                 true -> {
                     let proj_ok: bool = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
-                    transition proj_ok && decl.has_descriptor_value_access {
+                    transition proj_ok && decl.has_descriptor_value_access && is_valid_descriptor_access(decl.descriptor_value_access) {
                         true -> decl.descriptor_value_access,
                         false -> ARR_ACCESS_NONE
                     }

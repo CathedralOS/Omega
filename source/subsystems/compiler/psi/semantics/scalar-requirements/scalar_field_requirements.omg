@@ -44,6 +44,24 @@ public machine scalar_field_requires_initialization_evidence(
     scalar_field_requires_evidence(field) || field.kind == SF_ATOMIC_BOUNDED_INTEGER
 }
 
+machine is_valid_scalar_field_kind(
+    kind: u8
+) -> bool {
+    kind == SF_SCALAR || kind == SF_BOUNDED_INTEGER || kind == SF_REFINED_SCALAR || kind == SF_IEEE_FLOAT || kind == SF_ATOMIC || kind == SF_ATOMIC_BOUNDED_INTEGER
+}
+
+machine is_valid_value_carrier(
+    carrier_kind: u8
+) -> bool {
+    carrier_kind == CARRIER_BOOL || carrier_kind == CARRIER_INT || carrier_kind == CARRIER_FLOAT
+}
+
+machine is_valid_scalar_carrier(
+    carrier_kind: u8
+) -> bool {
+    is_valid_value_carrier(carrier_kind) || carrier_kind == CARRIER_CALLABLE
+}
+
 // Mirrors `scalar_field_accepts_literal` for integer/bool/float literals.
 public machine scalar_field_accepts_literal(
     field: ScalarFieldSpec,
@@ -51,9 +69,9 @@ public machine scalar_field_accepts_literal(
     lit_carrier_tag: u32,
     lit_value: i64
 ) -> bool {
-    let valid_lit: bool = lit_carrier_kind == CARRIER_BOOL || lit_carrier_kind == CARRIER_INT || lit_carrier_kind == CARRIER_FLOAT;
+    let valid_lit: bool = is_valid_value_carrier(lit_carrier_kind);
     let same_carrier: bool = field.carrier_kind == lit_carrier_kind && field.carrier_tag == lit_carrier_tag;
-    transition !valid_lit || !same_carrier {
+    transition !valid_lit || !same_carrier || !is_valid_scalar_field_kind(field.kind) {
         true -> false,
         false -> {
             transition field.kind == SF_BOUNDED_INTEGER || field.kind == SF_ATOMIC_BOUNDED_INTEGER {
@@ -77,7 +95,7 @@ public machine scalar_field_accepts_literal(
 public machine scalar_field_accepts_zero(
     field: ScalarFieldSpec
 ) -> bool {
-    transition field.carrier_kind == CARRIER_NONE || field.carrier_kind == CARRIER_CALLABLE {
+    transition !is_valid_scalar_field_kind(field.kind) || !is_valid_value_carrier(field.carrier_kind) {
         true -> false,
         false -> {
             transition !scalar_field_requires_initialization_evidence(field) {
@@ -93,20 +111,29 @@ public machine scalar_field_entails(
     established: ScalarFieldSpec,
     required: ScalarFieldSpec
 ) -> bool {
-    let same_carrier: bool = established.carrier_kind != CARRIER_NONE && established.carrier_kind == required.carrier_kind && established.carrier_tag == required.carrier_tag;
-    transition !same_carrier {
+    let valid_kinds: bool = is_valid_scalar_field_kind(established.kind) && is_valid_scalar_field_kind(required.kind);
+    let same_carrier: bool = is_valid_scalar_carrier(established.carrier_kind) && established.carrier_kind == required.carrier_kind && established.carrier_tag == required.carrier_tag;
+    transition !valid_kinds || !same_carrier {
         true -> false,
         false -> {
-            transition !scalar_field_requires_evidence(required) {
-                true -> true,
+            transition required.kind == SF_ATOMIC_BOUNDED_INTEGER {
+                true -> {
+                    established.kind == SF_ATOMIC_BOUNDED_INTEGER && established.min_val == required.min_val && established.max_val == required.max_val
+                },
                 false -> {
-                    transition required.kind == SF_BOUNDED_INTEGER {
+                    transition !scalar_field_requires_evidence(required) {
+                        true -> true,
                         false -> {
-                            established.kind == required.kind && established.min_val == required.min_val && established.max_val == required.max_val
-                                && established.refined_admits_zero == required.refined_admits_zero
-                        },
-                        true -> {
-                            established.kind == SF_BOUNDED_INTEGER && established.min_val >= required.min_val && established.max_val <= required.max_val
+                            transition required.kind == SF_BOUNDED_INTEGER {
+                                false -> {
+                                    established.kind == required.kind && established.min_val == required.min_val && established.max_val == required.max_val
+                                        && established.refined_admits_zero == required.refined_admits_zero
+                                },
+                                true -> {
+                                    established.kind == SF_BOUNDED_INTEGER && established.min_val <= established.max_val && established.min_val >= required.min_val
+                                        && established.max_val <= required.max_val
+                                }
+                            }
                         }
                     }
                 }
@@ -119,13 +146,13 @@ public machine scalar_field_entails(
 public machine scalar_domain_admits_zero(
     domain: ScalarDomainZeroSpec
 ) -> bool {
-    transition domain.has_establishment_routes {
+    transition domain.has_establishment_routes || !is_valid_scalar_carrier(domain.carrier_kind) {
         true -> false,
         false -> {
             transition !domain.has_predicate {
                 true -> true,
                 false -> {
-                    domain.carrier_kind != CARRIER_NONE && domain.carrier_kind != CARRIER_CALLABLE && domain.predicate_holds_at_zero
+                    is_valid_value_carrier(domain.carrier_kind) && domain.predicate_holds_at_zero
                 }
             }
         }
