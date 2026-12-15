@@ -139,12 +139,12 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
     let entries: [|pr|::BindingSubjectEntry; 2] = [
         |pr|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 0u32, end: 1u32 },
+            name: |cm|::TokenSpan { start: 0u32, end: 4u32 },
             subject: left
         },
         |pr|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 2u32, end: 3u32 },
+            name: |cm|::TokenSpan { start: 5u32, end: 9u32 },
             subject: right
         }
     ];
@@ -171,10 +171,20 @@ public machine test_dispatch_row_refusals_leave_the_page_unchanged()
     assert_true(long in |pr|::ParsedRow::ExcessComponent);
     let selector: |pr|::ParsedRow = |pr|::finish_match_row("", @kinds[..], 2u64, @components[1u64..], @entries[..0u64], absent, @mutable page[..], 0u32, 4u32);
     assert_true(selector in |pr|::ParsedRow::TupleProofSelector);
-    let duplicate: |pr|::ParsedRow = |pr|::finish_match_row("x x", @kinds[..], 2u64, @components[..2u64], @entries[..], absent, @mutable page[..], 0u32, 4u32);
+    let duplicate: |pr|::ParsedRow = |pr|::finish_match_row(
+        "item item",
+        @kinds[..],
+        2u64,
+        @components[..2u64],
+        @entries[..],
+        absent,
+        @mutable page[..],
+        0u32,
+        4u32
+    );
     assert_true(
         match duplicate {
-            |pr|::ParsedRow::DuplicateBinding { name } -> name.start == 2u32 && name.end == 3u32,
+            |pr|::ParsedRow::DuplicateBinding { name } -> name.start == 5u32 && name.end == 9u32,
             _ -> false
         }
     );
@@ -187,7 +197,7 @@ public machine test_dispatch_row_routing()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
 {
-    // (ready(a, b)), next
+    // (ready(status, count)), next
     let guard: [u8; 11] = [
         |cm|::KIND_WHITESPACE,
         |delimiters|::LEFT_PAREN,
@@ -226,15 +236,15 @@ public machine test_bare_row_preserves_the_name_capture_and_saved_subject()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
 {
-    let source: @[u8] = " count/*x*/if count";
+    let source: @[u8] = " count/*gap*/if count";
     mutable stream: |cm|::CompactTokenStream;
-    |cm|::stream_init(@mutable stream, 19u32);
+    |cm|::stream_init(@mutable stream, 21u32);
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 0u32));
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 1u32));
     assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_COMMENT_BLOCK, 6u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::compact_encode_keyword(|keywords|::KW_IF), 11u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 13u32));
-    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 14u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::compact_encode_keyword(|keywords|::KW_IF), 13u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_WHITESPACE, 15u32));
+    assert_true(|cm|::stream_push_raw(@mutable stream, |cm|::KIND_IDENTIFIER, 16u32));
     |cm|::stream_finish(@mutable stream);
     match stream.finished && stream.token_len == 6u64 {
         true -> {
@@ -341,26 +351,26 @@ public machine test_binding_subjects_compare_full_spellings()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
 {
-    let source: @[u8] = "nameX nameY nameX name";
+    let source: @[u8] = "packet_count packet_limit packet_count packet";
     mutable entries: [|pr|::BindingSubjectEntry; 2];
     let first: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 0u32, end: 5u32 },
+        name: |cm|::TokenSpan { start: 0u32, end: 12u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 }
     };
     let second: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 6u32, end: 11u32 },
+        name: |cm|::TokenSpan { start: 13u32, end: 25u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
     };
     let repeated: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 12u32, end: 17u32 },
+        name: |cm|::TokenSpan { start: 26u32, end: 38u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 }
     };
     let prefix: |pr|::BindingSubjectEntry = |pr|::BindingSubjectEntry {
         member_id: 0u32,
-        name: |cm|::TokenSpan { start: 18u32, end: 22u32 },
+        name: |cm|::TokenSpan { start: 39u32, end: 45u32 },
         subject: |relocation|::PageHandle { arena_index: 3u32, generation: 4u32 }
     };
     match |pr|::record_binding_subject(source, @mutable entries[..], 0u64, first) {
@@ -387,7 +397,7 @@ public machine test_binding_subjects_compare_full_spellings()
             crash Trap;
         }
     };
-    assert_true(entries[0u64].name.start == 0u32 && entries[1u64].name.start == 6u32);
+    assert_true(entries[0u64].name.start == 0u32 && entries[1u64].name.start == 13u32);
 }
 
 public machine test_arm_binding_and_selector_duplicates()
@@ -430,31 +440,32 @@ public machine test_last_field_and_selector_beyond_the_old_limits()
     crashes? Trap
 {
     // Thirteen fields and seven selectors. Only the last names coincide.
-    let source: @[u8] = "abcdefghijklm nopqrsm";
+    let source: @[u8] = "source destination sequence priority length checksum version timestamp owner label route signature payload authenticated authorized validated delivered verified accepted payload";
     let names: [|cm|::TokenSpan; 20] = [
-        |cm|::TokenSpan { start: 0u32, end: 1u32 },
-        |cm|::TokenSpan { start: 1u32, end: 2u32 },
-        |cm|::TokenSpan { start: 2u32, end: 3u32 },
-        |cm|::TokenSpan { start: 3u32, end: 4u32 },
-        |cm|::TokenSpan { start: 4u32, end: 5u32 },
-        |cm|::TokenSpan { start: 5u32, end: 6u32 },
-        |cm|::TokenSpan { start: 6u32, end: 7u32 },
-        |cm|::TokenSpan { start: 7u32, end: 8u32 },
-        |cm|::TokenSpan { start: 8u32, end: 9u32 },
-        |cm|::TokenSpan { start: 9u32, end: 10u32 },
-        |cm|::TokenSpan { start: 10u32, end: 11u32 },
-        |cm|::TokenSpan { start: 11u32, end: 12u32 },
-        |cm|::TokenSpan { start: 12u32, end: 13u32 },
-        |cm|::TokenSpan { start: 14u32, end: 15u32 },
-        |cm|::TokenSpan { start: 15u32, end: 16u32 },
-        |cm|::TokenSpan { start: 16u32, end: 17u32 },
-        |cm|::TokenSpan { start: 17u32, end: 18u32 },
-        |cm|::TokenSpan { start: 18u32, end: 19u32 },
-        |cm|::TokenSpan { start: 19u32, end: 20u32 },
-        |cm|::TokenSpan { start: 20u32, end: 21u32 }
+        |cm|::TokenSpan { start: 0u32, end: 6u32 },
+        |cm|::TokenSpan { start: 7u32, end: 18u32 },
+        |cm|::TokenSpan { start: 19u32, end: 27u32 },
+        |cm|::TokenSpan { start: 28u32, end: 36u32 },
+        |cm|::TokenSpan { start: 37u32, end: 43u32 },
+        |cm|::TokenSpan { start: 44u32, end: 52u32 },
+        |cm|::TokenSpan { start: 53u32, end: 60u32 },
+        |cm|::TokenSpan { start: 61u32, end: 70u32 },
+        |cm|::TokenSpan { start: 71u32, end: 76u32 },
+        |cm|::TokenSpan { start: 77u32, end: 82u32 },
+        |cm|::TokenSpan { start: 83u32, end: 88u32 },
+        |cm|::TokenSpan { start: 89u32, end: 98u32 },
+        |cm|::TokenSpan { start: 99u32, end: 106u32 },
+        |cm|::TokenSpan { start: 107u32, end: 120u32 },
+        |cm|::TokenSpan { start: 121u32, end: 131u32 },
+        |cm|::TokenSpan { start: 132u32, end: 141u32 },
+        |cm|::TokenSpan { start: 142u32, end: 151u32 },
+        |cm|::TokenSpan { start: 152u32, end: 160u32 },
+        |cm|::TokenSpan { start: 161u32, end: 169u32 },
+        |cm|::TokenSpan { start: 170u32, end: 177u32 }
     ];
+    assert_true(|pr|::validate_arm_bindings(source, @names[..13u64], @names[13u64..19u64]) in |pr|::BindingCheck::Valid);
     match |pr|::validate_arm_bindings(source, @names[0u64..13u64], @names[13u64..]) {
-        |pr|::BindingCheck::DuplicateProofSelector { name } -> assert_true(name.start == 12u32),
+        |pr|::BindingCheck::DuplicateProofSelector { name } -> assert_true(name.start == names[12].start && name.end == names[12].end),
         _ -> {
             crash Trap;
         }
@@ -512,21 +523,21 @@ public machine test_tuple_destructure_cross_subject_validation()
     satisfies Stage01PatternRowsTests::run
     crashes? Trap
 {
-    let source: @[u8] = "aa ab aa";
+    let source: @[u8] = "sender status sender";
     let entries: [|pr|::BindingSubjectEntry; 3] = [
         |pr|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 0u32, end: 2u32 },
+            name: |cm|::TokenSpan { start: 0u32, end: 6u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 1u32 }
         },
         |pr|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 3u32, end: 5u32 },
+            name: |cm|::TokenSpan { start: 7u32, end: 13u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
         },
         |pr|::BindingSubjectEntry {
             member_id: 0u32,
-            name: |cm|::TokenSpan { start: 6u32, end: 8u32 },
+            name: |cm|::TokenSpan { start: 14u32, end: 20u32 },
             subject: |relocation|::PageHandle { arena_index: 3u32, generation: 2u32 }
         }
     ];
@@ -543,7 +554,7 @@ public machine test_tuple_destructure_cross_subject_validation()
         }
     };
     match |pr|::validate_tuple_destructure_bindings(source, @entries[..]) {
-        |pr|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 6u32),
+        |pr|::BindingCheck::DuplicateAcrossTupleSubjects { name } -> assert_true(name.start == 14u32),
         _ -> {
             crash Trap;
         }

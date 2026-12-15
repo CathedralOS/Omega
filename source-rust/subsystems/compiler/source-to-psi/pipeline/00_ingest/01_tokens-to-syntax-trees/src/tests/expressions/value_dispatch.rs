@@ -201,8 +201,8 @@ fn nested_tuple_subjects_preserve_order_and_enclosing_arguments() {
 
 #[test]
 fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
-    let source = "match (a, match b { _ -> b }) {
-        (0, _) -> match c { 1 -> 1, _ -> 0 }, _ -> match { true -> 2, _ -> 3 }
+    let source = "match (status, match flag { _ -> flag }) {
+        (0, _) -> match priority { 1 -> 1, _ -> 0 }, _ -> match { true -> 2, _ -> 3 }
     };";
     let tokens = Lexer::new(source).tokenize().unwrap();
     let source_id = SourceId::default();
@@ -253,11 +253,11 @@ fn nested_matches_leave_the_outer_delimiter_and_pending_arms_intact() {
 fn a_match_subject_does_not_consume_the_enclosing_arm_delimiter() {
     for (source, delimiter) in [
         (
-            "match match a { _ -> a } { _ -> 1 },",
+            "match match status { _ -> status } { _ -> 1 },",
             tokens::PunctuationKind::Comma,
         ),
         (
-            "match items[match a { _ -> 0 }] { _ -> 1 } }",
+            "match items[match status { _ -> 0 }] { _ -> 1 } }",
             tokens::PunctuationKind::RightBrace,
         ),
     ] {
@@ -478,15 +478,38 @@ fn pattern_duplicates_use_bound_names_across_fields_and_proof_aliases() {
         &error,
         "pattern binding `item` is introduced more than once in this arm",
     );
-    let wide = crate::tests::parse_error(
-        "machine inspect() { transition result { Outcome::Success { a, b, c, d, e, f, g, h, i, j, k, l, m; n, o, p, q, r, s, selected: m } -> {} } }",
-    );
-    crate::tests::expect_error(
-        &wide,
-        "pattern binding `m` is introduced more than once in this arm",
-    );
     crate::tests::parse_source(
         "machine inspect() { let { left as _, right as _, item, items } = data_value; let (first, _, _, firsts) = pair; }",
+    );
+}
+
+#[test]
+fn last_proof_alias_must_differ_from_the_last_payload_field() {
+    let trees = crate::tests::parse_source(
+        "machine inspect() { transition result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, owner, label, route, signature, payload; authenticated, authorized, validated, delivered, verified, accepted, selected: payload_proof } -> {} } }",
+    );
+    let machine = crate::tests::root_machine(&trees, "inspection machine");
+    let state = crate::tests::entry_state(&trees, machine);
+    let dispatch = crate::tests::dispatch(&trees, trees.items.statements(state.statements)[0]);
+    let [success] = dispatch.arms.as_ref() else {
+        panic!("expected one success arm");
+    };
+    let MatchPattern::Destructure(pattern) = success.patterns[0].pattern else {
+        panic!("expected a success pattern");
+    };
+    assert_eq!(pattern.fields.len(), 13);
+    let selectors = trees
+        .statements
+        .outcome_proof_selectors(success.proof_selectors());
+    assert_eq!(selectors.len(), 7);
+    assert_eq!(selectors[6].binding.as_str(&trees), "payload_proof");
+
+    let duplicate_alias = crate::tests::parse_error(
+        "machine inspect() { transition result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, owner, label, route, signature, payload; authenticated, authorized, validated, delivered, verified, accepted, selected: payload } -> {} } }",
+    );
+    crate::tests::expect_error(
+        &duplicate_alias,
+        "pattern binding `payload` is introduced more than once in this arm",
     );
 }
 
@@ -506,10 +529,10 @@ fn dispatch_accepts_single_and_guarded_arms_with_optional_trailing_commas() {
     }
 
     for source in [
-        "machine f() { transition { ready(1, 2) -> {}, _ -> again(1, 2), } }",
-        "machine f() { transition { (ready(1, 2)) -> {}, _ -> {} } }",
-        "machine f() { transition { (ready(),) -> {}, _ -> {} } }",
-        "machine f(a: Flag, b: i64) { transition (a, b) { (Flag { tag }, _) if tag -> again(), (_, _) -> {} } }",
+        "machine choose() { transition { ready(1, 2) -> {}, _ -> again(1, 2), } }",
+        "machine choose() { transition { (ready(1, 2)) -> {}, _ -> {} } }",
+        "machine choose() { transition { (ready(),) -> {}, _ -> {} } }",
+        "machine choose(flag: Flag, count: i64) { transition (flag, count) { (Flag { tag }, _) if tag -> again(), (_, _) -> {} } }",
     ] {
         crate::tests::parse_source(source);
     }
@@ -522,8 +545,9 @@ fn dispatch_rejects_missing_or_doubled_arm_commas_at_the_offending_token() {
             (" /* next */ ", "expected `,` between arms"),
             (", /* next */ ,", "expected an arm or `}` after `,`"),
         ] {
-            let source =
-                format!("machine f(x: i64) -> i64 {{ {keyword} x {{ 1 -> 2{separator}_ -> 3 }} }}");
+            let source = format!(
+                "machine choose(count: i64) -> i64 {{ {keyword} count {{ 1 -> 2{separator}_ -> 3 }} }}"
+            );
             let error = crate::tests::parse_error(&source);
             crate::tests::expect_error(&error, expected_error);
             let following_arm = source.find("_ -> 3").unwrap();
