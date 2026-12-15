@@ -1,6 +1,6 @@
 //! Independent, per-occurrence x86-64 catalog check. Start with a witnessed
 //! word shift, not a solver plan. This checks one family of alternatives.
-//! It cannot certify a graph that has eliminated the shift and its input.
+//! Internally consumed shifts with no surviving form can remain unclassified.
 use super::{Input, Site, Span};
 use crate::aegraph::byte_oracle::Graph;
 use crate::aegraph::byte_replay::graph;
@@ -115,6 +115,46 @@ fn check(choices: &Graph, operands: &str, source: usize, shift: u32) -> Option<b
     )
 }
 
+// A root is owed for each definition read outside the region, in definition
+// order. Count repeated reads separately. Neither the solver's picks nor the
+// survival of a particular graph action establishes demand.
+fn demanded_positions(input: &Input, rows: &[Site]) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .filter_map(|(position, site)| {
+            let destination = site.writes[0]; // consume checked a unique definition
+            let internal = rows
+                .iter()
+                .flat_map(|row| &row.reads)
+                .filter(|&&source| source == destination)
+                .count();
+            (input.registers[destination].uses > internal).then_some(position)
+        })
+        .collect()
+}
+
+fn demanded_pair(
+    choices: &Graph,
+    operands: &str,
+    source: usize,
+    shift: u32,
+    demands: &[usize],
+    position: usize,
+) -> Option<bool> {
+    let Ok(index) = demands.binary_search(&position) else {
+        return check(choices, operands, source, shift);
+    };
+    if choices.roots.len() != demands.len() {
+        return Some(false);
+    }
+    let child = input_class(choices, operands, source)?;
+    let root = choices.roots[index];
+    if root == child || root >= choices.classes.len() {
+        return Some(false);
+    }
+    pair(choices, child, shift, Some(root))
+}
+
 fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>) -> Option<bool> {
     let mut reachable = vec![false; choices.classes.len()];
     let mut pending = choices.roots.clone();
@@ -147,11 +187,13 @@ fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>)
         };
         let mut shifts = class.iter().filter(|form| matches(form, &shift_name));
         let mut products = class.iter().filter(|form| matches(form, &product));
-        // Either surviving form commits the class to this witnessed pair.
-        // If both vanished we lack independent evidence of a surviving demand.
+        // IMUL sign-extends its immediate. At count 31 and above, the
+        // positive power of two cannot be represented by a signed imm32.
         let (action, multiply) = match (shifts.next(), products.next()) {
             (None, None) => continue,
-            (Some(action), Some(multiply)) => (action, multiply),
+            (Some(action), product) if product.is_some() == i32::try_from(factor).is_ok() => {
+                (action, product)
+            }
             _ => return Some(false),
         };
         if required_root.is_some_and(|root| root != index)
@@ -161,8 +203,9 @@ fn pair(choices: &Graph, child: usize, shift: u32, required_root: Option<usize>)
             || products.next().is_some()
             || action.bytes != Some(shift_bytes)
             || action.name != format!("{shift_name}~1")
-            || multiply.bytes != Some(product_bytes)
-            || multiply.name != format!("{product}~3")
+            || multiply.is_some_and(|form| {
+                form.bytes != Some(product_bytes) || form.name != format!("{product}~3")
+            })
         {
             return Some(false);
         }
@@ -271,11 +314,12 @@ impl Input {
         let mode = capture.next().unwrap();
         let key = capture.nth(3);
         let mut parsed = None;
+        let mut demands = None;
         for (position, (row, raw)) in rows.iter().zip(incoming.split_terminator(';')).enumerate() {
             let Some(shift) = amount(row) else { continue };
             totals.observed += 1;
             if class != "0"
-                || !(1..=30).contains(&shift)
+                || !(1..=63).contains(&shift)
                 || !matches!(mode, "keep" | "rewrite")
                 || !flags_dead(live)
             {
@@ -289,7 +333,11 @@ impl Input {
             }
             let graph = parsed.get_or_insert_with(|| graph(key));
             let (source, valid) = if let Some(source) = external(self, rows, position) {
-                (source, check(graph, leaves, source, shift))
+                let positions = demands.get_or_insert_with(|| demanded_positions(self, rows));
+                (
+                    source,
+                    demanded_pair(graph, leaves, source, shift, positions, position),
+                )
             } else if position == 1
                 && let Some((source, width)) = masked_source(self, rows, incoming)
             {
@@ -301,11 +349,7 @@ impl Input {
                     .collect::<Vec<_>>();
                 let valid = masked_pair(graph, leaves, source, width, shift).map(|valid| {
                     let bytes = if width <= 7 { "5" } else { "8" };
-                    let shift_bytes = if shift == 1 { "6" } else { "7" };
-                    valid
-                        && fields[4] == shift_bytes
-                        && mask[4] == bytes
-                        && mask[5..8] == ["[]", "[]", "[RegisterUnitId(96)]"]
+                    valid && mask[4] == bytes && mask[5..8] == ["[]", "[]", "[RegisterUnitId(96)]"]
                 });
                 (source, valid)
             } else {
@@ -313,7 +357,11 @@ impl Input {
             };
             let Some(valid) = valid else { continue };
             totals.examined += 1;
-            if !valid || fields[5..8] != ["[]", "[]", "[RegisterUnitId(96)]"] {
+            let shift_bytes = if shift == 1 { "6" } else { "7" };
+            if !valid
+                || fields[4] != shift_bytes
+                || fields[5..8] != ["[]", "[]", "[RegisterUnitId(96)]"]
+            {
                 totals.failed += 1;
                 eprintln!(
                     "DAG shift catalog mismatch {span:?} instruction={} source={source} shift={shift}",
@@ -371,6 +419,14 @@ mod tests {
 
     #[test]
     fn signed_immediate_and_shift_size_boundaries() {
+        for shift in 31..=63 {
+            let key = format!("1 input~0@0|ShlImm(_,{shift})~1@7,0");
+            assert_eq!(check(&graph(&key), "81,", 81, shift), Some(true));
+            let impossible = format!("{key};MulImm(_,{})~3@7,0", 1u64 << shift);
+            assert_eq!(check(&graph(&impossible), "81,", 81, shift), Some(false));
+            let underpriced = key.replace("~1@7", "~1@6");
+            assert_eq!(check(&graph(&underpriced), "81,", 81, shift), Some(false));
+        }
         for shift in 1..=30 {
             let factor = 1_u64 << shift;
             let bytes = if factor <= 127 { 4 } else { 7 };
@@ -441,8 +497,38 @@ mod tests {
         );
         assert_eq!(
             audit(witness, "keep 10 10 0,0/,0 1 input~0@0|Add(_,_)~1@6,0,0"),
-            (1, 0, 0)
+            (1, 1, 1)
         );
+        assert_eq!(
+            audit(&witness.replace("~1~7~", "~1~6~"), original),
+            (1, 1, 1)
+        );
+        for roots in ["0", "0,1", "1,1", "2"] {
+            assert_eq!(
+                audit(
+                    witness,
+                    &original.replace("/,0 1 ", &format!("/,0 {roots} "))
+                ),
+                (1, 1, 1)
+            );
+        }
+    }
+
+    #[test]
+    fn demanded_shift_must_be_on_the_correct_root_even_if_reachable_elsewhere() {
+        use super::demanded_pair;
+        let audit = |roots: &str, position| {
+            let choices = graph(&format!(
+                "{roots} input~0@0|MulImm(_,256)~3@7,0;ShlImm(_,8)~1@7,0|Add(_,_)~1@6,1,0"
+            ));
+            demanded_pair(&choices, "81,", 81, 8, &[2, 4], position)
+        };
+        assert_eq!(audit("1,2", 2), Some(true));
+        assert_eq!(audit("2,1", 2), Some(false));
+        assert_eq!(audit("2,1", 4), Some(true));
+        let folded = graph("1 input~0@0|Add(_,_)~1@6,0,0");
+        assert_eq!(demanded_pair(&folded, "81,", 81, 8, &[3], 2), None);
+        assert_eq!(demanded_pair(&folded, "81,", 81, 8, &[2], 2), Some(false));
     }
     #[test]
     fn the_only_demanded_shift_needs_both_forms_on_the_mask() {

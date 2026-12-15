@@ -541,6 +541,14 @@ impl Algebra {
     }
 
     fn unary(&mut self, operation: &'static str, amount: u8, value: &Value) -> Check<Value> {
+        // Arithmetic and logical right shifts fill with the same zero bits
+        // only when the complete dividend has a proved clear sign bit.
+        let operation =
+            if operation == "arithmetic" && self.unsigned_limit(value) <= i64::MAX as u64 {
+                "logical"
+            } else {
+                operation
+            };
         // For unsigned division by 2^amount, a zero upper bound proves
         // the exact quotient. Normalize it before comparing proof subjects.
         if operation == "logical" && self.unsigned_limit(value) >> amount == 0 {
