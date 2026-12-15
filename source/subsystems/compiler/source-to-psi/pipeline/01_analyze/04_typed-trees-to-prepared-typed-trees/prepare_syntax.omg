@@ -2678,6 +2678,7 @@ public machine prepare_const_dependency_group(
     machine initializer_ready(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         root_handle: |rel|::PageHandle,
         prepared: @|pside|::PreparedSyntaxSideTable
     ) -> bool {
@@ -2693,13 +2694,14 @@ public machine prepare_const_dependency_group(
                     ..
                 };
                 scan_stack.length = 1u64;
-                scan_deps(tables, resolved, @mutable scan_stack, prepared, WORKLIST_FUEL)
+                scan_deps(tables, resolved, typed, @mutable scan_stack, prepared, WORKLIST_FUEL)
             }
         }
 
         machine scan_deps(
             tables: @|trees|::SyntaxTreeTables,
             resolved: @|rside|::ResolvedSyntaxSideTable,
+            typed: @|tside|::TypedSyntaxSideTable,
             scan_stack: @mutable PrepWorkStack,
             prepared: @|pside|::PreparedSyntaxSideTable,
             fuel: u64
@@ -2728,10 +2730,9 @@ public machine prepare_const_dependency_group(
                                                     let ref_sym: u32 = resolved.expr_syms[expr_slot];
                                                     let ref_val: |pside|::ConstValue = |pside|::get_sym_const(prepared, ref_sym);
                                                     // A constructor is a value, not a dependency on another initializer.
-                                                    let variant: bool = ref_sym > 0 && (ref_sym as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(ref_sym - 1) as u64] == |rside|::KIND_VARIANT;
-                                                    match ref_val.kind == |pside|::CONST_NONE && !variant {
+                                                    match ref_val.kind == |pside|::CONST_NONE && !|tside|::is_variant(typed, ref_sym) {
                                                         true -> false,
-                                                        false -> scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                        false -> scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                     }
                                                 },
                                                 |exprs|::ExpressionNode::Unary { expression } -> {
@@ -2742,7 +2743,7 @@ public machine prepare_const_dependency_group(
                                                         ..
                                                     };
                                                     scan_stack.length = top_idx + 1u64;
-                                                    scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                    scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                 },
                                                 |exprs|::ExpressionNode::Binary { expression } -> {
                                                     match scan_stack.length + 2u64 <= WORKLIST_CAP {
@@ -2760,7 +2761,7 @@ public machine prepare_const_dependency_group(
                                                                 ..
                                                             };
                                                             scan_stack.length = scan_stack.length + 2u64;
-                                                            scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                            scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                         },
                                                         false -> false
                                                     }
@@ -2773,9 +2774,9 @@ public machine prepare_const_dependency_group(
                                                         ..
                                                     };
                                                     scan_stack.length = top_idx + 1u64;
-                                                    scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                    scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                                 },
-                                                _ -> scan_deps(tables, resolved, scan_stack, prepared, fuel - 1u64)
+                                                _ -> scan_deps(tables, resolved, typed, scan_stack, prepared, fuel - 1u64)
                                             }
                                         }
                                     }
@@ -2816,7 +2817,7 @@ public machine prepare_const_dependency_group(
                 match state == |pside|::CONST_STATE_EVALUATED {
                     true -> eval_ready_entries(tables, resolved, typed, declarations, entry_index + 1u64, entry_count, progress_count, pending_symbol, prepared),
                     false -> {
-                        let ready: bool = initializer_ready(tables, resolved, entry.declaration.initializer, prepared);
+                        let ready: bool = initializer_ready(tables, resolved, typed, entry.declaration.initializer, prepared);
                         match ready {
                             true -> {
                                 prepare_const_declaration(tables, resolved, typed, entry.declaration, entry.const_symbol, prepared);
@@ -3563,7 +3564,10 @@ machine prepare_proof_subjects(
 
 // Visit each fact after machine registration, including predicates on
 // default and named domains with no membership sites.
+// Static arguments in a predicate can name the declaration's own
+// binders. Keep that owner until the call can be closed for a copy.
 public machine prepare_predicates(
+    owner: u32,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3582,13 +3586,14 @@ public machine prepare_predicates(
                 true -> {
                     mutable stack: PrepWorkStack;
                     stack.length = 0;
-                    prepare_facts(tables, resolved, typed, indexed, first, first + count, 0, @mutable stack, prepared);
+                    prepare_facts(owner, tables, resolved, typed, indexed, first, first + count, 0, @mutable stack, prepared);
                 }
             }
         }
     }
 
     machine prepare_facts(
+        owner: u32,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -3615,8 +3620,8 @@ public machine prepare_predicates(
                     prepare_proof_subjects(tables, resolved, typed, value, stack, prepared) -> {},
                     _ -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared)
                 };
-                drain_prep_worklist(0, tables, resolved, typed, indexed_predicate, stack, prepared, WORKLIST_FUEL);
-                prepare_facts(tables, resolved, typed, indexed_predicate, slot + 1, limit, value.arena_index, stack, prepared)
+                drain_prep_worklist(owner, tables, resolved, typed, indexed_predicate, stack, prepared, WORKLIST_FUEL);
+                prepare_facts(owner, tables, resolved, typed, indexed_predicate, slot + 1, limit, value.arena_index, stack, prepared)
             }
         }
     }
@@ -3652,6 +3657,7 @@ public machine prepare_machine_body(
     }
 
     machine prep_preconditions(
+        caller: u32,
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -3668,15 +3674,15 @@ public machine prepare_machine_body(
             true -> {
                 match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
                     |machines|::Precondition::Invalid -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                    |machines|::Precondition::Requires { facts } -> prepare_predicates(tables, resolved, typed, facts, false, prepared),
+                    |machines|::Precondition::Requires { facts } -> prepare_predicates(caller, tables, resolved, typed, facts, false, prepared),
                     |machines|::Precondition::Ensures { facts } ->
                         match |rside|::scalar_guarantee(resolved, facts) {
-                            true -> prepare_predicates(tables, resolved, typed, facts, false, prepared),
+                            true -> prepare_predicates(caller, tables, resolved, typed, facts, false, prepared),
                             false -> {}
                         },
                     |machines|::Precondition::Other -> {}
                 };
-                prep_preconditions(tables, resolved, typed, clauses, span, offset + 1, prepared)
+                prep_preconditions(caller, tables, resolved, typed, clauses, span, offset + 1, prepared)
             }
         }
     }
@@ -3690,7 +3696,7 @@ public machine prepare_machine_body(
         declaration: |machines|::Machine,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) {
-        prep_preconditions(tables, resolved, typed, clauses, declaration.clauses, 0, prepared);
+        prep_preconditions(caller, tables, resolved, typed, clauses, declaration.clauses, 0, prepared);
         mutable stack: PrepWorkStack;
         stack.length = 0u64;
         // One root at a time keeps the whole worklist available for

@@ -338,7 +338,8 @@ public machine test_measure_fields_follow_their_source_page()
             @mutable prepared,
             @mutable facts[..]
         ) {
-        |prepare|::ModuleResult::Refused { source_id, start } -> check(source_id == 0 && start == 17),
+        |prepare|::ModuleResult::Refused { source_id, refusal } ->
+            check(source_id == 0 && refusal.span_start == 17 && refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE && refusal.related_symbol == bindings[0].root_syms[0]),
         _ -> {
             crash Trap;
         }
@@ -662,6 +663,32 @@ public machine test_applied_boundary_retains_the_trait_even_for_equal_signatures
             crash Trap;
         }
     }
+}
+
+public machine test_predicate_calls_keep_their_declaration_binders()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine accepts<T>() -> bool { true } domain<U> U::Allowed requires accepts::<U>(); machine relay<V>(v: V) -> V requires accepts::<V>() { v } machine run() -> bool { relay::<bool>(true) }";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    // The domain has no concrete copy. Only the machine call can close.
+    check(prepared.open_count == 2 && prepared.closed_count == 1);
+    let domain: u64 = prepared.open_calls[0].caller as u64;
+    let relay: u64 = prepared.open_calls[1].caller as u64;
+    check(domain > 0 && domain <= symbols.symbol_kind.length && symbols.symbol_kind[domain - 1] == |side|::KIND_DOMAIN);
+    check(relay > 0 && relay <= symbols.symbol_kind.length && symbols.symbol_kind[relay - 1] == |side|::KIND_MACHINE);
+    check(prepared.closed_calls[0].site == prepared.open_calls[1].site);
+    check(prepared.closed_calls[0].target in |prep|::CallTarget::Machine);
 }
 
 public machine test_forwarded_type_arguments_close_per_copy()
