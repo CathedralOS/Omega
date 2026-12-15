@@ -792,9 +792,14 @@ machine build(builder: @mutable BuildPlan) {
         let lib_root = package_compilation::toolchain_library::root().unwrap();
         let preparation = begin_local_project_preparation(&fs_build, &[host], false).unwrap();
         let mut acquisitions = preparation.source_acquisitions().unwrap();
+        assert_eq!(acquisitions.bundled_library_identity(), None);
         let system = acquisitions
             .acquire_bundled_package("system", Default::default())
             .unwrap();
+        assert_eq!(
+            acquisitions.bundled_library_identity(),
+            Some(lib_id.as_str())
+        );
         let key = compute_bundled_store_key(
             &system,
             DependencyPurpose::Product,
