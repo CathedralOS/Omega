@@ -583,20 +583,28 @@ machine emit_function_prologue(
                 true -> MAX_TEXT_BYTES + 1u64,
                 false -> {
                     let after_sub_and_lr: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                        true -> {
-                            // SUB RSP, imm32 (48 81 EC imm32)
-                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
-                            let seq: [u8; 7] = [
-                                72u8,
-                                129u8,
-                                236u8,
-                                (imm32 & 255u32) as u8,
-                                ((imm32 >> 8u32) & 255u32) as u8,
-                                ((imm32 >> 16u32) & 255u32) as u8,
-                                ((imm32 >> 24u32) & 255u32) as u8
-                            ];
-                            append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
-                        },
+                        true ->
+                            match frame_bytes <= 127u64 {
+                                true -> {
+                                    // SUB RSP, imm8 (48 83 EC imm8)
+                                    let seq: [u8; 4] = [72u8, 131u8, 236u8, (frame_bytes & 255u64) as u8];
+                                    append_text_slice(@seq[..], 4u64, text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    // SUB RSP, imm32 (48 81 EC imm32)
+                                    let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
+                                    let seq: [u8; 7] = [
+                                        72u8,
+                                        129u8,
+                                        236u8,
+                                        (imm32 & 255u32) as u8,
+                                        ((imm32 >> 8u32) & 255u32) as u8,
+                                        ((imm32 >> 16u32) & 255u32) as u8,
+                                        ((imm32 >> 24u32) & 255u32) as u8
+                                    ];
+                                    append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
+                                }
+                            },
                         false -> {
                             // SUB SP, SP, #frame_bytes; [if has_calls: STR X30, [SP, #(frame_bytes - 8)]]
                             // Storing X30 at the top of the frame keeps it disjoint from spill slots [SP, #0..].
@@ -675,20 +683,28 @@ machine emit_function_epilogue(
                         true -> after_restore,
                         false ->
                             match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                                true -> {
-                                    // ADD RSP, imm32 (48 81 C4 imm32)
-                                    let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
-                                    let seq: [u8; 7] = [
-                                        72u8,
-                                        129u8,
-                                        196u8,
-                                        (imm32 & 255u32) as u8,
-                                        ((imm32 >> 8u32) & 255u32) as u8,
-                                        ((imm32 >> 16u32) & 255u32) as u8,
-                                        ((imm32 >> 24u32) & 255u32) as u8
-                                    ];
-                                    append_text_slice(@seq[..], 7u64, after_restore, @mutable workspace.text_bytes)
-                                },
+                                true ->
+                                    match frame_bytes <= 127u64 {
+                                        true -> {
+                                            // ADD RSP, imm8 (48 83 C4 imm8)
+                                            let seq: [u8; 4] = [72u8, 131u8, 196u8, (frame_bytes & 255u64) as u8];
+                                            append_text_slice(@seq[..], 4u64, after_restore, @mutable workspace.text_bytes)
+                                        },
+                                        false -> {
+                                            // ADD RSP, imm32 (48 81 C4 imm32)
+                                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
+                                            let seq: [u8; 7] = [
+                                                72u8,
+                                                129u8,
+                                                196u8,
+                                                (imm32 & 255u32) as u8,
+                                                ((imm32 >> 8u32) & 255u32) as u8,
+                                                ((imm32 >> 16u32) & 255u32) as u8,
+                                                ((imm32 >> 24u32) & 255u32) as u8
+                                            ];
+                                            append_text_slice(@seq[..], 7u64, after_restore, @mutable workspace.text_bytes)
+                                        }
+                                    },
                                 false -> {
                                     // [if has_calls: LDR X30, [SP, #(frame_bytes - 8)]]; ADD SP, SP, #frame_bytes
                                     let after_ldr: u64 = match has_calls {
@@ -741,18 +757,12 @@ machine emit_spill_load(
                                     false -> 0u8
                                 }
                             );
-                            let modrm: u8 = 132u8 | ((dst_reg & 7u8) << 3u8);
-                            let seq: [u8; 8] = [
-                                rex,
-                                139u8,
-                                modrm,
-                                36u8,
-                                (disp & 255u32) as u8,
-                                ((disp >> 8u32) & 255u32) as u8,
-                                ((disp >> 16u32) & 255u32) as u8,
-                                ((disp >> 24u32) & 255u32) as u8
-                            ];
-                            append_text_slice(@seq[..], 8u64, text_len, @mutable workspace.text_bytes)
+                            let pre: [u8; 2] = [rex, 139u8];
+                            let after_pre: u64 = append_text_slice(@pre[..], 2u64, text_len, @mutable workspace.text_bytes);
+                            match after_pre > MAX_TEXT_BYTES {
+                                true -> after_pre,
+                                false -> append_x86_mem_modrm_disp32(dst_reg, 4u8, disp, after_pre, workspace)
+                            }
                         }
                     },
                 false ->
@@ -791,18 +801,12 @@ machine emit_spill_store(
                                     false -> 0u8
                                 }
                             );
-                            let modrm: u8 = 132u8 | ((src_reg & 7u8) << 3u8);
-                            let seq: [u8; 8] = [
-                                rex,
-                                137u8,
-                                modrm,
-                                36u8,
-                                (disp & 255u32) as u8,
-                                ((disp >> 8u32) & 255u32) as u8,
-                                ((disp >> 16u32) & 255u32) as u8,
-                                ((disp >> 24u32) & 255u32) as u8
-                            ];
-                            append_text_slice(@seq[..], 8u64, text_len, @mutable workspace.text_bytes)
+                            let pre: [u8; 2] = [rex, 137u8];
+                            let after_pre: u64 = append_text_slice(@pre[..], 2u64, text_len, @mutable workspace.text_bytes);
+                            match after_pre > MAX_TEXT_BYTES {
+                                true -> after_pre,
+                                false -> append_x86_mem_modrm_disp32(src_reg, 4u8, disp, after_pre, workspace)
+                            }
                         }
                     },
                 false ->

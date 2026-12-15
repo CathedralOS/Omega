@@ -1383,7 +1383,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     crashes? Trap
 {
     // 1. x86-64 (Linux ELF64 & Windows PE64): saving/restoring rbx (3) and r12 (12) on helper function
-    //    adds 2x 8-byte MOV stores in prologue + 2x 8-byte MOV loads in epilogue = +32 bytes.
+    //    adds 2x 5-byte disp8 MOV stores in prologue + 2x 5-byte disp8 MOV loads in epilogue = +20 bytes.
     seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.functions[0].frame_size_bytes = 32u64;
     bufs.bound.functions[0].callee_saved_mask = 0u32;
@@ -1403,7 +1403,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
         @mutable bufs.image_output[..]
     );
     require_ok(x64_saved.admitted && x64_saved.status == |emitter|::EMIT_OK);
-    require_ok(x64_saved.text_byte_length >= 32u64 && x64_saved.text_byte_length - 32u64 == x64_base.text_byte_length);
+    require_ok(x64_saved.text_byte_length >= 20u64 && x64_saved.text_byte_length - 20u64 == x64_base.text_byte_length);
 
     // Windows x64 PE64 with the same callee-saved mask also emits cleanly.
     bufs.bound.abi = 2u8;
@@ -2375,4 +2375,56 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
     // MOV RAX, [RBP + 0]: 48 8B 45 00; RET: C3
     require_ok(bufs.workspace.text_bytes[7] == 72u8 && bufs.workspace.text_bytes[8] == 139u8 && bufs.workspace.text_bytes[9] == 69u8 && bufs.workspace.text_bytes[10] == 0u8
         && bufs.workspace.text_bytes[11] == 195u8);
+}
+
+public machine test_emit_x86_64_compact_frame_and_spill_slots(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // Frame of 16 bytes with 1 callee-saved reg (rbx=3, mask=8) and 1 spill slot:
+    // - Prologue: SUB RSP, 16 (48 83 EC 10, 4 bytes) + MOV [RSP+8], RBX (48 89 5C 24 08, 5 bytes)
+    // - Body: MOV_IMM64(spill_slot=1, 42) -> MOV r10d, 42 (6 bytes) + MOV [RSP], r10 (4C 89 14 24, 4 bytes)
+    // - Return from spill_slot=1: MOV RAX, [RSP] (48 8B 04 24, 4 bytes)
+    // - Epilogue: MOV RBX, [RSP+8] (48 8B 5C 24 08, 5 bytes) + ADD RSP, 16 (48 83 C4 10, 4 bytes) + RET (C3, 1 byte)
+    // Total = 33 bytes (down from 51 bytes!)
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.functions[0].frame_size_bytes = 16u64;
+    bufs.bound.functions[0].spill_slot_count = 1u64;
+    bufs.bound.functions[0].callee_saved_mask = 8u32;
+    bufs.bound.functions[0].callee_saved_count = 1u64;
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        destination_spill_slot: 1u16,
+        immediate_value: 42u64,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: |bound_ir|::PHYS_REG_NONE,
+        condition_spill_slot: 1u16,
+        ..
+    };
+    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let total_len: u64 = img.text_byte_length;
+    require_ok(img.admitted && total_len >= 14u64 && total_len <= 40u64);
+    // Prologue: SUB RSP, 16 (48 83 EC 10); MOV [RSP+8], RBX (48 89 5C 24 08)
+    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 131u8 && bufs.workspace.text_bytes[2] == 236u8 && bufs.workspace.text_bytes[3] == 16u8);
+    require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 137u8 && bufs.workspace.text_bytes[6] == 92u8 && bufs.workspace.text_bytes[7] == 36u8
+        && bufs.workspace.text_bytes[8] == 8u8);
+    // Epilogue tail: MOV RBX, [RSP+8] (48 8B 5C 24 08); ADD RSP, 16 (48 83 C4 10); RET (C3)
+    let ep_start: u64 = total_len - 10u64;
+    require_ok(bufs.workspace.text_bytes[ep_start] == 72u8 && bufs.workspace.text_bytes[ep_start + 1u64] == 139u8 && bufs.workspace.text_bytes[ep_start + 2u64] == 92u8
+        && bufs.workspace.text_bytes[ep_start + 3u64] == 36u8 && bufs.workspace.text_bytes[ep_start + 4u64] == 8u8);
+    require_ok(bufs.workspace.text_bytes[ep_start + 5u64] == 72u8 && bufs.workspace.text_bytes[ep_start + 6u64] == 131u8 && bufs.workspace.text_bytes[ep_start + 7u64] == 196u8
+        && bufs.workspace.text_bytes[ep_start + 8u64] == 16u8 && bufs.workspace.text_bytes[ep_start + 9u64] == 195u8);
 }
