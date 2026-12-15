@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -162,8 +161,15 @@ machine test_call_restorations_flat_table()
     assert_true(h15.found && h15.restored_qual_mask == 24u64 && h15.row_count == 2u64);
     assert_true(h20.found && h20.restored_qual_mask == 6u64 && h20.row_count == 3u64);
 
-    // Negative twins: absent position misses and full-table insert fails closed.
+    // Negative twins: absent position misses, full-table insert fails closed,
+    // and row_count overflow on both tail-merge and mid-merge fails closed without mutating rows.
     assert_true(!|cut|::call_restorations_at(@rows[..], count, p99).found);
     assert_true(!|cut|::call_restorations_record(@mutable rows[..], @mutable count, p99, 32u64, 1u64));
     assert_true(count == 3u64);
+    assert_true(!|cut|::call_restorations_record(@mutable rows[..], @mutable count, p20, 64u64, 18446744073709551614u64));
+    let h20_after: |cut|::CallRestorationHit = |cut|::call_restorations_at(@rows[..], count, p20);
+    assert_true(h20_after.found && h20_after.restored_qual_mask == 6u64 && h20_after.row_count == 3u64);
+    assert_true(!|cut|::call_restorations_record(@mutable rows[..], @mutable count, p15, 64u64, 18446744073709551614u64));
+    let h15_after: |cut|::CallRestorationHit = |cut|::call_restorations_at(@rows[..], count, p15);
+    assert_true(h15_after.found && h15_after.restored_qual_mask == 24u64 && h15_after.row_count == 2u64);
 }

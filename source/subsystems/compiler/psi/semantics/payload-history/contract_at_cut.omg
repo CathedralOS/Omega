@@ -198,8 +198,7 @@ machine restoration_shift_right(
     terminates by cur - pos
 {
     match cur == pos {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = cur - 1u64;
             rows[cur] = rows[prev];
@@ -247,12 +246,17 @@ public machine call_restorations_record(
                 true -> {
                     let last_idx: u64 = cur_count - 1u64;
                     let old: CallRestorationRow = rows[last_idx];
-                    rows[last_idx] = CallRestorationRow {
-                        position: old.position,
-                        restored_qual_mask: old.restored_qual_mask | restored_qual_mask,
-                        row_count: old.row_count +% added_rows
-                    };
-                    true
+                    match added_rows <= 18446744073709551615u64 - old.row_count {
+                        false -> false,
+                        true -> {
+                            rows[last_idx] = CallRestorationRow {
+                                position: old.position,
+                                restored_qual_mask: old.restored_qual_mask | restored_qual_mask,
+                                row_count: old.row_count + added_rows
+                            };
+                            true
+                        }
+                    }
                 },
                 false ->
                     match cur_count > 0u64 && restoration_pos_lt(rows[cur_count - 1u64].position, position) {
@@ -274,12 +278,17 @@ public machine call_restorations_record(
                             match pos < cur_count && pos < rows.length && restoration_pos_eq(rows[pos].position, position) {
                                 true -> {
                                     let old: CallRestorationRow = rows[pos];
-                                    rows[pos] = CallRestorationRow {
-                                        position: old.position,
-                                        restored_qual_mask: old.restored_qual_mask | restored_qual_mask,
-                                        row_count: old.row_count +% added_rows
-                                    };
-                                    true
+                                    match added_rows <= 18446744073709551615u64 - old.row_count {
+                                        false -> false,
+                                        true -> {
+                                            rows[pos] = CallRestorationRow {
+                                                position: old.position,
+                                                restored_qual_mask: old.restored_qual_mask | restored_qual_mask,
+                                                row_count: old.row_count + added_rows
+                                            };
+                                            true
+                                        }
+                                    }
                                 },
                                 false ->
                                     match cur_count < rows.length && pos <= cur_count {

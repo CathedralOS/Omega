@@ -85,12 +85,8 @@ public machine access_admits_referent(
         true -> false,
         false -> {
             transition (outer == ACCESS_SHARED) {
-                true -> {
-                    ceiling != ACCESS_WRITE_ONLY
-                },
-                false -> {
-                    outer == ACCESS_MUTABLE && ceiling == ACCESS_MUTABLE
-                }
+                true -> ceiling == ACCESS_OWNED || ceiling == ACCESS_SHARED || ceiling == ACCESS_MUTABLE,
+                false -> outer == ACCESS_MUTABLE && ceiling == ACCESS_MUTABLE
             }
         }
     }
@@ -398,8 +394,7 @@ machine pair_shift_right(
     terminates by cur - pos
 {
     match cur == pos {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = cur - 1u64;
             pairs[cur] = pairs[prev];
@@ -427,6 +422,16 @@ public machine storage_names_contains(
     }
 }
 
+public data CollectStorageNamesResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+data EnqueuePredsResult [copy] {
+    ok: bool;
+    pending_count: u64;
+}
+
 machine enqueue_preds_loop(
     places: @[PlaceDecl],
     forwards: @[EdgeForwardRow],
@@ -436,14 +441,14 @@ machine enqueue_preds_loop(
     root_place: u64,
     pending: @mutable [BlockPlacePair],
     pending_count: u64
-) -> u64
+) -> EnqueuePredsResult
     requires edge_idx <= edges.length
     requires pending_count <= pending.length
-    ensures result <= pending.length
+    ensures result.pending_count <= pending.length
     terminates by edges.length - edge_idx
 {
     transition (edge_idx == edges.length) {
-        true -> pending_count,
+        true -> EnqueuePredsResult { ok: true, pending_count: pending_count },
         false -> {
             // edges stores (target_block_id, pred_block_id) in (block_id, place_id)
             let edge: BlockPlacePair = edges[edge_idx];
@@ -451,11 +456,16 @@ machine enqueue_preds_loop(
                 true -> enqueue_preds_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count),
                 false -> {
                     let proj: ProjectionBeforeResult = projection_before_edge(places, forwards, block_id, edge.place_id, root_place);
-                    transition (!proj.found || !proj.path_empty || pending_count == pending.length) {
+                    transition (!proj.found || !proj.path_empty) {
                         true -> enqueue_preds_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count),
                         false -> {
-                            pending[pending_count] = BlockPlacePair { block_id: edge.place_id, place_id: proj.root_place };
-                            enqueue_preds_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count + 1u64)
+                            transition (pending_count == pending.length) {
+                                true -> EnqueuePredsResult { ok: false, pending_count: pending_count },
+                                false -> {
+                                    pending[pending_count] = BlockPlacePair { block_id: edge.place_id, place_id: proj.root_place };
+                                    enqueue_preds_loop(places, forwards, edges, edge_idx + 1u64, block_id, root_place, pending, pending_count + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -474,53 +484,102 @@ machine storage_names_loop(
     behind_count: u64,
     steps: u64,
     max_steps: u64
-) -> u64
+) -> CollectStorageNamesResult
     requires pending.length <= 4096u64
     requires behind.length <= 4096u64
     requires pending_count <= pending.length
     requires behind_count <= behind.length
-    ensures result <= behind.length
+    requires steps <= max_steps
+    ensures result.count <= behind.length
     terminates by 4097u64 * (behind.length - behind_count) + pending_count
 {
-    match pending_count == 0u64 || steps >= max_steps {
-        true -> behind_count,
-        false -> {
-            let next_pending_count: u64 = pending_count - 1u64;
-            let cur: BlockPlacePair = pending[next_pending_count];
-            match behind_count > 0u64 && pair_lt(behind[behind_count - 1u64], cur) {
-                true ->
-                    match behind_count < behind.length {
-                        false -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, steps +% 1u64, max_steps),
-                        true -> {
-                            behind[behind_count] = cur;
-                            let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
-                            match pushed <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + pushed < 4097u64 * (behind.length - behind_count) + pending_count {
-                                true -> storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, steps +% 1u64, max_steps),
-                                false -> behind_count + 1u64
-                            }
-                        }
-                    },
+    match pending_count == 0u64 {
+        true -> CollectStorageNamesResult { ok: true, count: behind_count },
+        false ->
+            match steps >= max_steps {
+                true -> CollectStorageNamesResult { ok: false, count: behind_count },
                 false -> {
-                    let pos: u64 = pair_lower_bound(behind, 0u64, behind_count, cur);
-                    let exists: bool = match pos < behind_count && pos < behind.length {
-                        true -> pair_eq(behind[pos], cur),
-                        false -> false
-                    };
-                    match exists || behind_count == behind.length || pos > behind_count {
-                        true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, steps +% 1u64, max_steps),
+                    let next_pending_count: u64 = pending_count - 1u64;
+                    let cur: BlockPlacePair = pending[next_pending_count];
+                    match behind_count > 0u64 && pair_lt(behind[behind_count - 1u64], cur) {
+                        true ->
+                            match behind_count < behind.length {
+                                false -> CollectStorageNamesResult { ok: false, count: behind_count },
+                                true -> {
+                                    behind[behind_count] = cur;
+                                    let enq: EnqueuePredsResult = enqueue_preds_loop(
+                                        places,
+                                        forwards,
+                                        edges,
+                                        0u64,
+                                        cur.block_id,
+                                        cur.place_id,
+                                        pending,
+                                        next_pending_count
+                                    );
+                                    match enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count {
+                                        true ->
+                                            storage_names_loop(
+                                                places,
+                                                forwards,
+                                                edges,
+                                                pending,
+                                                enq.pending_count,
+                                                behind,
+                                                behind_count + 1u64,
+                                                steps + 1u64,
+                                                max_steps
+                                            ),
+                                        false -> CollectStorageNamesResult { ok: false, count: behind_count + 1u64 }
+                                    }
+                                }
+                            },
                         false -> {
-                            pair_shift_right(behind, pos, behind_count);
-                            behind[pos] = cur;
-                            let pushed: u64 = enqueue_preds_loop(places, forwards, edges, 0u64, cur.block_id, cur.place_id, pending, next_pending_count);
-                            match pushed <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + pushed < 4097u64 * (behind.length - behind_count) + pending_count {
-                                true -> storage_names_loop(places, forwards, edges, pending, pushed, behind, behind_count + 1u64, steps +% 1u64, max_steps),
-                                false -> behind_count + 1u64
+                            let pos: u64 = pair_lower_bound(behind, 0u64, behind_count, cur);
+                            let exists: bool = match pos < behind_count && pos < behind.length {
+                                true -> pair_eq(behind[pos], cur),
+                                false -> false
+                            };
+                            match exists {
+                                true -> storage_names_loop(places, forwards, edges, pending, next_pending_count, behind, behind_count, steps + 1u64, max_steps),
+                                false ->
+                                    match behind_count == behind.length || pos > behind_count {
+                                        true -> CollectStorageNamesResult { ok: false, count: behind_count },
+                                        false -> {
+                                            pair_shift_right(behind, pos, behind_count);
+                                            behind[pos] = cur;
+                                            let enq: EnqueuePredsResult = enqueue_preds_loop(
+                                                places,
+                                                forwards,
+                                                edges,
+                                                0u64,
+                                                cur.block_id,
+                                                cur.place_id,
+                                                pending,
+                                                next_pending_count
+                                            );
+                                            match enq.ok && enq.pending_count <= pending.length && 4097u64 * (behind.length - (behind_count + 1u64)) + enq.pending_count < 4097u64 * (behind.length - behind_count) + pending_count {
+                                                true ->
+                                                    storage_names_loop(
+                                                        places,
+                                                        forwards,
+                                                        edges,
+                                                        pending,
+                                                        enq.pending_count,
+                                                        behind,
+                                                        behind_count + 1u64,
+                                                        steps + 1u64,
+                                                        max_steps
+                                                    ),
+                                                false -> CollectStorageNamesResult { ok: false, count: behind_count + 1u64 }
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -552,21 +611,21 @@ public machine collect_storage_names(
     pending: @mutable [BlockPlacePair],
     behind: @mutable [BlockPlacePair],
     fuel: u64
-) -> u64
-    ensures result <= behind.length
+) -> CollectStorageNamesResult
+    ensures result.count <= behind.length
 {
     transition (behind.length == 0u64) {
-        true -> 0u64,
+        true -> CollectStorageNamesResult { ok: false, count: 0u64 },
         false -> {
             // Fast path when `block_id` has no incoming predecessor edges: no worklist needed.
             transition (!has_incoming_edge_loop(edges, block_id, 0u64)) {
                 true -> {
                     behind[0u64] = BlockPlacePair { block_id: block_id, place_id: root_place };
-                    1u64
+                    CollectStorageNamesResult { ok: true, count: 1u64 }
                 },
                 false -> {
                     transition (pending.length == 0u64 || pending.length > 4096u64 || behind.length > 4096u64) {
-                        true -> 0u64,
+                        true -> CollectStorageNamesResult { ok: false, count: 0u64 },
                         false -> {
                             pending[0u64] = BlockPlacePair { block_id: block_id, place_id: root_place };
                             storage_names_loop(places, forwards, edges, pending, 1u64, behind, 0u64, 0u64, fuel)
