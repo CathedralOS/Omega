@@ -14,6 +14,9 @@ the nested lookup before rebuilding. Compare widening the index with
 passing the symbol and table to a helper that checks the one-based ID
 against the table length and indexes in the same branch. Keep invalid IDs
 refused. See [the local store probe](https://github.com/CathedralOS/Omega/pull/17445).
+Check new negative twins for direct dependency authority too. Reading
+CheckRefusal.kind through a frontend result requires the checked-program
+package in the test root even though the frontend already imports it.
 
 ## Scope and evidence
 
