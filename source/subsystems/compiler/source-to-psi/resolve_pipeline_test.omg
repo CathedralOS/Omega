@@ -1573,6 +1573,47 @@ public machine test_defaulted_record_field_access()
     require_ok(!(|envelope|::parse_through_check_text(immutable, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+// Rust publishes tags 27 through 32 with machine-local obligations 1 through 6.
+public machine test_source_publishes_division_obligations()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine calc(x: u64) -> u64 { let q: u64 = x / 7u64; let r: u64 = x % 7u64; let w: u64 = x /% 7u64; let v: u64 = x %% 7u64; let s: u64 = x /| 7u64; x %| 7u64 } machine main() { let value: u64 = calc(23u64); }";
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(result.ok && result.machine_count == 2 && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.input.struct_op_count == 6 && publication.input.evidence_seal_count == 6);
+    require_ok(sites(@publication, 0));
+
+    machine sites(
+        published: @|envelope|::CanonicalPsiartWorkspace,
+        slot: u64
+    ) -> bool
+        requires slot <= 6
+        terminates by 6 - slot
+    {
+        transition slot < 6 {
+            false -> true,
+            true -> {
+                let obligation: u64 = slot + 1;
+                transition published.input.struct_ops[slot].op_tag as u64 == 27 + slot && published.input.struct_ops[slot].id_c == obligation
+                        && published.input.evidence_seals[slot].obligation_id == obligation && published.input.evidence_seals[slot].machine_id == 1
+                        && published.input.evidence_seals[slot].payload_len > 0 {
+                    true -> sites(published, slot + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 // Reuse workspace across a successful core binding and refusal twins.
 public machine test_build_selected_application_entry()
     satisfies ResolvePipelineTests::run
