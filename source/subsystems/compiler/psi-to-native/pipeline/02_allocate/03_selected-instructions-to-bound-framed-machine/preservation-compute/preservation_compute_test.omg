@@ -503,3 +503,115 @@ public machine test_high_unit_capacity_and_work_overflow_fail_closed()
     );
     require_ok(ovf_err.status == |pc|::PRES_ERR_WORK_OVERFLOW);
 }
+
+public machine test_fail_closed_filter_overflow_unknown_access_dup_views_and_unsorted_overlap()
+    satisfies PreservationComputeTests::run
+    crashes? Trap
+{
+    // 1. Overflowed CalleeSavedFilter conservatively returns true in is_callee_saved.
+    let overflow_filter: |pc|::CalleeSavedFilter = |pc|::CalleeSavedFilter { low_mask: 0u64, high_count: 0u64, overflow: true };
+    let empty_high: [u16; 1] = [0u16];
+    require_ok(|pc|::is_callee_saved(overflow_filter, @empty_high[..], 70u16));
+
+    // 2. Unknown op.access fails closed with PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW instead of skipping as ACCESS_USE.
+    let funcs: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 1u64, inst_start: 0u64, inst_end: 1u64, home_start: 0u64, home_end: 1u64 }];
+    let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 1u32, operand_start: 0u64, operand_end: 1u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
+    let bad_ops: [|pc|::OperandRow; 1] = [|pc|::OperandRow { block_id: 0u32, instruction_id: 1u32, operand_ordinal: 0u16, virtual_register: 1u32, access: 9u8, class_id: 1u16, has_fixed_view: false, fixed_view_id: 0u16 }];
+    let implicit_units: [u16; 1] = [0u16];
+    let homes: [|pc|::HomeRow; 1] = [|pc|::HomeRow { virtual_register: 1u32, class_id: 1u16, view_id: 10u16 }];
+    let views: [|pc|::PhysicalViewRow; 1] = [|pc|::PhysicalViewRow { view_id: 10u16, class_id: 1u16, write_start: 0u64, write_end: 0u64 }];
+    let view_write_units: [u16; 1] = [0u16];
+    let callee_saved: [u16; 1] = [3u16];
+    mutable high_scratch: [u16; 2] = [0u16, 0u16];
+    mutable home_scratch: [|pc|::HomeRow; 2] = [
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
+        |pc|::HomeRow { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 }
+    ];
+    mutable witness_out: [|pc|::WitnessRow; 2] = [
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        },
+        |pc|::WitnessRow {
+            function_index: 0u32,
+            unit: 0u16,
+            kind: 0u8,
+            block_id: 0u32,
+            instruction_id: 0u32,
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            home_view: 0u16
+        }
+    ];
+    mutable fn_units_scratch: [u16; 2] = [0u16, 0u16];
+
+    let bad_access_res: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+        true,
+        1u64,
+        1u64,
+        @funcs[..],
+        @insts[..],
+        @bad_ops[..],
+        @implicit_units[..],
+        @homes[..],
+        @views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        1u64,
+        100u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    require_ok(bad_access_res.status == |pc|::PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW);
+
+    // 3. Duplicate view_id in views fails closed with PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW.
+    let ok_ops: [|pc|::OperandRow; 1] = [|pc|::OperandRow { block_id: 0u32, instruction_id: 1u32, operand_ordinal: 0u16, virtual_register: 1u32, access: |pc|::ACCESS_DEF, class_id: 1u16, has_fixed_view: false, fixed_view_id: 0u16 }];
+    let dup_views: [|pc|::PhysicalViewRow; 2] = [
+        |pc|::PhysicalViewRow {
+            view_id: 10u16,
+            class_id: 1u16,
+            write_start: 0u64,
+            write_end: 0u64
+        },
+        |pc|::PhysicalViewRow {
+            view_id: 10u16,
+            class_id: 1u16,
+            write_start: 0u64,
+            write_end: 0u64
+        }
+    ];
+    let dup_view_res: |pc|::PreservationResult = |pc|::derive_callee_saved_requirements(
+        |pc|::POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1,
+        true,
+        1u64,
+        1u64,
+        @funcs[..],
+        @insts[..],
+        @ok_ops[..],
+        @implicit_units[..],
+        @homes[..],
+        @dup_views[..],
+        @view_write_units[..],
+        @callee_saved[..],
+        1u64,
+        100u64,
+        @mutable high_scratch[..],
+        @mutable home_scratch[..],
+        @mutable witness_out[..],
+        @mutable fn_units_scratch[..]
+    );
+    require_ok(dup_view_res.status == |pc|::PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW);
+
+    // 4. Unsorted unit span in sorted_units_overlap_csr conservatively reports overlap (true).
+    let unsorted_units: [u16; 4] = [5u16, 1u16, 1u16, 2u16];
+    require_ok(|pc|::sorted_units_overlap_csr(@unsorted_units[..], 0u64, 2u64, 2u64, 4u64));
+}
