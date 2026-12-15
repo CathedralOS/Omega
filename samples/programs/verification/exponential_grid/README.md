@@ -37,8 +37,15 @@ this less than 1 / k for any positive k.
 `packed_positive` checks its denominator. For positive indices m and n,
 `packed_regular` bounds the distance by 1/m + 1/n. Both samples extend to
 depth 6m + 6n. The rational triangle inequality combines the two extension
-bounds. These pointwise proofs check the sequence used by the real-number
-interface. Packaging them as universal evidence for `Real` remains open.
+bounds.
+
+[exponential_real.omg](exponential_real.omg) constructs an Omega `Real` from
+this sequence. The input represents half the requested argument. On the grid,
+use factor = index and gap = 512 − index. The resulting real is the limit
+of the squared Taylor sums at index / 512. The checker verifies positivity
+and regularity at fresh arbitrary indices before accepting the projection.
+The zero arguments in the final call select an instance of the helper.
+Its proof covers every index.
 
 The upper sum counts term 16 twice. The proof machine `bounded` establishes by induction
 that the denominator equals the tail numerator plus a natural remainder. With factor
@@ -112,8 +119,9 @@ one to each field gives the positive margin used by `stable_rounding`.
 
 The rounding theorem and the convergence proof now refer to the same
 sequence. Instantiating the prefix equations with the sixteen executable
-steps and identifying the limit with the real exponential remain separate
-mathematical arguments.
+steps still requires a separate argument. The Omega construction defines the
+exponential by its Taylor limit on this interval. The Lean theorem uses
+Mathlib’s independently defined exponential.
 The independent theorem below covers the real-valued error of the full grid.
 
 [Exponential.lean](Exponential.lean) proves a strict error below 1/2000000000 for the
@@ -130,6 +138,7 @@ With the repository toolchain installed, run the normal sample gate.
 ```sh
 sample=samples/programs/verification/exponential_grid
 timeout 30 omega --check --verify "$sample/exponential_series.omg" </dev/null
+timeout 1050 omega --check --verify "$sample/exponential_real.omg" </dev/null
 timeout 30 omega --check --verify "$sample/arithmetic.omg" </dev/null
 timeout 1800 mbx xtask sample-gate --filter "$sample" --no-cache </dev/null
 ```

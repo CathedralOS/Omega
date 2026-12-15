@@ -620,3 +620,66 @@ pub(super) fn render(
         _ => "?".to_owned(),
     }
 }
+
+impl Proving<'_> {
+    /// A fully applied citation has already met its premises at the call.
+    /// For an arrow conclusion, try its *statement* again with fresh inputs
+    /// in place of trailing variables. The instance alone proves nothing
+    /// about other inputs. Induction hypotheses stay at their smaller values.
+    pub(super) fn cited_arrow(
+        &mut self,
+        context: &Context,
+        frame: &Frame,
+        evidence: &[TermHandle],
+        citations: &[Citation],
+    ) -> Option<TermHandle> {
+        if matches!(self.arena.get(frame.goal), Term::Id { .. }) {
+            return None;
+        }
+        let maximum = citations
+            .iter()
+            .map(|citation| citation.arguments.len())
+            .max()?;
+        let binders =
+            arrow_binders(self.arena, context, frame.goal, maximum.try_into().ok()?).ok()?;
+        if binders == 0 {
+            return None;
+        }
+        for citation in citations {
+            let Evidence::Statement(statement) = citation.evidence else {
+                continue;
+            };
+            let Some(prefix) = citation.arguments.len().checked_sub(binders as usize) else {
+                continue;
+            };
+            let (fixed, inputs) = citation.arguments.split_at(prefix);
+            if !inputs
+                .iter()
+                .all(|&input| matches!(self.arena.get(input), Term::Variable(_)))
+            {
+                continue;
+            }
+            let arguments: Vec<_> = fixed
+                .iter()
+                .map(|&value| instantiate(self.arena, value, &frame.names))
+                .collect();
+            let head = constant(self.arena, statement);
+            let row = self.arena.apply_arguments(head, &arguments);
+            if let Ok(proof) = pointwise(
+                self.arena,
+                context,
+                self.definitions,
+                self.licenses,
+                Pointwise {
+                    goal: frame.goal,
+                    hypotheses: evidence.to_vec(),
+                    row,
+                    binders,
+                },
+            ) {
+                return Some(proof);
+            }
+        }
+        None
+    }
+}
