@@ -1,15 +1,23 @@
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use arguments/arguments.omg as args;
 use commands/read_file.omg as input;
+use {cli_subcommand_arguments}/cli_subcommand_arguments.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
+use {system}/arguments.omg as argv;
+use {system}/console.omg as out;
 use {system}/filesystem.omg as fs;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vm;
+
+const REWRITE_FAILURE_EXIT: i32 = 200i32;
+
+public domain RewriteWorkspaceMemory::Storage;
 
 machine read_error(
     path: @[u8],
@@ -181,6 +189,276 @@ public machine parse_file(
             };
             |input|::release(move buffer);
             (success)
+        }
+    }
+}
+
+machine target_name_is_known(
+    target_name: @[u8]
+) -> bool {
+    |tokens|::bytes_equal(target_name, "linux_x86_64") || |tokens|::bytes_equal(target_name, "linux_arm64") || |tokens|::bytes_equal(target_name, "macos_arm64")
+        || |tokens|::bytes_equal(target_name, "macos_x86_64") || |tokens|::bytes_equal(target_name, "windows_x86_64") || |tokens|::bytes_equal(
+        target_name,
+        "windows_arm64"
+    ) || |tokens|::bytes_equal(target_name, "wasm32") || |tokens|::bytes_equal(target_name, "uefi_x86_64") || |tokens|::bytes_equal(target_name, "uefi_arm64")
+        || |tokens|::bytes_equal(target_name, "freestanding_x86_64") || |tokens|::bytes_equal(target_name, "freestanding_arm64")
+}
+
+public machine write_rewrite_roster_usage(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let header: @[u8] = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\n";
+    mutable roster: [u8; 512];
+    let written: |src|::RewriteExecutionOutcome = |src|::RewriteExecutionOutcome {
+        status: 0u8,
+        plan_status: 0u8,
+        edit_count: 0u64,
+        written_length: |src|::write_rewrite_rule_roster(@mutable roster[..]).written_length,
+        changed: false
+    };
+    let roster_len: u64 = match written.written_length <= roster.length {
+        true -> written.written_length,
+        false -> roster.length
+    };
+    match error {
+        true -> {
+            |err|::ErrorConsole::write(header);
+            |err|::ErrorConsole::write_line(@roster[0u64..roster_len]);
+        },
+        false -> {
+            |out|::Console::write(header);
+            |out|::Console::write_line(@roster[0u64..roster_len]);
+        }
+    };
+}
+
+machine preflight_rewrite_in_slots(
+    path: @[u8],
+    bytes: @[u8],
+    rule_mask: u8,
+    slots: @mutable [|src|::SourceWorkspace]
+) -> |src|::RewritePreflightOutcome {
+    transition slots.length > 0u64 {
+        false ->
+            |src|::RewritePreflightOutcome {
+                status: |src|::REWRITE_EXEC_ERR_TOKEN_OVERFLOW,
+                has_candidates: false,
+                token_count: 0u64,
+                transaction_status: 0u8
+            },
+        true -> |src|::preflight_source_rewrite(path, bytes, rule_mask, @mutable slots[0u64])
+    }
+}
+
+machine run_rewrite_on_bytes(
+    path: @[u8],
+    bytes: @[u8],
+    rule_mask: u8
+) -> i32
+    reaches |process|::StandardError + |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+{
+    transition !parse_bytes(path, bytes) {
+        true -> REWRITE_FAILURE_EXIT,
+        false -> {
+            let workspace_size: u64 = size_of::<|src|::SourceWorkspace>();
+            let rounded_bytes: u64 = |vm|::page_round_up_4k(workspace_size);
+            transition rounded_bytes >= workspace_size && rounded_bytes > 0u64 {
+                false -> {
+                    |err|::ErrorConsole::write_line("omega: cannot size rewrite workspace");
+                    REWRITE_FAILURE_EXIT
+                },
+                true -> {
+                    transition |vm|::VirtualMemoryHost::try_allocate(rounded_bytes) {
+                        |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+                            |err|::ErrorConsole::write_line("omega: cannot allocate rewrite workspace");
+                            REWRITE_FAILURE_EXIT
+                        },
+                        |vm|::VirtualMemoryResult::Ok { extent } -> {
+                            mutable storage: |run|::Run<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace> in |run|::Run::Live<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace> = |run|::Run::initialize_zeroed::<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace>(move extent);
+                            let preflight: |src|::RewritePreflightOutcome = preflight_rewrite_in_slots(
+                                path,
+                                bytes,
+                                rule_mask,
+                                |run|::Run::as_mut_slice::<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace>(@mutable storage)
+                            );
+                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace>(move storage);
+                            |vm|::VirtualMemoryHost::deallocate(move retired);
+                            transition preflight.status != |src|::REWRITE_EXEC_OK || preflight.transaction_status != 0u8 {
+                                true -> {
+                                    |err|::ErrorConsole::write(path);
+                                    |err|::ErrorConsole::write_line(": rewrite preflight rejected source or path");
+                                    REWRITE_FAILURE_EXIT
+                                },
+                                false -> {
+                                    transition preflight.has_candidates {
+                                        true -> {
+                                            |err|::ErrorConsole::write_line("omega: semantic rewrite analysis for candidate clauses is not yet available in the hosted compiler");
+                                            REWRITE_FAILURE_EXIT
+                                        },
+                                        false -> 0i32
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine run_rewrite(
+    request: |args|::RewriteRequest
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable target_buf: [u8; 128];
+    let target_ok: bool = match request.has_target {
+        false -> true,
+        true ->
+            match |argv|::ProcessArgumentReader::read_argument(request.target_arg_index, @mutable target_buf[..]) {
+                |argv|::ArgumentRead::Ok { length } -> length <= target_buf.length && target_name_is_known(@target_buf[0u64..length]),
+                _ -> false
+            }
+    };
+    transition !target_ok {
+        true -> {
+            |err|::ErrorConsole::write_line("omega: unknown target for source rewrite");
+            REWRITE_FAILURE_EXIT
+        },
+        false -> {
+            mutable path_buf: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= path_buf.length {
+                        false -> {
+                            |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
+                            REWRITE_FAILURE_EXIT
+                        },
+                        true -> {
+                            let path: @[u8] = @path_buf[0u64..length];
+                            let loaded: |input|::Result = blocks? |input|::read(path);
+                            transition loaded {
+                                |input|::Result::Failed { kind } -> {
+                                    read_error(path, kind);
+                                    REWRITE_FAILURE_EXIT
+                                },
+                                |input|::Result::OutOfMemory -> {
+                                    |err|::ErrorConsole::write_line("omega: cannot allocate source storage");
+                                    REWRITE_FAILURE_EXIT
+                                },
+                                |input|::Result::Loaded { buffer, length as byte_length } -> {
+                                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+                                    let exit_code: i32 = match byte_length <= storage.length {
+                                        true -> run_rewrite_on_bytes(path, @storage[0u64..byte_length], request.rule_mask),
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("omega: invalid source length");
+                                            REWRITE_FAILURE_EXIT
+                                        }
+                                    };
+                                    |input|::release(move buffer);
+                                    exit_code
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    |err|::ErrorConsole::write_line("omega: could not read rewrite source path");
+                    REWRITE_FAILURE_EXIT
+                }
+            }
+        }
+    }
+}
+
+public machine run_complexity(
+    request: |args|::ComplexityRequest
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable target_buf: [u8; 128];
+    let target_ok: bool = match request.has_target {
+        false -> true,
+        true ->
+            match |argv|::ProcessArgumentReader::read_argument(request.target_arg_index, @mutable target_buf[..]) {
+                |argv|::ArgumentRead::Ok { length } -> length <= target_buf.length && target_name_is_known(@target_buf[0u64..length]),
+                _ -> false
+            }
+    };
+    transition !target_ok {
+        true -> {
+            |err|::ErrorConsole::write_line("omega: unknown target for source complexity");
+            1i32
+        },
+        false -> {
+            let preflight: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(
+                request.has_analysis_limit,
+                request.analysis_limit,
+                request.has_budget,
+                request.budget
+            );
+            transition preflight.status != 0u8 || preflight.effective_limit == 0u64 {
+                true -> {
+                    |err|::ErrorConsole::write_line("omega: complexity analysis limit must be positive");
+                    1i32
+                },
+                false -> {
+                    mutable path_buf: [u8; 4096];
+                    let compare_ok: bool = match request.has_compare {
+                        false -> true,
+                        true ->
+                            match |argv|::ProcessArgumentReader::read_argument(request.compare_arg_index, @mutable path_buf[..]) {
+                                |argv|::ArgumentRead::Ok { length } ->
+                                    match length <= path_buf.length {
+                                        true -> blocks? parse_file(@path_buf[0u64..length]),
+                                        false -> false
+                                    },
+                                _ -> false
+                            }
+                    };
+                    transition !compare_ok {
+                        true -> 1i32,
+                        false ->
+                            match |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable path_buf[..]) {
+                                |argv|::ArgumentRead::Ok { length } -> {
+                                    transition length <= path_buf.length {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("omega: could not read complexity source path");
+                                            1i32
+                                        },
+                                        true -> {
+                                            let root_valid: bool = blocks? parse_file(@path_buf[0u64..length]);
+                                            transition !root_valid {
+                                                true -> 1i32,
+                                                false -> {
+                                                    |err|::ErrorConsole::write_line("omega: source complexity lowering is not yet available in the hosted compiler");
+                                                    1i32
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    |err|::ErrorConsole::write_line("omega: could not read complexity source path");
+                                    1i32
+                                }
+                            }
+                    }
+                }
+            }
         }
     }
 }
