@@ -1,6 +1,5 @@
 use {omega}/build/dependency.omg;
 use checked_program_to_psi_test.omg as stage07_tests;
-use publish_psi_test.omg as publish_tests;
 use publish_canonical_psiart_test.omg as canonical_tests;
 
 machine build(
@@ -13,7 +12,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/type_system_indices" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/checked-program" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/published-target-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "accepted_production" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_bindings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "build_companions" }));
@@ -32,6 +30,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source_selections" }));
     _ = builder.tests.group::<|stage07_tests|::CheckedProgramToPsiTests::run>();
-    _ = builder.tests.group::<|publish_tests|::PublishPsiTests::run>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::run, |canonical_tests|::with_canonical_psiart_bufs>();
 }
