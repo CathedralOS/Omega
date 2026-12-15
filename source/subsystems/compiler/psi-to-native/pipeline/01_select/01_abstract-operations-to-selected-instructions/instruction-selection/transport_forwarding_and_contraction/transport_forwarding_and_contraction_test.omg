@@ -36,6 +36,10 @@ public machine test_local_slot_forwarding_and_dead_view_cleanup()
 
     assert_true(|tfc|::ranges_intersect(8u64, 8u64, 12u64, 4u64));
     assert_true(!|tfc|::ranges_intersect(0u64, 8u64, 8u64, 8u64));
+    assert_true(!|tfc|::ranges_intersect(8u64, 0u64, 8u64, 4u64));
+    assert_true(!|tfc|::ranges_intersect(8u64, 4u64, 8u64, 0u64));
+    assert_true(|tfc|::ranges_intersect(18446744073709551600u64, 16u64, 18446744073709551610u64, 8u64));
+    assert_true(!|tfc|::ranges_intersect(18446744073709551600u64, 8u64, 18446744073709551608u64, 8u64));
 
     assert_true(|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::ValueDef));
     assert_true(!|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::InstructionScratch));

@@ -209,6 +209,18 @@ public machine test_loop_header_detection_identity_and_sparse()
     let arm_res: |cel|::LoopHeadersResult = |cel|::detect_x86_64_loop_headers(|cel|::ARCH_AARCH64, ids, 4u64, edges, 2u64);
     assert_true(!arm_res.used_identity_fast_path && !arm_res.headers[1u64]);
 
+    // Compact loop entry clears alignment only when the adjacent physical predecessor ends
+    // with a zero-byte elided jump targeting the header block's ID.
+    let compact_ids: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let elided_flags: [bool; 4] = [true, false, true, false];
+    let elided_targets: [u64; 4] = [20u64, 30u64, 99u64, 0u64];
+    mutable compact_headers: [bool; 4] = [false, true, true, true];
+    |cel|::clear_elided_fallthrough_loop_headers(@compact_ids[..], @elided_flags[..], @elided_targets[..], @mutable compact_headers[..]);
+    assert_true(!compact_headers[0u64]);
+    assert_true(!compact_headers[1u64]);
+    assert_true(compact_headers[2u64]);
+    assert_true(compact_headers[3u64]);
+
     // Sorted unique machine index lookup & deduplication (mirrors code_layout.rs).
     let index_rows: [|cel|::MachineIndexEntry; 4] = [
         |cel|::MachineIndexEntry { machine_id: 2u64, entry_index: 10u64 },

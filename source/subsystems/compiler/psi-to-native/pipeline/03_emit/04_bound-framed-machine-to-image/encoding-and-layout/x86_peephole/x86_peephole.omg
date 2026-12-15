@@ -183,6 +183,24 @@ public machine flip_sete_to_setne(
     }
 }
 
+// CMOVcc preserves flags. A full-width register self move also preserves
+// the destination for either condition. A 32-bit destination zero-extends
+// and a memory source can fault even when the condition is false.
+// 1:1 port of `x86_peephole.rs::is_conditional_self_move64`.
+public machine match_conditional_self_move64(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length == 4u64 {
+        false -> false,
+        true -> {
+            let rex: u8 = bytes[0u64];
+            let op: u8 = bytes[2u64];
+            let modrm: u8 = bytes[3u64];
+            (rex == 0x48u8 || rex == 0x4du8) && bytes[1u64] == 0x0fu8 && op >= 0x40u8 && op <= 0x4fu8 && (modrm >> 6u8) == 3u8 && ((modrm >> 3u8) & 7u8) == (modrm & 7u8)
+        }
+    }
+}
+
 public machine match_movzbl_same_reg(
     bytes: @[u8],
     target: u8
