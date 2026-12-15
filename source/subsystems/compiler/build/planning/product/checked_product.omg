@@ -74,8 +74,8 @@ public machine target_pointer_size(
     profile: u8
 ) -> u8 {
     let bits: |catalog|::OptU32 = |catalog|::profile_address_bits(profile);
-    match bits.some {
-        true -> (bits.value / 8u32) as u8,
+    match bits.some && bits.value <= 255u32 {
+        true -> (bits.value as u8) / 8u8,
         false -> 0u8
     }
 }
