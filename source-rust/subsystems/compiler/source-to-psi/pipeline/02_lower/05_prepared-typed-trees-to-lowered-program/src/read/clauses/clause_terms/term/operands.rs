@@ -29,6 +29,94 @@ impl Program<'_> {
             _ => None,
         };
         let operand = match (table.expression(expression), expected) {
+            // Applying a prefix of a transparent definition leaves a function.
+            // Preserve its declaration and supplied operands for kernel beta
+            // reduction. This path has no executable callback realization.
+            (
+                ExpressionNode::Call(call),
+                Some(ValueType::Scalar(ScalarType::Callable(contract), _)),
+            ) if self.mathematical
+                && let Some((_, definition)) = self.mathematical_definition(call.target_symbol)
+                && matches!(
+                    definition.body,
+                    crate::source_state::mathematical::MathematicalBody::Definition(_)
+                )
+                && definition.binders.is_empty()
+                && definition.application.is_none() =>
+            {
+                use crate::source_state::mathematical::MathematicalType;
+                self.served(id, definition.symbol)?;
+                self.visible_declaration_to(id, definition.symbol, definition.is_public)?;
+                self.applies_nothing(
+                    id,
+                    call.target_symbol,
+                    call.authored_machine_application,
+                    &call.machine_arguments,
+                )?;
+                if call.receiver.is_valid()
+                    || !call.evidence_arguments.is_empty()
+                    || call
+                        .operational_acknowledgement
+                        .has_waiting_acknowledgement()
+                    || call.runtime_call.is_some()
+                {
+                    return Err(violation(
+                        "a mathematical prefix must be a direct mathematical application",
+                    ));
+                }
+                let actuals = table.expression_handles(call.arguments);
+                let formals = typed.mathematical_parameters(definition.parameters);
+                let mut arguments = Vec::with_capacity(actuals.len());
+                if actuals.len() > formals.len() {
+                    return Err(violation("too many arguments for a mathematical prefix"));
+                }
+                let ordinary = |this: &mut Self, ty| {
+                    let MathematicalType::Ordinary(reference) = typed.mathematical_type(ty) else {
+                        return Err(unavailable(
+                            "dependent mathematical prefix in a callable argument",
+                        ));
+                    };
+                    this.value_type(id, *reference)
+                };
+                let result = ordinary(self, definition.result)?;
+                let domains = formals
+                    .iter()
+                    .skip(actuals.len())
+                    .map(|formal| ordinary(self, formal.ty))
+                    .collect::<Checked<Vec<_>>>()?;
+                let required = &self
+                    .callables
+                    .contracts
+                    .get(contract)
+                    .ok_or_else(|| identity("mathematical prefix lost its callable contract"))?
+                    .signature;
+                if domains.is_empty()
+                    || required.parameters != domains
+                    || required.result != Some(result)
+                {
+                    return Err(violation(
+                        "mathematical prefix does not match the required function type",
+                    ));
+                }
+                for (formal, &actual) in formals.iter().zip(actuals) {
+                    let domain = ordinary(self, formal.ty)?;
+                    arguments.push(
+                        self.clause_term(id, scope, actual, ClauseUse::Operand(domain, values))?
+                            .operand(id)?,
+                    );
+                }
+                ClauseOperand::Application {
+                    declaration: ClauseDeclaration::Source {
+                        member: (
+                            definition.symbol.arena_index(),
+                            definition.symbol.generation(),
+                        ),
+                        supplier: None,
+                    },
+                    arguments,
+                }
+            }
+
             // The value a for-every definition being read binds.
             (ExpressionNode::Name(path), _)
                 if !path.static_application.is_valid()
