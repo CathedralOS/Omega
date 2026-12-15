@@ -25,7 +25,9 @@ public data Branch [copy] {
     right: Operand;
 }
 
-machine operand(
+// Arithmetic and comparison edges both need the full carrier interval
+// when a checked unsigned value has no narrower fact yet.
+public machine operand(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     verdict: @|checks|::CheckedProgramVerdict,
