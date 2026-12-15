@@ -164,6 +164,12 @@ public data CopyEnvCaps [copy] {
 // 1. Incoming stack-argument slot matching (`match_incoming_slot`)
 // =========================================================================
 
+machine is_valid_outgoing_role(
+    role: u64
+) -> bool {
+    role == OUTGOING_ROLE_ARGUMENT || role == OUTGOING_ROLE_RETURN
+}
+
 machine match_incoming_slot_loop(
     outgoing_slots: @[OutgoingArgumentSlotRow; 16],
     slot_count: u64,
@@ -182,46 +188,51 @@ machine match_incoming_slot_loop(
     transition slot_index < slot_count {
         true -> {
             let slot: OutgoingArgumentSlotRow = outgoing_slots[slot_index];
-            let fits: bool = match slot.role == OUTGOING_ROLE_ARGUMENT && abi_stack_byte_offset >= slot.abi_stack_byte_offset {
-                false -> false,
-                true -> {
-                    let rel: u64 = abi_stack_byte_offset - slot.abi_stack_byte_offset;
-                    rel < slot.byte_size && byte_offset <= slot.byte_size && rel <= slot.byte_size - byte_offset
-                }
-            };
-            match fits {
-                true ->
-                    match match_count > 0 {
-                        true -> IncomingSlotMatchResult { matched: false, slot_index: slot_count, resolved_offset: 0 },
-                        _ -> {
+            transition !is_valid_outgoing_role(slot.role) {
+                true -> IncomingSlotMatchResult { matched: false, slot_index: slot_count, resolved_offset: 0 },
+                _ -> {
+                    let fits: bool = match slot.role == OUTGOING_ROLE_ARGUMENT && abi_stack_byte_offset >= slot.abi_stack_byte_offset {
+                        false -> false,
+                        true -> {
                             let rel: u64 = abi_stack_byte_offset - slot.abi_stack_byte_offset;
-                            let resolved_off: u64 = match byte_offset <= 18446744073709551615 - rel {
-                                true -> rel + byte_offset,
-                                _ -> 0
-                            };
+                            rel < slot.byte_size && byte_offset <= slot.byte_size && rel <= slot.byte_size - byte_offset
+                        }
+                    };
+                    match fits {
+                        true ->
+                            match match_count > 0 {
+                                true -> IncomingSlotMatchResult { matched: false, slot_index: slot_count, resolved_offset: 0 },
+                                _ -> {
+                                    let rel: u64 = abi_stack_byte_offset - slot.abi_stack_byte_offset;
+                                    let resolved_off: u64 = match byte_offset <= 18446744073709551615 - rel {
+                                        true -> rel + byte_offset,
+                                        _ -> 0
+                                    };
+                                    match_incoming_slot_loop(
+                                        outgoing_slots,
+                                        slot_count,
+                                        abi_stack_byte_offset,
+                                        byte_offset,
+                                        slot_index + 1,
+                                        match_count + 1,
+                                        slot_index,
+                                        resolved_off
+                                    )
+                                }
+                            },
+                        _ ->
                             match_incoming_slot_loop(
                                 outgoing_slots,
                                 slot_count,
                                 abi_stack_byte_offset,
                                 byte_offset,
                                 slot_index + 1,
-                                match_count + 1,
-                                slot_index,
-                                resolved_off
+                                match_count,
+                                matched_slot_index,
+                                matched_offset
                             )
-                        }
-                    },
-                _ ->
-                    match_incoming_slot_loop(
-                        outgoing_slots,
-                        slot_count,
-                        abi_stack_byte_offset,
-                        byte_offset,
-                        slot_index + 1,
-                        match_count,
-                        matched_slot_index,
-                        matched_offset
-                    )
+                    }
+                }
             }
         },
         _ ->
@@ -310,7 +321,13 @@ machine check_callee_outgoing_single_site_loop(
     transition slot_index < slot_count {
         true -> {
             let slot: OutgoingArgumentSlotRow = slots[slot_index];
-            match slot.invocation_site_id != first_site || duplicate_callee_outgoing_key_loop(slots, slot_index, slot.argument_index, slot.role, 0) {
+            match !is_valid_outgoing_role(slot.role) || slot.invocation_site_id != first_site || duplicate_callee_outgoing_key_loop(
+                    slots,
+                    slot_index,
+                    slot.argument_index,
+                    slot.role,
+                    0
+                ) {
                 true -> false,
                 _ -> check_callee_outgoing_single_site_loop(slots, slot_count, first_site, slot_index + 1)
             }
@@ -489,21 +506,30 @@ public machine check_instruction_inline_safety(
 ) -> bool
     requires outgoing_slot_count <= MAX_OUTGOING_SLOTS
 {
-    match inst.frame_slot_kind == FRAME_SLOT_LOCAL || inst.frame_slot_kind == FRAME_SLOT_OUTGOING {
-        true -> inst.slot_present_in_map,
+    let image_ok: bool = inst.image_ref_kind == IMAGE_REF_NONE || inst.image_ref_kind == IMAGE_REF_BYTE_LITERAL || inst.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL;
+    transition inst.is_dedicated_local || inst.is_normalized_foreign_call || !image_ok {
+        true -> false,
         _ ->
-            match inst.frame_slot_kind == FRAME_SLOT_ACTIVATION_BASE {
+            match inst.frame_slot_kind == FRAME_SLOT_NONE {
                 true -> true,
                 _ ->
-                    match inst.frame_slot_kind == FRAME_SLOT_INCOMING {
-                        true ->
-                            inst.allows_incoming && match_incoming_slot(
-                                outgoing_slots,
-                                outgoing_slot_count,
-                                inst.incoming_abi_stack_byte_offset,
-                                inst.incoming_byte_offset
-                            ).matched,
-                        _ -> !inst.is_dedicated_local && !inst.is_normalized_foreign_call && inst.image_ref_kind != IMAGE_REF_FUNCTION_SCOPED
+                    match inst.frame_slot_kind == FRAME_SLOT_LOCAL || inst.frame_slot_kind == FRAME_SLOT_OUTGOING {
+                        true -> inst.slot_present_in_map,
+                        _ ->
+                            match inst.frame_slot_kind == FRAME_SLOT_ACTIVATION_BASE {
+                                true -> true,
+                                _ ->
+                                    match inst.frame_slot_kind == FRAME_SLOT_INCOMING {
+                                        true ->
+                                            inst.allows_incoming && match_incoming_slot(
+                                                outgoing_slots,
+                                                outgoing_slot_count,
+                                                inst.incoming_abi_stack_byte_offset,
+                                                inst.incoming_byte_offset
+                                            ).matched,
+                                        _ -> false
+                                    }
+                            }
                     }
             }
     }
@@ -526,7 +552,8 @@ public machine can_copy_value(
 // 1:1 port of `compute_callee_cycles` fast-exit & cycle classification over a
 // flat CSR CFG (`succ_offsets`, `succ_targets`): returns a 64-bit bitmask of
 // blocks participating in a cycle (either self-loop or multi-block SCC) and
-// writes exact `pred_counts_out`.
+// writes exact `pred_counts_out`. Corrupted CSR spans or out-of-bounds targets
+// fail closed by marking all blocks in-cycle without mutating `pred_counts_out`.
 public machine compute_callee_cycles_csr(
     block_count: u64,
     succ_offsets: @[u64],
@@ -535,11 +562,77 @@ public machine compute_callee_cycles_csr(
 ) -> u64
     requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length
 {
-    zero_counts(block_count, pred_counts_out, 0u64);
-    let self_loop_mask: u64 = scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, 0u64, 0u64);
-    match block_count <= 1u64 {
-        true -> self_loop_mask,
-        false -> collect_cycle_blocks(block_count, succ_offsets, succ_targets, self_loop_mask, 0u64)
+    match !csr_is_valid(block_count, succ_offsets, succ_targets, 0u64) {
+        true -> all_blocks_mask(block_count),
+        false -> {
+            zero_counts(block_count, pred_counts_out, 0u64);
+            let self_loop_mask: u64 = scan_preds_and_self_loops(block_count, succ_offsets, succ_targets, pred_counts_out, 0u64, 0u64);
+            match block_count <= 1u64 {
+                true -> self_loop_mask,
+                false -> collect_cycle_blocks(block_count, succ_offsets, succ_targets, self_loop_mask, 0u64)
+            }
+        }
+    }
+
+    machine all_blocks_mask(
+        block_count: u64
+    ) -> u64
+        requires block_count <= 64u64
+    {
+        transition block_count == 0u64 {
+            true -> 0u64,
+            false -> {
+                transition block_count == 64u64 {
+                    true -> 18446744073709551615u64,
+                    false -> (1u64 << block_count) - 1u64
+                }
+            }
+        }
+    }
+
+    machine csr_edges_valid(
+        block_count: u64,
+        succ_targets: @[u64],
+        edge_index: u64,
+        edge_end: u64
+    ) -> bool
+        requires edge_index <= edge_end && edge_end <= succ_targets.length
+        terminates by edge_end - edge_index
+    {
+        transition edge_index < edge_end {
+            false -> true,
+            true ->
+                match succ_targets[edge_index] < block_count {
+                    true -> csr_edges_valid(block_count, succ_targets, edge_index + 1u64, edge_end),
+                    false -> false
+                }
+        }
+    }
+
+    machine csr_is_valid(
+        block_count: u64,
+        succ_offsets: @[u64],
+        succ_targets: @[u64],
+        src_block: u64
+    ) -> bool
+        requires block_count <= 64u64 && block_count < succ_offsets.length && src_block <= block_count
+        terminates by block_count - src_block
+    {
+        transition src_block < block_count {
+            false -> true,
+            true -> {
+                let start_offset: u64 = succ_offsets[src_block];
+                let end_offset: u64 = succ_offsets[src_block + 1u64];
+                transition start_offset <= end_offset && end_offset <= succ_targets.length {
+                    false -> false,
+                    true ->
+                        match csr_edges_valid(block_count, succ_targets, start_offset, end_offset) {
+                            true -> csr_is_valid(block_count, succ_offsets, succ_targets, src_block + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
     }
 
     machine zero_counts(
@@ -765,8 +858,39 @@ public machine count_sparse_block_params(
     entries: @[SparseBlockParamEntry],
     target_block: u64
 ) -> u64 {
-    let start_index: u64 = lower_bound_block(entries, target_block, 0u64, entries.length);
-    count_run(entries, target_block, start_index, 0u64)
+    match !sparse_entries_sorted(entries) {
+        true -> 18446744073709551615u64,
+        false -> {
+            let start_index: u64 = lower_bound_block(entries, target_block, 0u64, entries.length);
+            count_run(entries, target_block, start_index, 0u64)
+        }
+    }
+
+    machine sparse_entries_sorted(
+        entries: @[SparseBlockParamEntry]
+    ) -> bool {
+        transition entries.length <= 1u64 {
+            true -> true,
+            false -> scan(entries, 1u64)
+        }
+
+        machine scan(
+            xs: @[SparseBlockParamEntry],
+            idx: u64
+        ) -> bool
+            requires idx >= 1u64 && idx <= xs.length
+            terminates by xs.length - idx
+        {
+            transition idx < xs.length {
+                false -> true,
+                true ->
+                    match xs[idx - 1u64].block_index <= xs[idx].block_index {
+                        true -> scan(xs, idx + 1u64),
+                        false -> false
+                    }
+            }
+        }
+    }
 
     machine lower_bound_block(
         entries: @[SparseBlockParamEntry],

@@ -77,6 +77,22 @@ public machine test_callee_cycles_and_parallel_copy_hazards()
     ];
     let haz: |ip|::CopyHazardSummary = |ip|::analyze_parallel_copy_hazards(@pairs[..], 4u64);
     require_true(haz.temp_count == 2u64 && haz.total_copies == 6u64);
+
+    // Negative twins: succ_count > 2 and OOB successor fail closed without mutating outputs.
+    preds[0u64] = 99u64;
+    in_cycle[0u64] = true;
+    let bad_succ_count: [|ip|::CfgBlock; 2] = [
+        |ip|::CfgBlock { succ_0: 1u64, succ_1: 0u64, succ_count: 3u64 },
+        |ip|::CfgBlock { succ_0: 0u64, succ_1: 0u64, succ_count: 0u64 }
+    ];
+    require_true(!|ip|::analyze_callee_cycles(@bad_succ_count[..], 2u64, @mutable preds[..], @mutable in_cycle[..]));
+    require_true(preds[0u64] == 99u64 && in_cycle[0u64]);
+    let oob_succ: [|ip|::CfgBlock; 2] = [
+        |ip|::CfgBlock { succ_0: 1u64, succ_1: 0u64, succ_count: 1u64 },
+        |ip|::CfgBlock { succ_0: 7u64, succ_1: 0u64, succ_count: 1u64 }
+    ];
+    require_true(!|ip|::analyze_callee_cycles(@oob_succ[..], 2u64, @mutable preds[..], @mutable in_cycle[..]));
+    require_true(preds[0u64] == 99u64 && in_cycle[0u64]);
 }
 
 public machine test_machine_index_and_bottom_up_tarjan_order()
@@ -492,10 +508,13 @@ public machine test_eligibility_incoming_slots_and_byte_literal_budget()
     shared_bad.shared_call_op = true;
     require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@shared_bad));
 
-    // Two distinct outgoing invocation sites in callee are refused.
+    // Two distinct outgoing invocation sites or unknown slot role in callee are refused.
     mutable two_sites: |elig|::CallerSiteEligibilityInput = site;
     two_sites.callee_outgoing_slots[1].invocation_site_id = 10;
     require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@two_sites));
+    mutable bad_role_site: |elig|::CallerSiteEligibilityInput = site;
+    bad_role_site.callee_outgoing_slots[1].role = 99;
+    require_true(!|elig|::check_caller_site_and_outgoing_aliasing(@bad_role_site));
 }
 
 public machine test_eligibility_joins_demotion_and_safety()
@@ -554,7 +573,20 @@ public machine test_eligibility_joins_demotion_and_safety()
     mutable inst_in: |elig|::InlineSafetyInstructionInput;
     inst_in.image_ref_kind = |elig|::IMAGE_REF_BYTE_LITERAL;
     require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    inst_in.image_ref_kind = |elig|::IMAGE_REF_INLINED_BYTE_LITERAL;
+    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
     inst_in.image_ref_kind = |elig|::IMAGE_REF_FUNCTION_SCOPED;
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    inst_in.image_ref_kind = 99;
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    // Dedicated local and unknown frame_slot_kind fail closed even with a mapped slot.
+    inst_in.image_ref_kind = |elig|::IMAGE_REF_NONE;
+    inst_in.frame_slot_kind = |elig|::FRAME_SLOT_LOCAL;
+    inst_in.slot_present_in_map = true;
+    inst_in.is_dedicated_local = true;
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    inst_in.is_dedicated_local = false;
+    inst_in.frame_slot_kind = 99;
     require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
 
     mutable caps: |elig|::CopyEnvCaps;
@@ -593,6 +625,15 @@ public machine test_callee_cycles_csr_and_sparse_block_params()
     require_true(cfg_cycles == ((1u64 << 1u64) | (1u64 << 2u64)));
     require_true(cfg_preds[0u64] == 0u64 && cfg_preds[1u64] == 2u64 && cfg_preds[2u64] == 1u64 && cfg_preds[3u64] == 1u64);
 
+    // Negative twins: corrupted CSR span and OOB target fail closed (all blocks in-cycle) without mutating preds.
+    cfg_preds[0u64] = 77u64;
+    let bad_span_offsets: [u64; 5] = [0u64, 3u64, 1u64, 4u64, 4u64];
+    require_true(|elig|::compute_callee_cycles_csr(4u64, @bad_span_offsets[..], @cfg_targets[..], @mutable cfg_preds[..]) == 15u64);
+    require_true(cfg_preds[0u64] == 77u64);
+    let oob_targets: [u64; 4] = [1u64, 2u64, 9u64, 1u64];
+    require_true(|elig|::compute_callee_cycles_csr(4u64, @cfg_offsets[..], @oob_targets[..], @mutable cfg_preds[..]) == 15u64);
+    require_true(cfg_preds[0u64] == 77u64);
+
     // 4. Sparse sorted (block_index, register_index) block-parameter counts.
     let params: [|elig|::SparseBlockParamEntry; 3] = [
         |elig|::SparseBlockParamEntry { block_index: 1u64, register_index: 4u64 },
@@ -604,4 +645,11 @@ public machine test_callee_cycles_csr_and_sparse_block_params()
     require_true(|elig|::count_sparse_block_params(@params[..], 2u64) == 0u64);
     require_true(|elig|::count_sparse_block_params(@params[..], 3u64) == 1u64);
     require_true(|elig|::count_sparse_block_params(@params[..], 7u64) == 0u64);
+
+    // Unsorted sparse entries fail closed with U64_MAX instead of undercounting.
+    let unsorted_params: [|elig|::SparseBlockParamEntry; 2] = [
+        |elig|::SparseBlockParamEntry { block_index: 3u64, register_index: 12u64 },
+        |elig|::SparseBlockParamEntry { block_index: 1u64, register_index: 4u64 }
+    ];
+    require_true(|elig|::count_sparse_block_params(@unsorted_params[..], 1u64) == 18446744073709551615u64);
 }
