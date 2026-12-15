@@ -1,0 +1,43 @@
+use tree_inventory.omg as inventory;
+
+public trait TreeInventoryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        false -> {
+            crash Trap;
+        },
+        true -> {}
+    }
+}
+
+public machine test_full_paths_and_duplicate_rejection()
+    satisfies TreeInventoryTests::run
+    crashes? Trap
+{
+    mutable entries: [|inventory|::Entry; 4];
+    entries[0] = |inventory|::Entry { start: 0, end: 3, directory: false };
+    entries[1] = |inventory|::Entry { start: 3, end: 4, directory: false };
+    entries[2] = |inventory|::Entry { start: 4, end: 9, directory: false };
+    entries[3] = |inventory|::Entry { start: 9, end: 10, directory: true };
+    assert_true(|inventory|::sort(@mutable entries[..], "a/xza.txta"));
+    assert_true(entries[0].directory && entries[0].start == 9 && entries[1].start == 4 && entries[2].start == 0 && entries[3].start == 3);
+    assert_true(!|inventory|::sort(@mutable entries[..], "a/xaa.txta"));
+}
+
+public machine test_empty_and_invalid_spans()
+    satisfies TreeInventoryTests::run
+    crashes? Trap
+{
+    mutable entries: [|inventory|::Entry; 1];
+    assert_true(|inventory|::sort(@mutable entries[0u64..0u64], ""));
+    entries[0] = |inventory|::Entry { start: 0, end: 2, directory: true };
+    assert_true(!|inventory|::sort(@mutable entries[..], "a"));
+}

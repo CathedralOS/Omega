@@ -20,6 +20,7 @@ use {package_manager_review_compare}/merge.omg as compare_merge;
 use {package_manager_review_compare}/replacements.omg as compare_replacements;
 use {package_manager_review_inspect}/package_report.omg;
 use {package_manager_review_inspect}/rendering.omg as review_render;
+use {package_manager_review_inspect}/source_report.omg;
 use {package_manager_review_inspect}/source_request.omg as source_inspect;
 use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;
 use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
@@ -2160,36 +2161,20 @@ public machine render_local_source_audit_report(
 {
     mutable pool: [u8; 4200];
     mutable pool_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-    let status_kind: u8 = |review_render|::writer_push(@mutable pool_writer, @mutable pool[..], "local");
-    let kind_len: u64 = pool_writer.len;
-    let locator_start: u64 = pool_writer.len;
-    let status_locator: u8 = match status_kind == |review_render|::RENDER_OK {
-        true -> |review_render|::writer_push(@mutable pool_writer, @mutable pool[..], locator_text),
-        false -> status_kind
-    };
-    let locator_end: u64 = pool_writer.len;
-    let locator_len: u64 = match locator_end >= locator_start {
-        true -> locator_end - locator_start,
-        false -> 0u64
-    };
-    let identity_start: u64 = pool_writer.len;
+    let status_locator: u8 = |review_render|::writer_push(@mutable pool_writer, @mutable pool[..], locator_text);
+    let locator_len: u64 = pool_writer.len;
     let status_identity: u8 = match status_locator == |review_render|::RENDER_OK {
         true -> |review_render|::writer_push_hex(@mutable pool_writer, @mutable pool[..], @content_digest[..]),
         false -> status_locator
     };
-    let identity_end: u64 = pool_writer.len;
-    let identity_len: u64 = match identity_end >= identity_start {
-        true -> identity_end - identity_start,
-        false -> 0u64
-    };
     let pool_len: u64 = pool_writer.len;
-    transition status_identity != |review_render|::RENDER_OK || pool_len > pool.length {
+    transition status_identity != |review_render|::RENDER_OK || pool_len < locator_len || pool_len > pool.length {
         true -> 0u64,
         false -> {
             let empty_span: |review_render|::TextSpan = |review_render|::TextSpan { start: 0u64, len: 0u64 };
-            let report: |source_inspect|::SourceInspectionReport = |source_inspect|::SourceInspectionReport {
-                source_kind: |review_render|::TextSpan { start: 0u64, len: kind_len },
-                locator: |review_render|::TextSpan { start: locator_start, len: locator_len },
+            let report: |source_report|::SourceInspectionSummary = |source_report|::SourceInspectionSummary {
+                source_kind: |source_report|::SOURCE_KIND_LOCAL_PATH,
+                locator: |review_render|::TextSpan { start: 0u64, len: locator_len },
                 has_transport_profile: false,
                 transport_profile: empty_span,
                 has_requested_rev: false,
@@ -2198,13 +2183,13 @@ public machine render_local_source_audit_report(
                 resolved_commit: empty_span,
                 has_resolved_tree: false,
                 resolved_tree: empty_span,
-                content_identity: |review_render|::TextSpan { start: identity_start, len: identity_len },
+                content_identity: |review_render|::TextSpan { start: locator_len, len: pool_len - locator_len },
                 file_count: file_count,
                 byte_count: byte_count
             };
             mutable out_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-            let render_status: u8 = |source_inspect|::render_source_inspection_report(@mutable out_writer, output_buffer, @pool[0u64..pool_len], @report);
-            match render_status == |review_render|::RENDER_OK && out_writer.len <= output_buffer.length {
+            let render_status: u8 = |source_report|::render_source_inspection(@mutable out_writer, output_buffer, @report, @pool[0u64..pool_len]);
+            match render_status == |source_report|::SOURCE_REPORT_OK && out_writer.len <= output_buffer.length {
                 true -> out_writer.len,
                 false -> 0u64
             }
@@ -2419,7 +2404,7 @@ public machine validate_git_revision_and_pin_policy(
 public machine is_valid_snapshot_entry_name(
     entry_name: @[u8]
 ) -> bool {
-    |source_policy|::is_canonical_snapshot_entry_path(entry_name) && |cache_policy|::is_safe_direct_cache_child_name(entry_name)
+    |source_policy|::is_snapshot_entry_name(entry_name)
 }
 
 public machine validate_capture_and_workspace_member_paths(

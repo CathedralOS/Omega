@@ -1,4 +1,7 @@
+use {wire}/digest_encoder.omg as dde;
+use {wire}/record_views.omg as views;
 use local_capture_policy_and_identity.omg as lc;
+use tree_identity.omg as tree;
 
 public trait LocalCapturePolicyAndIdentityTests {
     machine run()
@@ -14,6 +17,97 @@ machine assert_true(
         true -> {},
         false -> {
             crash Trap;
+        }
+    }
+}
+
+machine assert_identity(
+    state: @|tree|::TreeIdentity,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    let digest: [u8; 32] = |tree|::finish(state);
+    mutable hex: [u8; 64];
+    let result: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable hex[..]);
+    assert_true(result.ok && result.out_len == 64u64);
+    assert_true(|views|::view_bytes_equal(@hex[..], |views|::field_span_new(0u64, 64u64), expected));
+}
+
+machine add_src(
+    state: @mutable |tree|::TreeIdentity,
+    executable: bool
+) {
+    let binary: [u8; 3] = [0u8, 255u8, 10u8];
+    |tree|::add_directory(state, "src");
+    |tree|::add_file(state, "src/data", false, "abc");
+    |tree|::add_file(state, "src/run", executable, @binary[..]);
+}
+
+// Digests from the Rust CLI's `omega packages audit --kind local` on
+// successive versions of the same tree. Reuse the state to test reset.
+public machine test_source_tree_v4_rust_vectors()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    mutable state: |tree|::TreeIdentity;
+    |tree|::begin(@mutable state, 0u64);
+    assert_identity(@state, "dce6c0545e501f27fc07d1bbd277e9849e23bd7ad928494397f2dfee7530df0e");
+
+    |tree|::begin(@mutable state, 4u64);
+    |tree|::add_file(@mutable state, "empty", false, "");
+    add_src(@mutable state, false);
+    assert_identity(@state, "b6c48ee7c0cb1d7a15aeac606e3df78e194aaa7ff6854633e3fcf13a106277fd");
+
+    |tree|::begin(@mutable state, 4u64);
+    |tree|::add_file(@mutable state, "empty", false, "");
+    add_src(@mutable state, true);
+    assert_identity(@state, "40db43298cdd83d577b34454b9ae70b0f1a8292dcf933cf29468b9a552b5dd29");
+
+    |tree|::begin(@mutable state, 5u64);
+    |tree|::add_file(@mutable state, "empty", false, "");
+    |tree|::add_symlink(@mutable state, "link", "src/data");
+    add_src(@mutable state, true);
+    assert_identity(@state, "20822c50c74d05ec4b071a0c4c8320e004c5a2a5560c8db5454f1fc3e1650e16");
+}
+
+// Rust CLI vector for one file spanning the 1024-byte BLAKE3 chunk boundary.
+public machine test_source_tree_v4_multichunk_file()
+    satisfies LocalCapturePolicyAndIdentityTests::run
+    crashes? Trap
+{
+    mutable state: |tree|::TreeIdentity;
+    mutable blob: [u8; 1025];
+    fill_pattern(@mutable blob[..], 0u64);
+    let expected: [u8; 64] = "8f137e921c04049d2fef6064290b1eb9721ac4605b642816e0ace658b28718aa";
+    |tree|::begin(@mutable state, 1u64);
+    |tree|::add_file(@mutable state, "blob", false, @blob[..]);
+    assert_identity(@state, @expected[..]);
+
+    // The 59-byte tree and file header puts the first chunk boundary
+    // after 965 payload bytes. An empty update there must leave it intact.
+    |tree|::begin(@mutable state, 1u64);
+    |tree|::begin_file(@mutable state, "blob", false, 1025u64);
+    |tree|::file_chunk(@mutable state, @blob[0..63]);
+    |tree|::file_chunk(@mutable state, @blob[63..965]);
+    |tree|::file_chunk(@mutable state, "");
+    |tree|::file_chunk(@mutable state, @blob[965..1024]);
+    |tree|::file_chunk(@mutable state, @blob[1024..1025]);
+    assert_identity(@state, @expected[..]);
+
+    machine fill_pattern(
+        bytes: @mutable [u8],
+        i: u64
+    )
+        requires i <= bytes.length
+        terminates by bytes.length - i
+    {
+        transition i < bytes.length {
+            true -> {
+                bytes[i] = (i % 251u64) as u8;
+                fill_pattern(bytes, i + 1u64)
+            },
+            _ -> {}
         }
     }
 }
