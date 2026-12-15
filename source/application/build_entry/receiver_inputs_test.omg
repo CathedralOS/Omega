@@ -187,23 +187,28 @@ machine invoke(
     crashes? Trap
 {
     let size: u64 = published.written;
-    check(size <= buffers.artifact.length);
     mutable spans: [|views|::FieldSpan; 4];
     mutable bytes: [u8; 32];
-    |receiver|::invoke_compiled_build(
-        @buffers.artifact[..size],
-        published.fingerprint,
-        selected,
-        tokens,
-        @mutable spans[..],
-        @mutable bytes[..],
-        10000,
-        @mutable buffers.identities[..],
-        @mutable buffers.declarations[..],
-        @mutable buffers.metadata,
-        @mutable buffers.tables,
-        @mutable buffers.vm
-    )
+    transition size <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true ->
+            |receiver|::invoke_compiled_build(
+                @buffers.artifact[..size],
+                published.fingerprint,
+                selected,
+                tokens,
+                @mutable spans[..],
+                @mutable bytes[..],
+                10000,
+                @mutable buffers.identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.metadata,
+                @mutable buffers.tables,
+                @mutable buffers.vm
+            )
+    }
 }
 
 public machine test_returned_receiver_has_default_policy_and_retained_arguments(
