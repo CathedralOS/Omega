@@ -210,11 +210,19 @@ public machine rollback_receipt_new(
     }
 }
 
+machine mask_is_in_catalog(
+    mask: u128
+) -> bool {
+    (mask & OPT_ALL_MASK) == mask
+}
+
 public machine rollback_receipt_is_consistent(
     receipt: OptimizationRollbackReceipt
 ) -> bool {
+    let valid_masks: bool = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
+        && mask_is_in_catalog(receipt.effective.mask);
     let removed: u128 = receipt.build_selected.mask & receipt.requested_disabled.mask;
-    receipt.actually_disabled.mask == removed && receipt.effective.mask == (receipt.build_selected.mask ^ removed)
+    valid_masks && receipt.actually_disabled.mask == removed && receipt.effective.mask == (receipt.build_selected.mask ^ removed)
 }
 
 public machine rollback_settle(
@@ -240,17 +248,65 @@ public machine rollback_settle(
 }
 
 // Formats `"requested=[...]; applied=[...]; effective=[...]"` into `output` (`rollback/receipt.rs:Display`).
+// Rejects out-of-catalog bits and pre-checks formatted length before mutating `output`.
 public machine rollback_receipt_format_display(
     receipt: OptimizationRollbackReceipt,
     output: @mutable [u8]
 ) -> DisplayFormatResult {
-    let after_requested_prefix: DisplayFormatResult = append_bytes(output, 0u64, "requested=[");
-    let after_requested_names: DisplayFormatResult = append_selections(output, after_requested_prefix, receipt.requested_disabled);
-    let after_applied_prefix: DisplayFormatResult = append_literal(output, after_requested_names, "]; applied=[");
-    let after_applied_names: DisplayFormatResult = append_selections(output, after_applied_prefix, receipt.actually_disabled);
-    let after_effective_prefix: DisplayFormatResult = append_literal(output, after_applied_names, "]; effective=[");
-    let after_effective_names: DisplayFormatResult = append_selections(output, after_effective_prefix, receipt.effective);
-    append_literal(output, after_effective_names, "]")
+    let valid_masks: bool = mask_is_in_catalog(receipt.build_selected.mask) && mask_is_in_catalog(receipt.requested_disabled.mask) && mask_is_in_catalog(receipt.actually_disabled.mask)
+        && mask_is_in_catalog(receipt.effective.mask);
+    transition !valid_masks {
+        true -> DisplayFormatResult { ok: false, len: 0u64 },
+        _ -> {
+            let req_len: u64 = measure_selections(receipt.requested_disabled.mask, 1u8, false, 0u64);
+            let app_len: u64 = measure_selections(receipt.actually_disabled.mask, 1u8, false, 0u64);
+            let eff_len: u64 = measure_selections(receipt.effective.mask, 1u8, false, 0u64);
+            let total_len: u64 = 38u64 + req_len + app_len + eff_len;
+            transition total_len > output.length {
+                true -> DisplayFormatResult { ok: false, len: 0u64 },
+                _ -> {
+                    let after_requested_prefix: DisplayFormatResult = append_bytes(output, 0u64, "requested=[");
+                    let after_requested_names: DisplayFormatResult = append_selections(output, after_requested_prefix, receipt.requested_disabled);
+                    let after_applied_prefix: DisplayFormatResult = append_literal(output, after_requested_names, "]; applied=[");
+                    let after_applied_names: DisplayFormatResult = append_selections(output, after_applied_prefix, receipt.actually_disabled);
+                    let after_effective_prefix: DisplayFormatResult = append_literal(output, after_applied_names, "]; effective=[");
+                    let after_effective_names: DisplayFormatResult = append_selections(output, after_effective_prefix, receipt.effective);
+                    append_literal(output, after_effective_names, "]")
+                }
+            }
+        }
+    }
+
+    machine measure_selections(
+        mask: u128,
+        tag: u8,
+        emitted: bool,
+        acc: u64
+    ) -> u64
+        requires tag >= 1u8 && tag <= 70u8 && acc <= 1000000u64
+        ensures result <= 1000000u64
+        terminates by 70u8 - tag
+    {
+        transition tag <= 69u8 {
+            true -> {
+                transition (mask & |cat|::opt_bit(tag)) != 0u128 {
+                    true -> {
+                        let sep_len: u64 = match emitted {
+                            true -> 2u64,
+                            _ -> 0u64
+                        };
+                        let name_len: u64 = |cat|::opt_name_len(tag);
+                        transition name_len <= 1024u64 && acc + sep_len + name_len <= 1000000u64 {
+                            true -> measure_selections(mask, tag + 1u8, true, acc + sep_len + name_len),
+                            _ -> 1000000u64
+                        }
+                    },
+                    _ -> measure_selections(mask, tag + 1u8, emitted, acc)
+                }
+            },
+            _ -> acc
+        }
+    }
 
     machine append_literal(
         output: @mutable [u8],

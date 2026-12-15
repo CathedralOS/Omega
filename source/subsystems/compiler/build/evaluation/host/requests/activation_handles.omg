@@ -71,34 +71,42 @@ public machine mint_activation_handle(
     slot: u64,
     structural_type: u64
 ) -> MintedMarker {
-    match handles.activation_id == 0u64 {
+    match kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING {
         true -> MintedMarker {
-                status: HANDLE_ERR_INVALID_ACTIVATION,
+                status: HANDLE_ERR_FOREIGN_MARKER,
                 opaque_identity: 0u64,
                 structural_type: 0u64
             },
         false ->
-            match handles.activation_id >= ACTIVATION_ID_LIMIT {
+            match handles.activation_id == 0u64 {
                 true -> MintedMarker {
-                        status: HANDLE_ERR_EXHAUSTED,
+                        status: HANDLE_ERR_INVALID_ACTIVATION,
                         opaque_identity: 0u64,
                         structural_type: 0u64
                     },
                 false ->
-                    match slot > HANDLE_SLOT_MASK {
+                    match handles.activation_id >= ACTIVATION_ID_LIMIT {
                         true -> MintedMarker {
                                 status: HANDLE_ERR_EXHAUSTED,
                                 opaque_identity: 0u64,
                                 structural_type: 0u64
                             },
-                        false -> {
-                            let prefix: u64 = activation_prefix(handles, kind);
-                            MintedMarker {
-                                status: HANDLE_OK,
-                                opaque_identity: prefix | slot,
-                                structural_type: structural_type
+                        false ->
+                            match slot > HANDLE_SLOT_MASK {
+                                true -> MintedMarker {
+                                        status: HANDLE_ERR_EXHAUSTED,
+                                        opaque_identity: 0u64,
+                                        structural_type: 0u64
+                                    },
+                                false -> {
+                                    let prefix: u64 = activation_prefix(handles, kind);
+                                    MintedMarker {
+                                        status: HANDLE_OK,
+                                        opaque_identity: prefix | slot,
+                                        structural_type: structural_type
+                                    }
+                                }
                             }
-                        }
                     }
             }
     }
@@ -109,19 +117,23 @@ public machine decode_activation_slot(
     kind: u8,
     opaque_identity: u64
 ) -> DecodedSlot {
-    match handles.activation_id == 0u64 {
+    match kind != HANDLE_KIND_REGISTRATION && kind != HANDLE_KIND_INPUT_BINDING {
         true -> DecodedSlot { found: false, slot: 0u64 },
         false ->
-            match handles.activation_id >= ACTIVATION_ID_LIMIT {
+            match handles.activation_id == 0u64 {
                 true -> DecodedSlot { found: false, slot: 0u64 },
-                false -> {
-                    let prefix: u64 = activation_prefix(handles, kind);
-                    let masked: u64 = opaque_identity & HANDLE_PREFIX_MASK;
-                    match masked == prefix {
-                        true -> DecodedSlot { found: true, slot: opaque_identity & HANDLE_SLOT_MASK },
-                        false -> DecodedSlot { found: false, slot: 0u64 }
+                false ->
+                    match handles.activation_id >= ACTIVATION_ID_LIMIT {
+                        true -> DecodedSlot { found: false, slot: 0u64 },
+                        false -> {
+                            let prefix: u64 = activation_prefix(handles, kind);
+                            let masked: u64 = opaque_identity & HANDLE_PREFIX_MASK;
+                            match masked == prefix {
+                                true -> DecodedSlot { found: true, slot: opaque_identity & HANDLE_SLOT_MASK },
+                                false -> DecodedSlot { found: false, slot: 0u64 }
+                            }
+                        }
                     }
-                }
             }
     }
 }
@@ -157,63 +169,94 @@ public machine select_input_binding(
     issued_len: @mutable u64
 ) -> MintedMarker {
     let cur_len: u64 = $issued_len;
-    match ordinal >= library_count {
+    match handles.activation_id == 0u64 {
         true -> MintedMarker {
-                status: HANDLE_ERR_NO_BINDING,
+                status: HANDLE_ERR_INVALID_ACTIVATION,
                 opaque_identity: 0u64,
                 structural_type: 0u64
             },
         false ->
-            match cur_len > issued.length {
+            match handles.activation_id >= ACTIVATION_ID_LIMIT {
                 true -> MintedMarker {
-                        status: HANDLE_ERR_CAPACITY,
+                        status: HANDLE_ERR_EXHAUSTED,
                         opaque_identity: 0u64,
                         structural_type: 0u64
                     },
-                false -> {
-                    let existing: DecodedSlot = find_issued_ordinal_loop(@issued[..], cur_len, ordinal, 0u64);
-                    match existing.found {
-                        true ->
-                            match existing.slot < issued.length {
-                                true -> {
-                                    let row: IssuedInputBinding = issued[existing.slot];
-                                    MintedMarker {
-                                        status: HANDLE_OK,
-                                        opaque_identity: row.opaque_identity,
-                                        structural_type: row.structural_type
-                                    }
-                                },
-                                false -> MintedMarker {
-                                        status: HANDLE_ERR_CAPACITY,
-                                        opaque_identity: 0u64,
-                                        structural_type: 0u64
-                                    }
+                false ->
+                    match ordinal >= library_count {
+                        true -> MintedMarker {
+                                status: HANDLE_ERR_NO_BINDING,
+                                opaque_identity: 0u64,
+                                structural_type: 0u64
                             },
                         false ->
-                            match cur_len < issued.length {
-                                true -> {
-                                    let minted: MintedMarker = mint_activation_handle(handles, HANDLE_KIND_INPUT_BINDING, cur_len, structural_type);
-                                    match minted.status == HANDLE_OK {
-                                        true -> {
-                                            issued[cur_len] = IssuedInputBinding {
-                                                opaque_identity: minted.opaque_identity,
-                                                structural_type: minted.structural_type,
-                                                ordinal: ordinal
-                                            };
-                                            $issued_len = cur_len + 1u64;
-                                            minted
-                                        },
-                                        false -> minted
-                                    }
-                                },
-                                false -> MintedMarker {
+                            match cur_len > issued.length {
+                                true -> MintedMarker {
                                         status: HANDLE_ERR_CAPACITY,
                                         opaque_identity: 0u64,
                                         structural_type: 0u64
+                                    },
+                                false -> {
+                                    let existing: DecodedSlot = find_issued_ordinal_loop(@issued[..], cur_len, ordinal, 0u64);
+                                    match existing.found {
+                                        true ->
+                                            match existing.slot < issued.length {
+                                                true -> {
+                                                    let row: IssuedInputBinding = issued[existing.slot];
+                                                    let owned: DecodedSlot = decode_activation_slot(handles, HANDLE_KIND_INPUT_BINDING, row.opaque_identity);
+                                                    match owned.found && owned.slot == existing.slot && row.structural_type == structural_type {
+                                                        true ->
+                                                            MintedMarker {
+                                                                status: HANDLE_OK,
+                                                                opaque_identity: row.opaque_identity,
+                                                                structural_type: row.structural_type
+                                                            },
+                                                        false ->
+                                                            MintedMarker {
+                                                                status: HANDLE_ERR_FOREIGN_MARKER,
+                                                                opaque_identity: 0u64,
+                                                                structural_type: 0u64
+                                                            }
+                                                    }
+                                                },
+                                                false -> MintedMarker {
+                                                        status: HANDLE_ERR_CAPACITY,
+                                                        opaque_identity: 0u64,
+                                                        structural_type: 0u64
+                                                    }
+                                            },
+                                        false ->
+                                            match cur_len < issued.length {
+                                                true -> {
+                                                    let minted: MintedMarker = mint_activation_handle(
+                                                        handles,
+                                                        HANDLE_KIND_INPUT_BINDING,
+                                                        cur_len,
+                                                        structural_type
+                                                    );
+                                                    match minted.status == HANDLE_OK {
+                                                        true -> {
+                                                            issued[cur_len] = IssuedInputBinding {
+                                                                opaque_identity: minted.opaque_identity,
+                                                                structural_type: minted.structural_type,
+                                                                ordinal: ordinal
+                                                            };
+                                                            $issued_len = cur_len + 1u64;
+                                                            minted
+                                                        },
+                                                        false -> minted
+                                                    }
+                                                },
+                                                false -> MintedMarker {
+                                                        status: HANDLE_ERR_CAPACITY,
+                                                        opaque_identity: 0u64,
+                                                        structural_type: 0u64
+                                                    }
+                                            }
                                     }
+                                }
                             }
                     }
-                }
             }
     }
 }
@@ -264,8 +307,7 @@ machine copy_chunk_loop(
             dst[byte_index] = src[byte_index];
             copy_chunk_loop(dst, src, byte_index + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 

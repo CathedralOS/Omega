@@ -216,7 +216,8 @@ public machine x86_deployment_claim_admit_for(
     profile: u8
 ) -> X86DeploymentAdmitResult {
     mutable empty_provider: |xf|::AdmittedX86ScalarFmaProvider;
-    transition claim > X86_CLAIM_AVX512F {
+    let invalid_profile: bool = has_profile && (profile < |tp|::PROFILE_LINUX_ARM64 || profile > |tp|::PROFILE_WASM64_FREESTANDING);
+    transition claim > X86_CLAIM_AVX512F || invalid_profile {
         true -> X86DeploymentAdmitResult {
                 status: X86_CLAIM_ADMIT_ERR,
                 error_code: |xf|::X86_FMA_ERR_UNSUPPORTED_PROFILE,

@@ -163,6 +163,50 @@ machine find_service_slot_bsearch(
     }
 }
 
+machine services_strictly_ascending(
+    services: @[ServiceNode],
+    service_count: u64,
+    idx: u64
+) -> bool
+    requires service_count <= services.length && idx <= service_count
+    terminates by service_count - idx
+{
+    match idx >= service_count {
+        true -> true,
+        false ->
+            match idx == 0u64 {
+                true -> services_strictly_ascending(services, service_count, 1u64),
+                false ->
+                    match services[idx - 1u64].identity_index < services[idx].identity_index {
+                        false -> false,
+                        true -> services_strictly_ascending(services, service_count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine issued_services_strictly_ascending(
+    issued: @[IssuedServiceRow],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= issued.length && idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false ->
+            match idx == 0u64 {
+                true -> issued_services_strictly_ascending(issued, count, 1u64),
+                false ->
+                    match issued[idx - 1u64].identity_index < issued[idx].identity_index {
+                        false -> false,
+                        true -> issued_services_strictly_ascending(issued, count, idx + 1u64)
+                    }
+            }
+    }
+}
+
 public machine lookup_service_slot(
     services: @[ServiceNode],
     service_count: u64,
@@ -170,39 +214,43 @@ public machine lookup_service_slot(
 ) -> u64 {
     match service_count <= services.length {
         true ->
-            match service_count == 0u64 {
+            match !services_strictly_ascending(services, service_count, 0u64) {
                 true -> NO_PRIOR_SET,
-                false -> {
-                    let first_id: u32 = services[0u64].identity_index;
-                    match first_id == identity_index {
-                        true -> 0u64,
-                        false ->
-                            match identity_index < first_id {
-                                true -> NO_PRIOR_SET,
-                                false -> {
-                                    let last_index: u64 = service_count - 1u64;
-                                    match last_index == 0u64 {
+                false ->
+                    match service_count == 0u64 {
+                        true -> NO_PRIOR_SET,
+                        false -> {
+                            let first_id: u32 = services[0u64].identity_index;
+                            match first_id == identity_index {
+                                true -> 0u64,
+                                false ->
+                                    match identity_index < first_id {
                                         true -> NO_PRIOR_SET,
                                         false -> {
-                                            let last_id: u32 = services[last_index].identity_index;
-                                            match last_id == identity_index {
-                                                true -> last_index,
-                                                false ->
-                                                    match last_id < identity_index {
-                                                        true -> NO_PRIOR_SET,
+                                            let last_index: u64 = service_count - 1u64;
+                                            match last_index == 0u64 {
+                                                true -> NO_PRIOR_SET,
+                                                false -> {
+                                                    let last_id: u32 = services[last_index].identity_index;
+                                                    match last_id == identity_index {
+                                                        true -> last_index,
                                                         false ->
-                                                            match last_index > 1u64 {
-                                                                true -> find_service_slot_bsearch(services, 1u64, last_index, identity_index),
-                                                                false -> NO_PRIOR_SET
+                                                            match last_id < identity_index {
+                                                                true -> NO_PRIOR_SET,
+                                                                false ->
+                                                                    match last_index > 1u64 {
+                                                                        true -> find_service_slot_bsearch(services, 1u64, last_index, identity_index),
+                                                                        false -> NO_PRIOR_SET
+                                                                    }
                                                             }
                                                     }
+                                                }
                                             }
                                         }
                                     }
-                                }
                             }
+                        }
                     }
-                }
             },
         false -> NO_PRIOR_SET
     }
@@ -356,47 +404,55 @@ public machine issue_reflected_service(
                 opaque_identity: 0u64,
                 structural_type: 0u64
             },
-        false -> {
-            let pos: u64 = find_issued_service_tail_first(@issued[..], count, identity_index);
-            let already_present: bool = match pos < count {
-                true -> {
-                    issued[pos].identity_index == identity_index
-                },
-                false -> false
-            };
-            match already_present {
+        false ->
+            match !issued_services_strictly_ascending(@issued[..], count, 0u64) {
                 true -> OptionIssueResult {
-                        status: OPT_OK,
-                        opaque_identity: marker_id,
-                        structural_type: structural_type
+                        status: OPT_ERR_INVALID_OPTION,
+                        opaque_identity: 0u64,
+                        structural_type: 0u64
                     },
-                false ->
-                    match count < issued.length {
+                false -> {
+                    let pos: u64 = find_issued_service_tail_first(@issued[..], count, identity_index);
+                    let already_present: bool = match pos < count {
                         true -> {
-                            match pos < count {
-                                true -> shift_issued_right(issued, pos, count),
-                                false -> {}
-                            };
-                            issued[pos] = IssuedServiceRow {
-                                identity_index: identity_index,
-                                opaque_identity: marker_id,
-                                structural_type: structural_type
-                            };
-                            $issued_count = count + 1u64;
-                            OptionIssueResult {
+                            issued[pos].identity_index == identity_index
+                        },
+                        false -> false
+                    };
+                    match already_present {
+                        true -> OptionIssueResult {
                                 status: OPT_OK,
                                 opaque_identity: marker_id,
                                 structural_type: structural_type
-                            }
-                        },
-                        false -> OptionIssueResult {
-                                status: OPT_ERR_CAPACITY,
-                                opaque_identity: 0u64,
-                                structural_type: 0u64
+                            },
+                        false ->
+                            match count < issued.length {
+                                true -> {
+                                    match pos < count {
+                                        true -> shift_issued_right(issued, pos, count),
+                                        false -> {}
+                                    };
+                                    issued[pos] = IssuedServiceRow {
+                                        identity_index: identity_index,
+                                        opaque_identity: marker_id,
+                                        structural_type: structural_type
+                                    };
+                                    $issued_count = count + 1u64;
+                                    OptionIssueResult {
+                                        status: OPT_OK,
+                                        opaque_identity: marker_id,
+                                        structural_type: structural_type
+                                    }
+                                },
+                                false -> OptionIssueResult {
+                                        status: OPT_ERR_CAPACITY,
+                                        opaque_identity: 0u64,
+                                        structural_type: 0u64
+                                    }
                             }
                     }
+                }
             }
-        }
     }
 }
 
@@ -612,6 +668,29 @@ machine append_option_node(
     }
 }
 
+data PriorSetLookup [copy] {
+    ok: bool;
+    index: u64;
+}
+
+machine resolve_prior_set(
+    sets: @[IssuedOptionRow],
+    set_count: u64,
+    prior_identity: u64,
+    prior_type: u64
+) -> PriorSetLookup {
+    match prior_identity == 0u64 {
+        true -> PriorSetLookup { ok: true, index: NO_PRIOR_SET },
+        false -> {
+            let idx: u64 = lookup_set_index(sets, set_count, prior_identity, prior_type);
+            match idx == NO_PRIOR_SET {
+                true -> PriorSetLookup { ok: false, index: NO_PRIOR_SET },
+                false -> PriorSetLookup { ok: true, index: idx }
+            }
+        }
+    }
+}
+
 public machine inherit_network_option(
     sets: @mutable [IssuedOptionRow],
     set_count: @mutable u64,
@@ -629,9 +708,18 @@ public machine delegate_program_option(
     program_path: |wc|::PathSpan,
     structural_type: u64
 ) -> OptionIssueResult {
-    let prior: u64 = lookup_set_index(@sets[..], $set_count, prior_identity, prior_type);
-    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
-    append_option_node(sets, set_count, prior, OPTION_PROGRAM, 0u64, program_path, empty, structural_type)
+    let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
+    match prior_res.ok {
+        false -> OptionIssueResult {
+                status: OPT_ERR_INVALID_OPTION,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        true -> {
+            let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
+            append_option_node(sets, set_count, prior_res.index, OPTION_PROGRAM, 0u64, program_path, empty, structural_type)
+        }
+    }
 }
 
 public machine remap_directory_option(
@@ -643,8 +731,15 @@ public machine remap_directory_option(
     to_span: |wc|::PathSpan,
     structural_type: u64
 ) -> OptionIssueResult {
-    let prior: u64 = lookup_set_index(@sets[..], $set_count, prior_identity, prior_type);
-    append_option_node(sets, set_count, prior, OPTION_DIRECTORY_REMAP, 0u64, from_span, to_span, structural_type)
+    let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
+    match prior_res.ok {
+        false -> OptionIssueResult {
+                status: OPT_ERR_INVALID_OPTION,
+                opaque_identity: 0u64,
+                structural_type: 0u64
+            },
+        true -> append_option_node(sets, set_count, prior_res.index, OPTION_DIRECTORY_REMAP, 0u64, from_span, to_span, structural_type)
+    }
 }
 
 public machine extend_service_option(
@@ -662,55 +757,74 @@ public machine extend_service_option(
     marker_type: u64,
     structural_type: u64
 ) -> OptionIssueResult {
-    let prior: u64 = lookup_set_index(@sets[..], $set_count, prior_identity, prior_type);
-    let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
-    let def_idx: u64 = lookup_deferred_index(deferred, deferred_count, marker_identity, marker_type);
-    match def_idx != NO_PRIOR_SET {
-        true ->
-            match def_idx < deferred.length {
-                true -> append_option_node(sets, set_count, prior, OPTION_DEFERRED_SERVICE, 0u64, deferred[def_idx].path, empty, structural_type),
-                false -> OptionIssueResult {
-                        status: OPT_ERR_UNISSUED_SERVICE,
-                        opaque_identity: 0u64,
-                        structural_type: 0u64
-                    }
+    let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
+    match prior_res.ok {
+        false -> OptionIssueResult {
+                status: OPT_ERR_INVALID_OPTION,
+                opaque_identity: 0u64,
+                structural_type: 0u64
             },
-        false ->
-            match marker_identity >= SERVICE_BASE {
-                true -> {
-                    let offset: u64 = marker_identity - SERVICE_BASE;
-                    match offset <= 4294967295u64 {
+        true -> {
+            let prior: u64 = prior_res.index;
+            let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
+            let def_idx: u64 = lookup_deferred_index(deferred, deferred_count, marker_identity, marker_type);
+            match def_idx != NO_PRIOR_SET {
+                true ->
+                    match def_idx < deferred.length {
+                        true -> append_option_node(sets, set_count, prior, OPTION_DEFERRED_SERVICE, 0u64, deferred[def_idx].path, empty, structural_type),
+                        false -> OptionIssueResult {
+                                status: OPT_ERR_UNISSUED_SERVICE,
+                                opaque_identity: 0u64,
+                                structural_type: 0u64
+                            }
+                    },
+                false ->
+                    match marker_identity >= SERVICE_BASE {
                         true -> {
-                            let id_idx: u32 = offset as u32;
-                            let is_issued: bool = match issued_service_count <= issued_services.length {
+                            let offset: u64 = marker_identity - SERVICE_BASE;
+                            match offset <= 4294967295u64 {
                                 true -> {
-                                    let pos: u64 = find_issued_service_fast(issued_services, issued_service_count, id_idx);
-                                    match pos < issued_service_count {
-                                        true -> {
-                                            let row: IssuedServiceRow = issued_services[pos];
-                                            match row.identity_index == id_idx {
-                                                true ->
-                                                    match row.opaque_identity == marker_identity {
+                                    let id_idx: u32 = offset as u32;
+                                    let is_issued: bool = match issued_service_count <= issued_services.length {
+                                        true ->
+                                            match issued_services_strictly_ascending(issued_services, issued_service_count, 0u64) {
+                                                true -> {
+                                                    let pos: u64 = find_issued_service_fast(issued_services, issued_service_count, id_idx);
+                                                    match pos < issued_service_count {
                                                         true -> {
-                                                            row.structural_type == marker_type
+                                                            let row: IssuedServiceRow = issued_services[pos];
+                                                            match row.identity_index == id_idx {
+                                                                true ->
+                                                                    match row.opaque_identity == marker_identity {
+                                                                        true -> {
+                                                                            row.structural_type == marker_type
+                                                                        },
+                                                                        false -> false
+                                                                    },
+                                                                false -> false
+                                                            }
                                                         },
                                                         false -> false
-                                                    },
+                                                    }
+                                                },
                                                 false -> false
+                                            },
+                                        false -> false
+                                    };
+                                    match is_issued {
+                                        true -> {
+                                            let slot: u64 = lookup_service_slot(services, service_count, id_idx);
+                                            match slot != NO_PRIOR_SET {
+                                                true -> append_option_node(sets, set_count, prior, OPTION_SERVICE, slot, empty, empty, structural_type),
+                                                false -> OptionIssueResult {
+                                                        status: OPT_ERR_UNKNOWN_SERVICE,
+                                                        opaque_identity: 0u64,
+                                                        structural_type: 0u64
+                                                    }
                                             }
                                         },
-                                        false -> false
-                                    }
-                                },
-                                false -> false
-                            };
-                            match is_issued {
-                                true -> {
-                                    let slot: u64 = lookup_service_slot(services, service_count, id_idx);
-                                    match slot != NO_PRIOR_SET {
-                                        true -> append_option_node(sets, set_count, prior, OPTION_SERVICE, slot, empty, empty, structural_type),
                                         false -> OptionIssueResult {
-                                                status: OPT_ERR_UNKNOWN_SERVICE,
+                                                status: OPT_ERR_UNISSUED_SERVICE,
                                                 opaque_identity: 0u64,
                                                 structural_type: 0u64
                                             }
@@ -729,13 +843,8 @@ public machine extend_service_option(
                                 structural_type: 0u64
                             }
                     }
-                },
-                false -> OptionIssueResult {
-                        status: OPT_ERR_UNISSUED_SERVICE,
-                        opaque_identity: 0u64,
-                        structural_type: 0u64
-                    }
             }
+        }
     }
 }
 
@@ -1385,6 +1494,356 @@ machine walk_options_chain_loop(
     }
 }
 
+machine program_in_chain_prefix_loop(
+    pool: @[u8],
+    sets: @[IssuedOptionRow],
+    set_count: u64,
+    scan_idx: u64,
+    stop_idx: u64,
+    needle: |wc|::PathSpan
+) -> bool
+    terminates by scan_idx
+{
+    match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
+        true -> false,
+        false ->
+            match scan_idx < set_count && scan_idx < sets.length {
+                false -> false,
+                true -> {
+                    let row: IssuedOptionRow = sets[scan_idx];
+                    match row.kind == OPTION_PROGRAM && span_eq(pool, row.span_a, needle) {
+                        true -> true,
+                        false ->
+                            match row.prior != NO_PRIOR_SET && row.prior < scan_idx {
+                                true -> program_in_chain_prefix_loop(pool, sets, set_count, row.prior, stop_idx, needle),
+                                false -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine remap_from_in_chain_prefix_loop(
+    pool: @[u8],
+    sets: @[IssuedOptionRow],
+    set_count: u64,
+    scan_idx: u64,
+    stop_idx: u64,
+    needle: |wc|::PathSpan
+) -> bool
+    terminates by scan_idx
+{
+    match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
+        true -> false,
+        false ->
+            match scan_idx < set_count && scan_idx < sets.length {
+                false -> false,
+                true -> {
+                    let row: IssuedOptionRow = sets[scan_idx];
+                    match row.kind == OPTION_DIRECTORY_REMAP && span_eq(pool, row.span_a, needle) {
+                        true -> true,
+                        false ->
+                            match row.prior != NO_PRIOR_SET && row.prior < scan_idx {
+                                true -> remap_from_in_chain_prefix_loop(pool, sets, set_count, row.prior, stop_idx, needle),
+                                false -> false
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine count_service_closure_dfs_loop(
+    services: @[ServiceNode],
+    service_count: u64,
+    parent_slots: @[u64],
+    visited: @mutable [u8],
+    work: @mutable [u64],
+    max_out_services: u64,
+    out_count: u64,
+    rem_unvisited: u64,
+    sp: u64
+) -> ServiceDfsOutcome
+    requires rem_unvisited <= 1000000u64
+    requires sp <= 1000000u64
+    terminates by 2u64 * rem_unvisited + sp
+{
+    match sp == 0u64 {
+        true -> ServiceDfsOutcome { ok: true, count: out_count },
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            match top_idx < work.length {
+                true -> {
+                    let slot: u64 = work[top_idx];
+                    match slot < service_count && slot < services.length && out_count < max_out_services {
+                        true -> {
+                            let node: ServiceNode = services[slot];
+                            let next_out: u64 = out_count + 1u64;
+                            let res: PushParentsOutcome = push_parents_loop(
+                                parent_slots,
+                                service_count,
+                                visited,
+                                work,
+                                top_idx,
+                                rem_unvisited,
+                                0u64,
+                                node.parent_start,
+                                node.parent_count
+                            );
+                            match res.ok && res.pushed <= rem_unvisited && res.sp <= 1000000u64 && 2u64 * (rem_unvisited - res.pushed) + res.sp < 2u64 * rem_unvisited + sp {
+                                true ->
+                                    count_service_closure_dfs_loop(
+                                        services,
+                                        service_count,
+                                        parent_slots,
+                                        visited,
+                                        work,
+                                        max_out_services,
+                                        next_out,
+                                        rem_unvisited - res.pushed,
+                                        res.sp
+                                    ),
+                                false -> ServiceDfsOutcome { ok: false, count: next_out }
+                            }
+                        },
+                        false -> ServiceDfsOutcome { ok: false, count: out_count }
+                    }
+                },
+                false -> ServiceDfsOutcome { ok: false, count: out_count }
+            }
+        }
+    }
+}
+
+machine validate_options_chain_loop(
+    pool: @[u8],
+    sets: @[IssuedOptionRow],
+    set_count: u64,
+    service_count: u64,
+    visited: @mutable [u8],
+    work: @mutable [u64],
+    work_len: @mutable u64,
+    max_deferred: u64,
+    max_programs: u64,
+    max_remaps: u64,
+    head_idx: u64,
+    cur_idx: u64,
+    def_count: u64,
+    prog_count: u64,
+    remap_count: u64
+) -> u8
+    terminates by cur_idx
+{
+    match cur_idx < set_count && cur_idx < sets.length {
+        false -> OPT_ERR_CAPACITY,
+        true -> {
+            let row: IssuedOptionRow = sets[cur_idx];
+            match row.kind == OPTION_SERVICE {
+                true -> {
+                    let slot: u64 = row.service_slot;
+                    let wlen: u64 = $work_len;
+                    let svc_ok: bool = match slot < service_count && slot < visited.length {
+                        false -> false,
+                        true ->
+                            match visited[slot] == 0u8 {
+                                false -> true,
+                                true ->
+                                    match wlen < work.length {
+                                        true -> {
+                                            visited[slot] = 1u8;
+                                            work[wlen] = slot;
+                                            $work_len = wlen + 1u64;
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                            }
+                    };
+                    match svc_ok {
+                        false -> OPT_ERR_CAPACITY,
+                        true ->
+                            match row.prior == NO_PRIOR_SET {
+                                true -> OPT_OK,
+                                false ->
+                                    match row.prior < cur_idx {
+                                        true ->
+                                            validate_options_chain_loop(
+                                                pool,
+                                                sets,
+                                                set_count,
+                                                service_count,
+                                                visited,
+                                                work,
+                                                work_len,
+                                                max_deferred,
+                                                max_programs,
+                                                max_remaps,
+                                                head_idx,
+                                                row.prior,
+                                                def_count,
+                                                prog_count,
+                                                remap_count
+                                            ),
+                                        false -> OPT_ERR_CAPACITY
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match row.kind == OPTION_DEFERRED_SERVICE {
+                        true ->
+                            match span_in_bounds(pool, row.span_a) {
+                                false -> OPT_ERR_INVALID_PATH,
+                                true ->
+                                    match def_count < max_deferred {
+                                        false -> OPT_ERR_CAPACITY,
+                                        true ->
+                                            match row.prior == NO_PRIOR_SET {
+                                                true -> OPT_OK,
+                                                false ->
+                                                    match row.prior < cur_idx {
+                                                        true ->
+                                                            validate_options_chain_loop(
+                                                                pool,
+                                                                sets,
+                                                                set_count,
+                                                                service_count,
+                                                                visited,
+                                                                work,
+                                                                work_len,
+                                                                max_deferred,
+                                                                max_programs,
+                                                                max_remaps,
+                                                                head_idx,
+                                                                row.prior,
+                                                                def_count + 1u64,
+                                                                prog_count,
+                                                                remap_count
+                                                            ),
+                                                        false -> OPT_ERR_CAPACITY
+                                                    }
+                                            }
+                                    }
+                            },
+                        false ->
+                            match row.kind == OPTION_PROGRAM {
+                                true ->
+                                    match span_in_bounds(pool, row.span_a) {
+                                        false -> OPT_ERR_INVALID_PATH,
+                                        true ->
+                                            match program_in_chain_prefix_loop(pool, sets, set_count, head_idx, cur_idx, row.span_a) {
+                                                true -> OPT_ERR_DUPLICATE_PROGRAM,
+                                                false ->
+                                                    match prog_count < max_programs {
+                                                        false -> OPT_ERR_CAPACITY,
+                                                        true ->
+                                                            match row.prior == NO_PRIOR_SET {
+                                                                true -> OPT_OK,
+                                                                false ->
+                                                                    match row.prior < cur_idx {
+                                                                        true ->
+                                                                            validate_options_chain_loop(
+                                                                                pool,
+                                                                                sets,
+                                                                                set_count,
+                                                                                service_count,
+                                                                                visited,
+                                                                                work,
+                                                                                work_len,
+                                                                                max_deferred,
+                                                                                max_programs,
+                                                                                max_remaps,
+                                                                                head_idx,
+                                                                                row.prior,
+                                                                                def_count,
+                                                                                prog_count + 1u64,
+                                                                                remap_count
+                                                                            ),
+                                                                        false -> OPT_ERR_CAPACITY
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    },
+                                false ->
+                                    match row.kind == OPTION_DIRECTORY_REMAP {
+                                        true ->
+                                            match span_in_bounds(pool, row.span_a) && span_in_bounds(pool, row.span_b) {
+                                                false -> OPT_ERR_INVALID_PATH,
+                                                true ->
+                                                    match remap_from_in_chain_prefix_loop(pool, sets, set_count, head_idx, cur_idx, row.span_a) {
+                                                        true -> OPT_ERR_DUPLICATE_REMAP,
+                                                        false ->
+                                                            match remap_count < max_remaps {
+                                                                false -> OPT_ERR_CAPACITY,
+                                                                true ->
+                                                                    match row.prior == NO_PRIOR_SET {
+                                                                        true -> OPT_OK,
+                                                                        false ->
+                                                                            match row.prior < cur_idx {
+                                                                                true ->
+                                                                                    validate_options_chain_loop(
+                                                                                        pool,
+                                                                                        sets,
+                                                                                        set_count,
+                                                                                        service_count,
+                                                                                        visited,
+                                                                                        work,
+                                                                                        work_len,
+                                                                                        max_deferred,
+                                                                                        max_programs,
+                                                                                        max_remaps,
+                                                                                        head_idx,
+                                                                                        row.prior,
+                                                                                        def_count,
+                                                                                        prog_count,
+                                                                                        remap_count + 1u64
+                                                                                    ),
+                                                                                false -> OPT_ERR_CAPACITY
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            },
+                                        false ->
+                                            match row.kind == OPTION_NETWORK {
+                                                false -> OPT_ERR_INVALID_OPTION,
+                                                true ->
+                                                    match row.prior == NO_PRIOR_SET {
+                                                        true -> OPT_OK,
+                                                        false ->
+                                                            match row.prior < cur_idx {
+                                                                true ->
+                                                                    validate_options_chain_loop(
+                                                                        pool,
+                                                                        sets,
+                                                                        set_count,
+                                                                        service_count,
+                                                                        visited,
+                                                                        work,
+                                                                        work_len,
+                                                                        max_deferred,
+                                                                        max_programs,
+                                                                        max_remaps,
+                                                                        head_idx,
+                                                                        row.prior,
+                                                                        def_count,
+                                                                        prog_count,
+                                                                        remap_count
+                                                                    ),
+                                                                false -> OPT_ERR_CAPACITY
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 public machine resolve_registration_options(
     pool: @[u8],
     services: @[ServiceNode],
@@ -1401,22 +1860,22 @@ public machine resolve_registration_options(
     out_programs: @mutable [|wc|::PathSpan],
     out_remaps: @mutable [DirectoryRemapSpan]
 ) -> ResolvedOptionsSummary {
-    let head: u64 = lookup_set_index(sets, set_count, marker_identity, marker_type);
-    match head == NO_PRIOR_SET {
-        true ->
+    let head_res: PriorSetLookup = resolve_prior_set(sets, set_count, marker_identity, marker_type);
+    match head_res.ok {
+        false ->
             ResolvedOptionsSummary {
-                status: OPT_OK,
+                status: OPT_ERR_INVALID_OPTION,
                 service_count: 0u64,
                 deferred_count: 0u64,
                 program_count: 0u64,
                 remap_count: 0u64,
                 inherit_network: false
             },
-        false ->
-            match service_count > visited.length {
+        true ->
+            match head_res.index == NO_PRIOR_SET {
                 true ->
                     ResolvedOptionsSummary {
-                        status: OPT_ERR_CAPACITY,
+                        status: OPT_OK,
                         service_count: 0u64,
                         deferred_count: 0u64,
                         program_count: 0u64,
@@ -1424,81 +1883,156 @@ public machine resolve_registration_options(
                         inherit_network: false
                     },
                 false -> {
-                    clear_visited_loop(visited, service_count, 0u64);
-                    mutable work_len: u64 = 0u64;
-                    let walked: ResolvedOptionsSummary = walk_options_chain_loop(
-                        pool,
-                        sets,
-                        set_count,
-                        service_count,
-                        visited,
-                        work,
-                        @mutable work_len,
-                        out_deferred,
-                        out_programs,
-                        out_remaps,
-                        head,
-                        0u64,
-                        0u64,
-                        0u64,
-                        false
-                    );
-                    match walked.status == OPT_OK {
-                        true -> {
-                            match walked.program_count > 1u64 {
-                                true ->
-                                    match walked.program_count <= out_programs.length {
-                                        true -> reverse_programs_loop(out_programs, 0u64, walked.program_count - 1u64),
-                                        false -> {}
-                                    },
-                                false -> {}
-                            };
-                            match walked.remap_count > 1u64 {
-                                true ->
-                                    match walked.remap_count <= out_remaps.length {
-                                        true -> reverse_remaps_loop(out_remaps, 0u64, walked.remap_count - 1u64),
-                                        false -> {}
-                                    },
-                                false -> {}
-                            };
-                            let init_sp: u64 = work_len;
-                            let dfs: ServiceDfsOutcome = match service_count <= 1000000u64 && init_sp <= service_count {
-                                true ->
-                                    service_closure_dfs_loop(
-                                        services,
-                                        service_count,
-                                        parent_slots,
-                                        visited,
-                                        work,
-                                        out_services,
-                                        0u64,
-                                        service_count - init_sp,
-                                        init_sp
-                                    ),
-                                false -> ServiceDfsOutcome { ok: false, count: 0u64 }
-                            };
-                            match dfs.ok {
-                                true ->
-                                    ResolvedOptionsSummary {
-                                        status: OPT_OK,
-                                        service_count: dfs.count,
-                                        deferred_count: walked.deferred_count,
-                                        program_count: walked.program_count,
-                                        remap_count: walked.remap_count,
-                                        inherit_network: walked.inherit_network
-                                    },
+                    let head: u64 = head_res.index;
+                    match service_count > visited.length {
+                        true ->
+                            ResolvedOptionsSummary {
+                                status: OPT_ERR_CAPACITY,
+                                service_count: 0u64,
+                                deferred_count: 0u64,
+                                program_count: 0u64,
+                                remap_count: 0u64,
+                                inherit_network: false
+                            },
+                        false -> {
+                            clear_visited_loop(visited, service_count, 0u64);
+                            mutable dry_work_len: u64 = 0u64;
+                            let check_status: u8 = validate_options_chain_loop(
+                                pool,
+                                sets,
+                                set_count,
+                                service_count,
+                                visited,
+                                work,
+                                @mutable dry_work_len,
+                                out_deferred.length,
+                                out_programs.length,
+                                out_remaps.length,
+                                head,
+                                head,
+                                0u64,
+                                0u64,
+                                0u64
+                            );
+                            match check_status == OPT_OK {
                                 false ->
                                     ResolvedOptionsSummary {
-                                        status: OPT_ERR_CAPACITY,
+                                        status: check_status,
                                         service_count: 0u64,
                                         deferred_count: 0u64,
                                         program_count: 0u64,
                                         remap_count: 0u64,
                                         inherit_network: false
+                                    },
+                                true -> {
+                                    let dry_sp: u64 = dry_work_len;
+                                    let dry_dfs: ServiceDfsOutcome = match service_count <= 1000000u64 && dry_sp <= service_count {
+                                        true ->
+                                            count_service_closure_dfs_loop(
+                                                services,
+                                                service_count,
+                                                parent_slots,
+                                                visited,
+                                                work,
+                                                out_services.length,
+                                                0u64,
+                                                service_count - dry_sp,
+                                                dry_sp
+                                            ),
+                                        false -> ServiceDfsOutcome { ok: false, count: 0u64 }
+                                    };
+                                    match dry_dfs.ok {
+                                        false ->
+                                            ResolvedOptionsSummary {
+                                                status: OPT_ERR_CAPACITY,
+                                                service_count: 0u64,
+                                                deferred_count: 0u64,
+                                                program_count: 0u64,
+                                                remap_count: 0u64,
+                                                inherit_network: false
+                                            },
+                                        true -> {
+                                            clear_visited_loop(visited, service_count, 0u64);
+                                            mutable work_len: u64 = 0u64;
+                                            let walked: ResolvedOptionsSummary = walk_options_chain_loop(
+                                                pool,
+                                                sets,
+                                                set_count,
+                                                service_count,
+                                                visited,
+                                                work,
+                                                @mutable work_len,
+                                                out_deferred,
+                                                out_programs,
+                                                out_remaps,
+                                                head,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                false
+                                            );
+                                            match walked.status == OPT_OK {
+                                                true -> {
+                                                    match walked.program_count > 1u64 {
+                                                        true ->
+                                                            match walked.program_count <= out_programs.length {
+                                                                true -> reverse_programs_loop(out_programs, 0u64, walked.program_count - 1u64),
+                                                                false -> {}
+                                                            },
+                                                        false -> {}
+                                                    };
+                                                    match walked.remap_count > 1u64 {
+                                                        true ->
+                                                            match walked.remap_count <= out_remaps.length {
+                                                                true -> reverse_remaps_loop(out_remaps, 0u64, walked.remap_count - 1u64),
+                                                                false -> {}
+                                                            },
+                                                        false -> {}
+                                                    };
+                                                    let init_sp: u64 = work_len;
+                                                    let dfs: ServiceDfsOutcome = match service_count <= 1000000u64 && init_sp <= service_count {
+                                                        true ->
+                                                            service_closure_dfs_loop(
+                                                                services,
+                                                                service_count,
+                                                                parent_slots,
+                                                                visited,
+                                                                work,
+                                                                out_services,
+                                                                0u64,
+                                                                service_count - init_sp,
+                                                                init_sp
+                                                            ),
+                                                        false -> ServiceDfsOutcome { ok: false, count: 0u64 }
+                                                    };
+                                                    match dfs.ok {
+                                                        true ->
+                                                            ResolvedOptionsSummary {
+                                                                status: OPT_OK,
+                                                                service_count: dfs.count,
+                                                                deferred_count: walked.deferred_count,
+                                                                program_count: walked.program_count,
+                                                                remap_count: walked.remap_count,
+                                                                inherit_network: walked.inherit_network
+                                                            },
+                                                        false ->
+                                                            ResolvedOptionsSummary {
+                                                                status: OPT_ERR_CAPACITY,
+                                                                service_count: 0u64,
+                                                                deferred_count: 0u64,
+                                                                program_count: 0u64,
+                                                                remap_count: 0u64,
+                                                                inherit_network: false
+                                                            }
+                                                    }
+                                                },
+                                                false -> walked
+                                            }
+                                        }
                                     }
+                                }
                             }
-                        },
-                        false -> walked
+                        }
                     }
                 }
             }
