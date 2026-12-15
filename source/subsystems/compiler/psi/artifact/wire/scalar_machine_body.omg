@@ -283,7 +283,20 @@ public data ScalarBlock [copy] {
 public const MAX_BLOCKS: u64 = 512;
 public const MAX_BLOCK_PARAMS: u64 = 1024;
 
+// Native scalar guards retain PSI value identities. Zero denotes an absent
+// term, never a decoded ValueId. The frontier must still be empty.
+public data BooleanGuard [copy] {
+    value: u64;
+    expected: bool;
+}
+
+public data CrashGuards [copy] {
+    first: BooleanGuard;
+    second: BooleanGuard;
+}
+
 public data ScalarBlocks {
+    guards: [CrashGuards; 512];
     count: u64;
     parents: [u64; 512];
     rows: [ScalarBlock; 512];
@@ -969,9 +982,11 @@ machine read_blocks(
                             false -> false,
                             _ -> {
                                 let ok: bool = read_operations(bytes, pos, ops, sites, row.id, body, arguments, end, start);
-                                transition ok && read_exit(bytes, pos, arguments, body, @mutable row) {
+                                mutable guards: CrashGuards = CrashGuards { .. };
+                                transition ok && read_exit(bytes, pos, arguments, body, @mutable row, @mutable guards) {
                                     true -> {
                                         table.rows[index] = row;
+                                        table.guards[index] = guards;
                                         table.count = index + 1;
                                         body.operation_count = end;
                                         walk(bytes, pos, ops, sites, arguments, table, body, remaining - 1)
@@ -1011,7 +1026,84 @@ machine read_blocks(
     }
 }
 
+// Crash writes site_guard rows *between* the list counts, unlike an
+// empty terminator head. Each supported predicate is exactly a one-row
+// Equal proposition over two one-row terms, Value(id, Boolean), Boolean(b).
+machine read_boolean_guard(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> BooleanGuard {
+    let missing: BooleanGuard = BooleanGuard { .. };
+    transition {
+        !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 4) -> missing,
+        !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) -> missing,
+        _ -> {
+            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            transition {
+                !id.ok || id.value == 0 || !byte_is(bytes, pos, |places|::SCALAR_BOOLEAN) -> missing,
+                !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 2) -> missing,
+                _ -> {
+                    let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                    match literal.ok && literal.value <= 1 {
+                        true -> BooleanGuard { value: id.value, expected: literal.value == 1 },
+                        false -> missing
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_crash_exit(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable ScalarBodyResult,
+    row: @mutable ScalarBlock,
+    guards: @mutable CrashGuards
+) -> bool {
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    transition {
+        !tag.ok || tag.value != |terminator|::TAG_CRASH || !edge.ok || edge.value == 0 -> false,
+        !cause.ok || (cause.value != 1 && cause.value != 2) || !count.ok || count.value > 2 -> false,
+        _ -> {
+            match count.value > 0 {
+                true -> {
+                    guards.first = read_boolean_guard(bytes, pos);
+                },
+                false -> {}
+            };
+            match count.value == 2 {
+                true -> {
+                    guards.second = read_boolean_guard(bytes, pos);
+                },
+                false -> {}
+            };
+            body.has_crash_exit = true;
+            row.exit = ScalarExit::Crash { edge: edge.value, cause: cause.value };
+            (count.value == 0 || guards.first.value != 0) && (count.value < 2 || guards.second.value != 0) && count_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
+        }
+    }
+}
+
 machine read_exit(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    body: @mutable ScalarBodyResult,
+    row: @mutable ScalarBlock,
+    guards: @mutable CrashGuards
+) -> bool {
+    let offset: u64 = pos.offset;
+    transition offset < bytes.length && bytes[offset] == |terminator|::TAG_CRASH {
+        true -> read_crash_exit(bytes, pos, body, row, guards),
+        false -> read_ordinary_exit(bytes, pos, arguments, body, row)
+    }
+}
+
+machine read_ordinary_exit(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
@@ -1026,11 +1118,6 @@ machine read_exit(
         head.tag == |terminator|::TAG_RETURN -> {
             row.exit = ScalarExit::Return { edge: head.primary_id, value: head.secondary_id };
             byte_is(bytes, pos, 0)
-        },
-        head.tag == |terminator|::TAG_CRASH -> {
-            body.has_crash_exit = true;
-            row.exit = ScalarExit::Crash { edge: head.primary_id, cause: head.aux_tag };
-            (head.aux_tag == 1u8 || head.aux_tag == 2u8) && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_RETURN_UNIT -> {
             row.exit = ScalarExit::ReturnUnit { edge: head.primary_id };
@@ -1625,12 +1712,145 @@ machine check_transfer(
     }
 }
 
+// CrashCoverage requires the site's predicates *and* route coverage.
+// Derive a fact from control flow independently of the wire assertions.
+// A merge, the entry block or a branch with both arms targeting this block
+// gives us no fact. Unconditional jump edges preserve the incoming fact.
+machine branch_fact(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    target: u64,
+    remaining: u64
+) -> BooleanGuard
+    terminates by remaining
+{
+    let unknown: BooleanGuard = BooleanGuard { .. };
+    let source: u64 = predecessor(table, body, target, body.block_count, MAX_BLOCKS);
+    transition {
+        remaining == 0 || target == body.entry_block || source >= MAX_BLOCKS -> unknown,
+        _ -> {
+            let row: ScalarBlock = table.rows[source];
+            transition row.exit {
+                ScalarExit::Jump { .. } -> branch_fact(table, body, row.id, remaining - 1),
+                ScalarExit::Conditional { condition, when_true, when_false } ->
+                    match when_true.target != when_false.target {
+                        true -> BooleanGuard { value: condition, expected: when_true.target == target },
+                        false -> unknown
+                    },
+                _ -> unknown
+            }
+        }
+    }
+
+    machine predecessor(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        target: u64,
+        count: u64,
+        found: u64
+    ) -> u64
+        terminates by count
+    {
+        transition {
+            count == 0 -> found,
+            body.first_block >= MAX_BLOCKS || count > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
+            _ -> {
+                let index: u64 = body.first_block + count - 1;
+                let row: ScalarBlock = table.rows[index];
+                let incoming: bool = match row.exit {
+                    ScalarExit::Jump { successor } -> successor.target == target,
+                    ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
+                    _ -> false
+                };
+                transition {
+                    incoming && found != MAX_BLOCKS -> MAX_BLOCKS,
+                    incoming -> predecessor(table, body, target, count - 1, index),
+                    _ -> predecessor(table, body, target, count - 1, found)
+                }
+            }
+        }
+    }
+}
+
+// Normalize (x == literal) == expected to a fact on x. Definition
+// identities are unique and both uses are checked against their dominators.
+machine normalize_guard(
+    ops: @[ScalarOperation],
+    count: u64,
+    fact: BooleanGuard
+) -> BooleanGuard {
+    let index: u64 = producer(ops, count, fact.value);
+    transition {
+        index >= ops.length || ops[index].kind != BOOLEAN_EQUAL -> fact,
+        _ -> {
+            let op: ScalarOperation = ops[index];
+            let right: u64 = producer(ops, count, op.right);
+            let left: u64 = producer(ops, count, op.left);
+            match {
+                right < ops.length && ops[right].kind == BOOLEAN_CONSTANT ->
+                    BooleanGuard {
+                        value: op.left,
+                        expected: fact.expected == (ops[right].constant == 1)
+                    },
+                left < ops.length && ops[left].kind == BOOLEAN_CONSTANT ->
+                    BooleanGuard {
+                        value: op.right,
+                        expected: fact.expected == (ops[left].constant == 1)
+                    },
+                _ -> fact
+            }
+        }
+    }
+
+    machine producer(
+        ops: @[ScalarOperation],
+        count: u64,
+        id: u64
+    ) -> u64
+        terminates by count
+    {
+        transition {
+            count == 0 || count > ops.length -> ops.length,
+            ops[count - 1].result.id == id -> count - 1,
+            _ -> producer(ops, count - 1, id)
+        }
+    }
+}
+
+machine valid_guards(
+    table: @ScalarBlocks,
+    row: ScalarBlock,
+    params: @[ScalarValue],
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    at: u64,
+    guards: CrashGuards
+) -> bool {
+    let branch: BooleanGuard = branch_fact(table, body, row.id, body.block_count);
+    let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
+    branch.value != 0 && fact.value != 0 && is_boolean(visible_type(table, row, params, body, ops, at, guards.first.value)) && follows(
+        fact,
+        normalize_guard(ops, body.operation_count, guards.first)
+    ) && (guards.second.value == 0 || (is_boolean(visible_type(table, row, params, body, ops, at, guards.second.value)) && follows(
+        fact,
+        normalize_guard(ops, body.operation_count, guards.second)
+    )))
+
+    machine follows(
+        fact: BooleanGuard,
+        claim: BooleanGuard
+    ) -> bool {
+        fact.value == claim.value && fact.expected == claim.expected
+    }
+}
+
 machine check_values(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
     params: @[ScalarValue],
     ops: @[ScalarOperation],
     arguments: @[u64],
+    native_admission: bool,
     index: u64
 ) -> bool
     requires index <= body.block_count
@@ -1657,6 +1877,7 @@ machine check_values(
                         row.first_op,
                         row.op_count
                     );
+                    let guards: CrashGuards = table.guards[body.first_block + index];
                     let valid: bool = match row.exit {
                         ScalarExit::ReturnUnit { edge as _ } -> body.result.id == 0,
                         ScalarExit::Return { edge as _, value } -> same_type(visible_type(table, row, params, body, ops, at, value), body.result.scalar_type),
@@ -1673,10 +1894,11 @@ machine check_values(
                                 when_true
                             ) && check_transfer(table, body, row, params, ops, arguments, at, when_false),
                         ScalarExit::Crash { edge as _, cause } ->
-                            (cause == 1u8 && (body.crash_mask & CRASH_MASK_TRAP) != 0u8) || (cause == 2u8 && (body.crash_mask & CRASH_MASK_ABORT) != 0u8)
+                            ((cause == 1u8 && (body.crash_mask & CRASH_MASK_TRAP) != 0u8) || (cause == 2u8 && (body.crash_mask & CRASH_MASK_ABORT) != 0u8))
+                                && (guards.first.value == 0 || (native_admission && valid_guards(table, row, params, body, ops, at, guards)))
                     };
                     transition unique && valid_rows && valid && index < body.block_count {
-                        true -> check_values(table, body, params, ops, arguments, index + 1),
+                        true -> check_values(table, body, params, ops, arguments, native_admission, index + 1),
                         _ -> false
                     }
                 }
@@ -1858,6 +2080,42 @@ public machine read_for_linking(
     table: @mutable ScalarBlocks,
     heads: @mutable [u64]
 ) -> ScalarBodyResult {
+    read_for_target(
+        bytes,
+        start,
+        machine_id,
+        decl_start,
+        decl_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        arguments,
+        argument_start,
+        table,
+        heads,
+        false
+    )
+}
+
+// Only native admission retains guarded crash evidence. Other scalar
+// consumers cannot republish the predicates and must reject the body.
+public machine read_for_target(
+    bytes: @[u8],
+    start: u64,
+    machine_id: u64,
+    decl_start: u64,
+    decl_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    sites: @[DirectCallSite],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    table: @mutable ScalarBlocks,
+    heads: @mutable [u64],
+    native_admission: bool
+) -> ScalarBodyResult {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
         ok: false,
@@ -1887,7 +2145,7 @@ public machine read_for_linking(
         !read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails) || !empty_lists(bytes, @mutable pos, 3) -> body,
         !read_blocks(bytes, @mutable pos, operations, sites, arguments, table, @mutable body) -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,
-        !prepare_flow(table, @mutable body) || !check_values(table, @body, parameters, operations, arguments, 0) -> body,
+        !prepare_flow(table, @mutable body) || !check_values(table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
             body.tail_count = tails.count;
