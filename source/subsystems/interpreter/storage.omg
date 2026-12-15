@@ -13,6 +13,7 @@ use {interpreter_host_imports}/numerics_and_io.omg as host_io;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/tags.omg;
 use {terminal_work}/meter.omg;
 use values.omg as vals;
 
@@ -108,6 +109,9 @@ public machine scalar_layout(
 }
 
 public data PlaceBinding [copy] {
+    // The loan follows its place across calls and projections. View layout
+    // describes scalar representation only, and is empty for records.
+    access: u8;
     kind: u8;
     layout: ScalarViewLayout;
     root_id: u64;
@@ -261,6 +265,7 @@ public machine empty_path(
 public machine empty_place(
 ) -> PlaceBinding {
     PlaceBinding {
+        access: 0u8,
         kind: PLACE_EMPTY,
         layout: plain_layout(),
         root_id: 0u64,
@@ -2013,6 +2018,7 @@ public machine copy_projected_element(
             let root: u64 = vm.next_root_id + 1u64;
             let extent: u64 = lookup_array_extent(vm, source.type_id);
             let home: PlaceBinding = PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
                 kind: PLACE_HOME,
                 layout: plain_layout(),
                 root_id: root,

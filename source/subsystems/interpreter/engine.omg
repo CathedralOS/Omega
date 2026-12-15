@@ -212,6 +212,7 @@ data OperationSite [copy] {
     has_place: bool;
     place_id: u64;
     place_type: u64;
+    multiplicity: u8;
 }
 
 machine read_operation(
@@ -241,13 +242,16 @@ machine read_operation(
                     let start: u64 = reader.offset;
                     let place: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let ty: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+                    let multiplicity: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
                     reader.offset = start;
                     site.has_place = true;
+                    site.multiplicity = multiplicity.value;
                     site.place_id = place.value;
                     site.place_type = ty.value;
                     match {
                         place.status != |codec|::CODEC_OK -> place.status,
                         ty.status != |codec|::CODEC_OK -> ty.status,
+                        multiplicity.status != |codec|::CODEC_OK -> multiplicity.status,
                         _ -> |machine_body|::skip_operation_structural_result_pub(reader, semantic)
                     }
                 },
@@ -864,14 +868,11 @@ machine bind_struct_param_rows_loop(
             transition s2 == |codec|::CODEC_OK && idx < |st|::MAX_TMP_ARGS {
                 false -> false,
                 true -> {
-                    mutable b: |st|::PlaceBinding = vm.tmp_places[idx];
-                    match b.type_id == 0u64 {
-                        true -> {
-                            b.type_id = ty_id.value;
-                        },
-                        false -> {}
-                    };
-                    match |st|::frame_set_place(vm, place_id.value, b) {
+                    // Keep the caller's projected type and borrow mode. A formal
+                    // declaration cannot supply missing type evidence or upgrade a loan.
+                    let b: |st|::PlaceBinding = vm.tmp_places[idx];
+                    let matches: bool = (pos.value as u64) == idx && b.type_id != 0u64 && b.type_id == ty_id.value && b.access == acc.value && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK;
+                    match matches && |st|::frame_set_place(vm, place_id.value, b) {
                         false -> false,
                         true -> bind_struct_param_rows_loop(reader, semantic, vm, idx + 1u64, total)
                     }
@@ -992,24 +993,44 @@ machine push_call_frame(
                 place_count: 0u64
             };
             vm.frame_depth = fidx + 1u64;
-            mutable pr: |wire|::WireReader = |wire|::WireReader { offset: m.contract.parameters_start };
-            let pcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable pr, semantic);
-            transition pcnt.status == |codec|::CODEC_OK && (pcnt.value as u64) == in_scalars {
-                false -> false,
-                true -> {
-                    match bind_value_decl_params_loop(@mutable pr, semantic, vm, 0u64, in_scalars) {
-                        false -> false,
-                        true -> {
-                            mutable sr: |wire|::WireReader = |wire|::WireReader { offset: m.contract.structural_parameters_start };
-                            let scnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable sr, semantic);
-                            transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
-                                false -> false,
-                                true ->
-                                    match bind_struct_param_rows_loop(@mutable sr, semantic, vm, 0u64, in_structs) {
-                                        false -> false,
-                                        true -> enter_block(semantic, vm, m.body.entry_block, true, 0u64, 0u64)
-                                    }
-                            }
+            let bound: bool = bind_arguments(semantic, vm, m, in_scalars, in_structs);
+            // A refused call must not leave a partially bound callee active.
+            match bound {
+                true -> true,
+                false -> {
+                    vm.scalar_top = vm.frames[fidx].scalar_base;
+                    vm.place_top = vm.frames[fidx].place_base;
+                    vm.frame_depth = fidx;
+                    false
+                }
+            }
+        }
+    }
+
+    machine bind_arguments(
+        semantic: @[u8],
+        vm: @mutable |st|::InterpreterState,
+        m: |catalog|::MachineEntryRow,
+        in_scalars: u64,
+        in_structs: u64
+    ) -> bool {
+        mutable pr: |wire|::WireReader = |wire|::WireReader { offset: m.contract.parameters_start };
+        let pcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable pr, semantic);
+        transition pcnt.status == |codec|::CODEC_OK && (pcnt.value as u64) == in_scalars {
+            false -> false,
+            true -> {
+                match bind_value_decl_params_loop(@mutable pr, semantic, vm, 0u64, in_scalars) {
+                    false -> false,
+                    true -> {
+                        mutable sr: |wire|::WireReader = |wire|::WireReader { offset: m.contract.structural_parameters_start };
+                        let scnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable sr, semantic);
+                        transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
+                            false -> false,
+                            true ->
+                                match bind_struct_param_rows_loop(@mutable sr, semantic, vm, 0u64, in_structs) {
+                                    false -> false,
+                                    true -> enter_block(semantic, vm, m.body.entry_block, true, 0u64, 0u64)
+                                }
                         }
                     }
                 }
@@ -1227,6 +1248,16 @@ machine eval_structural_argument(
     eval_structural_argument_with_access(reader, semantic, stypes, vm, 0u8)
 }
 
+// Borrowing cannot confer access the caller did not receive. A mutable
+// loan can be reborrowed but does not grant ownership of the source.
+machine permits_argument(
+    granted: u8,
+    requested: u8
+) -> bool {
+    |tags|::decode_structural_access_tag(requested).status == |codec|::CODEC_OK && (granted == |tags|::ACCESS_OWNED || granted == requested || (granted == |tags|::ACCESS_MUTABLE_BORROW
+        && requested != |tags|::ACCESS_OWNED))
+}
+
 // Zero leaves the access choice to the caller. Wire access tags start at one.
 machine eval_structural_argument_with_access(
     reader: @mutable |wire|::WireReader,
@@ -1249,7 +1280,7 @@ machine eval_structural_argument_with_access(
             },
         _ -> {
             let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            match base.found {
+            match base.found && permits_argument(base.binding.access, acc.value) {
                 false -> StructArgRead {
                         status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         binding: |st|::empty_place()
@@ -1260,6 +1291,7 @@ machine eval_structural_argument_with_access(
                         true -> StructArgRead { status: pr.status, binding: |st|::empty_place() },
                         false -> {
                             mutable b: |st|::PlaceBinding = base.binding;
+                            b.access = acc.value;
                             b.path = |st|::path_concat_loop(b.path, pr.path, 0u64);
                             b.type_id = pr.type_id;
                             b.layout.writable = b.layout.writable && acc.value != |tags|::ACCESS_SHARED_BORROW;
@@ -1659,7 +1691,8 @@ machine exec_one_op(
                                 site.scalar_type,
                                 site.has_place,
                                 site.place_id,
-                                site.place_type
+                                site.place_type,
+                                site.multiplicity
                             )
                         }
                     }
@@ -1683,7 +1716,8 @@ machine exec_op_payload(
     sres_ty: |places|::ScalarTypeWire,
     has_pres: bool,
     pres_id: u64,
-    pres_ty: u64
+    pres_ty: u64,
+    multiplicity: u8
 ) -> OpOutcome
     requires fidx < |st|::MAX_CALL_DEPTH
 {
@@ -1953,6 +1987,7 @@ machine exec_op_payload(
                         false -> dest_place.value
                     };
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_BYTES_SEMANTIC,
                         layout: |st|::plain_layout(),
                         root_id: |st|::fresh_root_id(vm),
@@ -1978,6 +2013,7 @@ machine exec_op_payload(
             };
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
                 root_id: |st|::fresh_root_id(vm),
@@ -1995,6 +2031,7 @@ machine exec_op_payload(
         94u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
                 root_id: |st|::fresh_root_id(vm),
@@ -2012,6 +2049,7 @@ machine exec_op_payload(
         103u8 -> {
             let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
             let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
                 root_id: |st|::fresh_root_id(vm),
@@ -2035,6 +2073,7 @@ machine exec_op_payload(
                 true -> {
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: rid,
@@ -2137,6 +2176,7 @@ machine exec_op_payload(
                     let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let ok_fields: bool = exec_scalar_case_fields_loop(r, semantic, vm, rid, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: rid,
@@ -2167,6 +2207,7 @@ machine exec_op_payload(
                     let ok_case: bool = |st|::case_set(vm, rid, |st|::empty_path(), cid.value);
                     let ok_fields: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: rid,
@@ -2220,6 +2261,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_f: bool = exec_record_fields_loop(r, semantic, stypes, vm, rid, fcnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: rid,
@@ -2245,6 +2287,7 @@ machine exec_op_payload(
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ok_e: bool = exec_scalar_array_loop(r, semantic, vm, rid, 0u64, ecnt.value as u64);
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: rid,
@@ -2362,8 +2405,8 @@ machine exec_op_payload(
             }
         },
         // 113: ByteSequenceSubslice, 114: ElementViewSubslice
-        113u8 -> exec_subslice_op(r, semantic, stypes, vm, false, has_pres, pres_id),
-        114u8 -> exec_subslice_op(r, semantic, stypes, vm, true, has_pres, pres_id),
+        113u8 -> exec_subslice_op(r, semantic, stypes, vm, false, has_pres, pres_id, multiplicity),
+        114u8 -> exec_subslice_op(r, semantic, stypes, vm, true, has_pres, pres_id, multiplicity),
         // 77: MoveStructuralField
         77u8 -> exec_move_struct_field(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 78, 118, 157: StoreStructuralField
@@ -2472,7 +2515,8 @@ machine exec_subslice_op(
     vm: @mutable |st|::InterpreterState,
     is_element_view: bool,
     has_pres: bool,
-    pres_id: u64
+    pres_id: u64,
+    multiplicity: u8
 ) -> OpOutcome {
     let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
     let st_id: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
@@ -2502,7 +2546,19 @@ machine exec_subslice_op(
                     }
                 },
                 true -> {
-                    transition sa.binding.offset <= |elem_views|::U64_MAX_EV - sa.binding.len {
+                    // Wire access tags differ from element-view tags. A subslice
+                    // can narrow a mutable loan, never widen a shared one.
+                    let source: u8 = match {
+                        sa.binding.access == |tags|::ACCESS_SHARED_BORROW -> |elem_views|::ACCESS_SHARED_BORROW,
+                        sa.binding.access == |tags|::ACCESS_MUTABLE_BORROW || sa.binding.access == |tags|::ACCESS_OWNED -> |elem_views|::ACCESS_MUTABLE_BORROW,
+                        _ -> 0u8
+                    };
+                    let requested: u8 = match {
+                        multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> |elem_views|::ACCESS_SHARED_BORROW,
+                        multiplicity == |tags|::MULTIPLICITY_AFFINE -> |elem_views|::ACCESS_MUTABLE_BORROW,
+                        _ -> 0u8
+                    };
+                    transition source != 0 && requested != 0 && sa.binding.offset <= |elem_views|::U64_MAX_EV - sa.binding.len {
                         false -> yield_op(RunEvent::Malformed { code: 72u8 }),
                         true -> {
                             let meta: |elem_views|::ElementViewMeta = |elem_views|::ElementViewMeta {
@@ -2519,19 +2575,20 @@ machine exec_subslice_op(
                                 backing_kind: |elem_views|::BACKING_STRUCTURAL,
                                 has_home: true,
                                 has_descriptor_home: false,
-                                access: |elem_views|::ACCESS_MUTABLE_BORROW
+                                access: source
                             };
-                            let sliced: |elem_views|::SubsliceResult = |elem_views|::element_view_subslice(
-                                meta,
-                                st_v.val.lo,
-                                en_v.val.lo,
-                                |elem_views|::ACCESS_SHARED_BORROW
-                            );
+                            let sliced: |elem_views|::SubsliceResult = |elem_views|::element_view_subslice(meta, st_v.val.lo, en_v.val.lo, requested);
                             transition sliced.ok {
                                 false -> yield_op(RunEvent::Malformed { code: 72u8 }),
                                 true -> {
                                     let next_len: u64 = |elem_views|::element_view_len(sliced.view);
                                     mutable updated: |st|::PlaceBinding = sa.binding;
+                                    let writable: bool = sliced.view.access == |elem_views|::ACCESS_MUTABLE_BORROW;
+                                    updated.access = match writable {
+                                        true -> |tags|::ACCESS_MUTABLE_BORROW,
+                                        false -> |tags|::ACCESS_SHARED_BORROW
+                                    };
+                                    updated.layout.writable = updated.layout.writable && writable;
                                     updated.offset = sliced.view.window_start;
                                     updated.len = next_len;
                                     updated.cap = next_len;
@@ -3063,6 +3120,7 @@ machine exec_byte_sequence_concat(
                 true -> {
                     let combined_len: u64 = |vals|::wadd64(left_op.binding.len, right_op.binding.len);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_BYTES_ARENA,
                         layout: |st|::plain_layout(),
                         root_id: |st|::fresh_root_id(vm),
@@ -3180,6 +3238,7 @@ machine exec_struct_byte_field_store(
                     let prefix_path: |st|::PathKey = |st|::path_concat_loop(dest_lookup.binding.path, path_read.path, 0u64);
                     let field_path: |st|::PathKey = |st|::path_append(prefix_path, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, field_id.value));
                     let field_binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_BYTES_ARENA,
                         layout: |st|::plain_layout(),
                         root_id: dest_lookup.binding.root_id,
@@ -3747,6 +3806,7 @@ machine exec_move_struct_field(
                     let fresh_root: u64 = |st|::fresh_root_id(vm);
                     let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: fresh_root,
@@ -3835,6 +3895,7 @@ machine exec_establish_struct_array(
             let total: u64 = elem_count.value as u64;
             let copied: bool = exec_struct_array_elements_loop(r, semantic, stypes, vm, root_id, 0u64, total);
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
                 layout: |st|::plain_layout(),
                 root_id: root_id,
@@ -3926,6 +3987,7 @@ machine exec_packed_float_unary(
                         4u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: dst_root,
@@ -3953,6 +4015,7 @@ machine exec_packed_float_unary(
                         4u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: dst_root,
@@ -3980,6 +4043,7 @@ machine exec_packed_float_unary(
                         8u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: dst_root,
@@ -4007,6 +4071,7 @@ machine exec_packed_float_unary(
                         8u64
                     );
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: dst_root,
@@ -4045,6 +4110,7 @@ machine exec_packed_float_unary(
                     let reduced: u32 = |f16|::ieee_min_num_f32_bits(|f16|::ieee_min_num_f32_bits(l0, l1), |f16|::ieee_min_num_f32_bits(l2, l3));
                     let dst_root: u64 = |st|::fresh_root_id(vm);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: dst_root,
@@ -4084,6 +4150,7 @@ machine exec_packed_float_unary(
                     let reduced: u32 = |f16|::ieee_max_num_f32_bits(|f16|::ieee_max_num_f32_bits(l0, l1), |f16|::ieee_max_num_f32_bits(l2, l3));
                     let dst_root: u64 = |st|::fresh_root_id(vm);
                     let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: dst_root,
@@ -4208,7 +4275,7 @@ machine exec_struct_field_store(
         false -> |wire|::ReadU64Result { status: fid.status, value: 0u64 }
     };
     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
-    transition vid.status == |codec|::CODEC_OK && pl.found && got.found {
+    transition vid.status == |codec|::CODEC_OK && pl.found && got.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> yield_op(RunEvent::Malformed { code: 84u8 }),
         true -> {
             let p1: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
@@ -4755,6 +4822,7 @@ machine exec_struct_leaf_copy(
                         false -> pl.binding.len
                     };
                     let b: |st|::PlaceBinding = |st|::PlaceBinding {
+                        access: |tags|::ACCESS_OWNED,
                         kind: |st|::PLACE_HOME,
                         layout: |st|::plain_layout(),
                         root_id: rid,
@@ -4940,6 +5008,7 @@ machine exec_c_numeric_boundary(
                             let q_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.quotient, |places|::INT_WIRE_SIGNED, 64u16);
                             let r_val: |vals|::ScalarVal = |vals|::scalar_from_i64(div_outcome.remainder, |places|::INT_WIRE_SIGNED, 64u16);
                             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
+                                access: |tags|::ACCESS_OWNED,
                                 kind: |st|::PLACE_HOME,
                                 layout: |st|::plain_layout(),
                                 root_id: root_id,
