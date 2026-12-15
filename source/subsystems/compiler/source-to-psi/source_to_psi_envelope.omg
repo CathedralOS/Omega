@@ -35,7 +35,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {published_target_program}/published_psi_artifact.omg as pubpsi;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
-use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
+use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as stage03_type;
 use source-syntax/prepare_source_batch.omg as prepare_batch;
 use source-syntax/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
