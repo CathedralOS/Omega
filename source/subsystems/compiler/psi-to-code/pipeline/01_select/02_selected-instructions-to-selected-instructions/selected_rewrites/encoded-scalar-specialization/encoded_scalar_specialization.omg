@@ -687,33 +687,70 @@ machine find_param_lattice_slot(
     }
 }
 
+data ParamJoinStep [copy] {
+    changed: bool;
+    overflow: bool;
+}
+
+machine poison_param_lattice_table(
+    entries: @mutable [ParamLatticeEntry],
+    entry_index: u64
+)
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index
+{
+    transition (entry_index < entries.length) {
+        false -> {},
+        true -> {
+            let current: ParamLatticeEntry = entries[entry_index];
+            match current.active {
+                true -> {
+                    entries[entry_index] = ParamLatticeEntry {
+                        active: true,
+                        function_index: current.function_index,
+                        key_id: current.key_id,
+                        lattice: const_top()
+                    };
+                },
+                false -> {}
+            };
+            poison_param_lattice_table(entries, entry_index + 1u64)
+        }
+    }
+}
+
 machine join_param_lattice_entry(
     entries: @mutable [ParamLatticeEntry],
     function_index: u32,
     key_id: u32,
     incoming_value: ConstLattice
-) -> bool {
-    let entry_capacity: u64 = entries.length;
-    let slot_index: u64 = find_param_lattice_slot(entries, function_index, key_id, 0u64, entry_capacity);
-    match slot_index < entries.length {
-        false -> false,
-        true -> {
-            let current_entry: ParamLatticeEntry = entries[slot_index];
-            let current_lattice: ConstLattice = match current_entry.active {
-                true -> current_entry.lattice,
-                false -> const_bottom()
-            };
-            let next_lattice: ConstLattice = join_const_lattice(current_lattice, incoming_value);
-            match const_lattice_equal(current_lattice, next_lattice) {
-                true -> false,
-                false -> {
-                    entries[slot_index] = ParamLatticeEntry {
-                        active: true,
-                        function_index: function_index,
-                        key_id: key_id,
-                        lattice: next_lattice
+) -> ParamJoinStep {
+    match incoming_value.state == LATTICE_BOTTOM {
+        true -> ParamJoinStep { changed: false, overflow: false },
+        false -> {
+            let entry_capacity: u64 = entries.length;
+            let slot_index: u64 = find_param_lattice_slot(entries, function_index, key_id, 0u64, entry_capacity);
+            match slot_index < entries.length {
+                false -> ParamJoinStep { changed: false, overflow: true },
+                true -> {
+                    let current_entry: ParamLatticeEntry = entries[slot_index];
+                    let current_lattice: ConstLattice = match current_entry.active {
+                        true -> current_entry.lattice,
+                        false -> const_bottom()
                     };
-                    true
+                    let next_lattice: ConstLattice = join_const_lattice(current_lattice, incoming_value);
+                    match const_lattice_equal(current_lattice, next_lattice) {
+                        true -> ParamJoinStep { changed: false, overflow: false },
+                        false -> {
+                            entries[slot_index] = ParamLatticeEntry {
+                                active: true,
+                                function_index: function_index,
+                                key_id: key_id,
+                                lattice: next_lattice
+                            };
+                            ParamJoinStep { changed: true, overflow: false }
+                        }
+                    }
                 }
             }
         }
@@ -917,12 +954,12 @@ machine apply_reg_arg_transfers_round(
     incoming_deref_8: @[ParamLatticeEntry],
     transfer_index: u64,
     changed: bool
-) -> bool
+) -> ParamJoinStep
     requires transfer_index <= reg_transfers.length
     terminates by reg_transfers.length - transfer_index
 {
     transition (transfer_index < reg_transfers.length) {
-        false -> changed,
+        false -> ParamJoinStep { changed: changed, overflow: false },
         true -> {
             let transfer: DirectCallArgTransfer = reg_transfers[transfer_index];
             let callee_u64: u64 = transfer.callee_function as u64;
@@ -930,8 +967,20 @@ machine apply_reg_arg_transfers_round(
                 true -> externally_callable[callee_u64],
                 false -> true
             };
-            let next_changed: bool = match callee_external {
-                true -> changed,
+            match callee_external {
+                true ->
+                    apply_reg_arg_transfers_round(
+                        reg_transfers,
+                        externally_callable,
+                        local_safe_masks,
+                        local_qwords,
+                        param_direct,
+                        param_deref_8,
+                        incoming_direct_8,
+                        incoming_deref_8,
+                        transfer_index + 1u64,
+                        changed
+                    ),
                 false -> {
                     let direct_val: ConstLattice = match transfer.has_direct_source {
                         true ->
@@ -949,7 +998,7 @@ machine apply_reg_arg_transfers_round(
                             ),
                         false -> const_top()
                     };
-                    let direct_changed: bool = join_param_lattice_entry(param_direct, transfer.callee_function, transfer.callee_view, direct_val);
+                    let direct_step: ParamJoinStep = join_param_lattice_entry(param_direct, transfer.callee_function, transfer.callee_view, direct_val);
                     let deref_val: ConstLattice = match transfer.has_ptr_origin {
                         true ->
                             resolve_ptr_deref_8(
@@ -965,22 +1014,25 @@ machine apply_reg_arg_transfers_round(
                             ),
                         false -> const_top()
                     };
-                    let deref_changed: bool = join_param_lattice_entry(param_deref_8, transfer.callee_function, transfer.callee_view, deref_val);
-                    changed || direct_changed || deref_changed
+                    let deref_step: ParamJoinStep = join_param_lattice_entry(param_deref_8, transfer.callee_function, transfer.callee_view, deref_val);
+                    match direct_step.overflow || deref_step.overflow {
+                        true -> ParamJoinStep { changed: changed, overflow: true },
+                        false ->
+                            apply_reg_arg_transfers_round(
+                                reg_transfers,
+                                externally_callable,
+                                local_safe_masks,
+                                local_qwords,
+                                param_direct,
+                                param_deref_8,
+                                incoming_direct_8,
+                                incoming_deref_8,
+                                transfer_index + 1u64,
+                                changed || direct_step.changed || deref_step.changed
+                            )
+                    }
                 }
-            };
-            apply_reg_arg_transfers_round(
-                reg_transfers,
-                externally_callable,
-                local_safe_masks,
-                local_qwords,
-                param_direct,
-                param_deref_8,
-                incoming_direct_8,
-                incoming_deref_8,
-                transfer_index + 1u64,
-                next_changed
-            )
+            }
         }
     }
 }
@@ -996,12 +1048,12 @@ machine apply_outgoing_arg_transfers_round(
     incoming_deref_8: @mutable [ParamLatticeEntry],
     transfer_index: u64,
     changed: bool
-) -> bool
+) -> ParamJoinStep
     requires transfer_index <= outgoing_transfers.length
     terminates by outgoing_transfers.length - transfer_index
 {
     transition (transfer_index < outgoing_transfers.length) {
-        false -> changed,
+        false -> ParamJoinStep { changed: changed, overflow: false },
         true -> {
             let transfer: OutgoingArgTransfer = outgoing_transfers[transfer_index];
             let callee_u64: u64 = transfer.callee_function as u64;
@@ -1009,8 +1061,8 @@ machine apply_outgoing_arg_transfers_round(
                 true -> externally_callable[callee_u64],
                 false -> true
             };
-            let next_changed: bool = match callee_external {
-                true -> changed,
+            let step: ParamJoinStep = match callee_external {
+                true -> ParamJoinStep { changed: false, overflow: false },
                 false -> {
                     match transfer.is_deref_ptr {
                         true -> {
@@ -1029,8 +1081,7 @@ machine apply_outgoing_arg_transfers_round(
                                     ),
                                 false -> const_top()
                             };
-                            let updated: bool = join_param_lattice_entry(incoming_deref_8, transfer.callee_function, transfer.argument_index, val);
-                            changed || updated
+                            join_param_lattice_entry(incoming_deref_8, transfer.callee_function, transfer.argument_index, val)
                         },
                         false -> {
                             let val: ConstLattice = match transfer.has_qword_source {
@@ -1049,26 +1100,41 @@ machine apply_outgoing_arg_transfers_round(
                                     ),
                                 false -> const_top()
                             };
-                            let updated: bool = join_param_lattice_entry(incoming_direct_8, transfer.callee_function, transfer.argument_index, val);
-                            changed || updated
+                            join_param_lattice_entry(incoming_direct_8, transfer.callee_function, transfer.argument_index, val)
                         }
                     }
                 }
             };
-            apply_outgoing_arg_transfers_round(
-                outgoing_transfers,
-                externally_callable,
-                local_safe_masks,
-                local_qwords,
-                param_direct,
-                param_deref_8,
-                incoming_direct_8,
-                incoming_deref_8,
-                transfer_index + 1u64,
-                next_changed
-            )
+            match step.overflow {
+                true -> ParamJoinStep { changed: changed, overflow: true },
+                false ->
+                    apply_outgoing_arg_transfers_round(
+                        outgoing_transfers,
+                        externally_callable,
+                        local_safe_masks,
+                        local_qwords,
+                        param_direct,
+                        param_deref_8,
+                        incoming_direct_8,
+                        incoming_deref_8,
+                        transfer_index + 1u64,
+                        changed || step.changed
+                    )
+            }
         }
     }
+}
+
+machine poison_all_param_lattice_tables(
+    param_direct: @mutable [ParamLatticeEntry],
+    param_deref_8: @mutable [ParamLatticeEntry],
+    incoming_direct_8: @mutable [ParamLatticeEntry],
+    incoming_deref_8: @mutable [ParamLatticeEntry]
+) {
+    poison_param_lattice_table(param_direct, 0u64);
+    poison_param_lattice_table(param_deref_8, 0u64);
+    poison_param_lattice_table(incoming_direct_8, 0u64);
+    poison_param_lattice_table(incoming_deref_8, 0u64);
 }
 
 machine run_interprocedural_codec_fixpoint_loop(
@@ -1087,9 +1153,12 @@ machine run_interprocedural_codec_fixpoint_loop(
     terminates by remaining_rounds
 {
     transition (remaining_rounds > 0u32) {
-        false -> rounds_run,
+        false -> {
+            poison_all_param_lattice_tables(param_direct, param_deref_8, incoming_direct_8, incoming_deref_8);
+            rounds_run
+        },
         true -> {
-            let changed_reg: bool = apply_reg_arg_transfers_round(
+            let reg_step: ParamJoinStep = apply_reg_arg_transfers_round(
                 reg_transfers,
                 externally_callable,
                 local_safe_masks,
@@ -1101,7 +1170,7 @@ machine run_interprocedural_codec_fixpoint_loop(
                 0u64,
                 false
             );
-            let changed_out: bool = apply_outgoing_arg_transfers_round(
+            let out_step: ParamJoinStep = apply_outgoing_arg_transfers_round(
                 outgoing_transfers,
                 externally_callable,
                 local_safe_masks,
@@ -1113,22 +1182,29 @@ machine run_interprocedural_codec_fixpoint_loop(
                 0u64,
                 false
             );
-            match changed_reg || changed_out {
-                false -> rounds_run,
-                true ->
-                    run_interprocedural_codec_fixpoint_loop(
-                        reg_transfers,
-                        outgoing_transfers,
-                        externally_callable,
-                        local_safe_masks,
-                        local_qwords,
-                        param_direct,
-                        param_deref_8,
-                        incoming_direct_8,
-                        incoming_deref_8,
-                        remaining_rounds - 1u32,
-                        saturating_add_u32(rounds_run, 1u32)
-                    )
+            match reg_step.overflow || out_step.overflow {
+                true -> {
+                    poison_all_param_lattice_tables(param_direct, param_deref_8, incoming_direct_8, incoming_deref_8);
+                    rounds_run
+                },
+                false ->
+                    match reg_step.changed || out_step.changed {
+                        false -> rounds_run,
+                        true ->
+                            run_interprocedural_codec_fixpoint_loop(
+                                reg_transfers,
+                                outgoing_transfers,
+                                externally_callable,
+                                local_safe_masks,
+                                local_qwords,
+                                param_direct,
+                                param_deref_8,
+                                incoming_direct_8,
+                                incoming_deref_8,
+                                remaining_rounds - 1u32,
+                                saturating_add_u32(rounds_run, 1u32)
+                            )
+                    }
             }
         }
     }
@@ -1422,6 +1498,11 @@ public data DirectCallParamEdge [copy] {
     literal_lattice: ConstLattice;
 }
 
+data RelaxWorklistStep [copy] {
+    ring_tail: u64;
+    failed_closed: bool;
+}
+
 // Mirrors `encoded_scalar_specialization.rs` forward call-graph worklist:
 // builds a caller-to-edge CSR and propagates constant lattices only along
 // changed callers (capped at `MAX_INTERPROCEDURAL_ROUNDS` pops per function).
@@ -1712,6 +1793,30 @@ public machine propagate_direct_call_const_worklist(
         }
     }
 
+    machine poison_internal_lattices(
+        fn_count: u64,
+        ext_flags: @[bool],
+        lattices: @mutable [ConstLattice],
+        fn_index: u64
+    )
+        requires fn_count <= 256u64 && ext_flags.length >= fn_count && lattices.length >= fn_count
+        requires fn_index <= fn_count
+        terminates by fn_count - fn_index
+    {
+        transition fn_index < fn_count {
+            false -> {},
+            true -> {
+                match !ext_flags[fn_index] {
+                    true -> {
+                        lattices[fn_index] = const_top();
+                    },
+                    false -> {}
+                };
+                poison_internal_lattices(fn_count, ext_flags, lattices, fn_index + 1u64)
+            }
+        }
+    }
+
     machine relax_caller_edges(
         fn_count: u64,
         caller_idx: u64,
@@ -1727,30 +1832,30 @@ public machine propagate_direct_call_const_worklist(
         internal_flags: @[bool],
         ring_head: u64,
         ring_tail: u64
-    ) -> u64
+    ) -> RelaxWorklistStep
         requires fn_count <= 256u64 && caller_idx < fn_count
         requires ext_flags.length >= fn_count && lattices.length >= fn_count
         requires wl.length >= fn_count + 1u64 && in_wl.length >= fn_count
         requires pops.length >= fn_count && internal_flags.length >= fn_count
         requires edge_end <= csr_indices.length && edge_pos <= edge_end
         requires ring_head < wl.length && ring_tail < wl.length
-        ensures result < wl.length
+        ensures result.ring_tail < wl.length
         terminates by edge_end - edge_pos
     {
         transition edge_pos < edge_end {
-            false -> ring_tail,
+            false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
             true -> {
                 let edge_index: u64 = csr_indices[edge_pos];
-                let next_tail: u64 = match edge_index < call_edges.length {
-                    false -> ring_tail,
+                let step: RelaxWorklistStep = match edge_index < call_edges.length {
+                    false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true },
                     true -> {
                         let edge: DirectCallParamEdge = call_edges[edge_index];
                         let callee_idx: u64 = edge.callee_function as u64;
                         match callee_idx < fn_count {
-                            false -> ring_tail,
+                            false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true },
                             true -> {
                                 match ext_flags[callee_idx] {
-                                    true -> ring_tail,
+                                    true -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
                                     false -> {
                                         let transferred: ConstLattice = match edge.uses_caller_param {
                                             true ->
@@ -1763,22 +1868,26 @@ public machine propagate_direct_call_const_worklist(
                                         let previous: ConstLattice = lattices[callee_idx];
                                         let joined: ConstLattice = join_const_lattice(previous, transferred);
                                         match !const_lattice_equal(previous, joined) {
-                                            false -> ring_tail,
+                                            false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
                                             true -> {
                                                 lattices[callee_idx] = joined;
-                                                match internal_flags[callee_idx] && !in_wl[callee_idx] && pops[callee_idx] < MAX_INTERPROCEDURAL_ROUNDS {
-                                                    false -> ring_tail,
-                                                    true -> {
-                                                        let candidate_tail: u64 = advance_ring_index(ring_tail, wl.length);
-                                                        match candidate_tail != ring_head {
+                                                match internal_flags[callee_idx] && !in_wl[callee_idx] {
+                                                    false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: false },
+                                                    true ->
+                                                        match pops[callee_idx] < MAX_INTERPROCEDURAL_ROUNDS {
+                                                            false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true },
                                                             true -> {
-                                                                wl[ring_tail] = callee_idx;
-                                                                in_wl[callee_idx] = true;
-                                                                candidate_tail
-                                                            },
-                                                            false -> ring_tail
+                                                                let candidate_tail: u64 = advance_ring_index(ring_tail, wl.length);
+                                                                match candidate_tail != ring_head {
+                                                                    true -> {
+                                                                        wl[ring_tail] = callee_idx;
+                                                                        in_wl[callee_idx] = true;
+                                                                        RelaxWorklistStep { ring_tail: candidate_tail, failed_closed: false }
+                                                                    },
+                                                                    false -> RelaxWorklistStep { ring_tail: ring_tail, failed_closed: true }
+                                                                }
+                                                            }
                                                         }
-                                                    }
                                                 }
                                             }
                                         }
@@ -1788,22 +1897,26 @@ public machine propagate_direct_call_const_worklist(
                         }
                     }
                 };
-                relax_caller_edges(
-                    fn_count,
-                    caller_idx,
-                    call_edges,
-                    ext_flags,
-                    lattices,
-                    csr_indices,
-                    edge_pos + 1u64,
-                    edge_end,
-                    wl,
-                    in_wl,
-                    pops,
-                    internal_flags,
-                    ring_head,
-                    next_tail
-                )
+                match step.failed_closed {
+                    true -> step,
+                    false ->
+                        relax_caller_edges(
+                            fn_count,
+                            caller_idx,
+                            call_edges,
+                            ext_flags,
+                            lattices,
+                            csr_indices,
+                            edge_pos + 1u64,
+                            edge_end,
+                            wl,
+                            in_wl,
+                            pops,
+                            internal_flags,
+                            ring_head,
+                            step.ring_tail
+                        )
+                }
             }
         }
     }
@@ -1830,89 +1943,82 @@ public machine propagate_direct_call_const_worklist(
         requires ring_head < wl.length && ring_tail < wl.length
         terminates by budget
     {
-        transition ring_head == ring_tail || budget == 0u64 {
+        transition ring_head == ring_tail {
             true -> total_pops,
             false -> {
-                let caller_idx: u64 = wl[ring_head];
-                let next_head: u64 = advance_ring_index(ring_head, wl.length);
-                match caller_idx < fn_count {
-                    false ->
-                        drain_call_worklist(
-                            fn_count,
-                            call_edges,
-                            ext_flags,
-                            lattices,
-                            offsets,
-                            csr_indices,
-                            wl,
-                            in_wl,
-                            pops,
-                            internal_flags,
-                            next_head,
-                            ring_tail,
-                            total_pops,
-                            budget - 1u64
-                        ),
+                transition budget == 0u64 {
                     true -> {
-                        in_wl[caller_idx] = false;
-                        match pops[caller_idx] >= MAX_INTERPROCEDURAL_ROUNDS {
-                            true ->
-                                drain_call_worklist(
-                                    fn_count,
-                                    call_edges,
-                                    ext_flags,
-                                    lattices,
-                                    offsets,
-                                    csr_indices,
-                                    wl,
-                                    in_wl,
-                                    pops,
-                                    internal_flags,
-                                    next_head,
-                                    ring_tail,
-                                    total_pops,
-                                    budget - 1u64
-                                ),
+                        poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
+                        total_pops
+                    },
+                    false -> {
+                        let caller_idx: u64 = wl[ring_head];
+                        let next_head: u64 = advance_ring_index(ring_head, wl.length);
+                        match caller_idx < fn_count {
                             false -> {
-                                pops[caller_idx] = pops[caller_idx] +% 1u32;
-                                let edge_start: u64 = offsets[caller_idx];
-                                let edge_end: u64 = offsets[caller_idx + 1u64];
-                                let next_tail: u64 = match edge_start <= edge_end && edge_end <= csr_indices.length {
-                                    true ->
-                                        relax_caller_edges(
-                                            fn_count,
-                                            caller_idx,
-                                            call_edges,
-                                            ext_flags,
-                                            lattices,
-                                            csr_indices,
-                                            edge_start,
-                                            edge_end,
-                                            wl,
-                                            in_wl,
-                                            pops,
-                                            internal_flags,
-                                            next_head,
-                                            ring_tail
-                                        ),
-                                    false -> ring_tail
-                                };
-                                drain_call_worklist(
-                                    fn_count,
-                                    call_edges,
-                                    ext_flags,
-                                    lattices,
-                                    offsets,
-                                    csr_indices,
-                                    wl,
-                                    in_wl,
-                                    pops,
-                                    internal_flags,
-                                    next_head,
-                                    next_tail,
-                                    total_pops +% 1u32,
-                                    budget - 1u64
-                                )
+                                poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
+                                total_pops
+                            },
+                            true -> {
+                                in_wl[caller_idx] = false;
+                                match pops[caller_idx] >= MAX_INTERPROCEDURAL_ROUNDS {
+                                    true -> {
+                                        poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
+                                        total_pops
+                                    },
+                                    false -> {
+                                        pops[caller_idx] = pops[caller_idx] +% 1u32;
+                                        let edge_start: u64 = offsets[caller_idx];
+                                        let edge_end: u64 = offsets[caller_idx + 1u64];
+                                        match edge_start <= edge_end && edge_end <= csr_indices.length {
+                                            false -> {
+                                                poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
+                                                total_pops +% 1u32
+                                            },
+                                            true -> {
+                                                let step: RelaxWorklistStep = relax_caller_edges(
+                                                    fn_count,
+                                                    caller_idx,
+                                                    call_edges,
+                                                    ext_flags,
+                                                    lattices,
+                                                    csr_indices,
+                                                    edge_start,
+                                                    edge_end,
+                                                    wl,
+                                                    in_wl,
+                                                    pops,
+                                                    internal_flags,
+                                                    next_head,
+                                                    ring_tail
+                                                );
+                                                match step.failed_closed {
+                                                    true -> {
+                                                        poison_internal_lattices(fn_count, ext_flags, lattices, 0u64);
+                                                        total_pops +% 1u32
+                                                    },
+                                                    false ->
+                                                        drain_call_worklist(
+                                                            fn_count,
+                                                            call_edges,
+                                                            ext_flags,
+                                                            lattices,
+                                                            offsets,
+                                                            csr_indices,
+                                                            wl,
+                                                            in_wl,
+                                                            pops,
+                                                            internal_flags,
+                                                            next_head,
+                                                            step.ring_tail,
+                                                            total_pops +% 1u32,
+                                                            budget - 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
