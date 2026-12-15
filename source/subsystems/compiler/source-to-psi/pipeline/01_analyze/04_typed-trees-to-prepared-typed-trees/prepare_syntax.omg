@@ -3298,10 +3298,9 @@ public machine prepare_requirement_application(
     }
 }
 
-// Match the typed fixed declaration only at a fact root. Identity has
-// no executable specialization. Its subjects are still expressions and
-// can contain calls that need their own preparation.
-machine prepare_identity_subjects(
+// A proof application at a fact root has no executable specialization.
+// Its subjects can still contain calls that need their own preparation.
+machine prepare_proof_subjects(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3310,22 +3309,36 @@ machine prepare_identity_subjects(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool {
     let index: u64 = value.arena_index as u64;
-    let ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
     let first: u64 = resolved.first_fixed_core as u64;
-    let target: u64 = first +| ordinal.ordinal;
     transition {
-        value.generation != tables.text.sources[0].generation || first == 0 || !ordinal.found || !fixed_definition(resolved, target) -> false,
+        value.generation != tables.text.sources[0].generation || first == 0 -> false,
         index == 0 || index > typed.call_targets.length || index > resolved.expr_syms.length || index > typed.expr_types.length || index > tables.expressions.count || index > tables.expressions.nodes.length ->
             false,
-        (typed.call_targets[index - 1] as u64) != target || typed.call_targets[index - 1] != resolved.expr_syms[index - 1] -> false,
+        typed.call_targets[index - 1] != resolved.expr_syms[index - 1] -> false,
         _ -> {
+            let target: u64 = typed.call_targets[index - 1] as u64;
             let sort: u32 = typed.expr_types[index - 1];
+            let owner: u64 = |tside|::type_data_a(@typed.pool, sort) as u64;
+            let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
             transition {
-                |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || (|tside|::type_data_a(@typed.pool, sort) as u64) != first + (|builtin|::CORE_TYPE as u64) || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
+                !definition(resolved, target) || |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
                     false,
                 _ ->
                     match tables.expressions.nodes[index - 1] {
-                        |exprs|::ExpressionNode::Call { value as call } -> subjects(tables, resolved, typed, value.generation, target, call, stack, prepared),
+                        |exprs|::ExpressionNode::Call { value as call } -> {
+                            let used: u64 = tables.expressions.handle_count as u64;
+                            transition {
+                                used > tables.expressions.expression_handles.length || (call.arguments.count > 0 && call.arguments.start.generation != value.generation) || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+                                    false,
+                                owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
+                                    subjects(tables, resolved, typed, value.generation, target, call, stack, prepared),
+                                owner == first + (|builtin|::CORE_STRICT as u64) && target > 0 && target <= typed.sym_types.length && typed.sym_types[target -1] == sort && call.machine_arguments.count == 0 -> {
+                                    push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
+                                    true
+                                },
+                                _ -> false
+                            }
+                        },
                         _ -> false
                     }
             }
@@ -3349,10 +3362,10 @@ machine prepare_identity_subjects(
             call.callee.generation != generation || head == 0 || head > resolved.expr_syms.length || head > tables.expressions.count || head > tables.expressions.nodes.length ->
                 false,
             (resolved.expr_syms[head - 1] as u64) != target || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) -> false,
-            call.arguments.start.generation != generation || call.machine_arguments.start.generation != generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
+            call.machine_arguments.start.generation != generation || carrier == 0 || carrier > typed.static_types.length || carrier >(tables.expressions.static_count as u64) ->
                 false,
             typed.static_types[carrier - 1] == |tside|::TYPE_NONE -> false,
-            !call.target_is_static || call.receiver.arena_index != 0 || call.evidence_arguments.count != 0 || call.lifetime_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) || call.machine_arguments.count != 1 || call.arguments.count != 2 || used > tables.expressions.expression_handles.length ->
+            !call.target_is_static || call.machine_arguments.count != 1 || call.arguments.count != 2 || used > tables.expressions.expression_handles.length ->
                 false,
             _ -> {
                 push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
@@ -3361,7 +3374,7 @@ machine prepare_identity_subjects(
         }
     }
 
-    machine fixed_definition(
+    machine definition(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         target: u64
     ) -> bool {
@@ -3429,7 +3442,7 @@ public machine prepare_predicates(
                 match {
                     value.arena_index == 0 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                     value.arena_index == previous -> {},
-                    prepare_identity_subjects(tables, resolved, typed, value, stack, prepared) -> {},
+                    prepare_proof_subjects(tables, resolved, typed, value, stack, prepared) -> {},
                     _ -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared)
                 };
                 drain_prep_worklist(0, tables, resolved, typed, indexed_predicate, stack, prepared, WORKLIST_FUEL);

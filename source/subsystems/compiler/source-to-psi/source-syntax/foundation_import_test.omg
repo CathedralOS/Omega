@@ -629,6 +629,19 @@ machine identity_case(
     };
 }
 
+public machine test_domain_premise_needs_no_executable_specialization()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base, self.length); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        313,
+        0,
+        false,
+        true
+    );
+}
+
 public machine test_identity_requires_equal_arguments_at_the_call()
     satisfies FoundationImportTests::run
     crashes? Trap
