@@ -897,7 +897,7 @@ machine check_catalog(
     check(|side|::is_ok(@symbols));
     |type_batch|::type_resolved_file(source, roots, @symbols, @mutable typed);
     check(|types|::is_ok(@typed));
-    |prepare|::prepare_typed_file(roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(roots, @symbols, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     check(prepared.specs.count == 1 && prepared.specs.template_sym[0] == walk);
     check(|prep|::has_sym_flag_bits(@prepared, target, |prep|::SYM_FLAG_BODYLESS));
