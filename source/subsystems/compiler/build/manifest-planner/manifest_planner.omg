@@ -34,6 +34,7 @@ use {build_time_evaluation}/scalars.omg as build_scalars;
 
 public const MAX_MANIFEST_TEXT_BYTES: u64 = 4096u64;
 public const MAX_MANIFEST_DEPS: u64 = 32u64;
+public const MAX_AUTHORED_BINDINGS: u64 = 128u64;
 public const MAX_GRAPH_PACKAGES: u64 = 16u64;
 public const MAX_GRAPH_EDGES: u64 = 64u64;
 const MAX_PATH_COMPONENTS: u64 = 64u64;
@@ -85,6 +86,7 @@ public const PLAN_ERR_MEASUREMENT_MISMATCH: u8 = 29u8;
 public const PLAN_ERR_INVALID_MANIFEST_PATH: u8 = 30u8;
 public const PLAN_ERR_MISSING_MAIN: u8 = 31u8;
 public const PLAN_ERR_MULTIPLE_MAIN: u8 = 32u8;
+public const PLAN_ERR_INVALID_ROOT_SLOT: u8 = 33u8;
 
 public data ManifestTextSpan [copy] {
     offset: u64;
@@ -102,6 +104,14 @@ public data ManifestDependencyRow [copy] {
     locator: ManifestTextSpan;
     alias: ManifestTextSpan;
     has_explicit_alias: bool;
+}
+
+// References into the selected file's frozen expression table. A syntactic
+// occurrence is not evidence that Build executed this binding.
+public data AuthoredBinding [copy] {
+    slot: |target_prof|::EntrySlotInfo;
+    implementation_index: u32;
+    implementation_generation: u32;
 }
 
 public data ParsedBuildManifest {
@@ -128,7 +138,10 @@ public data ParsedBuildManifest {
     tests_disabled: bool;
     test_group_count: u64;
     bound_profiles_mask: u16;
+    authored_bindings: [AuthoredBinding; MAX_AUTHORED_BINDINGS];
+    authored_binding_count: u64;
     has_invalid_bound_target: bool;
+    has_invalid_root_slot: bool;
     optimization_counters: |build_opt|::OptimizationCounters;
     has_invalid_optimization: bool;
     has_malformed_statement: bool;
@@ -170,6 +183,8 @@ public data ValidatedBuildPlan {
     stage_selection: |build_decls|::StageSelectionOutcome;
     selected_target_profile: u8;
     default_main_slot: |target_prof|::EntrySlotInfo;
+    binding_indices: [u64; MAX_AUTHORED_BINDINGS];
+    binding_count: u64;
     target_check_plan: |checked_prod|::TargetCheckPlan;
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings;
     optimization_report_request: u8;
@@ -231,6 +246,7 @@ public machine plan_status_message(
         status == PLAN_ERR_INVALID_ENTRY_PATH -> "interpreted Build entry must be a canonical relative `.omg` path without parent escapes",
         status == PLAN_ERR_INVALID_PACKAGE_ROOT -> "`builder.package_root` must be a canonical portable relative path",
         status == PLAN_ERR_INVALID_TARGET -> "unknown target profile name",
+        status == PLAN_ERR_INVALID_ROOT_SLOT -> "root binding requires a declared target-qualified entry slot",
         status == PLAN_ERR_TARGET_NOT_REALIZABLE -> "selected target profile does not support native realization",
         status == PLAN_ERR_INVALID_SUBSYSTEM -> "invalid `builder.subsystem` declaration",
         status == PLAN_ERR_INVALID_IDENTIFIER -> "invalid `builder.identifier` application identifier",
@@ -282,7 +298,9 @@ public machine manifest_init(
     manifest.tests_disabled = false;
     manifest.test_group_count = 0u64;
     manifest.bound_profiles_mask = 0u16;
+    manifest.authored_binding_count = 0;
     manifest.has_invalid_bound_target = false;
+    manifest.has_invalid_root_slot = false;
     manifest.optimization_counters = |build_opt|::initial_optimization_counters();
     manifest.has_invalid_optimization = false;
     manifest.has_malformed_statement = false;
@@ -420,17 +438,63 @@ public machine manifest_emit_optimization_report(
 
 public machine manifest_bind_target(
     manifest: @mutable ParsedBuildManifest,
-    target_name: @[u8]
+    target_name: @[u8],
+    slot_name: @[u8],
+    implementation_index: u32,
+    implementation_generation: u32
 ) -> bool {
-    let profile: u8 = |target_prof|::profile_from_target_name(target_name);
-    transition profile == |target_prof|::PROFILE_NONE || !|target_prof|::profile_has_native_realization(profile) {
-        true -> {
+    let profile: u8 = |target_prof|::profile_from_root_slot_owner(target_name);
+    let slot: |target_prof|::EntrySlotInfo = |target_prof|::profile_required_root_slot(profile, slot_name);
+    let index: u64 = manifest.authored_binding_count;
+    transition {
+        profile == |target_prof|::PROFILE_NONE || !|target_prof|::profile_has_native_realization(profile) -> {
             manifest.has_invalid_bound_target = true;
             false
         },
-        false -> {
+        !slot.exists -> {
+            manifest.has_invalid_root_slot = true;
+            false
+        },
+        implementation_index == 0u32 -> {
+            manifest.has_malformed_statement = true;
+            false
+        },
+        index >= MAX_AUTHORED_BINDINGS -> {
+            manifest.has_capacity_overflow = true;
+            false
+        },
+        _ -> {
+            manifest.authored_bindings[index] = AuthoredBinding {
+                slot: slot,
+                implementation_index: implementation_index,
+                implementation_generation: implementation_generation
+            };
+            manifest.authored_binding_count = index + 1;
             manifest.bound_profiles_mask = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(profile);
             true
+        }
+    }
+}
+
+machine select_binding_indices(
+    manifest: @ParsedBuildManifest,
+    plan: @mutable ValidatedBuildPlan,
+    index: u64
+)
+    requires index <= MAX_AUTHORED_BINDINGS
+    terminates by MAX_AUTHORED_BINDINGS - index
+{
+    transition index < manifest.authored_binding_count && index < MAX_AUTHORED_BINDINGS {
+        false -> {},
+        true -> {
+            match manifest.authored_bindings[index].slot.owner == plan.selected_target_profile && plan.binding_count < MAX_AUTHORED_BINDINGS {
+                true -> {
+                    plan.binding_indices[plan.binding_count] = index;
+                    plan.binding_count = plan.binding_count + 1;
+                },
+                false -> {}
+            };
+            select_binding_indices(manifest, plan, index + 1)
         }
     }
 }
@@ -1599,6 +1663,7 @@ machine fail_plan(
     status: u8
 ) {
     out_plan.status = status;
+    out_plan.binding_count = 0;
 }
 
 // Primary canonical manifest planner: validates a `ParsedBuildManifest` against
@@ -1619,6 +1684,7 @@ public machine plan_build_manifest(
     out_plan.has_package_root = false;
     out_plan.selected_target_profile = |target_prof|::PROFILE_NONE;
     out_plan.default_main_slot = |target_prof|::entry_slot_none();
+    out_plan.binding_count = 0;
     out_plan.evaluated_settings = |settings_norm|::evaluated_build_settings_default();
     out_plan.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
     out_plan.dependency_count = 0u64;
@@ -1629,11 +1695,12 @@ public machine plan_build_manifest(
 
     // 1. Fail closed on parser/extractor-flagged malformed constructs or capacity overflow.
     transition {
-        manifest.has_capacity_overflow -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+        manifest.has_capacity_overflow || manifest.authored_binding_count > MAX_AUTHORED_BINDINGS -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
         manifest.has_malformed_statement -> fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
         manifest.has_invalid_product_kind -> fail_plan(out_plan, PLAN_ERR_INVALID_PRODUCT_KIND),
         manifest.has_invalid_dependency -> fail_plan(out_plan, PLAN_ERR_INVALID_DEPENDENCY_SOURCE),
         manifest.has_invalid_bound_target -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
+        manifest.has_invalid_root_slot -> fail_plan(out_plan, PLAN_ERR_INVALID_ROOT_SLOT),
         manifest.has_invalid_optimization -> fail_plan(out_plan, PLAN_ERR_INVALID_OPTIMIZATION),
         manifest.text_len > MAX_MANIFEST_TEXT_BYTES || manifest.dependency_count > MAX_MANIFEST_DEPS -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
         !|build_decls|::build_entry_is_valid(manifest_relative_path) || |portable_paths|::validate_canonical_relative_path(manifest_relative_path) != |portable_paths|::PATH_OK ->
@@ -1818,6 +1885,7 @@ public machine plan_build_manifest(
             _ -> {
                 out_plan.selected_target_profile = chosen_profile;
                 out_plan.default_main_slot = default_slot;
+                select_binding_indices(manifest, out_plan, 0);
                 let requested_mask: u16 = |checked_prod|::target_profile_bit(chosen_profile);
                 let bound_mask: u16 = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(default_slot.owner);
                 let stage_deployments_mask: u16 = bound_mask | requested_mask;

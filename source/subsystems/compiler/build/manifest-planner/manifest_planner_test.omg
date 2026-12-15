@@ -145,8 +145,8 @@ public machine test_positive_package_and_application_manifests()
         false,
         ""
     ));
-    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, "linux_x86_64"));
-    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, "windows_x86_64"));
+    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, "linux_x86_64", "ProgramEntry", 1u32, 1u32));
+    require_true(|planner|::manifest_bind_target(@mutable parsed_manifest, "windows_x86_64", "ProgramEntry", 1u32, 1u32));
 
     |planner|::plan_build_manifest(@parsed_manifest, "source/application/product.omg", "linux_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_OK);
@@ -436,8 +436,8 @@ public machine test_target_identity_through_manifest_planning()
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
     check_profiles(@manifest, @mutable plan, 0);
-    require_true(|planner|::manifest_bind_target(@mutable manifest, "uefi_x86_64"));
-    require_true(|planner|::manifest_bind_target(@mutable manifest, "local_unchecked"));
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "uefi_x86_64", "ProgramEntry", 1u32, 1u32));
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "local_unchecked", "ProgramEntry", 1u32, 1u32));
     let firmware: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_UEFI_X64);
     let local: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_LOCAL_UNCHECKED);
     let cli: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_CROSS_PLATFORM_CLI);
@@ -472,4 +472,33 @@ public machine test_target_identity_through_manifest_planning()
             }
         }
     }
+}
+
+public machine test_binding_occurrences_are_target_specific()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "multi");
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "linux_x86_64", "ProgramEntry", 41u32, 3u32));
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "uefi_x86_64", "PhysicalEntry", 55u32, 8u32));
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "linux_x86_64", "ProgramEntry", 63u32, 5u32));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 2);
+    require_true(plan.binding_indices[0] == 0 && plan.binding_indices[1] == 2);
+    require_true(manifest.authored_bindings[2].implementation_index == 63u32 && manifest.authored_bindings[2].implementation_generation == 5u32);
+    |planner|::plan_build_manifest(@manifest, "build.omg", "uefi_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.binding_count == 1 && plan.binding_indices[0] == 1);
+    require_true(|target_prof|::entry_slot_eq(manifest.authored_bindings[1].slot, |target_prof|::profile_alternate_entry_slot(|target_prof|::PROFILE_UEFI_X64)));
+    require_true(!|planner|::manifest_bind_target(@mutable manifest, "linux_x86_64", "PhysicalEntry", 55u32, 8u32));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.binding_count == 0);
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "multi");
+    require_true(manifest.authored_binding_count == 0);
+    manifest.authored_binding_count = |planner|::MAX_AUTHORED_BINDINGS;
+    require_true(!|planner|::manifest_bind_target(@mutable manifest, "linux_x86_64", "ProgramEntry", 1u32, 1u32));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && plan.binding_count == 0);
 }

@@ -757,16 +757,17 @@ machine handle_ast_call_expression(
                             let arg_slot: u64 = target_arg.arena_index as u64;
                             transition arg_slot == 0u64 || arg_slot > tables.expressions.count || arg_slot > tables.expressions.nodes.length {
                                 true -> {
-                                    manifest.has_invalid_bound_target = true;
+                                    manifest.has_invalid_root_slot = true;
                                 },
                                 false -> {
                                     let arg_node: |exprs|::ExpressionNode = tables.expressions.nodes[arg_slot - 1u64];
                                     match arg_node {
                                         |exprs|::ExpressionNode::Name { members,.. } -> {
                                             let first_slot: u64 = members.start.arena_index as u64;
-                                            transition first_slot == 0u64 || first_slot > tables.expressions.path_members.length {
+                                            transition members.count != 2u32 || first_slot == 0u64 || first_slot >= tables.expressions.path_count as u64
+                                                    || first_slot >= tables.expressions.path_members.length {
                                                 true -> {
-                                                    manifest.has_invalid_bound_target = true;
+                                                    manifest.has_invalid_root_slot = true;
                                                 },
                                                 false -> {
                                                     let target_ident: |ids|::Identifier = tables.expressions.path_members[first_slot - 1u64];
@@ -777,12 +778,26 @@ machine handle_ast_call_expression(
                                                         target_ident,
                                                         @mutable bound_scratch[..]
                                                     );
-                                                    _ = |planner|::manifest_bind_target(manifest, @bound_scratch[0u64..bound_len]);
+                                                    mutable slot_name: [u8; MAX_IDENT_SCRATCH];
+                                                    let slot_length: u64 = copy_ident_bytes(
+                                                        source_bytes,
+                                                        @tables.expressions.path_text,
+                                                        tables.expressions.path_members[first_slot],
+                                                        @mutable slot_name[..]
+                                                    );
+                                                    let implementation: |reloc|::PageHandle = call_argument_handle(tables, value.arguments, 2);
+                                                    _ = |planner|::manifest_bind_target(
+                                                        manifest,
+                                                        @bound_scratch[..bound_len],
+                                                        @slot_name[..slot_length],
+                                                        implementation.arena_index,
+                                                        implementation.generation
+                                                    );
                                                 }
                                             }
                                         },
                                         _ -> {
-                                            manifest.has_invalid_bound_target = true;
+                                            manifest.has_invalid_root_slot = true;
                                         }
                                     };
                                 }
