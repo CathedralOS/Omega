@@ -306,6 +306,29 @@ public machine test_checked_application_batch_and_entry_refusals(
     ) in |application|::Outcome::UnsupportedEntry);
 }
 
+public machine test_checked_local_store_reaches_native_publication(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let source: @[u8] = "machine main() crashes? Trap { mutable value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    let immutable: @[u8] = "machine main() crashes? Trap { let value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
+    match |frontend|::parse_through_check_text(immutable, @mutable buffers.workspace.frontend) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> require_ok(refusal.kind == |frontend|::STAGE06_REFUSAL_IMMUTABLE_STORE),
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_portable_batch_compares_the_complete_written_prefix(
     buffers: @mutable SourceToNativeTestBuffers
 )

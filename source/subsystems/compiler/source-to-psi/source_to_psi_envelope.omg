@@ -1021,6 +1021,31 @@ machine supported_clauses(
     }
 }
 
+// Stage 06 checks initialization, write permission and loans. Stage 07
+// remaps each scalar store to the value consumed by subsequent local loads.
+machine supported_local_store(
+    roots: @|parser|::ParsedRootItems,
+    workspace: @Stage06Workspace,
+    target: u64
+) -> bool {
+    transition {
+        target == 0 || target > roots.tables.expressions.count || target > roots.tables.expressions.nodes.length || target > workspace.resolved.expr_syms.length || target > workspace.typed.expr_types.length ->
+            false,
+        _ -> {
+            let slot: u64 = target -1;
+            let symbol: u32 = workspace.resolved.expr_syms[slot];
+            let type_id: u32 = workspace.typed.expr_types[slot];
+            transition symbol > 0 && symbol as u64 <= workspace.resolved.symbol_kind.length {
+                false -> false,
+                true ->
+                    roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && workspace.resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_LOCAL
+                        && (type_id == |tside|::TYPE_BOOL || unsigned_scalar(type_id) || type_id == |tside|::TYPE_I8 || type_id == |tside|::TYPE_I16
+                        || type_id == |tside|::TYPE_I32 || type_id == |tside|::TYPE_I64)
+            }
+        }
+    }
+}
+
 machine supported_statements(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
@@ -1038,6 +1063,7 @@ machine supported_statements(
                 |flow|::StatementNode::Call { .. } -> true,
                 |flow|::StatementNode::Expression { .. } -> true,
                 |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0,
+                |flow|::StatementNode::Assignment { value } -> supported_local_store(roots, workspace, value.target.arena_index as u64),
                 // Stage 05 refuses dispatches outside its two-arm terminal form.
                 |flow|::StatementNode::Dispatch { .. } -> true,
                 // A bare tail value is stored as an unconditional transition.
