@@ -47,26 +47,52 @@ machine check_member(
     check(member.source_span.source_id == 42u64 && member.source_span.span.start == start && member.source_span.span.end == end);
 }
 
+machine parse_package(
+    source: @[u8],
+    stream: @mutable |tokens|::CompactTokenStream,
+    members: @mutable [|identifiers|::Identifier],
+    used: u32
+) -> |namespaces|::PackageResult
+    crashes? Trap
+{
+    let head: |input|::ParserCursor = lex(source, stream);
+    let path: |input|::ParserCursor = |input|::cursor_advance(stream, head);
+    |namespaces|::parse_package_declaration(stream, path, 7u32, members, used, 3u32)
+}
+
 public machine test_package_path_members_and_remaining_input()
     satisfies NamespaceTests::run
     crashes? Trap
 {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|identifiers|::Identifier; 5];
-    let head: |input|::ParserCursor = lex("package a /*gap*/ . public :: z; package b", @mutable stream);
-    let path: |input|::ParserCursor = |input|::cursor_advance(@stream, head);
-    let first: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(@stream, path, 7u32, @mutable members[..], 1u32, 3u32);
-    transition first {
+    let original: |namespaces|::PackageResult = parse_package("package foundation;", @mutable stream, @mutable members[..], 0);
+    let used: u32 = match original {
+        |namespaces|::PackageResult::Parsed { declaration, rest } -> {
+            check(declaration.path.start.arena_index == 1 && rest.pos == rest.end);
+            declaration.path.count
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(used == 1);
+    reject("package graphics.", @mutable stream, @mutable members[..], used, 17, 17);
+    reject("package graphics::self;", @mutable stream, @mutable members[..], used, 18, 22);
+    reject("package graphics.color:: /* gap */ ;", @mutable stream, @mutable members[..], used, 35, 36);
+    let source: @[u8] = "package graphics /* gap */ . public :: palette; package layout";
+    transition parse_package(source, @mutable stream, @mutable members[..], used) {
         |namespaces|::PackageResult::Parsed { declaration, rest } -> {
             check(declaration.path.start.arena_index == 2u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 3u32);
-            check_member(members[1], 8u64, 9u64);
-            check_member(members[2], 20u64, 26u64);
-            check_member(members[3], 30u64, 31u64);
+            check_member(members[0], 8u64, 18u64);
+            check_member(members[1], 8u64, 16u64);
+            check_member(members[2], 29u64, 35u64);
+            check_member(members[3], 39u64, 46u64);
             check(rest.pos == 15u64);
             let second_path: |input|::ParserCursor = |input|::cursor_advance(@stream, rest);
             let second: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(@stream, second_path, 7u32, @mutable members[..], 4u32, 3u32);
             check_last(second);
-            check_member(members[4], 41u64, 42u64);
+            check_member(members[4], 56u64, 62u64);
         },
         _ -> {
             crash Trap;
@@ -81,7 +107,7 @@ machine check_last(
 {
     transition result {
         |namespaces|::PackageResult::Parsed { declaration, rest } -> {
-            check(declaration.path.start.arena_index == 5u32 && declaration.path.count == 1u32 && rest.pos == rest.end);
+            check(declaration.path.start.arena_index == 5u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 1u32 && rest.pos == rest.end);
         },
         _ -> {
             crash Trap;
@@ -91,16 +117,15 @@ machine check_last(
 
 machine reject(
     source: @[u8],
+    stream: @mutable |tokens|::CompactTokenStream,
+    members: @mutable [|identifiers|::Identifier],
+    used: u32,
     start: u32,
     end: u32
 )
     crashes? Trap
 {
-    mutable stream: |tokens|::CompactTokenStream;
-    mutable members: [|identifiers|::Identifier; 2];
-    let head: |input|::ParserCursor = lex(source, @mutable stream);
-    let path: |input|::ParserCursor = |input|::cursor_advance(@stream, head);
-    transition |namespaces|::parse_package_declaration(@stream, path, 7u32, @mutable members[..], 0u32, 3u32) {
+    transition parse_package(source, stream, members, used) {
         |namespaces|::PackageResult::Refused { refusal } -> {
             check(refusal.source_span.source_id == 42u32 && refusal.source_span.start == start && refusal.source_span.end == end);
             check(refusal.found_eof == (start == end));
@@ -115,15 +140,10 @@ public machine test_missing_members_and_page_capacity()
     satisfies NamespaceTests::run
     crashes? Trap
 {
-    reject("package a.", 10u32, 10u32);
-    reject("package a::self;", 11u32, 15u32);
-    reject("package ;", 8u32, 9u32);
-    reject("package a:: /*x*/ ;", 18u32, 19u32);
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|identifiers|::Identifier; 1];
-    let head: |input|::ParserCursor = lex("package a.b", @mutable stream);
-    let path: |input|::ParserCursor = |input|::cursor_advance(@stream, head);
-    transition |namespaces|::parse_package_declaration(@stream, path, 7u32, @mutable members[..], 0u32, 3u32) {
+    reject("package ;", @mutable stream, @mutable members[..], 0, 8, 9);
+    transition parse_package("package graphics.palette", @mutable stream, @mutable members[..], 0) {
         |namespaces|::PackageResult::Full -> {},
         _ -> {
             crash Trap;

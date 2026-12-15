@@ -12,8 +12,8 @@ public data PackageResult [copy] {
     case Full;
 }
 
-// As with the Rust append-only item table, a path occupies a contiguous run.
-// Only a successful declaration commits the used count to the caller.
+// Publish the contiguous path only after its final member. On refusal the
+// caller can reuse every slot starting at the original page length.
 public machine parse_package_declaration(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -29,29 +29,27 @@ public machine parse_package_declaration(
         cursor: |input|::ParserCursor,
         source_generation: u32,
         members: @mutable [|identifiers|::Identifier],
-        first: u32,
-        index: u32,
+        first_member: u32,
+        member_index: u32,
         generation: u32
     ) -> PackageResult
-        requires first <= index
-        terminates by 4294967295u32 - index
+        requires first_member <= member_index
+        terminates by 4294967295u32 - member_index
     {
         transition |input|::take_identifier(stream, cursor, source_generation) {
             |input|::IdentifierResult::Refused { refusal } -> PackageResult::Refused { refusal: refusal },
             |input|::IdentifierResult::Taken { member, rest } -> {
-                transition index < 4294967295u32 && (index as u64) < members.length {
+                transition member_index < 4294967295u32 && (member_index as u64) < members.length {
                     false -> PackageResult::Full,
                     true -> {
-                        members[index as u64] = member;
-                        let code: u8 = |input|::cursor_code(stream, rest);
-                        transition code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON_COLON {
-                            true -> parse_path(stream, |input|::cursor_advance(stream, rest), source_generation, members, first, index + 1u32, generation),
+                        members[member_index as u64] = member;
+                        let next_member: u32 = member_index + 1u32;
+                        let separator: u8 = |input|::cursor_code(stream, rest);
+                        transition separator == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT || separator == |input|::PUNCT_COLON_COLON {
+                            true -> parse_path(stream, |input|::cursor_advance(stream, rest), source_generation, members, first_member, next_member, generation),
                             false -> {
-                                let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
-                                    start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
-                                    count: (index - first) + 1u32
-                                };
-                                let after: |input|::ParserCursor = match code == |input|::PUNCT_SEMICOLON {
+                                let path: |spans|::PageHandleSpan = |spans|::page_handle_span(first_member, next_member, generation);
+                                let after: |input|::ParserCursor = match separator == |input|::PUNCT_SEMICOLON {
                                     true -> |input|::cursor_advance(stream, rest),
                                     false -> rest
                                 };
