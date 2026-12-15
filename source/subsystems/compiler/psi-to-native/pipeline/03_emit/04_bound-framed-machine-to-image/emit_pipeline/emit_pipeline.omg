@@ -50,7 +50,10 @@ const ARM64_OPC_MOV_W: u32 = 704644064u32; // 0x2A00_03E0 (ORR Wd, WZR, Wm)
 const ARM64_OPC_CMP_X_REG: u32 = 3942645791u32; // 0xEB00_001F (SUBS XZR, Xn, Xm)
 const ARM64_OPC_CMP_X_IMM: u32 = 4043309087u32; // 0xF100_001F (SUBS XZR, Xn, #0)
 const ARM64_OPC_B: u32 = 335544320u32; // 0x1400_0000
+const ARM64_OPC_BL: u32 = 2483027968u32; // 0x9400_0000
 const ARM64_OPC_BCOND: u32 = 1409286144u32; // 0x5400_0000
+const ARM64_OPC_STR_LR_SP: u32 = 4177527806u32; // 0xF900_03FE (STR X30, [SP])
+const ARM64_OPC_LDR_LR_SP: u32 = 4181722110u32; // 0xF940_03FE (LDR X30, [SP])
 const ARM64_OPC_ADD_X_IMM: u32 = 2432696320u32; // 0x9100_0000
 const ARM64_OPC_SUB_X_IMM: u32 = 3506438144u32; // 0xD100_0000
 const ARM64_OPC_SBFM_X: u32 = 2470445056u32; // 0x9340_0000
@@ -62,9 +65,12 @@ const ARM64_OPC_UDIV_X: u32 = 2596276224u32; // 0x9AC0_0800
 const ARM64_OPC_MSUB_X: u32 = 2600501248u32; // 0x9B00_8000
 
 const MAX_BRANCH_PATCHES: u64 = 32u64;
+const MAX_CALL_PATCHES: u64 = 16u64;
 const PATCH_X86_REL32: u8 = 1u8;
 const PATCH_ARM64_B26: u8 = 2u8;
 const PATCH_ARM64_BCOND19: u8 = 3u8;
+const PATCH_X86_CALL_REL32: u8 = 4u8;
+const PATCH_ARM64_BL26: u8 = 5u8;
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -78,6 +84,12 @@ public data EmitPipelineWorkspace {
     patch_kinds: [u8; 32];
     patch_cond_codes: [u8; 32];
     patch_count: u64;
+    function_ids: [u64; 8];
+    function_offsets: [u64; 8];
+    call_patch_offsets: [u64; 16];
+    call_target_machines: [u64; 16];
+    call_patch_kinds: [u8; 16];
+    call_patch_count: u64;
 }
 
 public data EmittedNativeImage [copy] {
@@ -285,6 +297,199 @@ machine apply_branch_patches(
                 }
             }
         }
+    }
+}
+
+machine record_call_patch(
+    workspace: @mutable EmitPipelineWorkspace,
+    text_offset: u64,
+    target_machine_id: u64,
+    patch_kind: u8
+) -> bool {
+    let slot: u64 = workspace.call_patch_count;
+    transition slot < MAX_CALL_PATCHES {
+        true -> {
+            workspace.call_patch_offsets[slot] = text_offset;
+            workspace.call_target_machines[slot] = target_machine_id;
+            workspace.call_patch_kinds[slot] = patch_kind;
+            workspace.call_patch_count = slot + 1u64;
+            true
+        },
+        false -> false
+    }
+}
+
+machine find_function_text_offset(
+    workspace: @EmitPipelineWorkspace,
+    fn_count: u64,
+    wanted_machine_id: u64
+) -> u64
+    requires fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+{
+    scan(workspace, 0u64, fn_count, wanted_machine_id)
+
+    machine scan(
+        ws: @EmitPipelineWorkspace,
+        idx: u64,
+        limit: u64,
+        wanted_id: u64
+    ) -> u64
+        requires idx <= limit && limit <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true ->
+                match ws.function_ids[idx] == wanted_id {
+                    true -> ws.function_offsets[idx],
+                    false -> scan(ws, idx + 1u64, limit, wanted_id)
+                },
+            false -> MAX_TEXT_BYTES + 1u64
+        }
+    }
+}
+
+machine apply_call_patches(
+    workspace: @mutable EmitPipelineWorkspace,
+    fn_count: u64
+) -> bool
+    requires fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+{
+    let pcount: u64 = match workspace.call_patch_count <= MAX_CALL_PATCHES {
+        true -> workspace.call_patch_count,
+        false -> MAX_CALL_PATCHES
+    };
+    patch_loop(workspace, 0u64, pcount, fn_count)
+
+    machine patch_loop(
+        ws: @mutable EmitPipelineWorkspace,
+        idx: u64,
+        limit: u64,
+        fcount: u64
+    ) -> bool
+        requires idx <= limit && limit <= MAX_CALL_PATCHES && fcount <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true -> {
+                let patch_off: u64 = ws.call_patch_offsets[idx];
+                let target_machine: u64 = ws.call_target_machines[idx];
+                let kind: u8 = ws.call_patch_kinds[idx];
+                let target_off: u64 = find_function_text_offset(ws, fcount, target_machine);
+                transition target_off > MAX_TEXT_BYTES || patch_off > MAX_TEXT_BYTES - 4u64 {
+                    true -> false,
+                    false -> {
+                        let word: u32 = match kind == PATCH_X86_CALL_REL32 {
+                            true -> {
+                                let next_ip: u64 = patch_off + 4u64;
+                                ((target_off -% next_ip) & 4294967295u64) as u32
+                            },
+                            false -> {
+                                let delta_words: u32 = match target_off >= patch_off {
+                                    true -> (((target_off - patch_off) >> 2u64) & 67108863u64) as u32,
+                                    false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 67108863u64) as u32)) & 67108863u32
+                                };
+                                ARM64_OPC_BL | delta_words
+                            }
+                        };
+                        ws.text_bytes[patch_off] = (word & 255u32) as u8;
+                        ws.text_bytes[patch_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
+                        ws.text_bytes[patch_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
+                        ws.text_bytes[patch_off + 3u64] = ((word >> 24u32) & 255u32) as u8;
+                        patch_loop(ws, idx + 1u64, limit, fcount)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_function_prologue(
+    target_arch: u8,
+    frame_bytes: u64,
+    has_calls: bool,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64 {
+    match frame_bytes == 0u64 || text_len > MAX_TEXT_BYTES {
+        true -> text_len,
+        false ->
+            match frame_bytes > 4080u64 {
+                true -> MAX_TEXT_BYTES + 1u64,
+                false ->
+                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        true -> {
+                            // SUB RSP, imm32 (48 81 EC imm32)
+                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
+                            let seq: [u8; 7] = [
+                                72u8,
+                                129u8,
+                                236u8,
+                                (imm32 & 255u32) as u8,
+                                ((imm32 >> 8u32) & 255u32) as u8,
+                                ((imm32 >> 16u32) & 255u32) as u8,
+                                ((imm32 >> 24u32) & 255u32) as u8
+                            ];
+                            append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
+                        },
+                        false -> {
+                            // SUB SP, SP, #frame_bytes; [if has_calls: STR X30, [SP]]
+                            let sub_word: u32 = ARM64_OPC_SUB_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
+                            let after_sub: u64 = append_u32_le_text(sub_word, text_len, @mutable workspace.text_bytes);
+                            match has_calls && after_sub <= MAX_TEXT_BYTES {
+                                true -> append_u32_le_text(ARM64_OPC_STR_LR_SP, after_sub, @mutable workspace.text_bytes),
+                                false -> after_sub
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine emit_function_epilogue(
+    target_arch: u8,
+    frame_bytes: u64,
+    has_calls: bool,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64 {
+    match frame_bytes == 0u64 || text_len > MAX_TEXT_BYTES {
+        true -> text_len,
+        false ->
+            match frame_bytes > 4080u64 {
+                true -> MAX_TEXT_BYTES + 1u64,
+                false ->
+                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        true -> {
+                            // ADD RSP, imm32 (48 81 C4 imm32)
+                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
+                            let seq: [u8; 7] = [
+                                72u8,
+                                129u8,
+                                196u8,
+                                (imm32 & 255u32) as u8,
+                                ((imm32 >> 8u32) & 255u32) as u8,
+                                ((imm32 >> 16u32) & 255u32) as u8,
+                                ((imm32 >> 24u32) & 255u32) as u8
+                            ];
+                            append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
+                        },
+                        false -> {
+                            // [if has_calls: LDR X30, [SP]]; ADD SP, SP, #frame_bytes
+                            let after_ldr: u64 = match has_calls {
+                                true -> append_u32_le_text(ARM64_OPC_LDR_LR_SP, text_len, @mutable workspace.text_bytes),
+                                false -> text_len
+                            };
+                            match after_ldr > MAX_TEXT_BYTES {
+                                true -> after_ldr,
+                                false -> {
+                                    let add_word: u32 = ARM64_OPC_ADD_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
+                                    append_u32_le_text(add_word, after_ldr, @mutable workspace.text_bytes)
+                                }
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -1097,6 +1302,40 @@ machine encode_x86_64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_CALL_DIRECT -> {
+            let call_seq: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
+            let patch_off: u64 = cursor.text_len +% 1u64;
+            let after_call: u64 = append_text_slice(@call_seq[..], 5u64, cursor.text_len, @mutable workspace.text_bytes);
+            let recorded: bool = after_call <= MAX_TEXT_BYTES && record_call_patch(workspace, patch_off, inst.call_target_id, PATCH_X86_CALL_REL32);
+            transition !recorded {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let next_len: u64 = match dst < 16u8 && dst != 0u8 {
+                        true -> append_x86_copy_i64(dst, 0u8, after_call, workspace),
+                        false -> after_call
+                    };
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
         _ -> EncodeCursor {
                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -1672,6 +1911,42 @@ machine encode_aarch64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_CALL_DIRECT -> {
+            let patch_off: u64 = cursor.text_len;
+            let after_bl: u64 = append_u32_le_text(ARM64_OPC_BL, cursor.text_len, @mutable workspace.text_bytes);
+            let recorded: bool = after_bl <= MAX_TEXT_BYTES && record_call_patch(workspace, patch_off, inst.call_target_id, PATCH_ARM64_BL26);
+            transition !recorded {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let next_len: u64 = match dst <= 30u8 && dst != 0u8 {
+                        true -> {
+                            let mv_word: u32 = ARM64_OPC_ORR_X | (31u32 << 5u32) | (dst as u32);
+                            append_u32_le_text(mv_word, after_bl, @mutable workspace.text_bytes)
+                        },
+                        false -> after_bl
+                    };
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
         _ -> EncodeCursor {
                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -1684,6 +1959,9 @@ machine encode_aarch64_instruction(
 machine encode_terminator(
     target_arch: u8,
     selected_profile: u8,
+    is_entry_fn: bool,
+    frame_bytes: u64,
+    has_calls: bool,
     term: |bound_ir|::BoundTerminatorEntry,
     site: u64,
     cursor: EncodeCursor,
@@ -1889,29 +2167,34 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            // Emit `ret` (0xC3) for Windows/macOS, or Linux x86-64 `exit_group(eax)` syscall sequence.
-                            let final_len: u64 = match selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 {
-                                true -> {
-                                    // mov edi, eax (89 c7); mov eax, 231 (b8 e7 00 00 00); syscall (0f 05); ud2 (0f 0b)
-                                    let seq: [u8; 11] = [
-                                        137u8,
-                                        199u8,
-                                        184u8,
-                                        231u8,
-                                        0u8,
-                                        0u8,
-                                        0u8,
-                                        15u8,
-                                        5u8,
-                                        15u8,
-                                        11u8
-                                    ];
-                                    append_text_slice(@seq[..], 11u64, after_move, @mutable workspace.text_bytes)
-                                },
-                                false -> {
-                                    let ret_byte: [u8; 1] = [195u8];
-                                    append_text_slice(@ret_byte[..], 1u64, after_move, @mutable workspace.text_bytes)
-                                }
+                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, after_move, workspace);
+                            // Emit Linux x86-64 `exit_group(eax)` for entry function, or `ret` (0xC3) for helper/Windows/macOS.
+                            let final_len: u64 = match after_epi > MAX_TEXT_BYTES {
+                                true -> after_epi,
+                                false ->
+                                    match is_entry_fn && selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 {
+                                        true -> {
+                                            // mov edi, eax (89 c7); mov eax, 231 (b8 e7 00 00 00); syscall (0f 05); ud2 (0f 0b)
+                                            let seq: [u8; 11] = [
+                                                137u8,
+                                                199u8,
+                                                184u8,
+                                                231u8,
+                                                0u8,
+                                                0u8,
+                                                0u8,
+                                                15u8,
+                                                5u8,
+                                                15u8,
+                                                11u8
+                                            ];
+                                            append_text_slice(@seq[..], 11u64, after_epi, @mutable workspace.text_bytes)
+                                        },
+                                        false -> {
+                                            let ret_byte: [u8; 1] = [195u8];
+                                            append_text_slice(@ret_byte[..], 1u64, after_epi, @mutable workspace.text_bytes)
+                                        }
+                                    }
                             };
                             match final_len > MAX_TEXT_BYTES {
                                 true -> EncodeCursor {
@@ -1950,25 +2233,30 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let final_len: u64 = match selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 {
-                                true -> {
-                                    let hosted_exit: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_hosted_exit_process_form(
-                                        false,
-                                        0u8,
-                                        @mutable workspace.instruction_scratch[..]
-                                    );
-                                    match hosted_exit.ok && hosted_exit.next_len <= 64u64 {
-                                        true ->
-                                            append_text_slice(
-                                                @workspace.instruction_scratch[..],
-                                                hosted_exit.next_len,
-                                                after_move,
-                                                @mutable workspace.text_bytes
-                                            ),
-                                        false -> MAX_TEXT_BYTES + 1u64
+                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, after_move, workspace);
+                            let final_len: u64 = match after_epi > MAX_TEXT_BYTES {
+                                true -> after_epi,
+                                false ->
+                                    match is_entry_fn && selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 {
+                                        true -> {
+                                            let hosted_exit: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_hosted_exit_process_form(
+                                                false,
+                                                0u8,
+                                                @mutable workspace.instruction_scratch[..]
+                                            );
+                                            match hosted_exit.ok && hosted_exit.next_len <= 64u64 {
+                                                true ->
+                                                    append_text_slice(
+                                                        @workspace.instruction_scratch[..],
+                                                        hosted_exit.next_len,
+                                                        after_epi,
+                                                        @mutable workspace.text_bytes
+                                                    ),
+                                                false -> MAX_TEXT_BYTES + 1u64
+                                            }
+                                        },
+                                        false -> append_u32_le_text(ARM64_OPC_RET, after_epi, @mutable workspace.text_bytes)
                                     }
-                                },
-                                false -> append_u32_le_text(ARM64_OPC_RET, after_move, @mutable workspace.text_bytes)
                             };
                             match final_len > MAX_TEXT_BYTES {
                                 true -> EncodeCursor {
@@ -1997,10 +2285,11 @@ machine emit_container(
     native_target: |target_profile_mod|::NativeTarget,
     encoded_count: u64,
     text_length: u64,
+    entry_offset: u64,
     workspace: @mutable EmitPipelineWorkspace,
     image_output: @mutable [u8]
 ) -> EmittedNativeImage
-    requires text_length > 0u64 && text_length <= MAX_TEXT_BYTES
+    requires text_length > 0u64 && text_length <= MAX_TEXT_BYTES && entry_offset < text_length
 {
     let empty_buffer: [u8; 1] = [0u8];
     let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
@@ -2012,7 +2301,7 @@ machine emit_container(
                 native_target.architecture,
                 text_slice,
                 empty_slice,
-                0u64,
+                entry_offset,
                 0u64,
                 16u64
             );
@@ -2046,7 +2335,7 @@ machine emit_container(
                 kind: |pe_emit|::PE_KIND_EXECUTABLE,
                 subsystem: standalone_meta.subsystem,
                 stack_reserve: |pe_emit|::WINDOWS_LOADER_STACK_RESERVE,
-                entry_text_offset: 0u64,
+                entry_text_offset: entry_offset,
                 bss_size: 0u64,
                 import_directory_rva: 0u32,
                 import_directory_size: 0u32,
@@ -2153,47 +2442,128 @@ public machine emit_bound_program_to_image(
                                     || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
                                 true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
                                 false -> {
-                                    let entry_fn: |bound_ir|::BoundFunctionEntry = bound.functions[0u64];
-                                    let bstart: u64 = entry_fn.blocks_start;
-                                    let blen: u64 = entry_fn.blocks_len;
-                                    transition blen == 0u64 || bstart > |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart
-                                            || bstart > bound.block_count || blen > bound.block_count - bstart {
-                                        true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, 0u64, selected_profile),
+                                    workspace.call_patch_count = 0u64;
+                                    let init_cursor: EncodeCursor = EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: 0u64,
+                                        encoded_count: 0u64
+                                    };
+                                    let after_fns: EncodeCursor = encode_all_functions(
+                                        bound,
+                                        selected_profile,
+                                        0u64,
+                                        bound.function_count,
+                                        init_cursor,
+                                        workspace
+                                    );
+                                    transition after_fns.status != EMIT_OK || after_fns.text_len == 0u64 || after_fns.text_len > MAX_TEXT_BYTES {
+                                        true -> failed_emit(after_fns.status, after_fns.site, selected_profile),
                                         false -> {
-                                            workspace.patch_count = 0u64;
-                                            let init_cursor: EncodeCursor = EncodeCursor {
-                                                status: EMIT_OK,
-                                                site: 0u64,
-                                                text_len: 0u64,
-                                                encoded_count: 0u64
-                                            };
-                                            let after_blocks: EncodeCursor = encode_function_blocks(
-                                                bound,
-                                                selected_profile,
-                                                bstart,
-                                                0u64,
-                                                blen,
-                                                init_cursor,
-                                                workspace
-                                            );
-                                            transition after_blocks.status != EMIT_OK || after_blocks.text_len == 0u64 || after_blocks.text_len > MAX_TEXT_BYTES {
-                                                true -> failed_emit(after_blocks.status, after_blocks.site, selected_profile),
-                                                false -> {
-                                                    let patched_ok: bool = apply_branch_patches(workspace, blen);
-                                                    transition !patched_ok {
-                                                        true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, workspace.patch_count, selected_profile),
-                                                        false ->
-                                                            emit_container(
-                                                                selected_profile,
-                                                                native_target,
-                                                                after_blocks.encoded_count,
-                                                                after_blocks.text_len,
-                                                                workspace,
-                                                                image_output
-                                                            )
-                                                    }
-                                                }
+                                            let calls_ok: bool = apply_call_patches(workspace, bound.function_count);
+                                            let entry_offset: u64 = find_function_text_offset(workspace, bound.function_count, bound.entry_machine_id);
+                                            transition !calls_ok || entry_offset >= after_fns.text_len {
+                                                true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, workspace.call_patch_count, selected_profile),
+                                                false ->
+                                                    emit_container(
+                                                        selected_profile,
+                                                        native_target,
+                                                        after_fns.encoded_count,
+                                                        after_fns.text_len,
+                                                        entry_offset,
+                                                        workspace,
+                                                        image_output
+                                                    )
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_all_functions(
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        profile: u8,
+        fn_index: u64,
+        fn_count: u64,
+        cursor: EncodeCursor,
+        ws: @mutable EmitPipelineWorkspace
+    ) -> EncodeCursor
+        requires fn_index <= fn_count && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        terminates by fn_count - fn_index
+    {
+        transition fn_index >= fn_count || cursor.status != EMIT_OK {
+            true -> cursor,
+            false -> {
+                let func: |bound_ir|::BoundFunctionEntry = prog.functions[fn_index];
+                let bstart: u64 = func.blocks_start;
+                let blen: u64 = func.blocks_len;
+                transition blen == 0u64 || bstart > |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
+                        || blen > prog.block_count - bstart {
+                    true -> EncodeCursor {
+                            status: EMIT_REFUSAL_INVALID_SPAN,
+                            site: fn_index,
+                            text_len: 0u64,
+                            encoded_count: cursor.encoded_count
+                        },
+                    false -> {
+                        ws.function_ids[fn_index] = func.machine_id;
+                        ws.function_offsets[fn_index] = cursor.text_len;
+                        ws.patch_count = 0u64;
+                        let is_entry_fn: bool = func.machine_id == prog.entry_machine_id;
+                        let frame_bytes: u64 = match func.frame_size_bytes > 0u64 {
+                            true -> func.frame_size_bytes,
+                            false ->
+                                match func.has_calls {
+                                    true -> 16u64,
+                                    false -> 0u64
+                                }
+                        };
+                        let after_pro: u64 = emit_function_prologue(prog.target_arch, frame_bytes, func.has_calls, cursor.text_len, ws);
+                        transition after_pro > MAX_TEXT_BYTES {
+                            true -> EncodeCursor {
+                                    status: EMIT_REFUSAL_CODE_ENCODING,
+                                    site: fn_index,
+                                    text_len: 0u64,
+                                    encoded_count: cursor.encoded_count
+                                },
+                            false -> {
+                                let fn_cursor: EncodeCursor = EncodeCursor {
+                                    status: EMIT_OK,
+                                    site: 0u64,
+                                    text_len: after_pro,
+                                    encoded_count: cursor.encoded_count
+                                };
+                                let after_blocks: EncodeCursor = encode_function_blocks(
+                                    prog,
+                                    profile,
+                                    is_entry_fn,
+                                    frame_bytes,
+                                    func.has_calls,
+                                    bstart,
+                                    0u64,
+                                    blen,
+                                    fn_cursor,
+                                    ws
+                                );
+                                transition after_blocks.status != EMIT_OK {
+                                    true -> after_blocks,
+                                    false -> {
+                                        let patched_ok: bool = apply_branch_patches(ws, blen);
+                                        transition !patched_ok {
+                                            true ->
+                                                EncodeCursor {
+                                                    status: EMIT_REFUSAL_INVALID_SPAN,
+                                                    site: ws.patch_count,
+                                                    text_len: 0u64,
+                                                    encoded_count: after_blocks.encoded_count
+                                                },
+                                            false -> encode_all_functions(prog, profile, fn_index + 1u64, fn_count, after_blocks, ws)
                                         }
                                     }
                                 }
@@ -2208,6 +2578,9 @@ public machine emit_bound_program_to_image(
     machine encode_function_blocks(
         prog: @|bound_ir|::BoundFramedMachineProgram,
         profile: u8,
+        is_entry_fn: bool,
+        frame_bytes: u64,
+        has_calls: bool,
         bstart: u64,
         boffset: u64,
         blen: u64,
@@ -2242,8 +2615,18 @@ public machine emit_bound_program_to_image(
                         transition after_insts.status != EMIT_OK {
                             true -> after_insts,
                             false -> {
-                                let after_term: EncodeCursor = encode_terminator(prog.target_arch, profile, prog.terminators[bslot], bslot, after_insts, ws);
-                                encode_function_blocks(prog, profile, bstart, boffset + 1u64, blen, after_term, ws)
+                                let after_term: EncodeCursor = encode_terminator(
+                                    prog.target_arch,
+                                    profile,
+                                    is_entry_fn,
+                                    frame_bytes,
+                                    has_calls,
+                                    prog.terminators[bslot],
+                                    bslot,
+                                    after_insts,
+                                    ws
+                                );
+                                encode_function_blocks(prog, profile, is_entry_fn, frame_bytes, has_calls, bstart, boffset + 1u64, blen, after_term, ws)
                             }
                         }
                     }
