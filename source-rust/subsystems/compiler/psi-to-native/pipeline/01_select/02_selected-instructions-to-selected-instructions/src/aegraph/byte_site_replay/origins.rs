@@ -425,8 +425,18 @@ impl Audit {
                 .ne(published_bodies.iter().map(|row| row.machine))
                 && let Some(protections) = sealed.body_protections(input.serial)
             {
-                bodies::check(original, published_bodies, &inputs, &outputs, protections);
+                let paths =
+                    bodies::check(original, published_bodies, &inputs, &outputs, protections);
                 if let Some(incoming) = incoming.as_deref_mut() {
+                    bodies::inventory(
+                        original,
+                        published_bodies,
+                        &inputs,
+                        &outputs,
+                        &paths,
+                        psi,
+                        sealed,
+                    );
                     let removed = original
                         .iter()
                         .map(|row| row.machine)

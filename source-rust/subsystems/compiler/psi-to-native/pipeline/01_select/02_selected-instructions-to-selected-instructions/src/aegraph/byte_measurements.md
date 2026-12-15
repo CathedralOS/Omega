@@ -232,6 +232,35 @@ It does not prove the replacement computations or discharge obligations
 in their copies. The incoming stack and region coverage checks still
 require their own evidence.
 
+With final operands and sealed invocations enabled, a change in the body
+roster also triggers an inventory of omitted computations. The audit uses
+the sealed main execution scope and checks each original direct operation
+call against its Psi position and target. It compares the complete sorted
+list of these calls with the input contracts. Other call forms are counted
+separately. This mode requires canonical Psi and a single execution scope.
+
+Each original call from a published body to an omitted body contributes
+one static path. Each outgoing call to another omitted body contributes
+the caller's path count. Propagation stops at published bodies. A shared
+helper can therefore contribute many occurrences of one source operation.
+These are potential copies before simplification, not dynamic executions.
+Counts use checked arithmetic and the verifier never materializes the
+expansion tree.
+
+`DAG omitted inventory` separates all Psi operations from distinct selected
+operation references and weights both by the number of paths. The verifier
+rejects references outside the original machine and missing references
+outside the structural forms listed under `DAG unselected structural`.
+Missing length, leaf copy and release operations remain unresolved. A
+reference in the input does not establish the replacement's semantics.
+
+`expected_calls` counts paths ending at a published target or a non-machine
+call. `matched` counts unique published calls whose checked origin chains
+cross only omitted bodies. `DAG unmatched call` identifies deficits by
+original machine and site. A call can disappear after simplification or
+inlining a still-published target. Paths crossing a published body count
+separately under `beyond_retained`. Neither case proves a valid removal.
+
 Join each record to DAGSTAGE1 by serial within a single capture. Read the
 space-separated prefix before the first tab. Subsequent fields are
 revision-specific Rust debug output. Preserve empty lists and duplicate IDs.
