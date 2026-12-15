@@ -16,3 +16,5 @@ public const MULTIPLICITY_UNRESTRICTED: u8 = |tags|::MULTIPLICITY_UNRESTRICTED;
 
 public const SEG_CASE: u8 = |places|::SEG_CASE;
 public const SEG_FIELD: u8 = |places|::SEG_FIELD;
+public const SEG_FIXED_INDEX: u8 = |places|::SEG_FIXED_INDEX;
+public const SEG_RUNTIME_INDEX: u8 = |places|::SEG_RUNTIME_INDEX;

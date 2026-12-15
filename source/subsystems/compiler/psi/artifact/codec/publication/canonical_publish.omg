@@ -3628,20 +3628,35 @@ machine shared_byte_view(
     spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE && spec.has_target_access && spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
 }
 
-public machine push_fixed_scalar_read(
+public data ArrayIndex [copy] {
+    case Fixed(offset: u64);
+    case Runtime(value: u64, obligation: u64);
+}
+
+public machine push_indexed_scalar_read(
     input: @mutable CanonicalPublishInput,
     producer: u64,
     source: u64,
-    index: u64,
+    index: ArrayIndex,
     result: |scalar|::ScalarValue
 ) -> bool {
     let segment: u64 = input.path_seg_count;
     let item: u64 = input.struct_op_count;
     let op: u64 = input.op_count;
-    transition source != 0 && segment < input.path_segs.length && item < input.struct_ops.length && op < input.ops.length {
-        false -> false,
-        true -> {
-            input.path_segs[segment] = PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: index, .. };
+    let selector: PublishedPathSeg = match index {
+        ArrayIndex::Fixed { offset } -> PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: offset, .. },
+        ArrayIndex::Runtime { value, obligation } -> PublishedPathSeg {
+                tag: |places|::SEG_RUNTIME_INDEX,
+                u64_a: value,
+                u64_b: obligation,
+                ..
+            }
+    };
+    transition {
+        selector.tag == |places|::SEG_RUNTIME_INDEX && (selector.u64_a == 0 || selector.u64_b == 0) -> false,
+        source == 0 || segment >= input.path_segs.length || item >= input.struct_ops.length || op >= input.ops.length -> false,
+        _ -> {
+            input.path_segs[segment] = selector;
             input.path_seg_count = segment + 1;
             input.struct_ops[item] = PublishedStructOp {
                 op_tag: |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
@@ -11985,91 +12000,6 @@ machine populate_provenance(
 // Canonical PSIOEVD\0 obligation evidence seal builders & wire encoder
 // =========================================================================
 
-machine write_fixed_int_scalar_term_value(
-    out: @mutable [u8],
-    pos: u64,
-    value_id: u64,
-    scalar_type: |scalar|::ScalarType
-) -> |codec_bytes|::WriteResult {
-    let valid_width: bool = scalar_type.width == 8u16 || scalar_type.width == 16u16 || scalar_type.width == 32u16 || scalar_type.width == 64u16;
-    transition value_id == 0u64 || !valid_width {
-        true -> |codec_bytes|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
-            let sub_tag: u8 = match scalar_type.signed {
-                true -> |places|::INT_WIRE_SIGNED,
-                false -> |places|::INT_WIRE_UNSIGNED
-            };
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, pos, 1u32);
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_byte(out, w0.next_pos, 1u8),
-                _ -> w0
-            };
-            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                true -> |codec_bytes|::write_u64(out, w1.next_pos, value_id),
-                _ -> w1
-            };
-            let w3: |codec_bytes|::WriteResult = match w2.ok {
-                true -> |codec_bytes|::write_byte(out, w2.next_pos, |places|::SCALAR_INTEGER),
-                _ -> w2
-            };
-            let w4: |codec_bytes|::WriteResult = match w3.ok {
-                true -> |codec_bytes|::write_byte(out, w3.next_pos, sub_tag),
-                _ -> w3
-            };
-            match w4.ok {
-                true -> |codec_bytes|::write_u16(out, w4.next_pos, scalar_type.width),
-                _ -> w4
-            }
-        }
-    }
-}
-
-machine write_int_math_embed_value(
-    out: @mutable [u8],
-    pos: u64,
-    value_id: u64,
-    scalar_type: |scalar|::ScalarType
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, pos, 1u32);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(out, w0.next_pos, 7u8),
-        _ -> w0
-    };
-    match w1.ok {
-        true -> write_fixed_int_scalar_term_value(out, w1.next_pos, value_id, scalar_type),
-        _ -> w1
-    }
-}
-
-machine write_int_math_literal(
-    out: @mutable [u8],
-    pos: u64,
-    negative: u8,
-    magnitude_lo: u64
-) -> |codec_bytes|::WriteResult {
-    let norm_neg: u8 = match negative != 0u8 && magnitude_lo != 0u64 {
-        true -> 1u8,
-        false -> 0u8
-    };
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, pos, 1u32);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(out, w0.next_pos, 1u8),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |codec_bytes|::write_byte(out, w1.next_pos, norm_neg),
-        _ -> w1
-    };
-    let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |codec_bytes|::write_u64(out, w2.next_pos, magnitude_lo),
-        _ -> w2
-    };
-    match w3.ok {
-        true -> |codec_bytes|::write_u64(out, w3.next_pos, 0u64),
-        _ -> w3
-    }
-}
-
 public machine canonical_push_evidence_seal(
     input: @mutable CanonicalPublishInput,
     machine_id: u64,
@@ -12101,645 +12031,6 @@ public machine canonical_push_evidence_seal(
     }
 }
 
-machine write_fixed_int_scalar_term_literal(
-    out: @mutable [u8],
-    pos: u64,
-    scalar_type: |scalar|::ScalarType,
-    neg: u8,
-    mag: u64
-) -> |codec_bytes|::WriteResult {
-    let valid_width: bool = scalar_type.width == 8u16 || scalar_type.width == 16u16 || scalar_type.width == 32u16 || scalar_type.width == 64u16;
-    let is_neg: bool = scalar_type.signed && neg != 0u8 && mag != 0u64;
-    transition !valid_width || (!scalar_type.signed && neg != 0u8 && mag != 0u64) {
-        true -> |codec_bytes|::WriteResult { ok: false, next_pos: pos },
-        _ -> {
-            let sub_tag: u8 = match scalar_type.signed {
-                true -> |places|::INT_WIRE_SIGNED,
-                false -> |places|::INT_WIRE_UNSIGNED
-            };
-            let val_tag: u8 = match scalar_type.signed {
-                true -> 1u8,
-                false -> 2u8
-            };
-            let lo: u64 = match is_neg {
-                true -> (mag ^ 18446744073709551615u64) +% 1u64,
-                false -> mag
-            };
-            let hi: u64 = match is_neg {
-                true -> 18446744073709551615u64,
-                false -> 0u64
-            };
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, pos, 1u32);
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_byte(out, w0.next_pos, 3u8),
-                _ -> w0
-            };
-            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                true -> |codec_bytes|::write_byte(out, w1.next_pos, sub_tag),
-                _ -> w1
-            };
-            let w3: |codec_bytes|::WriteResult = match w2.ok {
-                true -> |codec_bytes|::write_u16(out, w2.next_pos, scalar_type.width),
-                _ -> w2
-            };
-            let w4: |codec_bytes|::WriteResult = match w3.ok {
-                true -> |codec_bytes|::write_byte(out, w3.next_pos, val_tag),
-                _ -> w3
-            };
-            let w5: |codec_bytes|::WriteResult = match w4.ok {
-                true -> |codec_bytes|::write_u64(out, w4.next_pos, lo),
-                _ -> w4
-            };
-            match w5.ok {
-                true -> |codec_bytes|::write_u64(out, w5.next_pos, hi),
-                _ -> w5
-            }
-        }
-    }
-}
-
-machine write_prop_value_eq_literal(
-    out: @mutable [u8],
-    pos: u64,
-    value_id: u64,
-    scalar_type: |scalar|::ScalarType,
-    neg: u8,
-    mag: u64
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, pos, 1u32);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(out, w0.next_pos, 4u8),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> write_fixed_int_scalar_term_value(out, w1.next_pos, value_id, scalar_type),
-        _ -> w1
-    };
-    match w2.ok {
-        true -> write_fixed_int_scalar_term_literal(out, w2.next_pos, scalar_type, neg, mag),
-        _ -> w2
-    }
-}
-
-machine write_prop_math_rel(
-    out: @mutable [u8],
-    pos: u64,
-    rel_tag: u8,
-    left_term: @[u8],
-    right_term: @[u8]
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, pos, 1u32);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(out, w0.next_pos, rel_tag),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |codec_bytes|::write_bytes(out, w1.next_pos, left_term),
-        _ -> w1
-    };
-    match w2.ok {
-        true -> |codec_bytes|::write_bytes(out, w2.next_pos, right_term),
-        _ -> w2
-    }
-}
-
-machine write_prop_pair_from_terms(
-    out: @mutable [u8],
-    pos: u64,
-    conn_tag: u8,
-    rel0: u8,
-    l0: @[u8],
-    r0: @[u8],
-    rel1: u8,
-    l1: @[u8],
-    r1: @[u8]
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, pos, 3u32);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(out, w0.next_pos, rel0),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |codec_bytes|::write_bytes(out, w1.next_pos, l0),
-        _ -> w1
-    };
-    let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |codec_bytes|::write_bytes(out, w2.next_pos, r0),
-        _ -> w2
-    };
-    let w4: |codec_bytes|::WriteResult = match w3.ok {
-        true -> |codec_bytes|::write_byte(out, w3.next_pos, rel1),
-        _ -> w3
-    };
-    let w5: |codec_bytes|::WriteResult = match w4.ok {
-        true -> |codec_bytes|::write_bytes(out, w4.next_pos, l1),
-        _ -> w4
-    };
-    let w6: |codec_bytes|::WriteResult = match w5.ok {
-        true -> |codec_bytes|::write_bytes(out, w5.next_pos, r1),
-        _ -> w5
-    };
-    let w7: |codec_bytes|::WriteResult = match w6.ok {
-        true -> |codec_bytes|::write_byte(out, w6.next_pos, conn_tag),
-        _ -> w6
-    };
-    let w8: |codec_bytes|::WriteResult = match w7.ok {
-        true -> |codec_bytes|::write_u32(out, w7.next_pos, 2u32),
-        _ -> w7
-    };
-    let w9: |codec_bytes|::WriteResult = match w8.ok {
-        true -> |codec_bytes|::write_u32(out, w8.next_pos, 0u32),
-        _ -> w8
-    };
-    match w9.ok {
-        true -> |codec_bytes|::write_u32(out, w9.next_pos, 1u32),
-        _ -> w9
-    }
-}
-
-machine write_proof_row_primitive_closed(
-    out: @mutable [u8],
-    pos: u64,
-    conc: @[u8]
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, pos, 2u8);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_byte(out, w0.next_pos, 2u8),
-        _ -> w0
-    };
-    match w1.ok {
-        true -> |codec_bytes|::write_bytes(out, w1.next_pos, conc),
-        _ -> w1
-    }
-}
-
-machine write_proof_row_indexed(
-    out: @mutable [u8],
-    pos: u64,
-    rule_tag: u8,
-    index: u64,
-    conc: @[u8]
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, pos, rule_tag);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_u64(out, w0.next_pos, index),
-        _ -> w0
-    };
-    match w1.ok {
-        true -> |codec_bytes|::write_bytes(out, w1.next_pos, conc),
-        _ -> w1
-    }
-}
-
-machine write_proof_row_conj_intro2(
-    out: @mutable [u8],
-    pos: u64,
-    conc: @[u8],
-    p0: u32,
-    p1: u32
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, pos, 5u8);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_u32(out, w0.next_pos, 2u32),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |codec_bytes|::write_bytes(out, w1.next_pos, conc),
-        _ -> w1
-    };
-    let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |codec_bytes|::write_u32(out, w2.next_pos, p0),
-        _ -> w2
-    };
-    match w3.ok {
-        true -> |codec_bytes|::write_u32(out, w3.next_pos, p1),
-        _ -> w3
-    }
-}
-
-machine write_proof_row_bin(
-    out: @mutable [u8],
-    pos: u64,
-    rule_tag: u8,
-    conc: @[u8],
-    p0: u32,
-    p1: u32
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, pos, rule_tag);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_bytes(out, w0.next_pos, conc),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |codec_bytes|::write_u32(out, w1.next_pos, p0),
-        _ -> w1
-    };
-    match w2.ok {
-        true -> |codec_bytes|::write_u32(out, w2.next_pos, p1),
-        _ -> w2
-    }
-}
-
-machine write_proof_row_transport1(
-    out: @mutable [u8],
-    pos: u64,
-    conc: @[u8],
-    prem: u32,
-    eq0: u32
-) -> |codec_bytes|::WriteResult {
-    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, pos, 0u8);
-    let w1: |codec_bytes|::WriteResult = match w0.ok {
-        true -> |codec_bytes|::write_u32(out, w0.next_pos, 1u32),
-        _ -> w0
-    };
-    let w2: |codec_bytes|::WriteResult = match w1.ok {
-        true -> |codec_bytes|::write_bytes(out, w1.next_pos, conc),
-        _ -> w1
-    };
-    let w3: |codec_bytes|::WriteResult = match w2.ok {
-        true -> |codec_bytes|::write_u32(out, w2.next_pos, prem),
-        _ -> w2
-    };
-    match w3.ok {
-        true -> |codec_bytes|::write_u32(out, w3.next_pos, eq0),
-        _ -> w3
-    }
-}
-
-machine push_seal_conj_from_two_assumptions(
-    input: @mutable CanonicalPublishInput,
-    machine_id: u64,
-    obligation_id: u64,
-    evidence_id: u64,
-    goal_bytes: @[u8],
-    a0_bytes: @[u8],
-    a1_bytes: @[u8]
-) -> bool {
-    transition evidence_id == 0u64 || goal_bytes.length == 0u64 || a0_bytes.length == 0u64 || a1_bytes.length == 0u64 {
-        true -> false,
-        _ -> {
-            mutable payload: [u8; 2048];
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable payload[..], 0u64, goal_bytes);
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_u32(@mutable payload[..], w0.next_pos, 2u32),
-                _ -> w0
-            };
-            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                true -> |codec_bytes|::write_bytes(@mutable payload[..], w1.next_pos, a0_bytes),
-                _ -> w1
-            };
-            let w3: |codec_bytes|::WriteResult = match w2.ok {
-                true -> |codec_bytes|::write_bytes(@mutable payload[..], w2.next_pos, a1_bytes),
-                _ -> w2
-            };
-            let w4: |codec_bytes|::WriteResult = match w3.ok {
-                true -> |codec_bytes|::write_u32(@mutable payload[..], w3.next_pos, 0u32),
-                _ -> w3
-            };
-            let w5: |codec_bytes|::WriteResult = match w4.ok {
-                true -> |codec_bytes|::write_u64(@mutable payload[..], w4.next_pos, evidence_id),
-                _ -> w4
-            };
-            let w6: |codec_bytes|::WriteResult = match w5.ok {
-                true -> |codec_bytes|::write_u16(@mutable payload[..], w5.next_pos, 11u16),
-                _ -> w5
-            };
-            let w7: |codec_bytes|::WriteResult = match w6.ok {
-                true -> |codec_bytes|::write_u32(@mutable payload[..], w6.next_pos, 3u32),
-                _ -> w6
-            };
-            let w8: |codec_bytes|::WriteResult = match w7.ok {
-                true -> write_proof_row_indexed(@mutable payload[..], w7.next_pos, 4u8, 0u64, a0_bytes),
-                _ -> w7
-            };
-            let w9: |codec_bytes|::WriteResult = match w8.ok {
-                true -> write_proof_row_indexed(@mutable payload[..], w8.next_pos, 4u8, 1u64, a1_bytes),
-                _ -> w8
-            };
-            let w10: |codec_bytes|::WriteResult = match w9.ok {
-                true -> write_proof_row_conj_intro2(@mutable payload[..], w9.next_pos, goal_bytes, 0u32, 1u32),
-                _ -> w9
-            };
-            transition w10.ok && w10.next_pos <= 2048u64 {
-                true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload[0u64..w10.next_pos]),
-                _ -> false
-            }
-        }
-    }
-}
-
-machine push_nonneg_upper_seal(
-    input: @mutable CanonicalPublishInput,
-    machine_id: u64,
-    obligation_id: u64,
-    val_id: u64,
-    val_type: |scalar|::ScalarType,
-    limit: u64,
-    fact: |evidence|::OperandFact
-) -> bool {
-    let evidence_id: u64 = match input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
-        true -> input.evidence_seal_count + 1u64,
-        _ -> 0u64
-    };
-    mutable t_zero: [u8; 32];
-    mutable t_val: [u8; 32];
-    mutable t_lim: [u8; 32];
-    let r_zero: |codec_bytes|::WriteResult = write_int_math_literal(@mutable t_zero[..], 0u64, 0u8, 0u64);
-    let r_val: |codec_bytes|::WriteResult = write_int_math_embed_value(@mutable t_val[..], 0u64, val_id, val_type);
-    let r_lim: |codec_bytes|::WriteResult = write_int_math_literal(@mutable t_lim[..], 0u64, 0u8, limit);
-    transition evidence_id == 0u64 || !r_zero.ok || !r_val.ok || !r_lim.ok || r_zero.next_pos > 32u64 || r_val.next_pos > 32u64 || r_lim.next_pos > 32u64 {
-        true -> false,
-        _ -> {
-            let zero_s: @[u8] = @t_zero[0u64..r_zero.next_pos];
-            let val_s: @[u8] = @t_val[0u64..r_val.next_pos];
-            let lim_s: @[u8] = @t_lim[0u64..r_lim.next_pos];
-            mutable goal: [u8; 256];
-            let r_goal: |codec_bytes|::WriteResult = write_prop_pair_from_terms(@mutable goal[..], 0u64, 7u8, 16u8, zero_s, val_s, 15u8, val_s, lim_s);
-            transition !r_goal.ok || r_goal.next_pos > 256u64 {
-                true -> false,
-                _ -> {
-                    let goal_s: @[u8] = @goal[0u64..r_goal.next_pos];
-                    let is_valid_const: bool = fact.is_const && fact.lo_neg == 0u8 && fact.lo_mag < limit;
-                    let is_valid_bounds: bool = !is_valid_const && fact.has_bounds && fact.lo_neg == 0u8 && fact.hi_neg == 0u8 && fact.hi_mag < limit;
-                    transition {
-                        is_valid_const -> {
-                            mutable t_c: [u8; 32];
-                            let r_c: |codec_bytes|::WriteResult = write_int_math_literal(@mutable t_c[..], 0u64, 0u8, fact.lo_mag);
-                            mutable p_ge0: [u8; 64];
-                            mutable p_lt: [u8; 64];
-                            mutable p_closed: [u8; 256];
-                            mutable p_eq: [u8; 64];
-                            let r_eq: |codec_bytes|::WriteResult = write_prop_value_eq_literal(@mutable p_eq[..], 0u64, val_id, val_type, 0u8, fact.lo_mag);
-                            transition !r_c.ok || r_c.next_pos > 32u64 || !r_eq.ok || r_eq.next_pos > 64u64 {
-                                true -> false,
-                                _ -> {
-                                    let c_s: @[u8] = @t_c[0u64..r_c.next_pos];
-                                    let eq_s: @[u8] = @p_eq[0u64..r_eq.next_pos];
-                                    let r_ge0: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_ge0[..], 0u64, 16u8, zero_s, c_s);
-                                    let r_lt: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_lt[..], 0u64, 15u8, c_s, lim_s);
-                                    let r_closed: |codec_bytes|::WriteResult = write_prop_pair_from_terms(
-                                        @mutable p_closed[..],
-                                        0u64,
-                                        7u8,
-                                        16u8,
-                                        zero_s,
-                                        c_s,
-                                        15u8,
-                                        c_s,
-                                        lim_s
-                                    );
-                                    transition !r_ge0.ok || !r_lt.ok || !r_closed.ok || r_ge0.next_pos > 64u64 || r_lt.next_pos > 64u64 || r_closed.next_pos > 256u64 {
-                                        true -> false,
-                                        _ -> {
-                                            mutable payload: [u8; 2048];
-                                            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable payload[..], 0u64, goal_s);
-                                            // assumptions: []
-                                            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                                                true -> |codec_bytes|::write_u32(@mutable payload[..], w0.next_pos, 0u32),
-                                                _ -> w0
-                                            };
-                                            // semantic_axioms: [Value(val_id) == c]
-                                            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                                                true -> |codec_bytes|::write_u32(@mutable payload[..], w1.next_pos, 1u32),
-                                                _ -> w1
-                                            };
-                                            let w3: |codec_bytes|::WriteResult = match w2.ok {
-                                                true -> |codec_bytes|::write_bytes(@mutable payload[..], w2.next_pos, eq_s),
-                                                _ -> w2
-                                            };
-                                            let w4: |codec_bytes|::WriteResult = match w3.ok {
-                                                true -> |codec_bytes|::write_u64(@mutable payload[..], w3.next_pos, evidence_id),
-                                                _ -> w3
-                                            };
-                                            let w5: |codec_bytes|::WriteResult = match w4.ok {
-                                                true -> |codec_bytes|::write_u16(@mutable payload[..], w4.next_pos, 11u16),
-                                                _ -> w4
-                                            };
-                                            // 5-row DAG: 0:Closed(0<=c), 1:Closed(c<lim), 2:ConjIntro(0,1), 3:SemAxiom(0), 4:Transport1(2,3)
-                                            let w6: |codec_bytes|::WriteResult = match w5.ok {
-                                                true -> |codec_bytes|::write_u32(@mutable payload[..], w5.next_pos, 5u32),
-                                                _ -> w5
-                                            };
-                                            let w7: |codec_bytes|::WriteResult = match w6.ok {
-                                                true -> write_proof_row_primitive_closed(@mutable payload[..], w6.next_pos, @p_ge0[0u64..r_ge0.next_pos]),
-                                                _ -> w6
-                                            };
-                                            let w8: |codec_bytes|::WriteResult = match w7.ok {
-                                                true -> write_proof_row_primitive_closed(@mutable payload[..], w7.next_pos, @p_lt[0u64..r_lt.next_pos]),
-                                                _ -> w7
-                                            };
-                                            let w9: |codec_bytes|::WriteResult = match w8.ok {
-                                                true ->
-                                                    write_proof_row_conj_intro2(
-                                                        @mutable payload[..],
-                                                        w8.next_pos,
-                                                        @p_closed[0u64..r_closed.next_pos],
-                                                        0u32,
-                                                        1u32
-                                                    ),
-                                                _ -> w8
-                                            };
-                                            let w10: |codec_bytes|::WriteResult = match w9.ok {
-                                                true -> write_proof_row_indexed(@mutable payload[..], w9.next_pos, 3u8, 0u64, eq_s),
-                                                _ -> w9
-                                            };
-                                            let w11: |codec_bytes|::WriteResult = match w10.ok {
-                                                true -> write_proof_row_transport1(@mutable payload[..], w10.next_pos, goal_s, 2u32, 3u32),
-                                                _ -> w10
-                                            };
-                                            transition w11.ok && w11.next_pos <= 2048u64 {
-                                                true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload[0u64..w11.next_pos]),
-                                                _ -> false
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        is_valid_bounds -> {
-                            mutable t_lo: [u8; 32];
-                            mutable t_hi: [u8; 32];
-                            let r_lo: |codec_bytes|::WriteResult = write_int_math_literal(@mutable t_lo[..], 0u64, 0u8, fact.lo_mag);
-                            let r_hi: |codec_bytes|::WriteResult = write_int_math_literal(@mutable t_hi[..], 0u64, 0u8, fact.hi_mag);
-                            transition !r_lo.ok || !r_hi.ok || r_lo.next_pos > 32u64 || r_hi.next_pos > 32u64 {
-                                true -> false,
-                                _ -> {
-                                    let lo_s: @[u8] = @t_lo[0u64..r_lo.next_pos];
-                                    let hi_s: @[u8] = @t_hi[0u64..r_hi.next_pos];
-                                    mutable p_lo_le_v: [u8; 64];
-                                    mutable p_v_le_hi: [u8; 64];
-                                    mutable p_hi_lt_lim: [u8; 64];
-                                    mutable p_v_lt_lim: [u8; 64];
-                                    let r_a0: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_lo_le_v[..], 0u64, 16u8, lo_s, val_s);
-                                    let r_a1: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_v_le_hi[..], 0u64, 16u8, val_s, hi_s);
-                                    let r_hi_lt: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_hi_lt_lim[..], 0u64, 15u8, hi_s, lim_s);
-                                    let r_v_lt: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_v_lt_lim[..], 0u64, 15u8, val_s, lim_s);
-                                    transition !r_a0.ok || !r_a1.ok || !r_hi_lt.ok || !r_v_lt.ok || r_a0.next_pos > 64u64 || r_a1.next_pos > 64u64
-                                            || r_hi_lt.next_pos > 64u64 || r_v_lt.next_pos > 64u64 {
-                                        true -> false,
-                                        _ -> {
-                                            let a0_s: @[u8] = @p_lo_le_v[0u64..r_a0.next_pos];
-                                            let a1_s: @[u8] = @p_v_le_hi[0u64..r_a1.next_pos];
-                                            let hi_lt_s: @[u8] = @p_hi_lt_lim[0u64..r_hi_lt.next_pos];
-                                            let v_lt_s: @[u8] = @p_v_lt_lim[0u64..r_v_lt.next_pos];
-                                            mutable payload: [u8; 2048];
-                                            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable payload[..], 0u64, goal_s);
-                                            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                                                true -> |codec_bytes|::write_u32(@mutable payload[..], w0.next_pos, 2u32),
-                                                _ -> w0
-                                            };
-                                            let w2: |codec_bytes|::WriteResult = match w1.ok {
-                                                true -> |codec_bytes|::write_bytes(@mutable payload[..], w1.next_pos, a0_s),
-                                                _ -> w1
-                                            };
-                                            let w3: |codec_bytes|::WriteResult = match w2.ok {
-                                                true -> |codec_bytes|::write_bytes(@mutable payload[..], w2.next_pos, a1_s),
-                                                _ -> w2
-                                            };
-                                            let w4: |codec_bytes|::WriteResult = match w3.ok {
-                                                true -> |codec_bytes|::write_u32(@mutable payload[..], w3.next_pos, 0u32),
-                                                _ -> w3
-                                            };
-                                            let w5: |codec_bytes|::WriteResult = match w4.ok {
-                                                true -> |codec_bytes|::write_u64(@mutable payload[..], w4.next_pos, evidence_id),
-                                                _ -> w4
-                                            };
-                                            let w6: |codec_bytes|::WriteResult = match w5.ok {
-                                                true -> |codec_bytes|::write_u16(@mutable payload[..], w5.next_pos, 11u16),
-                                                _ -> w5
-                                            };
-                                            transition fact.lo_mag == 0u64 {
-                                                true -> {
-                                                    // 5 rows: 0:Assump(0)(0<=v), 1:Assump(1)(v<=hi), 2:Closed(hi<lim), 3:StrictTrans(1,2)(v<lim), 4:ConjIntro(0,3)
-                                                    let u0: |codec_bytes|::WriteResult = match w6.ok {
-                                                        true -> |codec_bytes|::write_u32(@mutable payload[..], w6.next_pos, 5u32),
-                                                        _ -> w6
-                                                    };
-                                                    let u1: |codec_bytes|::WriteResult = match u0.ok {
-                                                        true -> write_proof_row_indexed(@mutable payload[..], u0.next_pos, 4u8, 0u64, a0_s),
-                                                        _ -> u0
-                                                    };
-                                                    let u2: |codec_bytes|::WriteResult = match u1.ok {
-                                                        true -> write_proof_row_indexed(@mutable payload[..], u1.next_pos, 4u8, 1u64, a1_s),
-                                                        _ -> u1
-                                                    };
-                                                    let u3: |codec_bytes|::WriteResult = match u2.ok {
-                                                        true -> write_proof_row_primitive_closed(@mutable payload[..], u2.next_pos, hi_lt_s),
-                                                        _ -> u2
-                                                    };
-                                                    let u4: |codec_bytes|::WriteResult = match u3.ok {
-                                                        true -> write_proof_row_bin(@mutable payload[..], u3.next_pos, 21u8, v_lt_s, 1u32, 2u32),
-                                                        _ -> u3
-                                                    };
-                                                    let u5: |codec_bytes|::WriteResult = match u4.ok {
-                                                        true -> write_proof_row_conj_intro2(@mutable payload[..], u4.next_pos, goal_s, 0u32, 3u32),
-                                                        _ -> u4
-                                                    };
-                                                    transition u5.ok && u5.next_pos <= 2048u64 {
-                                                        true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload[0u64..u5.next_pos]),
-                                                        _ -> false
-                                                    }
-                                                },
-                                                false -> {
-                                                    // 7 rows: 0:Closed(0<=lo), 1:Assump(0)(lo<=v), 2:LeTrans(0,1)(0<=v), 3:Assump(1)(v<=hi), 4:Closed(hi<lim), 5:StrictTrans(3,4)(v<lim), 6:ConjIntro(2,5)
-                                                    mutable p_0_le_lo: [u8; 64];
-                                                    mutable p_0_le_v: [u8; 64];
-                                                    let r_0lo: |codec_bytes|::WriteResult = write_prop_math_rel(
-                                                        @mutable p_0_le_lo[..],
-                                                        0u64,
-                                                        16u8,
-                                                        zero_s,
-                                                        lo_s
-                                                    );
-                                                    let r_0v: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_0_le_v[..], 0u64, 16u8, zero_s, val_s);
-                                                    transition !r_0lo.ok || !r_0v.ok || r_0lo.next_pos > 64u64 || r_0v.next_pos > 64u64 {
-                                                        true -> false,
-                                                        _ -> {
-                                                            let u0: |codec_bytes|::WriteResult = match w6.ok {
-                                                                true -> |codec_bytes|::write_u32(@mutable payload[..], w6.next_pos, 7u32),
-                                                                _ -> w6
-                                                            };
-                                                            let u1: |codec_bytes|::WriteResult = match u0.ok {
-                                                                true ->
-                                                                    write_proof_row_primitive_closed(
-                                                                        @mutable payload[..],
-                                                                        u0.next_pos,
-                                                                        @p_0_le_lo[0u64..r_0lo.next_pos]
-                                                                    ),
-                                                                _ -> u0
-                                                            };
-                                                            let u2: |codec_bytes|::WriteResult = match u1.ok {
-                                                                true -> write_proof_row_indexed(@mutable payload[..], u1.next_pos, 4u8, 0u64, a0_s),
-                                                                _ -> u1
-                                                            };
-                                                            let u3: |codec_bytes|::WriteResult = match u2.ok {
-                                                                true ->
-                                                                    write_proof_row_bin(
-                                                                        @mutable payload[..],
-                                                                        u2.next_pos,
-                                                                        20u8,
-                                                                        @p_0_le_v[0u64..r_0v.next_pos],
-                                                                        0u32,
-                                                                        1u32
-                                                                    ),
-                                                                _ -> u2
-                                                            };
-                                                            let u4: |codec_bytes|::WriteResult = match u3.ok {
-                                                                true -> write_proof_row_indexed(@mutable payload[..], u3.next_pos, 4u8, 1u64, a1_s),
-                                                                _ -> u3
-                                                            };
-                                                            let u5: |codec_bytes|::WriteResult = match u4.ok {
-                                                                true -> write_proof_row_primitive_closed(@mutable payload[..], u4.next_pos, hi_lt_s),
-                                                                _ -> u4
-                                                            };
-                                                            let u6: |codec_bytes|::WriteResult = match u5.ok {
-                                                                true -> write_proof_row_bin(@mutable payload[..], u5.next_pos, 21u8, v_lt_s, 3u32, 4u32),
-                                                                _ -> u5
-                                                            };
-                                                            let u7: |codec_bytes|::WriteResult = match u6.ok {
-                                                                true -> write_proof_row_conj_intro2(@mutable payload[..], u6.next_pos, goal_s, 2u32, 5u32),
-                                                                _ -> u6
-                                                            };
-                                                            transition u7.ok && u7.next_pos <= 2048u64 {
-                                                                true ->
-                                                                    canonical_push_evidence_seal(input, machine_id, obligation_id, @payload[0u64..u7.next_pos]),
-                                                                _ -> false
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        _ -> {
-                            mutable p_0_le_v: [u8; 64];
-                            mutable p_v_lt_lim: [u8; 64];
-                            let r_a0: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_0_le_v[..], 0u64, 16u8, zero_s, val_s);
-                            let r_a1: |codec_bytes|::WriteResult = write_prop_math_rel(@mutable p_v_lt_lim[..], 0u64, 15u8, val_s, lim_s);
-                            transition r_a0.ok && r_a1.ok && r_a0.next_pos <= 64u64 && r_a1.next_pos <= 64u64 {
-                                true ->
-                                    push_seal_conj_from_two_assumptions(
-                                        input,
-                                        machine_id,
-                                        obligation_id,
-                                        evidence_id,
-                                        goal_s,
-                                        @p_0_le_v[0u64..r_a0.next_pos],
-                                        @p_v_lt_lim[0u64..r_a1.next_pos]
-                                    ),
-                                _ -> false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 public machine canonical_push_safety_int_seal_with_facts(
     input: @mutable CanonicalPublishInput,
     machine_id: u64,
@@ -12754,11 +12045,14 @@ public machine canonical_push_safety_int_seal_with_facts(
 ) -> bool {
     let is_shift: bool = op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT || op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     transition {
-        is_shift -> push_nonneg_upper_seal(input, machine_id, obligation_id, right_id, right_type, left_type.width as u64, right_fact),
-        !|scalar|::same_type(left_type, right_type) || input.evidence_seal_count >= CANONICAL_MAX_EVIDENCE_SEALS -> false,
+        (!is_shift && !|scalar|::same_type(left_type, right_type)) || input.evidence_seal_count >= CANONICAL_MAX_EVIDENCE_SEALS -> false,
         _ -> {
             mutable payload: |evidence|::Payload;
-            let ok: bool = |evidence|::encode(@mutable payload, input.evidence_seal_count + 1, op_tag, left_type, left_id, right_id, left_fact, right_fact);
+            let id: u64 = input.evidence_seal_count + 1;
+            let ok: bool = match is_shift {
+                true -> |evidence|::encode_shift(@mutable payload, id, op_tag, left_type, right_type, left_id, right_id, left_fact, right_fact),
+                false -> |evidence|::encode(@mutable payload, id, op_tag, left_type, left_id, right_id, left_fact, right_fact)
+            };
             let size: u64 = payload.cursor.next_pos;
             transition ok && size <= payload.bytes.length {
                 true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload.bytes[..size]),
@@ -12791,7 +12085,18 @@ public machine canonical_push_runtime_index_seal_with_facts(
     array_length: u64,
     index_fact: |evidence|::OperandFact
 ) -> bool {
-    push_nonneg_upper_seal(input, machine_id, obligation_id, index_id, index_type, array_length, index_fact)
+    transition input.evidence_seal_count < CANONICAL_MAX_EVIDENCE_SEALS {
+        false -> false,
+        true -> {
+            mutable payload: |evidence|::Payload;
+            let ok: bool = |evidence|::encode_index(@mutable payload, input.evidence_seal_count + 1, index_type, index_id, array_length, index_fact);
+            let size: u64 = payload.cursor.next_pos;
+            transition ok && size <= payload.bytes.length {
+                true -> canonical_push_evidence_seal(input, machine_id, obligation_id, @payload.bytes[..size]),
+                false -> false
+            }
+        }
+    }
 }
 
 public machine canonical_push_runtime_index_seal(

@@ -2306,6 +2306,18 @@ public machine test_application_publishes_a_fixed_array_read_before_a_match()
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    // Rust keeps a runtime selector for a local bound to a literal. The
+    // read cites ValueId 3 and ObligationId 1. The proof cites that value's
+    // constant definition, with no assumptions on the local.
+    let indexed: @[u8] = "machine main() crashes? Trap { let pair: [u64; 2] = [5, 42]; let i: u64 = 1; transition pair[i] == 42 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(indexed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let read: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(read.ok && read.written > 0 && read.written <= bytes.length);
+    require_ok(publication.publication.input.path_seg_count == 1 && publication.publication.input.path_segs[0].u64_a == 3 && publication.publication.input.path_segs[0].u64_b == 1);
+    require_ok(publication.publication.input.evidence_seal_count == 1);
+    // The unsigned u64 selector has a single 47-byte scalar comparison
+    // followed by little-endian counts for assumptions and axioms.
+    require_ok(publication.publication.input.evidence_payload_len > 55 && publication.publication.input.evidence_payload_bytes[47] == 0 && publication.publication.input.evidence_payload_bytes[51] == 1);
     let bad_index: @[u8] = "machine main() { let pair: [u64; 2] = [5, 42]; let item: u64 = pair[2]; }";
     require_ok(|envelope|::parse_through_check_text(bad_index, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
