@@ -520,7 +520,7 @@ public machine numeric_requirement_schema(
     sync_inv_service_ids: @[u64],
     scratch: @mutable SchemaScratch
 ) -> SchemaProjectResult {
-    transition !boundary.numeric_valid || !boundary.has_numeric_intrinsic {
+    transition !boundary.numeric_valid || !boundary.has_numeric_intrinsic || boundary.kind > BKIND_OPERATOR {
         true -> sch_err(SCH_ERR_INVALID_NUMERIC),
         _ -> {
             let owner: u64 = match boundary.kind == BKIND_OPERATOR {
@@ -692,7 +692,7 @@ public machine compiler_primitive_schemas(
 ) -> u8 {
     $out_count = 0u64;
     mutable seen_count: u64 = 0u64;
-    compiler_primitive_schemas_loop(
+    let st: u8 = compiler_primitive_schemas_loop(
         boundaries,
         services,
         param_types,
@@ -703,5 +703,12 @@ public machine compiler_primitive_schemas(
         @mutable seen_count,
         out_schemas,
         out_count
-    )
+    );
+    transition st != SCH_OK {
+        true -> {
+            $out_count = 0u64;
+            st
+        },
+        _ -> st
+    }
 }
