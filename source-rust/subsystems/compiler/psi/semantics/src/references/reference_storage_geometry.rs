@@ -136,6 +136,8 @@ pub fn scalar_field_storage_geometry(
     scalar_placement(scalar, carriers, layout_planning::field_integer_geometry)
 }
 
+// Borrow the extent lookup across the recursive walk. Its closure type varies
+// by caller but does not change how fields, arrays and sums are laid out.
 fn field_geometry<'types>(
     types: impl crate::StructuralDeclarations<'types>,
     owner: StructuralTypeId,
@@ -144,7 +146,7 @@ fn field_geometry<'types>(
     active: &mut Vec<StructuralTypeId>,
     carriers: Option<TargetCarrierLayout>,
     records: &impl RecordStorageResolver,
-    extents: &mut impl FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
+    extents: &mut dyn FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
 ) -> Result<Option<(u64, u64)>, StorageGeometryError> {
     if let Some(scalar) = field.field_type.scalar_type() {
         return scalar_field_storage_geometry(
@@ -1292,7 +1294,7 @@ fn geometry<'types>(
     active: &mut Vec<StructuralTypeId>,
     carriers: Option<TargetCarrierLayout>,
     records: &impl RecordStorageResolver,
-    extents: &mut impl FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
+    extents: &mut dyn FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
 ) -> Result<Option<(u64, u64)>, StorageGeometryError> {
     if active.len() >= 128 {
         return Err(StorageGeometryError::NestingLimit);
@@ -1447,7 +1449,7 @@ fn sum_geometry<'types>(
     active: &mut Vec<StructuralTypeId>,
     carriers: Option<TargetCarrierLayout>,
     records: &impl RecordStorageResolver,
-    extents: &mut impl FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
+    extents: &mut dyn FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
 ) -> Result<Option<(u64, u64)>, StorageGeometryError> {
     Ok(sum_layout(
         types,
@@ -1470,7 +1472,7 @@ fn sum_layout<'types>(
     active: &mut Vec<StructuralTypeId>,
     carriers: Option<TargetCarrierLayout>,
     records: &impl RecordStorageResolver,
-    extents: &mut impl FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
+    extents: &mut dyn FnMut(ScalarApplicationId) -> Result<Option<u64>, StorageGeometryError>,
 ) -> Result<Option<layout_plans::ConventionalSumGeometry>, StorageGeometryError> {
     if let Some(declaration) = crate::structural_declaration(types.clone(), owner)
         && let StructuralTypeShape::TargetSum { storage, .. } = &declaration.shape
@@ -1622,7 +1624,7 @@ fn storage_region<'types, 'path>(
     path: impl IntoIterator<Item = &'path StructuralPathSegment>,
     records: &impl RecordStorageResolver,
     carriers: Option<TargetCarrierLayout>,
-    extents: &mut impl FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
+    extents: &mut dyn FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
 ) -> Option<ReferenceStorageRegion> {
     let projection = storage_path(types.clone(), root, path, records, carriers, extents)?;
     if projection.fragments.is_some() {
@@ -1666,7 +1668,7 @@ fn selected_storage_layout<'types>(
     root: StructuralTypeId,
     records: &impl RecordStorageResolver,
     carriers: Option<TargetCarrierLayout>,
-    extents: &mut impl FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
+    extents: &mut dyn FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
 ) -> Option<(u64, u64)> {
     geometry(
         types,
@@ -1722,7 +1724,7 @@ fn storage_path<'types, 'storage, 'path>(
     path: impl IntoIterator<Item = &'path StructuralPathSegment>,
     records: &'storage impl RecordStorageResolver,
     carriers: Option<TargetCarrierLayout>,
-    extents: &mut impl FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
+    extents: &mut dyn FnMut(ScalarApplicationId) -> Result<u64, StorageGeometryError>,
 ) -> Option<StoragePathProjection<'storage>>
 where
     'types: 'storage,
