@@ -537,3 +537,34 @@ public machine test_specialization_uses_checked_termination_and_closed_names()
     |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
     check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
+
+public machine test_boundary_call_does_not_invent_a_machine_specialization()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public boundary trait Reader { machine read(x: bool) -> bool reaches none; machine read(x: u64) -> u64 reaches none; } machine fetch(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
+    mutable page: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @page.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let owner: u32 = |side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Reader"), |side|::KIND_TRAIT);
+    let member: u32 = |side|::find_child_by_decl_and_kind(@symbols, owner, 1, |side|::KIND_STATE);
+    check(owner != 0 && member != 0 && |types|::boundary_signature(@typed, member) != |types|::TYPE_NONE);
+    |prepare|::prepare_typed_file(@page.roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    let count: u64 = page.roots.tables.expressions.count;
+    check(count > 0 && count <= prepared.calls.length);
+    let call: |prep|::PreparedCall = prepared.calls[count - 1];
+    check(|prep|::machine_spec(call) == |prep|::SPEC_NONE && |prep|::find_monomorphic_spec(@prepared.specs, member) == |prep|::SPEC_NONE);
+    transition call.target {
+        |prep|::CallTarget::Boundary { symbol } -> check(symbol == member),
+        _ -> {
+            crash Trap;
+        }
+    }
+}

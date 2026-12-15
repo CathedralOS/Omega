@@ -1,3 +1,4 @@
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use source_to_psi_envelope.omg as envelope;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -135,4 +136,25 @@ public machine test_direct_overload_refusals()
         "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let choose: bool = true; let picked: u8 = choose(1u8); }\n",
         |types|::TYPE_REFUSAL_NOT_CALLABLE
     );
+}
+
+public machine test_boundary_requirement_retains_its_argument_and_result()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let owner: u32 = |symbols|::find_child_by_name_and_kind(
+        @workspace.resolved,
+        |symbols|::ROOT_SYMBOL,
+        |symbols|::lookup_name_id(@workspace.resolved.names, "Device"),
+        |symbols|::KIND_TRAIT
+    );
+    let requirement: u32 = |symbols|::find_child_by_decl_and_kind(@workspace.resolved, owner, 0, |symbols|::KIND_STATE);
+    let count: u64 = workspace.lowered.inst_count as u64;
+    check(requirement != 0 && count > 0 && count <= workspace.lowered.insts.length);
+    let call: |lowered|::LoweredInst = workspace.lowered.insts[count - 1];
+    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == requirement && call.imm_u64 == 1 && call.type_id == |types|::TYPE_U64);
+    check(workspace.lowered.machine_count == 1);
 }
