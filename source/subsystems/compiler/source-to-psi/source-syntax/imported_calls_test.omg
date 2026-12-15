@@ -112,8 +112,8 @@ machine call(
                     @mutable output[..]
                 ) {
                 |type_batch|::ModuleResult::Complete -> Result::Typed,
-                |type_batch|::ModuleResult::Refused { source_id,.. } -> {
-                    check(source_id == 0);
+                |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                    check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
                     Result::NoMatch
                 },
                 _ -> {
