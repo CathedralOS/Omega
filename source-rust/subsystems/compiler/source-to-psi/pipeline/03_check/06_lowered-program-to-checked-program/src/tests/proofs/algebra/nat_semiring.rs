@@ -38,23 +38,33 @@ const CONFORMANCE: [&str; 7] = [
 ];
 
 fn judged(source: &str) -> Vec<RouteVerdict> {
+    judged_with_entry(source, None)
+}
+
+fn judged_with_entry(source: &str, entry: Option<&str>) -> Vec<RouteVerdict> {
+    const PROJECTION: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/library/core/math/natural_projection.omg"
+    ));
     let typed = crate::tests::build_purpose::frontier_with_core(
         source,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
         &[
+            ("math/natural_projection.omg", "from_u64", PROJECTION),
             ("math/nat.omg", "Nat", NAT),
             ("math/nat.omg", "add", NAT),
             ("math/nat.omg", "mul", NAT),
             ("proof/algebra.omg", "CommutativeSemiring", ALGEBRA),
         ],
     );
+    let entry = entry.map(|name| crate::tests::build_purpose::symbol(&typed, name));
     let prepared = crate::prepare_fixture(typed);
     let scope = source_provenance::DependencyScope::Product;
     let compilation = crate::lowering::prepare_compilation(
         &prepared,
         crate::tests::build_purpose::roster(
-            &[],
+            entry.as_slice(),
             &[Some(crate::tests::build_purpose::package())],
             scope,
         ),
@@ -306,4 +316,56 @@ fn signed_projection_needs_nonnegativity() {
             violation.statement.contains("natural projection requires an unsigned carrier")
         )
     )));
+}
+
+#[test]
+fn direct_citation_checks_caller_and_conclusion_independently() {
+    let accepted = judged_with_entry(
+        include_str!("../../../../tests/fixtures/natural_projection/pass/citation/main.omg"),
+        Some("execute"),
+    );
+    assert!(
+        accepted
+            .iter()
+            .any(|part| matches!(part, RouteVerdict::Accepted(_)))
+    );
+    assert!(
+        signature(&accepted)
+            .laws
+            .iter()
+            .any(|law| law.machine == "discharge")
+    );
+
+    let missing = judged_with_entry(
+        include_str!("../../../../tests/fixtures/natural_projection/fail/missing_premise/main.omg"),
+        Some("execute"),
+    );
+    assert!(
+        missing.iter().any(
+            |part| matches!(part, RouteVerdict::Rejected { unproved, .. } if !unproved.is_empty())
+        ),
+        "{missing:?}"
+    );
+
+    let changed = judged_with_entry(
+        include_str!(
+            "../../../../tests/fixtures/natural_projection/fail/wrong_conclusion/main.omg"
+        ),
+        Some("execute"),
+    );
+    assert_eq!(unproved(&changed).machine, "discharge");
+}
+
+#[test]
+fn a_nested_running_call_cannot_be_erased_as_a_citation_argument() {
+    let verdicts = judged_with_entry(
+        include_str!("../../../../tests/fixtures/natural_projection/fail/nested_call/main.omg"),
+        Some("execute"),
+    );
+    assert!(
+        verdicts.iter().any(|verdict| matches!(verdict,
+            RouteVerdict::FallBack(refusal) if refusal.detail.contains("discharge")
+        )),
+        "{verdicts:?}"
+    );
 }

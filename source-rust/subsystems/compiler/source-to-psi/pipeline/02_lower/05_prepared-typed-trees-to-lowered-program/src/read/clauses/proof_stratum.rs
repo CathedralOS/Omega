@@ -429,27 +429,162 @@ impl Program<'_> {
             matches!(
                 contract.kind,
                 crate::source_state::signature::SignatureContractKind::Ensures
-            ) && typed.proof_facts.span(contract.facts).is_some_and(|facts| {
-                facts.iter().any(|fact| {
-                    let Some(&expression) = fact.as_expression() else {
-                        return false;
-                    };
-                    let crate::source_state::expression::ExpressionNode::Call(call) =
-                        typed.expression_table.expression(expression)
-                    else {
-                        return false;
-                    };
-                    typed
-                        .symbols
-                        .fixed_core_declaration_for_symbol(call.target_symbol)
-                        == Some(symbols::FixedCoreDeclaration::Identity)
-                        && call
-                            .machine_arguments
-                            .first()
-                            .is_some_and(|argument| self.proof_only_type(argument.type_reference))
-                })
-            })
+            ) && typed
+                .proof_facts
+                .span(contract.facts)
+                .is_some_and(|facts| facts.iter().any(|fact| self.proof_identity(fact)))
         })
+    }
+
+    fn proof_identity(&self, fact: &crate::source_state::domain::ProofFact) -> bool {
+        let typed = self.typed;
+        let Some(&expression) = fact.as_expression() else {
+            return false;
+        };
+        let crate::source_state::expression::ExpressionNode::Call(call) =
+            typed.expression_table.expression(expression)
+        else {
+            return false;
+        };
+        typed
+            .symbols
+            .fixed_core_declaration_for_symbol(call.target_symbol)
+            == Some(symbols::FixedCoreDeclaration::Identity)
+            && call
+                .machine_arguments
+                .first()
+                .is_some_and(|argument| self.proof_only_type(argument.type_reference))
+    }
+
+    /// A direct theorem citation has ordinary inputs and no running result.
+    /// Its premises are checked at calls. The mathematical signature checks
+    /// the entire declaration, including the theorem application and conclusion.
+    pub(in crate::read) fn direct_proof_citation(&self, machine: &Machine) -> bool {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::signature::SignatureContractKind;
+        use crate::source_state::statement::StatementNode;
+        let typed = self.typed;
+        if !machine.body_is_present
+            || !machine.supplies_checked_body()
+            || machine.has_specialization_parameters()
+            || machine.has_data_owner()
+            || machine.suspends
+            || machine.blocks
+            || !machine.owned_data.is_empty()
+            || !machine.lifetime_parameters.is_empty()
+            || !machine.declared_type_equations.is_empty()
+            || !machine.satisfies.is_empty()
+            || !machine.invokes.is_empty()
+            || machine.purpose.is_active_case_visitor()
+            || !matches!(typed.machine_instantiation(machine.symbol), Ok(None))
+            || self.enclosing_machine(machine.symbol).is_some()
+        {
+            return false;
+        }
+        let states = typed.machine_states(machine);
+        let Some(state) = states.first() else {
+            return false;
+        };
+        if states.len() != 1
+            || state.return_type.is_valid()
+            || state.parameters.is_empty()
+            || !typed
+                .state_parameters
+                .span(state.parameters)
+                .is_some_and(|formals| {
+                    formals.iter().all(|formal| {
+                        formal.relevance != language_core::BindingRelevance::Erased
+                            && !self.proof_only_type(formal.type_reference)
+                    })
+                })
+        {
+            return false;
+        }
+        let Some(contracts) = typed.signature_contracts.span(machine.contracts) else {
+            return false;
+        };
+        let mut clauses = contracts.iter();
+        let (Some(premises), Some(conclusions), None) =
+            (clauses.next(), clauses.next(), clauses.next())
+        else {
+            return false;
+        };
+        if premises.kind != SignatureContractKind::Requires
+            || premises.facts.is_empty()
+            || conclusions.kind != SignatureContractKind::Ensures
+            || conclusions.facts.is_empty()
+            || !typed
+                .proof_facts
+                .span(conclusions.facts)
+                .is_some_and(|facts| facts.iter().all(|fact| self.proof_identity(fact)))
+        {
+            return false;
+        }
+        let [StatementNode::Call(call)] = typed.statement_table.statements(state.statement_nodes)
+        else {
+            return false;
+        };
+        if call.runtime_call.is_some()
+            || call.static_requirement_dispatch.is_some()
+            || call.static_machine_parameter.is_valid()
+            || call.discards_result
+            || call.installed_interrupt_operation.is_some()
+            || call
+                .operational_acknowledgement
+                .has_waiting_acknowledgement()
+            || !call.evidence_arguments.is_empty()
+            || !call.machine_arguments.is_empty()
+            || call.receiver_root_symbol.is_valid()
+            || call.receiver_symbol.is_valid()
+            || !call.receiver.is_empty()
+        {
+            return false;
+        }
+        // Statement arguments and expression arguments have separate arenas.
+        // Permit names and nullary cases only, never a nested computation.
+        let arguments = typed.statement_table.expression_handles(call.arguments);
+        if arguments.is_empty()
+            || !arguments.iter().all(|argument| {
+                match typed.expression_table.expression(*argument) {
+                    ExpressionNode::Name(path) => !path.static_application.is_valid(),
+                    ExpressionNode::StructLiteral(case) => {
+                        case.package.is_none()
+                            && case.case_symbol.is_some()
+                            && case.fields.is_empty()
+                            && !case.zero_omitted_fields
+                            && self.proof_only_type(case.application_type)
+                    }
+                    _ => false,
+                }
+            })
+        {
+            return false;
+        }
+        // Conformance rows may be checked only at specialization. The
+        // citation must always be a root of the local signature.
+        if typed.conformances().iter().any(|conformance| {
+            conformance
+                .rows
+                .iter()
+                .any(|row| row.realization_machine == machine.symbol)
+        }) {
+            return false;
+        }
+        // A relevant proof-only parameter rules out an executable target.
+        typed
+            .machine_by_own_or_state_symbol(call.target_symbol)
+            .and_then(|target| typed.machine_states(target).first())
+            .is_some_and(|entry| {
+                !entry.return_type.is_valid()
+                    && typed
+                        .state_parameters
+                        .span_or_empty(entry.parameters)
+                        .iter()
+                        .any(|formal| {
+                            formal.relevance != language_core::BindingRelevance::Erased
+                                && self.proof_only_type(formal.type_reference)
+                        })
+            })
     }
 
     /// A law observing an inductive value or a value of a bound type needs
@@ -683,6 +818,7 @@ impl Program<'_> {
             };
             self.proof_only_type(entry.return_type)
                 || self.named_law_clause(machine).is_some()
+                || (!entry.return_type.is_valid() && self.direct_proof_citation(machine))
                 || formals.as_ref().is_some_and(|formals| {
                     formals.iter().any(|formal| {
                         !erased(formal) && self.proof_only_type(formal.type_reference)

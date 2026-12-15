@@ -367,6 +367,25 @@ impl<'t> Program<'t> {
                 || (self.is_family_theorem(machine) && self.has_data_values(id, machine)))
         {
             arena::HandleSpan::empty()
+        } else if !self.mathematical && self.direct_proof_citation(machine) {
+            // Only subject declarations are guaranteed to be checked in this
+            // compilation's mathematical signature. Export no runtime facts.
+            let unavailable = || {
+                crate::reject(
+                    id,
+                    self.declared_at(machine.symbol),
+                    "a direct proof citation requires a local mathematical declaration",
+                )
+            };
+            let Some(crate::read::LocalSummaryScope::Compilation(subjects)) =
+                &self.local_summary_scope
+            else {
+                return Err(unavailable());
+            };
+            if !self.owned_by_subject(id, machine.symbol, subjects, self.purpose)? {
+                return Err(unavailable());
+            }
+            arena::HandleSpan::from_parts(machine.contracts.start(), 1)
         } else {
             machine.contracts
         };

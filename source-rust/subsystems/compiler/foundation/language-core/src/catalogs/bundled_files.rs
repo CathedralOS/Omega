@@ -32,6 +32,7 @@ macro_rules! bundled_library_files {
             CoreInterrupt => "core/hardware/interrupt.omg",
             CoreLayout => "core/memory/layout.omg",
             CoreNat => "core/math/nat.omg",
+            CoreNaturalProjection => "core/math/natural_projection.omg",
             CoreNativeExecutionAuthority => "core/authority/native_execution_authority.omg",
             CoreNetworkAuthority => "core/authority/network_authority.omg",
             CoreNever => "core/types/never.omg",

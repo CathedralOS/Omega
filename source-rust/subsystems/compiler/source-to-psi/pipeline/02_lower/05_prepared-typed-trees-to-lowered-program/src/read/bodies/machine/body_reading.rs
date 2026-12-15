@@ -65,7 +65,9 @@ impl<'t> Program<'t> {
         // call does nothing: the theorem is its formals and its contract,
         // and the mathematical signature judges what it guarantees
         // (`families`), so there is no body to read here.
-        if self.is_family_theorem(machine) {
+        if self.is_family_theorem(machine)
+            || (!self.mathematical && self.direct_proof_citation(machine))
+        {
             return Ok(Body {
                 assembly_target_requirement: Default::default(),
                 slots: signature.parameters,

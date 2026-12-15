@@ -63,7 +63,10 @@ impl Program<'_> {
         }
         let origin = SourceOrigin::of(table.source_span(expression));
         let violation = |what: &str| reject(id, origin, what);
-        if let ClauseUse::NaturalEquation(inputs) = usage {
+        if matches!(usage, ClauseUse::NaturalEquation(_))
+            || (matches!(usage, ClauseUse::Natural)
+                && matches!(table.expression(expression), ExpressionNode::Call(_)))
+        {
             use language_core::core_vocabulary::CoreVocabulary;
             let unsupported = || {
                 refuse_at(
@@ -77,6 +80,9 @@ impl Program<'_> {
                         && !path.reserved_result_of.is_valid()
                         && table.name_path_members(path.members).len() == 1 =>
                 {
+                    let ClauseUse::NaturalEquation(inputs) = usage else {
+                        return Err(unsupported());
+                    };
                     let (_, term, used) = inputs
                         .iter_mut()
                         .find(|(symbol, _, _)| *symbol == path.symbol)
@@ -115,28 +121,66 @@ impl Program<'_> {
                         &call.machine_arguments,
                     )?;
                     let machine = self.called_machine(call).ok_or_else(unsupported)?;
-                    let operation = match self.typed.core_vocabulary(machine.symbol) {
+                    let vocabulary = self.typed.core_vocabulary(machine.symbol);
+                    let arguments = table.expression_handles(call.arguments);
+                    if matches!(usage, ClauseUse::Natural) {
+                        // The bundled projections are definitions over exact unsigned
+                        // carriers. Keep the complete operand for formation checking.
+                        let bits = match vocabulary {
+                            Some(CoreVocabulary::NaturalFromU64) => Some(64),
+                            Some(CoreVocabulary::NaturalFromU128) => Some(128),
+                            Some(CoreVocabulary::NaturalOne) if arguments.is_empty() => {
+                                let one =
+                                    IntegerMathLiteral::new(false, 1).map_err(|_| unsupported())?;
+                                return Ok(ClauseTerm::Integer(IntegerMathTerm::IntegerLiteral(
+                                    one,
+                                )));
+                            }
+                            _ => None,
+                        };
+                        if let Some(bits) = bits {
+                            let [argument] = arguments else {
+                                return Err(unsupported());
+                            };
+                            let integer = semantic_vocabulary::IntegerType::new(
+                                semantic_vocabulary::IntegerSign::Unsigned,
+                                bits,
+                            )
+                            .map_err(|_| unsupported())?;
+                            let scalar = ScalarType::Integer(integer);
+                            let (term, actual) = self
+                                .clause_term(id, scope, *argument, ClauseUse::Scalar(Some(scalar)))?
+                                .scalar(id)?;
+                            if actual != ValueType::plain(scalar) || term.scalar_type() != scalar {
+                                return Err(violation(
+                                    "natural projection changed its source carrier",
+                                ));
+                            }
+                            return Ok(ClauseTerm::Integer(
+                                IntegerMathTerm::embed(term).ok_or_else(unsupported)?,
+                            ));
+                        }
+                    }
+                    let operation = match vocabulary {
                         Some(CoreVocabulary::NaturalAddition) => IntegerMathTerm::Add,
                         Some(CoreVocabulary::NaturalMultiplication) => IntegerMathTerm::Multiply,
                         _ => return Err(unsupported()),
                     };
-                    let [left, right] = table.expression_handles(call.arguments) else {
+                    let [left, right] = arguments else {
                         return Err(unsupported());
                     };
+                    let mut operand = |expression| {
+                        let child = match &mut usage {
+                            ClauseUse::NaturalEquation(inputs) => {
+                                ClauseUse::NaturalEquation(inputs)
+                            }
+                            _ => ClauseUse::Natural,
+                        };
+                        self.clause_term(id, scope, expression, child)?.integer(id)
+                    };
                     Ok(ClauseTerm::Integer(operation(
-                        Box::new(
-                            self.clause_term(id, scope, *left, ClauseUse::NaturalEquation(inputs))?
-                                .integer(id)?,
-                        ),
-                        Box::new(
-                            self.clause_term(
-                                id,
-                                scope,
-                                *right,
-                                ClauseUse::NaturalEquation(inputs),
-                            )?
-                            .integer(id)?,
-                        ),
+                        Box::new(operand(*left)?),
+                        Box::new(operand(*right)?),
                     )))
                 }
                 _ => Err(unsupported()),

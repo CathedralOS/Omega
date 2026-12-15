@@ -1,0 +1,26 @@
+use math/nat.omg;
+
+// The proof kernel checks these definitions. Executable contracts use
+// the same projections without constructing a recursive value at runtime.
+public machine from_u64(
+    value: u64
+) -> |nat|::Nat {
+    transition {
+        _ -> (embed(value) as |nat|::Nat)
+    }
+}
+
+public machine from_u128(
+    value: u128
+) -> |nat|::Nat {
+    transition {
+        _ -> (embed(value) as |nat|::Nat)
+    }
+}
+
+public machine one(
+) -> |nat|::Nat {
+    transition {
+        _ -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero }
+    }
+}
