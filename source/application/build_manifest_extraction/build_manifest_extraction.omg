@@ -7,6 +7,7 @@
 use {backend_target}/target_profile.omg as target_prof;
 use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {syntax_trees_display_and_root_bindings}/root_binding_rules.omg as binding;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machine_decls;
@@ -672,6 +673,46 @@ machine is_name_expression_equal(
     }
 }
 
+// Operand kinds follow root_binding_rules. An absent node must never look
+// like a description expression, which is legal for an implementation.
+machine binding_operand_kind(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |reloc|::PageHandle
+) -> u8 {
+    let slot: u64 = handle.arena_index as u64;
+    transition slot == 0 || slot > tables.expressions.count || slot > tables.expressions.nodes.length {
+        true -> 5u8,
+        false ->
+            match tables.expressions.nodes[slot - 1] {
+                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                    transition {
+                        |exprs|::has_application(application) -> 3u8,
+                        members.count > 1u32 -> 2u8,
+                        ident_equals(source, @tables.expressions.path_text, name, "self") -> 1u8,
+                        _ -> 0u8
+                    }
+                },
+                _ -> 4u8
+            }
+    }
+}
+
+machine valid_binding_operands(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    candidate: |binding|::CallCandidate
+) -> bool {
+    let start: u64 = call.arguments.start.arena_index as u64;
+    let used: u64 = tables.expressions.handle_count as u64;
+    let builder: u64 = call_argument_handle(tables, call.arguments, 0).arena_index as u64;
+    let slot: u8 = binding_operand_kind(source, tables, call_argument_handle(tables, call.arguments, 1));
+    let implementation: u8 = binding_operand_kind(source, tables, call_argument_handle(tables, call.arguments, 2));
+    start > 0 && start <= used && candidate.arg_count <= used - start + 1 && builder > 0 && builder <= tables.expressions.count && builder <= tables.expressions.nodes.length
+        && |binding|::validate_root_binding_declaration(candidate, slot, implementation).status == 0u8
+}
+
 machine handle_ast_call_expression(
     source_bytes: @[u8],
     decoded_bytes: @[u8],
@@ -692,13 +733,26 @@ machine handle_ast_call_expression(
                     let receiver_slot: u64 = value.receiver.arena_index as u64;
                     let receiver_is_build: bool = is_name_expression_equal(source_bytes, tables, receiver_slot, "Build");
                     let receiver_is_opt: bool = is_name_expression_equal(source_bytes, tables, receiver_slot, "Optimizations");
+                    let candidate: |binding|::CallCandidate = |binding|::CallCandidate {
+                        target_is_static: value.target_is_static,
+                        has_receiver: receiver_slot != 0,
+                        machine_arg_count: value.machine_arguments.count as u64,
+                        evidence_arg_count: value.evidence_arguments.count as u64,
+                        arg_count: value.arguments.count as u64,
+                        target_is_bind: |target_prof|::bytes_eq(target_bytes, "bind"),
+                        receiver_is_plain_build_ident: receiver_is_build && binding_operand_kind(source_bytes, tables, value.receiver) == 0u8
+                    };
+                    let root_binding: bool = |binding|::is_root_binding_candidate(candidate);
                     transition {
                         receiver_is_build && value.target_is_static && |target_prof|::bytes_eq(target_bytes, "dependency") && value.arguments.count >= 2u32 -> {
                             let dependency_arg: |reloc|::PageHandle = call_argument_handle(tables, value.arguments, 1u64);
                             let extracted: AstSourceOutcome = extract_source_expression(source_bytes, decoded_bytes, tables, context, dependency_arg, manifest);
                             record_ast_dependency(extracted, manifest);
                         },
-                        receiver_is_build && value.target_is_static && |target_prof|::bytes_eq(target_bytes, "bind") && value.arguments.count >= 2u32 -> {
+                        root_binding && !valid_binding_operands(source_bytes, tables, value, candidate) -> {
+                            manifest.has_malformed_statement = true;
+                        },
+                        root_binding -> {
                             let target_arg: |reloc|::PageHandle = call_argument_handle(tables, value.arguments, 1u64);
                             let arg_slot: u64 = target_arg.arena_index as u64;
                             transition arg_slot == 0u64 || arg_slot > tables.expressions.count || arg_slot > tables.expressions.nodes.length {

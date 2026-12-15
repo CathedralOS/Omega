@@ -359,3 +359,83 @@ public machine test_ast_extraction_negative_missing_product_and_duplicate_build_
     |planner|::plan_build_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
 }
+
+public machine test_binding_operands_before_target_planning()
+    satisfies BuildManifestExtractionTests::run
+    crashes? Trap
+{
+    check_binding(3u32, 3u32, 4u32, true);
+    check_binding(2u32, 3u32, 4u32, false);
+    check_binding(4u32, 4u32, 4u32, false);
+    check_binding(3u32, 2u32, 4u32, false);
+    check_binding(3u32, 3u32, 0u32, false);
+
+    machine check_binding(
+        argument_count: u32,
+        used: u32,
+        implementation: u32,
+        valid: bool
+    )
+        crashes? Trap
+    {
+        let source: @[u8] = "build builder Build bind linux_x86_64 ProgramEntry alternate";
+        mutable tables: |trees|::SyntaxTreeTables;
+        |trees|::clear(@mutable tables);
+        let members: [|ids|::Identifier; 1] = [make_source_ident(0, 5)];
+        mutable parameters: |machine_decls|::ParameterPage;
+        parameters.used = 1u32;
+        parameters.items[0] = |machine_decls|::StateParameterNode { name: make_source_ident(6, 13), .. };
+        tables.expressions.count = 5;
+        tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_source_ident(14, 19), .. };
+        tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_source_ident(6, 13), .. };
+        tables.expressions.path_count = 2u32;
+        tables.expressions.path_members[0] = make_source_ident(25, 37);
+        tables.expressions.path_members[1] = make_source_ident(38, 50);
+        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+            name: make_source_ident(25, 50),
+            members: make_handle_span(1u32, 2u32),
+            ..
+        };
+        tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { name: make_source_ident(51, 60), .. };
+        tables.expressions.handle_count = used;
+        tables.expressions.expression_handles[0] = make_handle(2u32);
+        tables.expressions.expression_handles[1] = make_handle(3u32);
+        tables.expressions.expression_handles[2] = make_handle(implementation);
+        tables.expressions.expression_handles[3] = make_handle(4u32);
+        tables.expressions.nodes[4] = |exprs|::ExpressionNode::Call {
+            value: |exprs|::TableCallExpression {
+                receiver: make_handle(1u32),
+                target: make_source_ident(20, 24),
+                target_is_static: true,
+                arguments: make_handle_span(1u32, argument_count),
+                ..
+            }
+        };
+        tables.statements.count = 1u32;
+        tables.statements.handle_count = 1u32;
+        tables.statements.statements[0] = |stmts|::StatementNode::Expression { expression: make_handle(5u32) };
+        tables.statements.handles[0] = make_handle(1u32);
+        let declaration: |machine_decls|::Machine = |machine_decls|::Machine {
+            path: make_handle_span(1u32, 1u32),
+            parameters: make_handle_span(1u32, 1u32),
+            statements: make_handle_span(1u32, 1u32),
+            ..
+        };
+        mutable context: |extract|::AstExtractContext;
+        mutable manifest: |planner|::ParsedBuildManifest;
+        mutable plan: |planner|::ValidatedBuildPlan;
+        |extract|::extract_context_init(@mutable context);
+        |planner|::manifest_init(@mutable manifest);
+        manifest.product_count = 1;
+        manifest.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+        let product: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "application");
+        require_true(product.ok);
+        manifest.product_name = product.span;
+        |extract|::extract_root_machine_into_manifest(source, "", @tables, @members[..], @parameters, declaration, @mutable context, @mutable manifest);
+        |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable plan);
+        match valid {
+            true -> require_true(plan.status == |planner|::PLAN_OK && manifest.bound_profiles_mask != 0),
+            false -> require_true(plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED && manifest.bound_profiles_mask == 0)
+        };
+    }
+}
