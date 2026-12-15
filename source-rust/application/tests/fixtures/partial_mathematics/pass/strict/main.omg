@@ -1,0 +1,15 @@
+use {omega}/language/core/math/real.omg;
+use {omega}/language/core/math/cauchy.omg;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/proof/foundation.omg as proof;
+
+machine denominator_at(input: |cauchy|::Samples, index: |nat|::Nat)
+    requires |real|::Positive(input)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |cauchy|::sample(input, index).den), |nat|::Nat::Zero)
+{}
+
+public machine retains(input: |real|::Regular, index: |nat|::Nat)
+    ensures |proof|::Squash::<|real|::Positive(input.samples)>
+{
+    denominator_at(input.samples, index);
+}

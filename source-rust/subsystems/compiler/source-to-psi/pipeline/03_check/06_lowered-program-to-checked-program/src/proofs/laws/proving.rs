@@ -91,6 +91,22 @@ impl Proving<'_> {
             context = context.extend(ty);
         }
         let held = self.held(&frame);
+        // A stored squash can supply a premise only inside strict elimination.
+        // When the whole proof is one pointwise theorem, check its statement
+        // at every fresh index there. All its premises are still required.
+        // A script with other calls or recursion must check those as written.
+        if script.split.is_none()
+            && let [citation] = script.citations.as_slice()
+            && citation.descent.is_none()
+            && matches!(citation.evidence, Evidence::Statement(_))
+            && matches!(
+                self.arena.get(frame.goal),
+                Term::Squash { .. } | Term::Box { .. }
+            )
+            && let Some(proof) = self.cited_arrow(&context, &frame, &held, &script.citations)
+        {
+            return Ok(proof);
+        }
         let hypotheses = &frame.hypotheses;
         let evidence = Cited {
             arena: self.arena,
