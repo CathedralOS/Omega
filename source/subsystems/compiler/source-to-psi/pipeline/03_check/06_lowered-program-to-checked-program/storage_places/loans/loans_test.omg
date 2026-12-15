@@ -505,3 +505,81 @@ public machine test_release_before_children_fails_closed_on_invalid_index_cycle_
         @mutable tiny_stack[..]
     ) == |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN);
 }
+
+public machine test_loans_fail_closed_on_unknown_tags_and_self_loop()
+    satisfies StorageLoansTests::run
+    crashes? Trap
+{
+    // 1. access_permits_child must reject REF_NONE and unknown child_access tags even under REF_MUTABLE or upgrades_shared.
+    assert_true(!|conf|::access_permits_child(|conf|::REF_MUTABLE, |conf|::REF_NONE, false));
+    assert_true(!|conf|::access_permits_child(|conf|::REF_MUTABLE, 99u64, false));
+    assert_true(!|conf|::access_permits_child(|conf|::REF_SHARED, |conf|::REF_NONE, true));
+    assert_true(!|conf|::access_permits_child(|conf|::REF_SHARED, 99u64, true));
+
+    // 2. competing_borrows must fail closed on unknown region kind or invalid reference access.
+    let segs: [|conf|::PathSegment; 1] = [|conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 }];
+    let valid_reg: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
+        kind: |conf|::REGION_STORAGE,
+        provider_access: |conf|::STRUCT_OWNED,
+        root_place: 1u64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    let bad_reg: |conf|::LoanRegionSpec = |conf|::LoanRegionSpec {
+        kind: 99u64,
+        provider_access: |conf|::STRUCT_OWNED,
+        root_place: 2u64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    assert_true(|conf|::competing_borrows(|conf|::REF_SHARED, valid_reg, |conf|::REF_SHARED, bad_reg, @segs[..]) != |conf|::CONFLICT_NONE);
+    assert_true(|conf|::competing_borrows(|conf|::REF_NONE, valid_reg, |conf|::REF_SHARED, valid_reg, @segs[..]) != |conf|::CONFLICT_NONE);
+
+    // 3. check_loan_ancestry must reject direct self-loop loans as ANC_ERR_CYCLE and unknown lender_kind as ANC_ERR_MISSING_PARENT.
+    let formed: [|anc|::FormedLoanNode; 3] = [
+        |anc|::FormedLoanNode {
+            obligation: 1u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_LOAN,
+            parent_obligation: 1u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 7u64
+        },
+        |anc|::FormedLoanNode {
+            obligation: 2u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: 99u64,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 0u64,
+            co_live_mask: 7u64
+        },
+        |anc|::FormedLoanNode {
+            obligation: 3u64,
+            access: |conf|::REF_SHARED,
+            upgrades_shared: false,
+            lender_kind: |conf|::LENDER_OWNER,
+            parent_obligation: 0u64,
+            selected_start: 0u64,
+            selected_count: 1u64,
+            co_live_mask: 7u64
+        }
+    ];
+    let sel_parents: [u64; 1] = [1u64];
+    mutable by_ob: [u64; 8];
+    _ = |anc|::build_obligation_index(@formed[..], 3u64, @mutable by_ob[..]);
+    mutable visited: [u64; 4];
+    mutable stack: [|anc|::DfsFrame; 4] = [
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame(),
+        |anc|::empty_dfs_frame()
+    ];
+    assert_true(|anc|::check_loan_ancestry(0u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |anc|::ANC_ERR_CYCLE);
+    assert_true(|anc|::check_loan_ancestry(1u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |anc|::ANC_ERR_MISSING_PARENT);
+    // LENDER_OWNER with stale selected_count=1 must still be treated as root (ANC_OK_FALSE), not selected.
+    assert_true(|anc|::check_loan_ancestry(2u64, 0u64, true, @formed[..], 3u64, @sel_parents[..], @by_ob[..], @mutable visited[..], @mutable stack[..]) == |anc|::ANC_OK_FALSE);
+}

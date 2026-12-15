@@ -75,15 +75,20 @@ public machine access_permits_child(
     child_access: u64,
     upgrades_shared: bool
 ) -> bool {
-    match parent_access == REF_SHARED {
-        true -> child_access == REF_SHARED || upgrades_shared,
-        false ->
-            match parent_access == REF_MUTABLE {
-                true -> true,
+    let valid_child: bool = child_access == REF_SHARED || child_access == REF_MUTABLE || child_access == REF_WRITE_ONLY;
+    match valid_child {
+        false -> false,
+        true ->
+            match parent_access == REF_SHARED {
+                true -> child_access == REF_SHARED || upgrades_shared,
                 false ->
-                    match parent_access == REF_WRITE_ONLY {
-                        true -> child_access == REF_WRITE_ONLY,
-                        false -> false
+                    match parent_access == REF_MUTABLE {
+                        true -> true,
+                        false ->
+                            match parent_access == REF_WRITE_ONLY {
+                                true -> child_access == REF_WRITE_ONLY,
+                                false -> false
+                            }
                     }
             }
     }
@@ -593,15 +598,22 @@ public machine competing_borrows(
     right_region: LoanRegionSpec,
     segments: @[PathSegment]
 ) -> u64 {
-    let prov_left: LoanRegionSpec = region_as_provider(left_region);
-    let prov_right: LoanRegionSpec = region_as_provider(right_region);
-    let prov_conflict: u64 = competing_provider_only(left_access, prov_left, right_access, prov_right);
-    match prov_conflict != CONFLICT_NONE {
-        true -> prov_conflict,
-        false ->
-            match region_has_storage(left_region.kind) && region_has_storage(right_region.kind) {
-                true -> competing_storage_pair(left_access, left_region, right_access, right_region, segments),
-                false -> CONFLICT_NONE
+    let access_valid: bool = left_access >= REF_SHARED && left_access <= REF_WRITE_ONLY && right_access >= REF_SHARED && right_access <= REF_WRITE_ONLY;
+    let region_valid: bool = left_region.kind <= REGION_PROVIDER_AND_STORAGE && right_region.kind <= REGION_PROVIDER_AND_STORAGE;
+    match access_valid && region_valid {
+        false -> CONFLICT_ACCESS_EXCEEDS_PARENT,
+        true -> {
+            let prov_left: LoanRegionSpec = region_as_provider(left_region);
+            let prov_right: LoanRegionSpec = region_as_provider(right_region);
+            let prov_conflict: u64 = competing_provider_only(left_access, prov_left, right_access, prov_right);
+            match prov_conflict != CONFLICT_NONE {
+                true -> prov_conflict,
+                false ->
+                    match region_has_storage(left_region.kind) && region_has_storage(right_region.kind) {
+                        true -> competing_storage_pair(left_access, left_region, right_access, right_region, segments),
+                        false -> CONFLICT_NONE
+                    }
             }
+        }
     }
 }
