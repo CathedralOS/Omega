@@ -1219,6 +1219,77 @@ public machine test_checks_explicit_crashes_and_callers_by_cause()
     require_ok(|envelope|::parse_through_check_text(guaranteed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
+public machine test_application_publishes_a_domain_guard_over_a_call()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "domain u64::Small requires self < 9u64; machine tick() -> u64 { 4u64 } machine main() crashes? Trap { transition tick() in Small { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.entry_machine_id == 2 && result.written > 0 && result.written <= bytes.length);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+}
+
+public machine test_application_publishes_plain_scalar_domain_tests()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let boolean: @[u8] = "domain bool::Off requires !self; machine main() { let x: bool = false; let ok: bool = x in Off; }";
+    let empty: @[u8] = "domain u8::Any; machine main() { let x: u8 = 5u8; let ok: bool = x in Any; }";
+    let literal: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let ok: bool = 4 in Small; }";
+    check(boolean, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(empty, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(literal, @mutable workspace, @mutable publication, @mutable bytes[..]);
+
+    machine check(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+        require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 1);
+    }
+}
+
+public machine test_application_refuses_unproved_qualifications_and_unsupported_domains()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let qualified: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in Small = 12u64; }";
+    let conjunction: @[u8] = "domain u64::Range requires self > 0u64, self < 9u64; machine main() { let ok: bool = 4u64 in Range; }";
+    let generic: @[u8] = "domain<T> T::Any; machine main() {}";
+    refuse(qualified, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    refuse(conjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    refuse(generic, @mutable workspace, @mutable publication, @mutable bytes[..]);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(!result.ok && result.written == 0);
+    }
+}
+
 public machine test_application_publishes_checked_terminal_branches()
     satisfies ResolvePipelineTests::run
     crashes? Trap

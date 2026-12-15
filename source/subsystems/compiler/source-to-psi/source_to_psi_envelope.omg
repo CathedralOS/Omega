@@ -18,6 +18,7 @@ use {stage01_assembly_and_signatures}/assembly_contracts.omg as stp_sub_16;
 use source-syntax/source_syntax.omg as syntax;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/machine_declarations.omg as machine_decl;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1265,6 +1266,9 @@ machine direct_application(
         _ -> {
             let root: |parser|::Root = roots.items[index];
             let supported: bool = match root {
+                |parser|::Root::Domain { declaration } ->
+                    // An executable test does not establish a qualification on a stored value.
+                    roots.tables.type_references.constraint_count == 0 && supported_domain(typed, declaration),
                 |parser|::Root::Machine { declaration } ->
                     !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
                         && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
@@ -1385,6 +1389,49 @@ machine unsigned_scalar(
     type_id == |tside|::TYPE_U8 || type_id == |tside|::TYPE_U16 || type_id == |tside|::TYPE_U32 || type_id == |tside|::TYPE_U64
 }
 
+// The scalar wire format can represent an empty predicate or a single
+// checked fact. Stage 05 joins multiple facts with OP_LOG_AND.
+machine supported_domain(
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: |syntax_decl|::DomainDefinition
+) -> bool {
+    let target: u64 = declaration.target_type.arena_index as u64;
+    transition {
+        target == 0 || target > typed.type_ref_types.length -> false,
+        declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 || declaration.index_arguments.count != 0 ->
+            false,
+        declaration.cleanup_selection.arena_index != 0 || declaration.access_policy.arena_index != 0 || declaration.requires_facts.count > 1 -> false,
+        _ -> {
+            let carrier: u32 = typed.type_ref_types[target -1];
+            declaration.classification in |syntax_decl|::DomainClassification::Absent && (carrier == |tside|::TYPE_BOOL || unsigned_scalar(carrier))
+        }
+    }
+}
+
+machine supported_membership(
+    typed: @|tside|::TypedSyntaxSideTable,
+    index: u64,
+    expression: |values|::TableMembershipExpression
+) -> bool {
+    let subject: u64 = expression.value.arena_index as u64;
+    transition {
+        index >= typed.membership_domains.length || expression.domain_arguments.count != 0 -> false,
+        subject == 0 || subject > typed.expr_types.length -> false,
+        _ -> {
+            // Only declared domains have a selection here. Variant tests require a tag operation.
+            let selected: u64 = typed.membership_domains[index] as u64;
+            transition selected > 0 && selected <= typed.sym_types.length {
+                false -> false,
+                true -> {
+                    let carrier: u32 = typed.sym_types[selected - 1];
+                    let operand: u32 = typed.expr_types[subject - 1];
+                    (carrier == |tside|::TYPE_BOOL && operand == carrier) || (unsigned_scalar(carrier) && (operand == carrier || operand == |tside|::TYPE_UNTYPED_INT))
+                }
+            }
+        }
+    }
+}
+
 machine supported_comparison(
     typed: @|tside|::TypedSyntaxSideTable,
     expression: |values|::TableBinaryExpression
@@ -1439,6 +1486,7 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
+                |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
                         || (unsigned_scalar(typed.expr_types[index]) && supported_unsigned_operation(expression))),
