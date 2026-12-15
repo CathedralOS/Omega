@@ -1466,6 +1466,8 @@ machine expr_end_call(
         },
         _ -> {}
     };
+    let actual: u64 = st.op_c[idx];
+    |acor|::check_word_argument(st, fn_idx, argc, actual);
     |acor|::retain_argument(st, idx, argc, record);
     |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
@@ -3188,6 +3190,7 @@ machine prescan_result(
         },
         _ -> {}
     };
+    let parameters: u64 = st.pos;
     skip_params(st, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_RPAREN);
     match st.tok_kind == |acor|::TK_ARROW {
@@ -3196,8 +3199,23 @@ machine prescan_result(
             let slot: u64 = |acor|::scalar_type(st);
             let result: u8 = |acor|::slot_result(slot);
             |acor|::constrain_result(st, index, result);
+            match slot != 0 {
+                true -> |acor|::next_tok(st),
+                _ -> {}
+            };
         },
         _ -> |acor|::constrain_result(st, index, |acor|::UNIT_RESULT)
+    };
+    match index < |acor|::MAX_MACHINES && parameters < |acor|::PKT_CAP && st.tok_start < |acor|::PKT_CAP && |acor|::span_is(
+            st,
+            st.tok_start,
+            st.tok_len,
+            "requires"
+        ) {
+        true -> {
+            st.active[index] = parameters * |acor|::PKT_CAP + st.tok_start;
+        },
+        _ -> {}
     };
 
     machine skip_params(
