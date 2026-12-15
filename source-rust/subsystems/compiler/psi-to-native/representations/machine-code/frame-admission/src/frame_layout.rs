@@ -1024,6 +1024,7 @@ fn validate_frame_layout_plan(
             }
         };
         let mut local_extent = low_preservation.map_or(outgoing, |(_, locals)| locals);
+        let mut padding = LocalFramePadding::default();
         for (index, (local, placed)) in source
             .local_storage_slots
             .iter()
@@ -1058,6 +1059,12 @@ fn validate_frame_layout_plan(
                 }
                 continue;
             }
+            if let Some(offset) = padding.take(placed, call_site.stack_alignment_bytes) {
+                if placed.frame_offset_bytes != offset {
+                    return Err(Error::NonCanonicalLayout);
+                }
+                continue;
+            }
             if !minimal_aligned_extent(
                 local_extent,
                 placed.frame_offset_bytes,
@@ -1066,6 +1073,7 @@ fn validate_frame_layout_plan(
             ) {
                 return Err(Error::NonCanonicalLayout);
             }
+            padding.record(local_extent, placed.frame_offset_bytes);
             local_extent = placed
                 .frame_offset_bytes
                 .checked_add(placed.reserved_size_bytes(call_site.stack_alignment_bytes))
@@ -1312,6 +1320,40 @@ pub const fn top_aligned_preservation_offset(
         base_preservation_offset + top_padding
     } else {
         base_preservation_offset
+    }
+}
+
+/// Keep the latest alignment gap between physical locals. Consume it from
+/// the high end so any remainder stays contiguous. An overlay never owns
+/// bytes and therefore neither creates nor consumes a gap.
+#[derive(Default)]
+pub struct LocalFramePadding {
+    start: u64,
+    end: u64,
+}
+
+impl LocalFramePadding {
+    pub fn record(&mut self, extent: u64, aligned: u64) {
+        if extent < aligned {
+            self.start = extent;
+            self.end = aligned;
+        }
+    }
+
+    pub fn take(
+        &mut self,
+        slot: &machine_code::LocalStorageFrameSlot,
+        stack_alignment: u16,
+    ) -> Option<u64> {
+        let offset = self
+            .end
+            .checked_sub(slot.reserved_size_bytes(stack_alignment))?;
+        let alignment = u64::from(slot.alignment_bytes.min(stack_alignment));
+        if offset < self.start || !offset.is_multiple_of(alignment) {
+            return None;
+        }
+        self.end = offset;
+        Some(offset)
     }
 }
 

@@ -1049,6 +1049,73 @@ fn allocated_link_register_write_gets_a_leaf_frame_slot() {
 }
 
 #[test]
+fn aligned_local_padding_is_consumed_once_and_skips_overlays() {
+    for target in [
+        NativeTarget::linux_x64(),
+        NativeTarget::linux_arm64(),
+        NativeTarget::macos_x64(),
+        NativeTarget::macos_arm64(),
+        NativeTarget::windows_x64(),
+        NativeTarget::windows_arm64(),
+    ] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let abi = register_environment::selected_abi_preservation(&environment)
+            .unwrap()
+            .kind;
+        let mut slots = [0, 1, 2, 3, 4].map(spill);
+        slots[1].alignment = 16;
+        slots[1].byte_size = 16;
+        let layout = function_layout(
+            &environment,
+            abi,
+            TargetFrameLayoutPolicy::CanonicalOrdinaryCallFrameV1,
+            semantic_vocabulary::MachineId::new(1).unwrap(),
+            false,
+            false,
+            &[],
+            &slots,
+            &[None, None, Some(4), None, None],
+            Vec::new(),
+            0,
+            Vec::new(),
+        )
+        .unwrap();
+        let offsets: Vec<_> = layout
+            .local_storage_slots
+            .iter()
+            .map(|slot| slot.frame_offset_bytes)
+            .collect();
+        assert_eq!(offsets, [0, 16, 32, 8, 32], "{target:?}");
+    }
+}
+
+#[test]
+fn small_locals_share_padding_but_respect_alignment_and_reserved_size() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let abi = FrameAbiPreservationConvention::SystemVAMD64;
+    let mut slots = [0, 1, 2, 3, 4, 5].map(spill);
+    slots[1].byte_size = 16;
+    slots[1].alignment = 16;
+    // The gap is [8,16). Four bytes at offset 12 would be misaligned.
+    slots[2].byte_size = 4;
+    for slot in &mut slots[3..] {
+        slot.byte_size = 4;
+        slot.alignment = 4;
+    }
+    let layout = frame(&environment, abi, CaseShape::Bare, (&[], &slots)).unwrap();
+    let offsets: Vec<_> = layout
+        .local_storage_slots
+        .iter()
+        .map(|slot| slot.frame_offset_bytes)
+        .collect();
+    assert_eq!(offsets, [0, 16, 32, 12, 8, 36]);
+    assert_eq!(layout.frame_size_bytes, 40);
+}
+
+#[test]
 fn arm64_disjoint_arrays_use_one_reservation() {
     let environment =
         register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())

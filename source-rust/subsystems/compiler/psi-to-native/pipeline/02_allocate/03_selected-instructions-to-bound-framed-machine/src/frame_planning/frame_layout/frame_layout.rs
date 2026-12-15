@@ -265,6 +265,7 @@ fn function_layout(
         )?),
     };
     let mut local_extent = low_preservation.map_or(outgoing_extent, |area| area.locals_offset);
+    let mut padding = LocalFramePadding::default();
     let mut local_storage_slots: Vec<machine_code::LocalStorageFrameSlot> =
         Vec::with_capacity(local_storage.len());
     for (index, slot) in local_storage.iter().enumerate() {
@@ -276,26 +277,27 @@ fn function_layout(
         {
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
-        let backing = local_overlays.get(index).copied().flatten();
-        let frame_offset_bytes = if backing.is_some() {
-            // The largest compatible home can occur later in the logical roster.
-            0
-        } else {
-            align_up_frame(
-                local_extent,
-                u64::from(slot.alignment.min(call_site.stack_alignment_bytes)),
-            )?
-        };
-        let placed = machine_code::LocalStorageFrameSlot {
+        let mut placed = machine_code::LocalStorageFrameSlot {
             id: slot.id,
-            frame_offset_bytes,
+            // Overlay owners may occur later in the logical roster.
+            frame_offset_bytes: 0,
             size_bytes: slot.byte_size,
             alignment_bytes: slot.alignment,
         };
-        if backing.is_none() {
-            local_extent = frame_offset_bytes
-                .checked_add(placed.reserved_size_bytes(call_site.stack_alignment_bytes))
-                .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
+        if local_overlays.get(index).copied().flatten().is_none() {
+            if let Some(offset) = padding.take(&placed, call_site.stack_alignment_bytes) {
+                placed.frame_offset_bytes = offset;
+            } else {
+                let offset = align_up_frame(
+                    local_extent,
+                    u64::from(slot.alignment.min(call_site.stack_alignment_bytes)),
+                )?;
+                padding.record(local_extent, offset);
+                placed.frame_offset_bytes = offset;
+                local_extent = offset
+                    .checked_add(placed.reserved_size_bytes(call_site.stack_alignment_bytes))
+                    .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
+            }
         }
         local_storage_slots.push(placed);
     }
