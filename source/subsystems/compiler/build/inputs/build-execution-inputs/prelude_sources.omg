@@ -255,6 +255,24 @@ machine copy_bytes(
     }
 }
 
+// Each write proves the range against its own starting offset. Installed
+// paths and bodies are nonempty, so zero always signals a failed write.
+machine append_bytes(
+    bytes: @mutable [u8],
+    offset: u64,
+    source: @[u8]
+) -> u64 {
+    transition {
+        source.length == 0 || offset > bytes.length -> 0,
+        source.length > bytes.length - offset -> 0,
+        _ -> {
+            let end: u64 = offset + source.length;
+            copy_bytes(@mutable bytes[offset..end], source, 0);
+            end
+        }
+    }
+}
+
 machine append_units(
     files: @mutable [|custody|::SourceFile],
     index: u64,
@@ -271,16 +289,14 @@ machine append_units(
         _ -> {
             let path: @[u8] = |installed|::unit_path(slot);
             let source: @[u8] = |installed|::unit_source(slot);
-            transition path.length > bytes.length - offset {
+            let body: u64 = append_bytes(bytes, offset, path);
+            transition body == 0 {
                 true -> 0,
                 false -> {
-                    let body: u64 = offset + path.length;
-                    copy_bytes(@mutable bytes[offset..body], path, 0);
-                    transition body > bytes.length || source.length > bytes.length - body {
+                    let end: u64 = append_bytes(bytes, body, source);
+                    transition end == 0 {
                         true -> 0,
                         false -> {
-                            let end: u64 = body + source.length;
-                            copy_bytes(@mutable bytes[body..end], source, 0);
                             mutable row: |custody|::SourceFile;
                             row.source_id.index = index;
                             row.path = |custody|::TextSpan { start: offset, len: path.length };

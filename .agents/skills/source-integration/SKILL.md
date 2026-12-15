@@ -255,3 +255,12 @@ check](https://github.com/CathedralOS/Omega/pull/17077), accessing
 `SourceFile.source_id.index` needed a direct dependency on source-text
 for `SourceId::index` alongside custody for `SourceFile`. Keep the access
 unchanged and rerun the smallest consumer with that edge restored.
+
+For a second range addition that fails with "operands' bounds exceed the
+carrier", reduce it to immutable slices. In [Build prelude assembly](https://github.com/CathedralOS/Omega/pull/17094),
+guarding `length <= capacity - start` proved `start + length` for a direct
+offset. With `start = offset + path.length` the same guard failed, even
+without intervening writes and with the operands reversed. Pass each start
+to one checked append operation. Check the start and remaining space there,
+then form the slice and return its end. Confirm an unguarded twin still fails
+and test refused capacity with the original selection unchanged.
