@@ -148,12 +148,17 @@ machine check_window_safe(
     c2: PairInst,
     stride: u32
 ) -> bool {
-    let is_load: bool = pair_kind_is_load(c1.kind);
-    let start_k: u64 = match i1 < i2 {
-        true -> i1 + 1u64,
-        false -> i2
-    };
-    walk(insts, removed, start_k, i2, c1, c2, stride, is_load)
+    match i2 <= insts.length && i2 <= removed.length {
+        false -> false,
+        true -> {
+            let is_load: bool = pair_kind_is_load(c1.kind);
+            let start_k: u64 = match i1 < i2 {
+                true -> i1 + 1u64,
+                false -> i2
+            };
+            walk(insts, removed, start_k, i2, c1, c2, stride, is_load)
+        }
+    }
 
     machine walk(
         insts: @[PairInst],
@@ -165,10 +170,10 @@ machine check_window_safe(
         stride: u32,
         is_load: bool
     ) -> bool
-        requires k <= i2
+        requires k <= i2 && i2 <= insts.length && i2 <= removed.length
         terminates by i2 - k
     {
-        transition k < i2 && k < insts.length && k < removed.length {
+        transition k < i2 {
             false -> true,
             true ->
                 match removed[k] {
@@ -349,49 +354,47 @@ public machine pair_adjacent_block_instructions(
                                     true -> {
                                         let i2: u64 = found.i2;
                                         let c2: PairInst = insts[i2];
-                                        let new_kind: u8 = paired_result_kind(c1.kind);
-                                        let new_bytes: u32 = match stride <= 16u32 {
-                                            true -> stride + stride,
-                                            false -> 0u32
+                                        let deleted_id: u32 = match is_load {
+                                            true -> c2.id,
+                                            false -> c1.id
                                         };
-                                        match is_load {
+                                        let del_idx: u64 = deleted_id as u64;
+                                        match del_idx < origin_remaps.length && del_idx < mem_remaps.length {
+                                            false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
                                             true -> {
-                                                let surviving_id: u32 = c1.id;
-                                                let deleted_id: u32 = c2.id;
-                                                let deleted_op: u32 = match found.first_is_low {
-                                                    true -> 2u32,
-                                                    false -> 1u32
+                                                let new_kind: u8 = paired_result_kind(c1.kind);
+                                                let new_bytes: u32 = match stride <= 16u32 {
+                                                    true -> stride + stride,
+                                                    false -> 0u32
                                                 };
-                                                insts[i1] = PairInst {
-                                                    id: surviving_id,
-                                                    kind: new_kind,
-                                                    base: c1.base,
-                                                    val_or_dst: found.rt1,
-                                                    byte_offset: found.low_off,
-                                                    mem_bytes: new_bytes,
-                                                    writes_mem: false,
-                                                    reads_mem: true,
-                                                    protected: c1.protected,
-                                                    writes_val_or_dst: true,
-                                                    touches_vreg: found.rt2,
-                                                    writes_vreg: found.rt2
-                                                };
-                                                removed[i2] = true;
-                                                let del_idx: u64 = deleted_id as u64;
-                                                match del_idx < origin_remaps.length {
+                                                match is_load {
                                                     true -> {
+                                                        let surviving_id: u32 = c1.id;
+                                                        let deleted_op: u32 = match found.first_is_low {
+                                                            true -> 2u32,
+                                                            false -> 1u32
+                                                        };
+                                                        insts[i1] = PairInst {
+                                                            id: surviving_id,
+                                                            kind: new_kind,
+                                                            base: c1.base,
+                                                            val_or_dst: found.rt1,
+                                                            byte_offset: found.low_off,
+                                                            mem_bytes: new_bytes,
+                                                            writes_mem: false,
+                                                            reads_mem: true,
+                                                            protected: c1.protected,
+                                                            writes_val_or_dst: true,
+                                                            touches_vreg: found.rt2,
+                                                            writes_vreg: found.rt2
+                                                        };
+                                                        removed[i2] = true;
                                                         origin_remaps[del_idx] = OriginRemap {
                                                             active: true,
                                                             to_inst: surviving_id,
                                                             moved_vreg: c2.val_or_dst,
                                                             new_operand: deleted_op
                                                         };
-                                                    },
-                                                    false -> {
-                                                    }
-                                                };
-                                                match del_idx < mem_remaps.length {
-                                                    true -> {
                                                         mem_remaps[del_idx] = MemRemap {
                                                             active: true,
                                                             target_is_read: true,
@@ -399,58 +402,42 @@ public machine pair_adjacent_block_instructions(
                                                         };
                                                     },
                                                     false -> {
-                                                    }
-                                                };
-                                            },
-                                            false -> {
-                                                let deleted_id: u32 = c1.id;
-                                                let surviving_id: u32 = c2.id;
-                                                let deleted_op: u32 = match found.first_is_low {
-                                                    true -> 1u32,
-                                                    false -> 2u32
-                                                };
-                                                insts[i2] = PairInst {
-                                                    id: surviving_id,
-                                                    kind: new_kind,
-                                                    base: c1.base,
-                                                    val_or_dst: found.rt1,
-                                                    byte_offset: found.low_off,
-                                                    mem_bytes: new_bytes,
-                                                    writes_mem: true,
-                                                    reads_mem: false,
-                                                    protected: c2.protected,
-                                                    writes_val_or_dst: false,
-                                                    touches_vreg: found.rt2,
-                                                    writes_vreg: 0u32
-                                                };
-                                                removed[i1] = true;
-                                                let del_idx: u64 = deleted_id as u64;
-                                                match del_idx < origin_remaps.length {
-                                                    true -> {
+                                                        let surviving_id: u32 = c2.id;
+                                                        let deleted_op: u32 = match found.first_is_low {
+                                                            true -> 1u32,
+                                                            false -> 2u32
+                                                        };
+                                                        insts[i2] = PairInst {
+                                                            id: surviving_id,
+                                                            kind: new_kind,
+                                                            base: c1.base,
+                                                            val_or_dst: found.rt1,
+                                                            byte_offset: found.low_off,
+                                                            mem_bytes: new_bytes,
+                                                            writes_mem: true,
+                                                            reads_mem: false,
+                                                            protected: c2.protected,
+                                                            writes_val_or_dst: false,
+                                                            touches_vreg: found.rt2,
+                                                            writes_vreg: 0u32
+                                                        };
+                                                        removed[i1] = true;
                                                         origin_remaps[del_idx] = OriginRemap {
                                                             active: true,
                                                             to_inst: surviving_id,
                                                             moved_vreg: c1.val_or_dst,
                                                             new_operand: deleted_op
                                                         };
-                                                    },
-                                                    false -> {
-                                                    }
-                                                };
-                                                match del_idx < mem_remaps.length {
-                                                    true -> {
                                                         mem_remaps[del_idx] = MemRemap {
                                                             active: true,
                                                             target_is_read: false,
                                                             surviving_inst: surviving_id
                                                         };
-                                                    },
-                                                    false -> {
                                                     }
                                                 };
+                                                walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count + 1u64)
                                             }
-                                        };
-                                        walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count + 1u64)
+                                        }
                                     }
                                 }
                             }

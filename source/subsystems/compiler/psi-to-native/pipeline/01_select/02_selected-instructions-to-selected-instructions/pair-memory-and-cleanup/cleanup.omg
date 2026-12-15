@@ -52,13 +52,15 @@ public machine can_invert_fallthrough(
     fallthrough_next_count: u64
 ) -> bool {
     let nz_idx: u64 = old_nonzero as u64;
-    let pred_count: u32 = match nz_idx < fallthrough_pred_counts.length {
-        true -> fallthrough_pred_counts[nz_idx],
-        false -> 0u32
-    };
-    match old_nonzero == entry_block || old_nonzero == block_id || old_nonzero == old_zero || pred_count != 0u32 {
+    match nz_idx >= fallthrough_pred_counts.length {
         true -> false,
-        false -> walk(block_id, old_nonzero, fallthrough_has_next, fallthrough_next, 0u64, fallthrough_next_count)
+        false -> {
+            let pred_count: u32 = fallthrough_pred_counts[nz_idx];
+            match old_nonzero == entry_block || old_nonzero == block_id || old_nonzero == old_zero || pred_count != 0u32 {
+                true -> false,
+                false -> walk(block_id, old_nonzero, fallthrough_has_next, fallthrough_next, 0u64, fallthrough_next_count)
+            }
+        }
     }
 
     machine walk(
@@ -77,7 +79,7 @@ public machine can_invert_fallthrough(
             false -> {
                 let c_idx: u64 = cursor as u64;
                 match c_idx < fallthrough_has_next.length && c_idx < fallthrough_next.length {
-                    false -> true,
+                    false -> false,
                     true ->
                         match fallthrough_has_next[c_idx] {
                             false -> true,
@@ -250,7 +252,30 @@ public machine mark_dead_booleans_and_compares(
     can_transfer_to_term: bool,
     removed: @mutable [bool]
 ) -> u64 {
-    walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, term_reads_flags, 0u64)
+    match removed.length < insts.length {
+        true -> 0u64,
+        false -> {
+            clear_removed(removed, insts.length, 0u64);
+            walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, term_reads_flags, 0u64)
+        }
+    }
+
+    machine clear_removed(
+        removed: @mutable [bool],
+        count: u64,
+        idx: u64
+    )
+        requires count <= removed.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                removed[idx] = false;
+                clear_removed(removed, count, idx + 1u64)
+            }
+        }
+    }
 
     machine walk(
         insts: @[CleanupInst],
@@ -263,71 +288,65 @@ public machine mark_dead_booleans_and_compares(
         nzcv_live: bool,
         removed_count: u64
     ) -> u64
-        requires remaining <= insts.length
+        requires remaining <= insts.length && insts.length <= removed.length
         terminates by remaining
     {
         transition remaining > 0u64 {
             false -> removed_count,
             true -> {
                 let idx: u64 = remaining - 1u64;
-                match idx < insts.length && idx < removed.length {
-                    false -> removed_count,
+                let inst: CleanupInst = insts[idx];
+                let id_idx: u64 = inst.id as u64;
+                let is_prot: bool = match id_idx < protected_origin.length {
+                    true -> protected_origin[id_idx],
+                    false -> true
+                };
+                let prov_ok: bool = !inst.has_obligations_or_edges && (can_transfer_to_term || !inst.has_work);
+                let inc_removed: u64 = match removed_count < insts.length {
+                    true -> removed_count + 1u64,
+                    false -> removed_count
+                };
+                match is_materialize_bool(inst.kind) {
                     true -> {
-                        let inst: CleanupInst = insts[idx];
-                        let id_idx: u64 = inst.id as u64;
-                        let is_prot: bool = match id_idx < protected_origin.length {
-                            true -> protected_origin[id_idx],
-                            false -> false
+                        let dst_idx: u64 = inst.dst as u64;
+                        let uses: u32 = match dst_idx < use_counts.length {
+                            true -> use_counts[dst_idx],
+                            false -> 1u32
                         };
-                        let prov_ok: bool = !inst.has_obligations_or_edges && (can_transfer_to_term || !inst.has_work);
-                        let inc_removed: u64 = match removed_count < insts.length {
-                            true -> removed_count + 1u64,
-                            false -> removed_count
+                        let is_md: bool = match dst_idx < multi_def.length {
+                            true -> multi_def[dst_idx],
+                            false -> true
                         };
-                        match is_materialize_bool(inst.kind) {
+                        match uses == 0u32 && !is_md && !is_prot && prov_ok {
                             true -> {
-                                let dst_idx: u64 = inst.dst as u64;
-                                let uses: u32 = match dst_idx < use_counts.length {
-                                    true -> use_counts[dst_idx],
-                                    false -> 0u32
-                                };
-                                let is_md: bool = match dst_idx < multi_def.length {
-                                    true -> multi_def[dst_idx],
-                                    false -> false
-                                };
-                                match uses == 0u32 && !is_md && !is_prot && prov_ok {
+                                removed[idx] = true;
+                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, nzcv_live, inc_removed)
+                            },
+                            false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, true, removed_count)
+                        }
+                    },
+                    false ->
+                        match is_scalar_cmp(inst.kind) {
+                            true ->
+                                match !nzcv_live && !is_prot && prov_ok {
                                     true -> {
                                         removed[idx] = true;
                                         walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, nzcv_live, inc_removed)
                                     },
-                                    false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, true, removed_count)
-                                }
-                            },
-                            false ->
-                                match is_scalar_cmp(inst.kind) {
-                                    true ->
-                                        match !nzcv_live && !is_prot && prov_ok {
-                                            true -> {
-                                                removed[idx] = true;
-                                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, nzcv_live, inc_removed)
-                                            },
-                                            false ->
-                                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, false, removed_count)
-                                        },
-                                    false -> {
-                                        let next_live: bool = match inst.uses_flags {
-                                            true -> true,
-                                            false ->
-                                                match inst.clobbers_flags {
-                                                    true -> false,
-                                                    false -> nzcv_live
-                                                }
-                                        };
-                                        walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, next_live, removed_count)
-                                    }
-                                }
+                                    false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, false, removed_count)
+                                },
+                            false -> {
+                                let next_live: bool = match inst.uses_flags {
+                                    true -> true,
+                                    false ->
+                                        match inst.clobbers_flags {
+                                            true -> false,
+                                            false -> nzcv_live
+                                        }
+                                };
+                                walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, next_live, removed_count)
+                            }
                         }
-                    }
                 }
             }
         }

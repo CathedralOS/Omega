@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -188,6 +187,57 @@ public machine test_pair_memory_load_store_and_remaps()
     require_true(access_insts[0u64] == 1u32);
     require_true(access_insts[1u64] == 6u32);
     require_true(access_insts[2u64] == 4u32);
+
+    // Negative twin: undersized remap table refuses pairing instead of mutating instructions and dropping remaps.
+    mutable small_pair: [|pm|::PairInst; 2] = [
+        |pm|::PairInst {
+            id: 1u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 10u32,
+            byte_offset: 0u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        },
+        |pm|::PairInst {
+            id: 5u32,
+            kind: 1u8,
+            base: 1u32,
+            val_or_dst: 11u32,
+            byte_offset: 8u32,
+            mem_bytes: 8u32,
+            writes_mem: false,
+            reads_mem: true,
+            protected: false,
+            writes_val_or_dst: true,
+            touches_vreg: 0u32,
+            writes_vreg: 0u32
+        }
+    ];
+    mutable small_removed: [bool; 2] = [false, false];
+    mutable tiny_origins: [|pm|::OriginRemap; 2] = [empty_origin, empty_origin];
+    mutable tiny_mems: [|pm|::MemRemap; 8] = [
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem,
+        empty_mem
+    ];
+    let blocked: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
+        @mutable small_pair[..],
+        @mutable small_removed[..],
+        @mutable tiny_origins[..],
+        @mutable tiny_mems[..]
+    );
+    require_true(!blocked.changed && blocked.paired_count == 0u64 && small_pair[0u64].kind == 1u8 && !small_removed[1u64]);
 }
 
 public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
@@ -236,8 +286,9 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     let use_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
     let multi_def: [bool; 4] = [false, false, false, false];
     let protected_origin: [bool; 6] = [false, false, false, false, false, false];
-    mutable removed: [bool; 4] = [false, false, false, false];
+    mutable removed: [bool; 4] = [true, true, true, true];
 
+    // Dirty `removed` buffer is cleared before marking.
     let dead_count: u64 = |cl|::mark_dead_booleans_and_compares(
         @insts[..],
         @use_counts[..],
@@ -253,6 +304,24 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     require_true(!removed[2u64]);
     require_true(!removed[3u64]);
 
+    // Negative twins: undersized use_counts, multi_def, protected_origin, and removed fail closed.
+    let short_uses: [u32; 1] = [0u32];
+    require_true(|cl|::mark_dead_booleans_and_compares(@insts[..], @short_uses[..], @multi_def[..], @protected_origin[..], false, true, @mutable removed[..]) == 0u64);
+    let short_md: [bool; 1] = [false];
+    require_true(|cl|::mark_dead_booleans_and_compares(@insts[..], @use_counts[..], @short_md[..], @protected_origin[..], false, true, @mutable removed[..]) == 0u64);
+    let short_prot: [bool; 1] = [false];
+    require_true(|cl|::mark_dead_booleans_and_compares(@insts[..], @use_counts[..], @multi_def[..], @short_prot[..], false, true, @mutable removed[..]) == 0u64);
+    mutable short_removed: [bool; 2] = [false, false];
+    require_true(|cl|::mark_dead_booleans_and_compares(
+        @insts[..],
+        @use_counts[..],
+        @multi_def[..],
+        @protected_origin[..],
+        false,
+        true,
+        @mutable short_removed[..]
+    ) == 0u64);
+
     // 2. Fallthrough inversion cycle check.
     let pred_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
     let has_next: [bool; 4] = [false, true, false, true];
@@ -260,6 +329,10 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     require_true(!|cl|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @next_blk[..], 2u64));
     let acyclic_next: [u32; 4] = [0u32, 2u32, 0u32, 2u32];
     require_true(|cl|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @acyclic_next[..], 2u64));
+    // Negative twins: OOB old_nonzero against pred_counts and OOB fallthrough target fail closed.
+    require_true(!|cl|::can_invert_fallthrough(1u32, 0u32, 9u32, 2u32, @pred_counts[..], @has_next[..], @acyclic_next[..], 2u64));
+    let oob_next: [u32; 4] = [0u32, 2u32, 0u32, 9u32];
+    require_true(!|cl|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @oob_next[..], 2u64));
 
     // 3. Boolean branch fold plans: U64Le with reg cmp swaps operands; I64Le with imm bumps imm+1.
     let swap_plan: |cl|::BoolBranchPlan = |cl|::plan_boolean_branch_fold(4u8, 6u8, true, 0u64, 4095u64, true, true);
