@@ -1,6 +1,9 @@
 //! A closed direct-call entry can reuse a bound on its actual machine word.
-//! The checked contract stays unchanged. Every input comes from the original
-//! selection, so cycles cannot bootstrap a proof with the result of this join.
+//! Start from the original selection. Forward through canonical copies of
+//! the same parameter after proving every input. Leave the contract unchanged.
+
+mod forwarding;
+use forwarding::{Argument, Forwarding, Parameter};
 
 use super::scalar_graph::fact_transport::SelectedFunctionBundle;
 use calling_conventions::ValueLocation;
@@ -36,7 +39,7 @@ impl DirectCall<'_> {
         formal: &VirtualRegister,
         slot: usize,
         environment: &ValidatedTargetRegisterEnvironment,
-    ) -> Option<ValueRange> {
+    ) -> Option<Argument> {
         let LegalizedScalarArgument::Scalar { source, placement } = self.arguments.get(slot)?
         else {
             return None;
@@ -86,11 +89,16 @@ impl DirectCall<'_> {
         {
             return None;
         }
-        self.caller
+        let range = self
+            .caller
             .transport
             .selected_value_ranges
             .as_ref()?
-            .register_range(register.id)
+            .register_range(register.id)?;
+        Some(Argument {
+            range,
+            parameter: Parameter::of(self.caller.function.machine, register),
+        })
     }
 }
 
@@ -208,7 +216,7 @@ pub(super) fn refine(
     }
     incoming.sort_unstable_by_key(|(id, call)| (*id, call.as_ref().map(DirectCall::site)));
 
-    let mut updates = Vec::new();
+    let mut forwarding = Forwarding::default();
     for calls in incoming.chunk_by(|a, b| a.0 == b.0) {
         let machine = calls[0].0;
         let start = expected.partition_point(|&id| id < machine);
@@ -221,7 +229,7 @@ pub(super) fn refine(
         let Some(ranges) = callee.transport.selected_value_ranges.as_ref() else {
             continue;
         };
-        for (offset, &(id, existing)) in ranges.register_ranges.iter().enumerate() {
+        for &(id, existing) in ranges.register_ranges.iter() {
             let Some(formal) = callee.function.virtual_register(id) else {
                 continue;
             };
@@ -231,7 +239,12 @@ pub(super) fn refine(
             else {
                 continue;
             };
-            let joined = join_inputs(
+            let Some(parameter) = Parameter::of(machine, formal) else {
+                continue;
+            };
+            forwarding.record(
+                parameter,
+                existing,
                 count,
                 calls.iter().map(|(_, call)| {
                     let call = call.as_ref()?;
@@ -241,16 +254,35 @@ pub(super) fn refine(
                     ))
                 }),
             );
-            if let Some(narrower) = joined.and_then(|range| existing.intersect(range))
-                && narrower != existing
-            {
-                updates.push((index, offset, narrower));
-            }
         }
     }
-    for (index, offset, narrower) in updates {
-        if let Some(ranges) = &mut bundles[index].transport.selected_value_ranges {
-            Arc::make_mut(&mut Arc::make_mut(ranges).register_ranges)[offset].1 = narrower;
+
+    // Refine the entry and its canonical, single-definition copies together.
+    // Never introduce a new register into the projected range table.
+    let updates = forwarding.resolve();
+    for changes in updates.chunk_by(|a, b| a.0.machine == b.0.machine) {
+        let machine = changes[0].0.machine;
+        let Ok(index) = bundles.binary_search_by_key(&machine, |bundle| bundle.function.machine)
+        else {
+            continue;
+        };
+        let bundle = &mut bundles[index];
+        let Some(ranges) = &mut bundle.transport.selected_value_ranges else {
+            continue;
+        };
+        for (id, range) in Arc::make_mut(&mut Arc::make_mut(ranges).register_ranges) {
+            let Some(parameter) = bundle
+                .function
+                .virtual_register(*id)
+                .and_then(|register| Parameter::of(machine, register))
+            else {
+                continue;
+            };
+            if let Ok(at) = changes.binary_search_by_key(&parameter, |row| row.0)
+                && let Some(narrower) = range.intersect(changes[at].1)
+            {
+                *range = narrower;
+            }
         }
     }
 }

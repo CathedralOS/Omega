@@ -380,10 +380,12 @@ fn assert_range_reduces_work(
                             == Some(ValueDefinitionSite::FunctionParameter(0))
                 })
                 .expect("first incoming range parameter");
-            let range = plan
+            let ranges = plan
                 .contracts
                 .selected_value_ranges(machine.id)
-                .and_then(|ranges| ranges.register_range(entry.id))
+                .unwrap_or_else(|| panic!("no selected ranges for {name}"));
+            let range = ranges
+                .register_range(entry.id)
                 .unwrap_or_else(|| panic!("no entry range for {name}"));
             assert_eq!(
                 (range.min, range.max),
@@ -391,6 +393,21 @@ fn assert_range_reduces_work(
                 "{name} on {:?}",
                 plan.target
             );
+            // A later call can read a canonical copy even when the entry
+            // register itself has no other uses. Check every projected copy.
+            for register in &selected.virtual_registers {
+                if register.id != entry.id
+                    && register.definition_site == entry.definition_site
+                    && register.scalar_type == entry.scalar_type
+                    && let Some(copy) = ranges.register_range(register.id)
+                {
+                    assert!(
+                        copy.min >= range.min && copy.max <= range.max,
+                        "stale parameter copy in {name} on {:?}: {copy:?}",
+                        plan.target
+                    );
+                }
+            }
         }
         root.selection
             .optimized

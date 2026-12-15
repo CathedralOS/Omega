@@ -1,0 +1,255 @@
+//! Forward an immutable parameter only after all of its inputs have arrived.
+//! An unresolved cycle retains the one-hop joins of the original selection.
+
+use super::{Site, join_inputs};
+use operation_evidence::provenance::ValueDefinitionSite;
+use operation_evidence::value_ranges::ValueRange;
+use selected_instructions::{VirtualRegister, VirtualRegisterOrigin};
+use semantic_vocabulary::{MachineId, ScalarType, ValueId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Parameter {
+    pub(super) machine: MachineId,
+    slot: u32,
+    value: ValueId,
+    scalar: ScalarType,
+}
+
+impl Parameter {
+    // Call only for a register already present in SelectedValueRanges. That
+    // table establishes canonical representation and a single definition.
+    pub(super) fn of(machine: MachineId, register: &VirtualRegister) -> Option<Self> {
+        let ValueDefinitionSite::FunctionParameter(slot) = register.definition_site? else {
+            return None;
+        };
+        let value = match register.origin {
+            VirtualRegisterOrigin::EntryParameter {
+                parameter_index,
+                source_value,
+            } if parameter_index == slot as usize => source_value,
+            VirtualRegisterOrigin::InstructionResult { source_value, .. } => source_value,
+            _ => return None,
+        };
+        Some(Self {
+            machine,
+            slot,
+            value,
+            scalar: register.scalar_type,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Argument {
+    pub(super) range: ValueRange,
+    pub(super) parameter: Option<Parameter>,
+}
+
+struct Entry {
+    parameter: Parameter,
+    original: ValueRange,
+    range: ValueRange,
+    incoming: Option<ValueRange>,
+    pending: usize,
+}
+
+impl Entry {
+    fn include(&mut self, range: ValueRange) {
+        self.incoming = Some(self.incoming.map_or(range, |other| other.union(range)));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Forwarding {
+    entries: Vec<Entry>,
+    edges: Vec<(Parameter, usize, ValueRange)>,
+}
+
+impl Forwarding {
+    pub(super) fn record(
+        &mut self,
+        parameter: Parameter,
+        original: ValueRange,
+        count: usize,
+        inputs: impl ExactSizeIterator<Item = Option<(Site, Argument)>>,
+    ) {
+        let before = self.edges.len();
+        let mut entry = Entry {
+            parameter,
+            original,
+            range: original,
+            incoming: None,
+            pending: 0,
+        };
+        let direct = join_inputs(
+            count,
+            inputs.map(|input| {
+                let (site, arg) = input?;
+                if let Some(parent) = arg.parameter {
+                    self.edges.push((parent, self.entries.len(), arg.range));
+                    entry.pending += 1;
+                } else {
+                    entry.include(arg.range);
+                }
+                Some((site, arg.range))
+            }),
+        );
+        if let Some(range) = direct.and_then(|bound| original.intersect(bound)) {
+            entry.range = range;
+            self.entries.push(entry);
+        } else {
+            // A missing site or argument invalidates the whole join.
+            self.edges.truncate(before);
+        }
+    }
+
+    pub(super) fn resolve(mut self) -> Vec<(Parameter, ValueRange)> {
+        let mut changes = Vec::new();
+        if !self.edges.is_empty() {
+            let mut keys: Vec<_> = self.entries.iter().map(|entry| entry.parameter).collect();
+            keys.sort_unstable();
+            if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+                return changes;
+            }
+            // No inferred bound for this caller (e.g. a public entry).
+            // Its original, independently proved word still participates.
+            self.edges.retain(|&(parent, child, range)| {
+                if keys.binary_search(&parent).is_ok() {
+                    return true;
+                }
+                let entry = &mut self.entries[child];
+                entry.include(range);
+                entry.pending -= 1;
+                false
+            });
+            self.edges.sort_unstable_by_key(|edge| edge.0);
+            let mut ready: Vec<_> = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(index, entry)| (entry.pending == 0).then_some(index))
+                .collect();
+            // Each parameter becomes ready at most once. Edges left in a
+            // cycle cannot contribute to a new transitive proof.
+            while let Some(index) = ready.pop() {
+                let parent = &self.entries[index];
+                let key = parent.parameter;
+                let range = parent.range;
+                let start = self.edges.partition_point(|edge| edge.0 < key);
+                for &(source, child, actual) in &self.edges[start..] {
+                    if source != key {
+                        break;
+                    }
+                    let entry = &mut self.entries[child];
+                    entry.include(actual.intersect(range).unwrap_or(actual));
+                    entry.pending -= 1;
+                    if entry.pending == 0 {
+                        if let Some(bound) =
+                            entry.incoming.and_then(|all| entry.range.intersect(all))
+                        {
+                            entry.range = bound;
+                        }
+                        ready.push(child);
+                    }
+                }
+            }
+        }
+        changes.extend(self.entries.into_iter().filter_map(|entry| {
+            (entry.range != entry.original).then_some((entry.parameter, entry.range))
+        }));
+        changes.sort_unstable_by_key(|row| row.0);
+        changes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, OperationId};
+
+    const WORD: ValueRange = ValueRange {
+        min: 0,
+        max: u64::MAX as i128,
+    };
+    const BYTE: ValueRange = ValueRange { min: 0, max: 255 };
+
+    fn parameter(machine: u64) -> Parameter {
+        Parameter {
+            machine: MachineId::new(machine).unwrap(),
+            value: ValueId::new(1).unwrap(),
+            slot: 0,
+            scalar: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        }
+    }
+
+    fn arg(site: u64, from: Option<Parameter>, range: ValueRange) -> Option<(Site, Argument)> {
+        Some((
+            (MachineId::new(1).unwrap(), OperationId::new(site).unwrap()),
+            Argument {
+                range,
+                parameter: from,
+            },
+        ))
+    }
+
+    #[test]
+    fn forwarding_waits_for_every_input_in_reverse_order() {
+        let mut graph = Forwarding::default();
+        let (a, b, c, d) = (parameter(1), parameter(2), parameter(3), parameter(4));
+        let wide = ValueRange { min: 256, max: 256 };
+        graph.record(
+            d,
+            WORD,
+            2,
+            [arg(1, Some(c), WORD), arg(2, None, wide)].into_iter(),
+        );
+        graph.record(
+            c,
+            WORD,
+            2,
+            [arg(1, Some(a), WORD), arg(2, Some(b), WORD)].into_iter(),
+        );
+        graph.record(b, WORD, 1, [arg(1, Some(a), WORD)].into_iter());
+        graph.record(a, WORD, 1, [arg(1, None, BYTE)].into_iter());
+        assert_eq!(
+            graph.resolve(),
+            vec![
+                (a, BYTE),
+                (b, BYTE),
+                (c, BYTE),
+                (d, ValueRange { min: 0, max: 256 })
+            ]
+        );
+    }
+
+    #[test]
+    fn circular_or_missing_proofs_cannot_bound_a_word() {
+        let mut graph = Forwarding::default();
+        let (a, b, c, d) = (parameter(1), parameter(2), parameter(3), parameter(4));
+        graph.record(
+            a,
+            WORD,
+            2,
+            [arg(1, Some(b), WORD), arg(2, None, BYTE)].into_iter(),
+        );
+        graph.record(b, WORD, 1, [arg(1, Some(a), WORD)].into_iter());
+        graph.record(c, WORD, 2, [arg(1, Some(b), WORD), None].into_iter());
+        graph.record(d, WORD, 1, [arg(1, Some(c), WORD)].into_iter());
+        assert!(graph.resolve().is_empty());
+    }
+
+    #[test]
+    fn a_different_slot_or_value_cannot_borrow_a_bound() {
+        let mut graph = Forwarding::default();
+        let (a, b, c) = (parameter(1), parameter(2), parameter(3));
+        graph.record(a, WORD, 1, [arg(1, None, BYTE)].into_iter());
+        let other_slot = Parameter { slot: 1, ..a };
+        let other_value = Parameter {
+            value: ValueId::new(2).unwrap(),
+            ..a
+        };
+        graph.record(b, WORD, 1, [arg(1, Some(other_slot), WORD)].into_iter());
+        graph.record(c, WORD, 1, [arg(1, Some(other_value), WORD)].into_iter());
+        assert_eq!(graph.resolve(), vec![(a, BYTE)]);
+    }
+}

@@ -38,7 +38,17 @@ machine wide_route(
     requires salt <= 255
 {
     transition {
-        _ -> wide_merge(value, salt)
+        _ -> wide_forward(value, salt)
+    }
+    machine wide_forward(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> wide_merge(value, salt)
+        }
     }
     machine wide_merge(
         value: u64,
@@ -84,8 +94,8 @@ public machine check()
     satisfies ForwardedRangeTests::run
     crashes? Trap
 {
-    transition byte_route(1, 0) == 1 && byte_route(23, 255) == 23 && wide_route(1, 0) == 1 && wide_route(1, 256) == 257 && extra_route(1, 0) == 1
-            && extra_route(23, 255) == 23 && extra_merge(256, 1) == 257 {
+    transition byte_route(1, 0) == 1 && byte_route(23, 255) == 23 && byte_route(1, 255) == 1 && wide_route(1, 0) == 1 && wide_route(23, 255) == 23
+            && wide_route(1, 256) == 257 && extra_route(1, 0) == 1 && extra_route(23, 255) == 23 && extra_merge(256, 1) == 257 {
         true -> done(),
         false -> wrong()
     }
