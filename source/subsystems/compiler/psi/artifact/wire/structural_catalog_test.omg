@@ -1,3 +1,6 @@
+use native_record_places.omg as homes;
+use layout_catalog.omg as layout;
+use {wire}/cursor.omg;
 use semantic_prefix.omg as prefix;
 use structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/structural_fields.omg as paths;
@@ -848,4 +851,82 @@ public machine test_authored_record_storage_precedes_requirements()
     require_true(rows[0].storage_start == 0 && rows[0].byte_size == 0 && rows[0].byte_alignment == 0);
     bytes[17] = 6; // type source declaration beyond the identity table
     check_status(@bytes[..32], |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+}
+
+// A selected program includes a primitive declaration and has
+// absent nominal layout names. Read by field identity 4, store by field ID 3.
+// Neither is the physical position (zero) or the inline carrier type (8).
+public machine test_selected_record_layout_and_projected_carrier()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 164];
+    single_header(@mutable bytes[..], 1);
+    bytes[0] = 2;
+    bytes[5] = 2;
+    bytes[17] = 3;
+    bytes[23] = 1;
+    bytes[28] = 1;
+    bytes[32] = 3;
+    bytes[40] = 4;
+    bytes[44] = 1;
+    bytes[48] = 1;
+    bytes[49] = 1;
+    bytes[50] = 8;
+    bytes[58] = 1;
+    bytes[59] = 2;
+    bytes[60] = 2;
+    bytes[61] = 64;
+
+    // Plain unrestricted u64 carrier, no nominal declaration.
+    bytes[64] = 8;
+    bytes[72] = 5;
+    bytes[81] = 1;
+    bytes[82] = 1;
+    bytes[84] = 1;
+    bytes[86] = 6;
+    bytes[87] = 2;
+    bytes[88] = 2;
+    bytes[89] = 64;
+    mutable rows: [|catalog|::StructuralRow; 2];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(read.status == |codec|::CODEC_OK && read.type_count == 2 && read.next == 91);
+
+    // One natural layout with field 3 and no nominal identities.
+    bytes[91] = 1;
+    bytes[95] = 2;
+    bytes[115] = 1;
+    bytes[119] = 3;
+    mutable layouts: [|layout|::NativeLayoutRecordRow; 1];
+    let native: |layout|::NativeLayoutCatalogResult = |layout|::decode_native_layouts(@bytes[..], 91, @mutable layouts[..]);
+    require_true(native.status == |codec|::CODEC_OK && native.record_count == 1 && native.next == 135);
+    require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], false));
+    bytes[119] = 4;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    bytes[119] = 3;
+    bytes[127] = 1;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    bytes[127] = 0;
+
+    // One operation-result place of type 2.
+    bytes[135] = 1;
+    bytes[139] = 1;
+    bytes[147] = 6;
+    bytes[148] = 1;
+    bytes[156] = 2;
+    mutable locals: |homes|::Locals;
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 135 };
+    require_true(|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals) && pos.offset == bytes.length);
+    require_true(|homes|::field_position(@locals, 1, 4, true) == locals.ids.length);
+    locals.slots[0].live = true;
+    require_true(|homes|::field_position(@locals, 1, 4, true) == 0);
+    require_true(|homes|::field_position(@locals, 1, 3, false) == 0);
+    require_true(|homes|::field_position(@locals, 1, 3, true) == locals.ids.length);
+    require_true(|homes|::field_position(@locals, 1, 4, false) == locals.ids.length);
+    // Same-width addresses cannot be used as unsigned integer carriers.
+    pos.offset = 135;
+    bytes[88] = 3;
+    require_true(!|homes|::declarations(@bytes[..], @mutable pos, @rows[..], @mutable locals));
 }

@@ -491,6 +491,20 @@ public machine bind_graph(
     bind_program_graph(bytes, first_table, identities, parameters, tables, counts, root, evidence, graph, false)
 }
 
+public machine natural_layouts(
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    counts: @|catalog|::ModuleSectionCounts,
+    selected: bool
+) -> bool {
+    counts.structural_type_count <= tables.structural_types.length && counts.native_layout_record_count <= tables.native_layouts.length && |records|::natural_inventory(
+        bytes,
+        @tables.structural_types[..counts.structural_type_count],
+        @tables.native_layouts[..counts.native_layout_record_count],
+        selected
+    )
+}
+
 public machine bind_program_graph(
     bytes: @[u8],
     first_table: u64,
@@ -507,8 +521,7 @@ public machine bind_program_graph(
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
         !admissible_tables(counts, root != 0, local_records) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
-        local_records && (counts.structural_type_count > tables.structural_types.length || counts.native_layout_record_count > tables.native_layouts.length || !|records|::natural_inventory(bytes, @tables.structural_types[..counts.structural_type_count], @tables.native_layouts[..counts.native_layout_record_count], 0)) ->
-            false,
+        local_records && root == 0 && !natural_layouts(bytes, tables, counts, false) -> false,
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, graph) -> false,
         graph.count != count || p.offset != tables.proof_scope_end -> false,
         root != 0 && !select_closure(graph, root, evidence) -> false,

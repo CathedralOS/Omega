@@ -170,7 +170,14 @@ machine close_scalar(
         true -> |contracts|::entry_for_target(bytes, @tables.program_entry_contracts[..], module.counts.program_entry_contract_count, target),
         false -> 0
     };
-    let record_count: u64 = match native_admission && !selected {
+    // Only lend the selected catalog to the native reader when its layout
+    // inventory matches. A scalar-only closure never needs those places.
+    let record_count: u64 = match native_admission && (!selected || (module.status == |codec|::CODEC_OK && |scope|::natural_layouts(
+            bytes,
+            @tables,
+            @module.counts,
+            true
+        ))) {
         true -> module.counts.structural_type_count,
         false -> 0
     };
