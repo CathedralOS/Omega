@@ -75,8 +75,7 @@ machine fill_unvisited(
             buf[slot_index] = |lv|::U32_MAX;
             fill_unvisited(buf, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -228,43 +227,53 @@ public machine context_independent(
                                     true -> walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget),
                                     _ -> {
                                         let node: |tw|::TermNode = arena[h];
-                                        let cc: u64 = |tw|::term_child_count(node.tag);
-                                        match !fin {
-                                            true ->
-                                                match top > 123u64 {
-                                                    true -> ContextIndepResult {
-                                                            status: STRICT_ERR_STACK_OVERFLOW,
-                                                            independent: false,
-                                                            budget: next_budget
-                                                        },
-                                                    _ -> {
-                                                        stack_h[top] = h_u32;
-                                                        stack_fin[top] = true;
-                                                        let next_sp: u64 = push_children(node, cc, stack_h, stack_fin, top + 1u64);
-                                                        walk(arena, eff_len, root, free_vars, stack_h, stack_fin, next_sp, next_budget)
-                                                    }
+                                        match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
+                                            true -> ContextIndepResult {
+                                                    status: STRICT_ERR_INVALID_HANDLE,
+                                                    independent: false,
+                                                    budget: next_budget
                                                 },
-                                            _ ->
-                                                match node.tag == |tw|::TERM_VARIABLE {
+                                            _ -> {
+                                                let cc: u64 = |tw|::term_child_count(node.tag);
+                                                match !fin {
                                                     true ->
-                                                        match node.payload >= |lv|::U32_MAX - 1u32 {
+                                                        match top > 123u64 {
                                                             true ->
                                                                 ContextIndepResult {
-                                                                    status: STRICT_ERR_CONTEXT_OVERFLOW,
+                                                                    status: STRICT_ERR_STACK_OVERFLOW,
                                                                     independent: false,
                                                                     budget: next_budget
                                                                 },
                                                             _ -> {
-                                                                free_vars[h] = node.payload + 1u32;
-                                                                walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget)
+                                                                stack_h[top] = h_u32;
+                                                                stack_fin[top] = true;
+                                                                let next_sp: u64 = push_children(node, cc, stack_h, stack_fin, top + 1u64);
+                                                                walk(arena, eff_len, root, free_vars, stack_h, stack_fin, next_sp, next_budget)
                                                             }
                                                         },
-                                                    _ -> {
-                                                        let ext: u32 = compute_extent(node, cc, free_vars);
-                                                        free_vars[h] = ext;
-                                                        walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget)
-                                                    }
+                                                    _ ->
+                                                        match node.tag == |tw|::TERM_VARIABLE {
+                                                            true ->
+                                                                match node.payload >= |lv|::U32_MAX - 1u32 {
+                                                                    true ->
+                                                                        ContextIndepResult {
+                                                                            status: STRICT_ERR_CONTEXT_OVERFLOW,
+                                                                            independent: false,
+                                                                            budget: next_budget
+                                                                        },
+                                                                    _ -> {
+                                                                        free_vars[h] = node.payload + 1u32;
+                                                                        walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget)
+                                                                    }
+                                                                },
+                                                            _ -> {
+                                                                let ext: u32 = compute_extent(node, cc, free_vars);
+                                                                free_vars[h] = ext;
+                                                                walk(arena, eff_len, root, free_vars, stack_h, stack_fin, top, next_budget)
+                                                            }
+                                                        }
                                                 }
+                                            }
                                         }
                                     }
                                 }
@@ -621,7 +630,8 @@ public machine replace_head_focus(
     head: u32
 ) -> |tw|::TermOpResult {
     let ph: u64 = parent as u64;
-    match (arena_len as u64) > arena.length || ph >= (arena_len as u64) || ph >= arena.length {
+    let hh: u64 = head as u64;
+    match (arena_len as u64) > arena.length || ph >= (arena_len as u64) || ph >= arena.length || hh >= (arena_len as u64) || hh >= arena.length {
         true ->
             |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
@@ -631,34 +641,18 @@ public machine replace_head_focus(
             },
         _ -> {
             let node: |tw|::TermNode = arena[ph];
-            match node.tag == |tw|::TERM_APPLY || node.tag == |tw|::TERM_FST || node.tag == |tw|::TERM_SND {
+            match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
                 true ->
-                    match node.c0 == head {
-                        true ->
-                            |tw|::TermOpResult {
-                                status: |tw|::KERNEL_OK,
-                                handle: parent,
-                                next_len: arena_len,
-                                budget: |tw|::Budget { remaining_steps: 0u32 }
-                            },
-                        _ ->
-                            |tw|::term_push(
-                                arena,
-                                arena_len,
-                                |tw|::TermNode {
-                                    tag: node.tag,
-                                    payload: node.payload,
-                                    c0: head,
-                                    c1: node.c1,
-                                    c2: node.c2,
-                                    c3: node.c3
-                                }
-                            )
+                    |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: parent,
+                        next_len: arena_len,
+                        budget: |tw|::Budget { remaining_steps: 0u32 }
                     },
                 _ ->
-                    match node.tag == |tw|::TERM_EMPTY_ELIM {
+                    match node.tag == |tw|::TERM_APPLY || node.tag == |tw|::TERM_FST || node.tag == |tw|::TERM_SND {
                         true ->
-                            match node.c1 == head {
+                            match node.c0 == head {
                                 true ->
                                     |tw|::TermOpResult {
                                         status: |tw|::KERNEL_OK,
@@ -673,17 +667,17 @@ public machine replace_head_focus(
                                         |tw|::TermNode {
                                             tag: node.tag,
                                             payload: node.payload,
-                                            c0: node.c0,
-                                            c1: head,
+                                            c0: head,
+                                            c1: node.c1,
                                             c2: node.c2,
                                             c3: node.c3
                                         }
                                     )
                             },
                         _ ->
-                            match node.tag == |tw|::TERM_SQUASH_ELIM || node.tag == |tw|::TERM_BOX_ELIM {
+                            match node.tag == |tw|::TERM_EMPTY_ELIM {
                                 true ->
-                                    match node.c2 == head {
+                                    match node.c1 == head {
                                         true ->
                                             |tw|::TermOpResult {
                                                 status: |tw|::KERNEL_OK,
@@ -699,16 +693,16 @@ public machine replace_head_focus(
                                                     tag: node.tag,
                                                     payload: node.payload,
                                                     c0: node.c0,
-                                                    c1: node.c1,
-                                                    c2: head,
+                                                    c1: head,
+                                                    c2: node.c2,
                                                     c3: node.c3
                                                 }
                                             )
                                     },
                                 _ ->
-                                    match node.tag == |tw|::TERM_CASE_TWO || node.tag == |tw|::TERM_ID_ELIM {
+                                    match node.tag == |tw|::TERM_SQUASH_ELIM || node.tag == |tw|::TERM_BOX_ELIM {
                                         true ->
-                                            match node.c3 == head {
+                                            match node.c2 == head {
                                                 true ->
                                                     |tw|::TermOpResult {
                                                         status: |tw|::KERNEL_OK,
@@ -725,17 +719,43 @@ public machine replace_head_focus(
                                                             payload: node.payload,
                                                             c0: node.c0,
                                                             c1: node.c1,
-                                                            c2: node.c2,
-                                                            c3: head
+                                                            c2: head,
+                                                            c3: node.c3
                                                         }
                                                     )
                                             },
                                         _ ->
-                                            |tw|::TermOpResult {
-                                                status: |tw|::KERNEL_OK,
-                                                handle: parent,
-                                                next_len: arena_len,
-                                                budget: |tw|::Budget { remaining_steps: 0u32 }
+                                            match node.tag == |tw|::TERM_CASE_TWO || node.tag == |tw|::TERM_ID_ELIM {
+                                                true ->
+                                                    match node.c3 == head {
+                                                        true ->
+                                                            |tw|::TermOpResult {
+                                                                status: |tw|::KERNEL_OK,
+                                                                handle: parent,
+                                                                next_len: arena_len,
+                                                                budget: |tw|::Budget { remaining_steps: 0u32 }
+                                                            },
+                                                        _ ->
+                                                            |tw|::term_push(
+                                                                arena,
+                                                                arena_len,
+                                                                |tw|::TermNode {
+                                                                    tag: node.tag,
+                                                                    payload: node.payload,
+                                                                    c0: node.c0,
+                                                                    c1: node.c1,
+                                                                    c2: node.c2,
+                                                                    c3: head
+                                                                }
+                                                            )
+                                                    },
+                                                _ ->
+                                                    |tw|::TermOpResult {
+                                                        status: |tw|::KERNEL_OK,
+                                                        handle: parent,
+                                                        next_len: arena_len,
+                                                        budget: |tw|::Budget { remaining_steps: 0u32 }
+                                                    }
                                             }
                                     }
                             }

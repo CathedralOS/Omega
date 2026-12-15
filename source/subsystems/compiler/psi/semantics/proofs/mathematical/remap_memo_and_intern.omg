@@ -77,8 +77,7 @@ machine clear_remap_slots(
             };
             clear_remap_slots(slots, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -266,8 +265,7 @@ public machine tst_init(
                 buckets[bucket_index] = 0u32;
                 zero_buckets(buckets, bucket_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -301,7 +299,7 @@ public machine tst_intern(
     term_len: u32,
     node: |tw|::TermNode
 ) -> InternResult {
-    match node.tag == |tw|::TERM_DUMMY {
+    match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
         true -> InternResult {
                 status: RM_ERR_DUMMY,
                 handle: 0u32,

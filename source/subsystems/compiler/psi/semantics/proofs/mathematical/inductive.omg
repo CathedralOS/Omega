@@ -144,24 +144,28 @@ public machine contains_any_inductive(
                                     _ -> {
                                         seen[h] = true;
                                         let node: |tw|::TermNode = arena[h];
-                                        match node.tag == |tw|::TERM_CONSTANT {
-                                            true -> {
-                                                let decl_u64: u64 = node.payload as u64;
-                                                match decl_u64 >= base_u64 && decl_u64 < end_u64 {
-                                                    true -> true,
-                                                    _ -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64)
-                                                }
-                                            },
-                                            _ -> {
-                                                let cc: u64 = |tw|::term_child_count(node.tag);
-                                                match top > 60u64 {
-                                                    true -> true,
+                                        match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
+                                            true -> true,
+                                            _ ->
+                                                match node.tag == |tw|::TERM_CONSTANT {
+                                                    true -> {
+                                                        let decl_u64: u64 = node.payload as u64;
+                                                        match decl_u64 >= base_u64 && decl_u64 < end_u64 {
+                                                            true -> true,
+                                                            _ -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64)
+                                                        }
+                                                    },
                                                     _ -> {
-                                                        let next_sp: u64 = push_node_children(node, cc, pending, top);
-                                                        scan(arena, eff_len, base_u64, end_u64, seen, pending, next_sp, remaining_steps - 1u64)
+                                                        let cc: u64 = |tw|::term_child_count(node.tag);
+                                                        match top > 60u64 {
+                                                            true -> true,
+                                                            _ -> {
+                                                                let next_sp: u64 = push_node_children(node, cc, pending, top);
+                                                                scan(arena, eff_len, base_u64, end_u64, seen, pending, next_sp, remaining_steps - 1u64)
+                                                            }
+                                                        }
                                                     }
                                                 }
-                                            }
                                         }
                                     }
                                 }
@@ -244,19 +248,23 @@ public machine unwind_app(
             true -> UnwindResult { ok: false, head: cur, arg_count: 0u64 },
             _ -> {
                 let node: |tw|::TermNode = arena[h];
-                match node.tag == |tw|::TERM_APPLY {
-                    true ->
-                        match count < out_args.length {
-                            true -> {
-                                out_args[count] = node.c1;
-                                walk(arena, eff_len, node.c0, out_args, count + 1u64, steps + 1u64)
-                            },
-                            _ -> UnwindResult { ok: false, head: cur, arg_count: 0u64 }
-                        },
-                    _ -> {
-                        reverse_u32(out_args, 0u64, count);
-                        UnwindResult { ok: true, head: cur, arg_count: count }
-                    }
+                match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
+                    true -> UnwindResult { ok: false, head: cur, arg_count: 0u64 },
+                    _ ->
+                        match node.tag == |tw|::TERM_APPLY {
+                            true ->
+                                match count < out_args.length {
+                                    true -> {
+                                        out_args[count] = node.c1;
+                                        walk(arena, eff_len, node.c0, out_args, count + 1u64, steps + 1u64)
+                                    },
+                                    _ -> UnwindResult { ok: false, head: cur, arg_count: 0u64 }
+                                },
+                            _ -> {
+                                reverse_u32(out_args, 0u64, count);
+                                UnwindResult { ok: true, head: cur, arg_count: count }
+                            }
+                        }
                 }
             }
         }
@@ -552,7 +560,7 @@ public machine reduce_recursor_first_order(
     rec_field_indices: @[u32]
 ) -> |tw|::TermOpResult {
     let ci: u64 = ctor_index as u64;
-    match (arena_len as u64) > arena.length || ci >= minors.length {
+    match (arena_len as u64) > arena.length || ci >= minors.length || rec_prefix >= arena_len {
         true ->
             |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
@@ -560,7 +568,17 @@ public machine reduce_recursor_first_order(
                 next_len: arena_len,
                 budget: |tw|::Budget { remaining_steps: 0u32 }
             },
-        _ -> apply_fields(arena, arena_len, minors[ci], rec_prefix, ctor_fields, rec_field_indices, 0u64)
+        _ ->
+            match minors[ci] >= arena_len {
+                true ->
+                    |tw|::TermOpResult {
+                        status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                        handle: 0u32,
+                        next_len: arena_len,
+                        budget: |tw|::Budget { remaining_steps: 0u32 }
+                    },
+                _ -> apply_fields(arena, arena_len, minors[ci], rec_prefix, ctor_fields, rec_field_indices, 0u64)
+            }
     }
 
     machine apply_fields(
@@ -577,28 +595,44 @@ public machine reduce_recursor_first_order(
         terminates by ctor_fields.length - field_pos
     {
         transition field_pos < ctor_fields.length {
-            true -> {
-                let res: |tw|::TermOpResult = |tw|::term_push(
-                    arena,
-                    len,
-                    |tw|::TermNode {
-                        tag: |tw|::TERM_APPLY,
-                        payload: 0u32,
-                        c0: acc,
-                        c1: ctor_fields[field_pos],
-                        c2: 0u32,
-                        c3: 0u32
-                    }
-                );
-                match res.status != |tw|::KERNEL_OK {
-                    true -> res,
-                    _ ->
-                        match (res.next_len as u64) <= arena.length {
-                            true -> apply_fields(arena, res.next_len, res.handle, rec_prefix, ctor_fields, rec_field_indices, field_pos + 1u64),
-                            _ -> res
+            true ->
+                match ctor_fields[field_pos] >= len {
+                    true ->
+                        |tw|::TermOpResult {
+                            status: |tw|::KERNEL_ERR_INVALID_HANDLE,
+                            handle: 0u32,
+                            next_len: len,
+                            budget: |tw|::Budget { remaining_steps: 0u32 }
+                        },
+                    _ -> {
+                        let res: |tw|::TermOpResult = |tw|::term_push(
+                            arena,
+                            len,
+                            |tw|::TermNode {
+                                tag: |tw|::TERM_APPLY,
+                                payload: 0u32,
+                                c0: acc,
+                                c1: ctor_fields[field_pos],
+                                c2: 0u32,
+                                c3: 0u32
+                            }
+                        );
+                        match res.status != |tw|::KERNEL_OK {
+                            true -> res,
+                            _ ->
+                                match (res.next_len as u64) <= arena.length {
+                                    true -> apply_fields(arena, res.next_len, res.handle, rec_prefix, ctor_fields, rec_field_indices, field_pos + 1u64),
+                                    _ ->
+                                        |tw|::TermOpResult {
+                                            status: |tw|::KERNEL_ERR_ARENA_FULL,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            budget: |tw|::Budget { remaining_steps: 0u32 }
+                                        }
+                                }
                         }
-                }
-            },
+                    }
+                },
             _ -> apply_ihs(arena, len, acc, rec_prefix, ctor_fields, rec_field_indices, 0u64)
         }
     }
@@ -640,26 +674,55 @@ public machine reduce_recursor_first_order(
                                 c3: 0u32
                             }
                         );
-                        match ih.status != |tw|::KERNEL_OK || (ih.next_len as u64) > arena.length {
+                        match ih.status != |tw|::KERNEL_OK {
                             true -> ih,
-                            _ -> {
-                                let applied: |tw|::TermOpResult = |tw|::term_push(
-                                    arena,
-                                    ih.next_len,
-                                    |tw|::TermNode {
-                                        tag: |tw|::TERM_APPLY,
-                                        payload: 0u32,
-                                        c0: acc,
-                                        c1: ih.handle,
-                                        c2: 0u32,
-                                        c3: 0u32
+                            _ ->
+                                match (ih.next_len as u64) > arena.length {
+                                    true ->
+                                        |tw|::TermOpResult {
+                                            status: |tw|::KERNEL_ERR_ARENA_FULL,
+                                            handle: 0u32,
+                                            next_len: len,
+                                            budget: |tw|::Budget { remaining_steps: 0u32 }
+                                        },
+                                    _ -> {
+                                        let applied: |tw|::TermOpResult = |tw|::term_push(
+                                            arena,
+                                            ih.next_len,
+                                            |tw|::TermNode {
+                                                tag: |tw|::TERM_APPLY,
+                                                payload: 0u32,
+                                                c0: acc,
+                                                c1: ih.handle,
+                                                c2: 0u32,
+                                                c3: 0u32
+                                            }
+                                        );
+                                        match applied.status != |tw|::KERNEL_OK {
+                                            true -> applied,
+                                            _ ->
+                                                match (applied.next_len as u64) > arena.length {
+                                                    true ->
+                                                        |tw|::TermOpResult {
+                                                            status: |tw|::KERNEL_ERR_ARENA_FULL,
+                                                            handle: 0u32,
+                                                            next_len: ih.next_len,
+                                                            budget: |tw|::Budget { remaining_steps: 0u32 }
+                                                        },
+                                                    _ ->
+                                                        apply_ihs(
+                                                            arena,
+                                                            applied.next_len,
+                                                            applied.handle,
+                                                            rec_prefix,
+                                                            ctor_fields,
+                                                            rec_field_indices,
+                                                            ih_pos + 1u64
+                                                        )
+                                                }
+                                        }
                                     }
-                                );
-                                match applied.status != |tw|::KERNEL_OK || (applied.next_len as u64) > arena.length {
-                                    true -> applied,
-                                    _ -> apply_ihs(arena, applied.next_len, applied.handle, rec_prefix, ctor_fields, rec_field_indices, ih_pos + 1u64)
                                 }
-                            }
                         }
                     }
                 }

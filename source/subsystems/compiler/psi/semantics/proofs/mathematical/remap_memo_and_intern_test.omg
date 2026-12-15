@@ -33,8 +33,7 @@ machine assert_check(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -137,7 +136,17 @@ public machine test_term_syntax_table_deduplicates_and_rejects_dummy(
     assert_check(r3_dup.status == |rmi|::RM_OK && !r3_dup.inserted_new && r3_dup.handle == r3.handle);
     assert_check(bufs.intern.entry_len == 3u64);
 
-    // Negative twin: `TERM_DUMMY` is refused with RM_ERR_DUMMY without mutating the arena.
+    // Negative twin: `TERM_DUMMY` and unknown tags (> TERM_CONSTANT) are refused with RM_ERR_DUMMY without mutating the arena.
     let r_dummy: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r3_dup.next_len, |tw|::term_node_dummy());
     assert_check(r_dummy.status == |rmi|::RM_ERR_DUMMY && r_dummy.next_len == r3_dup.next_len);
+    let n_bad_tag: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_CONSTANT + 1u8,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    let r_bad_tag: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r3_dup.next_len, n_bad_tag);
+    assert_check(r_bad_tag.status == |rmi|::RM_ERR_DUMMY && r_bad_tag.next_len == r3_dup.next_len);
 }

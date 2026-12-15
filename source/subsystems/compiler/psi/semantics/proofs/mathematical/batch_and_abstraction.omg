@@ -140,8 +140,7 @@ machine zero_u8_slice(
             buf[slot_index] = 0u8;
             zero_u8_slice(buf, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -157,8 +156,7 @@ machine zero_u32_slice(
             buf[slot_index] = 0u32;
             zero_u32_slice(buf, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -805,8 +803,7 @@ public machine plan_abstraction_bindings(
                 buf[slot_index] = false;
                 zero_bool_slice(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -967,7 +964,7 @@ public machine plan_abstraction_bindings(
                                         true -> walk(nodes, eff, dep_decls, decl_prefix, term_memo, stack_h, stack_leave, idx, remaining_steps - 1u64),
                                         _ -> {
                                             let node: |tw|::TermNode = nodes[slot];
-                                            match node.tag == |tw|::TERM_DUMMY {
+                                            match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
                                                 true -> ABS_ERR_DUMMY_TERM,
                                                 _ ->
                                                     match !leaving {
@@ -1266,8 +1263,7 @@ public machine rewrite_abstracted_term(
                 buf[slot_index] = 0u64;
                 zero_u64_slice(buf, slot_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -1364,7 +1360,7 @@ public machine rewrite_abstracted_term(
                                 },
                             _ -> {
                                 let node: |tw|::TermNode = nodes[slot];
-                                match node.tag == |tw|::TERM_DUMMY {
+                                match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
                                     true ->
                                         RewriteResult {
                                             status: ABS_ERR_DUMMY_TERM,
@@ -1425,10 +1421,10 @@ public machine rewrite_abstracted_term(
                                                                                         let rep: |tw|::TermNode = |tw|::TermNode {
                                                                                             tag: |tw|::TERM_CONSTANT,
                                                                                             payload: b.value,
-                                                                                            c0: 0u32,
-                                                                                            c1: 0u32,
-                                                                                            c2: 0u32,
-                                                                                            c3: 0u32
+                                                                                            c0: node.c0,
+                                                                                            c1: node.c1,
+                                                                                            c2: node.c2,
+                                                                                            c3: node.c3
                                                                                         };
                                                                                         let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, cur_len, rep);
                                                                                         match pushed.status != |tw|::KERNEL_OK {
@@ -1543,7 +1539,7 @@ public machine rewrite_abstracted_term(
                                                                             }
                                                                         }
                                                                     },
-                                                                    _ -> {
+                                                                    2u8 -> {
                                                                         // Binding::Definition: inline body under the exact same scope.
                                                                         w_kind[idx] = 0u8;
                                                                         w_handle[idx] = b.value;
@@ -1562,7 +1558,15 @@ public machine rewrite_abstracted_term(
                                                                             vlen,
                                                                             next_steps
                                                                         )
-                                                                    }
+                                                                    },
+                                                                    _ ->
+                                                                        RewriteResult {
+                                                                            status: ABS_ERR_DUMMY_TERM,
+                                                                            handle: 0u32,
+                                                                            next_len: cur_len,
+                                                                            offending_decl: node.payload,
+                                                                            budget: next_budget
+                                                                        }
                                                                 }
                                                             }
                                                         }
@@ -1850,8 +1854,7 @@ public machine quantify_declaration_parameters(
                 };
                 init_global_bindings(bindings, count, binding_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

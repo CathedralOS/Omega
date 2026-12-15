@@ -2498,3 +2498,165 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
     );
     require_true(conv_bad_sort.status == |tc|::TYPE_OK && !conv_bad_sort.converted);
 }
+
+public machine test_remap_strict_inductive_and_closure_fail_closed()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    mutable arena: [|tw|::TermNode; 32];
+    zero_terms(@mutable arena[..], 0u64);
+    mutable len: u32 = 0u32;
+
+    let r_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = r_two.next_len;
+    let r_dummy: |tw|::TermOpResult = |tw|::term_push(@mutable arena[..], len, |tw|::term_node_dummy());
+    len = r_dummy.next_len;
+    let r_bad_tag: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT + 1u8,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = r_bad_tag.next_len;
+    let r_c0_lv: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: 7u32,
+            c1: 11u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = r_c0_lv.next_len;
+    let r_c_oob: |tw|::TermOpResult = |tw|::term_push(
+        @mutable arena[..],
+        len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 99u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    len = r_c_oob.next_len;
+
+    // 1. `term_shift(amount=0)` and `term_relocate_constants(offset=0)` reject OOB roots.
+    let sh0_oob: |tw|::TermOpResult = |tw|::term_shift(@mutable arena[..], len, 29u32, 0u32, 0u32);
+    require_true(sh0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    let rel0_oob: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable arena[..], len, 29u32, 0u32);
+    require_true(rel0_oob.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+
+    // 2. `term_relocate_constants` preserves `c0`/`c1` universe level handles on `TERM_CONSTANT`.
+    let rel_lv: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable arena[..], len, r_c0_lv.handle, 3u32);
+    require_true(rel_lv.status == |tw|::KERNEL_OK);
+    len = rel_lv.next_len;
+    let rel_idx: u64 = rel_lv.handle as u64;
+    require_true(rel_idx < 32u64 && arena[rel_idx].tag == |tw|::TERM_CONSTANT && arena[rel_idx].payload == 3u32 && arena[rel_idx].c0 == 7u32 && arena[rel_idx].c1 == 11u32);
+
+    // 3. `assumption_closure_count` fails closed with `ASSUMPTION_CLOSURE_ERR` on OOB root, dummy, unknown tag, and unknown decl.
+    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DECL_ORDINARY }];
+    let root_oob: [u32; 1] = [29u32];
+    let root_dummy: [u32; 1] = [r_dummy.handle];
+    let root_bad_tag: [u32; 1] = [r_bad_tag.handle];
+    let root_bad_decl: [u32; 1] = [r_c_oob.handle];
+    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_oob[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_dummy[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_bad_tag[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
+    require_true(|tw|::assumption_closure_count(@arena[..], len, @decls[..], @root_bad_decl[..]) == |tw|::ASSUMPTION_CLOSURE_ERR);
+
+    // 4. `rewrite_abstracted_term` preserves `c0`/`c1` on `BINDING_GLOBAL` and rejects unknown tags and unknown binding kinds.
+    let global_bind: [|ba|::AbsBinding; 1] = [|ba|::AbsBinding { kind: |ba|::BINDING_GLOBAL, value: 5u32, level_arity: 0u32 }];
+    let sc0: |ba|::AbsScope = |ba|::AbsScope { available: 0u32, context: 0u32, depth: 0u32 };
+    let rw_ok: |ba|::RewriteResult = |ba|::rewrite_abstracted_term(@mutable arena[..], len, @global_bind[..], r_c0_lv.handle, sc0, |tw|::budget_default());
+    require_true(rw_ok.status == |ba|::ABS_OK);
+    len = rw_ok.next_len;
+    let rw_idx: u64 = rw_ok.handle as u64;
+    require_true(rw_idx < 32u64 && arena[rw_idx].tag == |tw|::TERM_CONSTANT && arena[rw_idx].payload == 5u32 && arena[rw_idx].c0 == 7u32 && arena[rw_idx].c1 == 11u32);
+
+    let rw_bad_tag: |ba|::RewriteResult = |ba|::rewrite_abstracted_term(
+        @mutable arena[..],
+        len,
+        @global_bind[..],
+        r_bad_tag.handle,
+        sc0,
+        |tw|::budget_default()
+    );
+    require_true(rw_bad_tag.status == |ba|::ABS_ERR_DUMMY_TERM);
+    let bad_bind: [|ba|::AbsBinding; 1] = [|ba|::AbsBinding { kind: 99u8, value: 0u32, level_arity: 0u32 }];
+    let rw_bad_kind: |ba|::RewriteResult = |ba|::rewrite_abstracted_term(@mutable arena[..], len, @bad_bind[..], r_c0_lv.handle, sc0, |tw|::budget_default());
+    require_true(rw_bad_kind.status == |ba|::ABS_ERR_DUMMY_TERM);
+
+    // 5. `context_independent` and `replace_head_focus` reject dummy/unknown tags and OOB `head`.
+    let ci_dummy: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_dummy.handle, |tw|::budget_default());
+    require_true(ci_dummy.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_dummy.independent);
+    let ci_bad_tag: |sc|::ContextIndepResult = |sc|::context_independent(@arena[..], len, r_bad_tag.handle, |tw|::budget_default());
+    require_true(ci_bad_tag.status == |sc|::STRICT_ERR_INVALID_HANDLE && !ci_bad_tag.independent);
+    let rhf_oob_head: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, r_two.handle, 29u32);
+    require_true(rhf_oob_head.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    let rhf_dummy: |tw|::TermOpResult = |sc|::replace_head_focus(@mutable arena[..], len, r_dummy.handle, r_two.handle);
+    require_true(rhf_dummy.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+
+    // 6. `contains_any_inductive`, `unwind_app`, and `reduce_recursor_first_order` fail closed on dummy, unknown tags, and OOB handles.
+    require_true(|ind|::contains_any_inductive(@arena[..], len, r_dummy.handle, 10u32, 1u32));
+    require_true(|ind|::contains_any_inductive(@arena[..], len, r_bad_tag.handle, 10u32, 1u32));
+    mutable unw_args: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    require_true(!|ind|::unwind_app(@arena[..], len, r_dummy.handle, @mutable unw_args[..]).ok);
+    require_true(!|ind|::unwind_app(@arena[..], len, r_bad_tag.handle, @mutable unw_args[..]).ok);
+
+    let oob_minors: [u32; 1] = [29u32];
+    let ok_minors: [u32; 1] = [r_two.handle];
+    let oob_fields: [u32; 1] = [29u32];
+    let empty_rec: [u32; 0] = [];
+    let red_oob_minor: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
+        @mutable arena[..],
+        len,
+        @oob_minors[..],
+        r_two.handle,
+        0u32,
+        @empty_rec[..],
+        @empty_rec[..]
+    );
+    require_true(red_oob_minor.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    let red_oob_prefix: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
+        @mutable arena[..],
+        len,
+        @ok_minors[..],
+        29u32,
+        0u32,
+        @empty_rec[..],
+        @empty_rec[..]
+    );
+    require_true(red_oob_prefix.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+    let red_oob_field: |tw|::TermOpResult = |ind|::reduce_recursor_first_order(
+        @mutable arena[..],
+        len,
+        @ok_minors[..],
+        r_two.handle,
+        0u32,
+        @oob_fields[..],
+        @empty_rec[..]
+    );
+    require_true(red_oob_field.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
+}
