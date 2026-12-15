@@ -171,3 +171,20 @@ This mode lets an experiment measure a tie on the target host. It does
 not run programs during compilation or infer speed from a hash. Check
 the published digest and program outputs before comparing profiles.
 Keep input sets, executable hashes and target details with the results.
+
+## Breaking ties with occupied bytes
+
+`OMEGA_GRAPH_FRONTIER=occupied` uses the same probes and size winner as
+`singles`. Among rows matching that winner's text and file lengths, switch
+only for a strictly smaller sum of placed executable region lengths.
+This includes all classified regions in the executable section, including
+thunks and any embedded read-only data. It excludes the gaps between them.
+Prefer the lowest mask among equal improvements. Recheck this sum along
+with the image digest, lengths and site outcomes during publication.
+
+A shorter function can leave a larger gap before the next aligned entry.
+For example, removing a three-byte register move can leave the executable
+unchanged in size. Occupied bytes measure this difference. They cannot
+establish how often a function runs, how many instructions it executes
+or how long it takes. A smaller body can also require more instructions.
+Use the paired comparison above to test both directions independently.

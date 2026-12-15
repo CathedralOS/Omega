@@ -11,6 +11,7 @@ pub(super) struct Measurement {
     text: usize,
     file: usize,
     digest: String,
+    occupied: usize,
 }
 
 impl Measurement {
@@ -25,6 +26,14 @@ impl Measurement {
             mask,
             text: output.final_text_bytes.len(),
             file: output.bytes.len(),
+            // The placed inventory excludes gaps between regions, even
+            // when alignment absorbs a change in body size.
+            occupied: output
+                .executable_regions
+                .regions
+                .iter()
+                .map(|region| region.byte_count)
+                .sum(),
             digest: wire::crypto::blake3::hash(&output.bytes[..]).to_string(),
         })
     }
@@ -59,6 +68,20 @@ fn winner(rows: &[Measurement]) -> &Measurement {
         .filter(|row| row.mask == 0 || row.dominates(baseline))
         .min_by_key(|row| (row.text, row.file, row.mask.count_ones(), row.mask))
         .expect("ordinary compilation is always eligible")
+}
+
+// Keep the two primary objectives identical to the ordinary singles
+// winner. Only a strict reduction in occupied bytes can change a tie.
+fn occupied_winner(rows: &[Measurement]) -> &Measurement {
+    let selected = winner(rows);
+    rows.iter()
+        .filter(|row| {
+            row.text == selected.text
+                && row.file == selected.file
+                && row.occupied < selected.occupied
+        })
+        .min_by_key(|row| (row.occupied, row.mask))
+        .unwrap_or(selected)
 }
 
 // A profile refers to complete images. Site numbers and mask positions
@@ -103,7 +126,7 @@ pub(super) fn compare(
     probe: impl Fn() -> ResearchResult<(FinishedNativeImage, RetainedStageInputs)>,
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
     let tie = keys.strip_prefix("tie:");
-    let singles = keys == "singles" || tie.is_some();
+    let singles = matches!(keys, "singles" | "occupied") || tie.is_some();
     let mut rows = Vec::new();
     let mut discovered = Vec::new();
     let mut reference = None;
@@ -181,6 +204,7 @@ pub(super) fn compare(
     }
     let selected = match tie {
         Some(request) => tied_image(&rows, request)?,
+        None if keys == "occupied" => occupied_winner(&rows),
         None => winner(&rows),
     };
     let scope = if singles && selected.mask == 0 {
@@ -234,7 +258,29 @@ mod tests {
             text,
             file,
             digest: String::new(),
+            occupied: text,
         }
+    }
+
+    #[test]
+    fn occupied_bytes_break_only_exact_size_ties() {
+        let mut rows = [
+            measurement(0, 80, 100),
+            measurement(1, 80, 100),
+            measurement(2, 79, 101),
+            measurement(4, 81, 99),
+        ];
+        rows[2].occupied = 40;
+        rows[3].occupied = 40;
+        assert_eq!(occupied_winner(&rows).mask, 0);
+        rows[1].occupied = 77;
+        assert_eq!(occupied_winner(&rows).mask, 1);
+        assert_eq!(winner(&rows).mask, 0);
+        rows[2] = measurement(2, 79, 100);
+        assert_eq!(occupied_winner(&rows).mask, 2);
+        rows[3] = measurement(4, 79, 100);
+        rows[3].occupied = 78;
+        assert_eq!(occupied_winner(&rows).mask, 4);
     }
 
     #[test]
