@@ -1,0 +1,271 @@
+// Version requirements for imports whose names have already been interned
+// into the canonical, byte-sorted .dynstr. Offsets therefore order and
+// identify names exactly as Rust's (object, version) byte keys do.
+use imports.omg;
+use dynamic_tables.omg as tables;
+
+public data VersionPair [copy] {
+    file: u32;
+    name: u32;
+    length: u64;
+}
+
+public data VersionPlan [copy] {
+    ok: bool;
+    need_count: u64;
+    auxiliary_count: u64;
+}
+
+// Index 0 is local, 1 is unversioned and bit 15 is reserved for hidden.
+const MAX_PAIRS: u64 = 32766u64;
+
+// Requests follow dynamic symbol order, excluding the leading null symbol.
+// Only a successful plan publishes prefixes in the caller's output slices.
+public machine plan_version_needs(
+    strings: @[u8],
+    requests: @[|imports|::ElfImportRequest],
+    pairs: @mutable [VersionPair],
+    versions: @mutable [u16],
+    needs: @mutable [|tables|::ElfVersionNeed],
+    auxiliaries: @mutable [|tables|::ElfVersionNeedAuxiliary]
+) -> VersionPlan {
+    transition requests.length < versions.length {
+        true -> {
+            let count: u64 = collect(strings, requests, pairs, 0, 0);
+            match count <= MAX_PAIRS && count <= pairs.length && count <= auxiliaries.length {
+                true -> {
+                    versions[0] = 0;
+                    match assign(requests, @pairs[..count], versions, 0) {
+                        true -> group(strings, @pairs[..count], needs, auxiliaries, 0, 0),
+                        false -> VersionPlan { ok: false, .. }
+                    }
+                },
+                false -> VersionPlan { ok: false, .. }
+            }
+        },
+        false -> VersionPlan { ok: false, .. }
+    }
+}
+
+machine valid_name(
+    strings: @[u8],
+    span: |tables|::NameSpan
+) -> bool {
+    span.start > 0 && span.start < strings.length && span.len > 0 && span.len < strings.length - span.start && strings[span.start - 1] == 0 && strings[span.start + span.len] == 0
+        && no_nul(@strings[span.start..span.start + span.len], 0)
+
+    machine no_nul(
+        bytes: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition index < bytes.length {
+            true ->
+                match bytes[index] == 0 {
+                    true -> false,
+                    false -> no_nul(bytes, index + 1)
+                },
+            false -> true
+        }
+    }
+}
+
+// Each probe halves the interval. The unhidden version domain has fewer
+// than 2^15 entries. Refuse if the interval ever fails to converge.
+machine lower_bound(
+    pairs: @[VersionPair],
+    file: u64,
+    name: u64,
+    first: u64,
+    end: u64,
+    remaining: u64
+) -> u64
+    requires first <= end && end <= pairs.length
+    terminates by remaining
+{
+    transition {
+        first == end -> first,
+        remaining == 0 -> MAX_PAIRS + 1,
+        _ -> {
+            let middle: u64 = first + (end - first) / 2;
+            match middle >= first && middle < end {
+                true -> {
+                    let pair: VersionPair = pairs[middle];
+                    match (pair.file as u64) < file || ((pair.file as u64) == file && (pair.name as u64) < name) {
+                        true -> lower_bound(pairs, file, name, middle + 1, end, remaining - 1),
+                        false -> lower_bound(pairs, file, name, first, middle, remaining - 1)
+                    }
+                },
+                false -> MAX_PAIRS + 1
+            }
+        }
+    }
+}
+
+machine collect(
+    strings: @[u8],
+    requests: @[|imports|::ElfImportRequest],
+    pairs: @mutable [VersionPair],
+    index: u64,
+    count: u64
+) -> u64
+    requires index <= requests.length && count <= pairs.length && count <= MAX_PAIRS
+    terminates by requests.length - index
+{
+    transition index < requests.length {
+        false -> count,
+        true -> {
+            let request: |imports|::ElfImportRequest = requests[index];
+            transition {
+                request.object.start > 4294967295u64 || !valid_name(strings, request.object) -> MAX_PAIRS + 1,
+                request.version.len == 0 -> collect(strings, requests, pairs, index + 1, count),
+                request.version.start > 4294967295u64 || !valid_name(strings, request.version) -> MAX_PAIRS + 1,
+                _ -> {
+                    let slot: u64 = lower_bound(pairs, request.object.start, request.version.start, 0, count, 15);
+                    transition {
+                        slot < count && (pairs[slot].file as u64) == request.object.start && (pairs[slot].name as u64) == request.version.start ->
+                            collect(strings, requests, pairs, index + 1, count),
+                        slot > count || count >= pairs.length || count >= MAX_PAIRS -> MAX_PAIRS + 1,
+                        _ -> {
+                            shift_right(pairs, slot, count);
+                            pairs[slot] = VersionPair {
+                                file: request.object.start as u32,
+                                name: request.version.start as u32,
+                                length: request.version.len
+                            };
+                            collect(strings, requests, pairs, index + 1, count + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine shift_right(
+        pairs: @mutable [VersionPair],
+        slot: u64,
+        position: u64
+    )
+        requires slot <= position && position < pairs.length
+        terminates by position - slot
+    {
+        transition position > slot {
+            true -> {
+                pairs[position] = pairs[position - 1];
+                shift_right(pairs, slot, position - 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine assign(
+    requests: @[|imports|::ElfImportRequest],
+    pairs: @[VersionPair],
+    versions: @mutable [u16],
+    index: u64
+) -> bool
+    requires index <= requests.length && requests.length < versions.length && pairs.length <= MAX_PAIRS
+    terminates by requests.length - index
+{
+    transition index < requests.length {
+        false -> true,
+        true -> {
+            let request: |imports|::ElfImportRequest = requests[index];
+            let slot: u64 = lower_bound(pairs, request.object.start, request.version.start, 0, pairs.length, 15);
+            transition {
+                request.version.len == 0 -> {
+                    versions[index + 1] = 1;
+                    assign(requests, pairs, versions, index + 1)
+                },
+                slot < pairs.length && (pairs[slot].file as u64) == request.object.start && (pairs[slot].name as u64) == request.version.start -> {
+                    versions[index + 1] = (slot + 2) as u16;
+                    assign(requests, pairs, versions, index + 1)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine group(
+    strings: @[u8],
+    pairs: @[VersionPair],
+    needs: @mutable [|tables|::ElfVersionNeed],
+    auxiliaries: @mutable [|tables|::ElfVersionNeedAuxiliary],
+    first: u64,
+    need_count: u64
+) -> VersionPlan
+    requires first <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
+    requires need_count <= needs.length
+    terminates by needs.length - need_count
+{
+    transition {
+        first == pairs.length -> VersionPlan { ok: true, need_count: need_count, auxiliary_count: first },
+        need_count >= needs.length -> VersionPlan { ok: false, .. },
+        _ -> {
+            let file: u32 = pairs[first].file;
+            let end: u64 = write_group(strings, pairs, auxiliaries, file, first);
+            match end > first && end <= pairs.length {
+                true -> {
+                    let count: u64 = end - first;
+                    let next_offset: u32 = match end == pairs.length {
+                        true -> 0u32,
+                        false -> (16u64 + 16u64 * count) as u32
+                    };
+                    needs[need_count] = |tables|::ElfVersionNeed {
+                        version: 1,
+                        count: count as u16,
+                        file: file,
+                        auxiliary_offset: 16,
+                        next_offset: next_offset,
+                        aux_start: first
+                    };
+                    group(strings, pairs, needs, auxiliaries, end, need_count + 1)
+                },
+                false -> VersionPlan { ok: false, .. }
+            }
+        }
+    }
+
+    machine write_group(
+        strings: @[u8],
+        pairs: @[VersionPair],
+        auxiliaries: @mutable [|tables|::ElfVersionNeedAuxiliary],
+        file: u32,
+        index: u64
+    ) -> u64
+        requires index <= pairs.length && pairs.length <= MAX_PAIRS && pairs.length <= auxiliaries.length
+        terminates by pairs.length - index
+    {
+        transition index < pairs.length {
+            false -> index,
+            true -> {
+                let pair: VersionPair = pairs[index];
+                let start: u64 = pair.name as u64;
+                transition {
+                    start > strings.length || pair.length > strings.length - start || pair.length > 4294967295u64 -> 0,
+                    _ -> {
+                        let follows: bool = index + 1 < pairs.length && pairs[index + 1].file == file;
+                        let next_offset: u32 = match follows {
+                            true -> 16u32,
+                            false -> 0u32
+                        };
+                        auxiliaries[index] = |tables|::ElfVersionNeedAuxiliary {
+                            hash: |tables|::elf_hash(@strings[start..start + pair.length]),
+                            flags: 0,
+                            other: (index + 2) as u16,
+                            name: pair.name,
+                            next_offset: next_offset
+                        };
+                        match follows {
+                            true -> write_group(strings, pairs, auxiliaries, file, index + 1),
+                            false -> index + 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

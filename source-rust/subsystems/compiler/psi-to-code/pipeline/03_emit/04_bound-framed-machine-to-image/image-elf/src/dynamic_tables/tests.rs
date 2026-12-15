@@ -68,3 +68,57 @@ fn shared_import_contents_handles_empty_imports() {
     assert_eq!(contents.sysv_hash.bucket_count, 1);
     assert_eq!(contents.sysv_hash.chain_count, 1);
 }
+
+#[test]
+fn interleaved_imports_share_one_version_per_provider_and_name() {
+    use crate::image_elf::test_support::ImportFixture;
+    let mut imports = [
+        ImportFixture {
+            object: b"libc.so.6",
+            symbol: b"strlen",
+            version: b"GLIBC_2.2.5",
+            instruction_offsets: &[0],
+        },
+        ImportFixture {
+            object: b"libffi.so.8",
+            symbol: b"ffi_call",
+            version: b"LIBFFI_BASE_8.0",
+            instruction_offsets: &[16],
+        },
+        ImportFixture {
+            object: b"libc.so.6",
+            symbol: b"dlopen",
+            version: b"GLIBC_2.34",
+            instruction_offsets: &[28],
+        },
+        ImportFixture {
+            object: b"libc.so.6",
+            symbol: b"dlsym",
+            version: b"GLIBC_2.34",
+            instruction_offsets: &[44],
+        },
+    ];
+    // Two Elf64_Verneed groups. The first skips its header and two
+    // auxiliaries to reach the second group at byte 48.
+    let expected: [u8; 80] = [
+        1, 0, 2, 0, 62, 0, 0, 0, 16, 0, 0, 0, 48, 0, 0, 0, 117, 26, 105, 9, 0, 0, 2, 0, 1, 0, 0, 0,
+        16, 0, 0, 0, 180, 145, 150, 6, 0, 0, 3, 0, 13, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 72, 0, 0,
+        0, 16, 0, 0, 0, 0, 0, 0, 0, 160, 234, 209, 0, 0, 0, 4, 0, 24, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    for _ in 0..2 {
+        let (_image, interpreter, requests) = dynamic_import_inputs(
+            TargetProfile::LinuxX64,
+            &imports,
+            "__omega_versions_",
+            "valid",
+            "valid",
+        );
+        let tables =
+            build_dynamic_import_tables(&requests, interpreter.interpreter_path()).unwrap();
+        // Null symbol, dlopen, dlsym, ffi_call, strlen.
+        assert_eq!(tables.contents.versym, [0, 3, 3, 4, 2]);
+        assert_eq!(tables.contents.verneed.len(), 2);
+        assert_eq!(tables.verneed, expected);
+        imports.reverse();
+    }
+}
