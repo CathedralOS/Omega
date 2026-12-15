@@ -65,7 +65,7 @@ public machine product_owes_build_recheck(
 ) -> bool
     requires read_count <= constant_reads.length
 {
-    match subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK || folded_under_providers {
+    match subject_validation > SUBJECT_VALIDATION_CHECKED || subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK || folded_under_providers {
         true -> true,
         false -> reads_any_non_toolchain_constant(constant_reads, read_count, 0u64)
     }
@@ -109,7 +109,11 @@ public machine recheck_slot_join(
                                         next_state: RECHECK_SLOT_SPENT,
                                         action: RECHECK_ACTION_RESUME_PANIC
                                     },
-                                false -> RecheckSlotTransition { next_state: RECHECK_SLOT_SPENT, action: RECHECK_ACTION_NONE }
+                                false ->
+                                    match current_state == RECHECK_SLOT_SPENT {
+                                        true -> RecheckSlotTransition { next_state: RECHECK_SLOT_SPENT, action: RECHECK_ACTION_NONE },
+                                        false -> RecheckSlotTransition { next_state: current_state, action: RECHECK_ACTION_NONE }
+                                    }
                             }
                     }
             }
@@ -133,33 +137,40 @@ public machine settle_product_recheck(
     checked_succeeded: bool,
     current_subject_validation: u8
 ) -> SettleRecheckOutcome {
-    match !has_owed_token {
+    match current_subject_validation > SUBJECT_VALIDATION_CHECKED {
         true -> SettleRecheckOutcome {
-                status: SETTLE_RECHECK_OK,
+                status: SETTLE_RECHECK_FAILED,
                 next_subject_validation: current_subject_validation
             },
         false ->
-            match !has_checked_result || owed_product_token != checked_product_token {
+            match !has_owed_token {
                 true -> SettleRecheckOutcome {
-                        status: SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT,
+                        status: SETTLE_RECHECK_OK,
                         next_subject_validation: current_subject_validation
                     },
                 false ->
-                    match !checked_succeeded {
+                    match !has_checked_result || owed_product_token != checked_product_token {
                         true -> SettleRecheckOutcome {
-                                status: SETTLE_RECHECK_FAILED,
+                                status: SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT,
                                 next_subject_validation: current_subject_validation
                             },
-                        false -> {
-                            let next_validation: u8 = match current_subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK {
-                                true -> SUBJECT_VALIDATION_CHECKED,
-                                false -> current_subject_validation
-                            };
-                            SettleRecheckOutcome {
-                                status: SETTLE_RECHECK_OK,
-                                next_subject_validation: next_validation
+                        false ->
+                            match !checked_succeeded {
+                                true -> SettleRecheckOutcome {
+                                        status: SETTLE_RECHECK_FAILED,
+                                        next_subject_validation: current_subject_validation
+                                    },
+                                false -> {
+                                    let next_validation: u8 = match current_subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK {
+                                        true -> SUBJECT_VALIDATION_CHECKED,
+                                        false -> current_subject_validation
+                                    };
+                                    SettleRecheckOutcome {
+                                        status: SETTLE_RECHECK_OK,
+                                        next_subject_validation: next_validation
+                                    }
+                                }
                             }
-                        }
                     }
             }
     }

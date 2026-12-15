@@ -64,6 +64,13 @@ public machine test_build_recheck_eligibility_slot_and_settlement()
         |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
     );
     require_true(wrong_product.status == |build_recheck|::SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT);
+
+    // Negative: unknown subject_validation and slot state fail closed.
+    require_true(|build_recheck|::product_owes_build_recheck(99u8, false, @toolchain_only[..], 1u64));
+    let bad_settle: |build_recheck|::SettleRecheckOutcome = |build_recheck|::settle_product_recheck(false, 0u64, false, 0u64, false, 99u8);
+    require_true(bad_settle.status == |build_recheck|::SETTLE_RECHECK_FAILED);
+    let bad_slot: |build_recheck|::RecheckSlotTransition = |build_recheck|::recheck_slot_join(99u8);
+    require_true(bad_slot.next_state == 99u8 && bad_slot.action == |build_recheck|::RECHECK_ACTION_NONE);
 }
 
 public machine test_product_query_dependencies_and_frontiers()
@@ -106,14 +113,17 @@ public machine test_product_query_dependencies_and_frontiers()
     require_true(status == |product_queries|::QUERY_DEPENDENCY_OK);
     require_true(selected_packages[0u64] == 100u64 && selected_packages[1u64] == 200u64);
 
+    // Negative: missing issued dependency fails without mutating caller selected_packages.
+    mutable sentinel_packages: [u64; 2] = [777u64, 888u64];
     let missing_issued: u8 = |product_queries|::validate_product_query_dependencies(
         @requests[..],
         3u64,
         @dependencies[..],
         1u64,
-        @mutable selected_packages[..]
+        @mutable sentinel_packages[..]
     );
     require_true(missing_issued == |product_queries|::QUERY_DEPENDENCY_MISSING_ISSUED);
+    require_true(sentinel_packages[0u64] == 777u64 && sentinel_packages[1u64] == 888u64);
 
     let frontiers: [|product_queries|::QueryFrontierKey; 2] = [
         |product_queries|::QueryFrontierKey { base_inputs_digest: 11u64, frontier_digest: 22u64 },
@@ -239,6 +249,10 @@ public machine test_source_orchestration_and_successor_providers()
     require_true(|source_and_successors|::verify_provider_product_handoff(555u64, 556u64) == |source_and_successors|::PROVIDE_ERR_PRODUCT_HANDOFF_MISMATCH);
     require_true(|source_and_successors|::select_provider_handoff_agreement(99u64, @handoffs_ok[..], 3u64).status == |source_and_successors|::PROVIDE_ERR_NO_SUPPLIED_HANDOFF);
 
+    // Negative: unknown purpose tag in handoff candidates fails closed.
+    let handoffs_bad_purpose: [|source_and_successors|::ProviderHandoffCandidate; 1] = [|source_and_successors|::ProviderHandoffCandidate { from_supplied_library: true, purpose: 99u8, owner_identity: 10u64, handoff_digest: 555u64 }];
+    require_true(|source_and_successors|::select_provider_handoff_agreement(10u64, @handoffs_bad_purpose[..], 1u64).status == |source_and_successors|::PROVIDE_ERR_HANDOFF_DISAGREEMENT);
+
     let handoffs_conflict: [|source_and_successors|::ProviderHandoffCandidate; 2] = [
         |source_and_successors|::ProviderHandoffCandidate {
             from_supplied_library: true,
@@ -287,6 +301,8 @@ public machine test_source_orchestration_and_successor_providers()
         42u64,
         |source_and_successors|::BUILD_DECL_APPLICATION
     ) == |source_and_successors|::NAMED_OK);
+    // Negative: unknown declaration_kind fails closed even when matching graph_root_role.
+    require_true(|source_and_successors|::validate_named_source_declaration(true, 99u8, 42u64, true, 42u64, 99u8) == |source_and_successors|::NAMED_ERR_ACQUIRED_MISMATCH);
 
     // Successor provider selection filtering, span rejoining, and entry-file deduplication
     let events: [|source_and_successors|::SuccessorSelectionEvent; 3] = [
@@ -343,4 +359,21 @@ public machine test_source_orchestration_and_successor_providers()
     require_true(entry_files[0u64] == 10u64 && entry_files[1u64] == 20u64 && entry_files[2u64] == 30u64);
     require_true(|source_and_successors|::plan_successor_provider_selections(@events[..], 1u64, false, false, 0u64, @mutable entry_files[..]).status == |source_and_successors|::SUCCESSOR_OK);
     require_true(|source_and_successors|::plan_successor_provider_selections(@events[..], 3u64, false, false, 0u64, @mutable entry_files[..]).status == |source_and_successors|::SUCCESSOR_ERR_NO_QUERY_AUTHORS);
+
+    // Negative: unknown target_kind fails closed instead of silently skipping the event.
+    let bad_target_events: [|source_and_successors|::SuccessorSelectionEvent; 1] = [|source_and_successors|::SuccessorSelectionEvent { has_target: true, target_kind: 99u8, has_request_rejoin: true, rejoined_request_source_id: 10u64, has_selecting_machine: false, has_selecting_rejoin: false, rejoined_selecting_source_id: 0u64, has_static_environment: false, all_env_spans_rejoin: false, operand_count: 0u64, all_operands_have_author: true }];
+    require_true(|source_and_successors|::plan_successor_provider_selections(@bad_target_events[..], 1u64, true, false, 0u64, @mutable entry_files[..]).status == |source_and_successors|::SUCCESSOR_ERR_LOST_SELECTION_SOURCE);
+
+    // Negative: capacity exhaustion fails closed without mutating caller entry_files.
+    mutable tiny_entries: [u64; 2] = [999u64, 888u64];
+    let cap_err: |source_and_successors|::SuccessorResolutionOutcome = |source_and_successors|::plan_successor_provider_selections(
+        @events[..],
+        3u64,
+        true,
+        true,
+        10u64,
+        @mutable tiny_entries[..]
+    );
+    require_true(cap_err.status == |source_and_successors|::SUCCESSOR_ERR_CAPACITY_EXHAUSTED && cap_err.entry_file_count == 0u64);
+    require_true(tiny_entries[0u64] == 999u64 && tiny_entries[1u64] == 888u64);
 }
