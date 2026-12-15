@@ -1,3 +1,6 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+
 use behavior_exclusions.omg as exclusions;
 use retained_application.omg as retained;
 
@@ -13,8 +16,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -297,4 +299,38 @@ public machine test_canonicalize_application_sources_and_reopen_anchors()
         |retained|::SCOPE_PRODUCT
     );
     require_true(lookup_ambiguous.status == |retained|::RETAINED_AMBIGUOUS_SOURCE);
+}
+
+public machine test_reopen_toolchain_library_in_both_scopes()
+    satisfies CompilerDriverPolicyExclusionsAndRetainedApplicationsTests::run
+    crashes? Trap
+{
+    let original: |retained|::SourceFileDescriptor = |retained|::SourceFileDescriptor {
+        source_id: 5,
+        path_id: 100,
+        package_root_id: 10,
+        has_package_identity: false,
+        package_identity_id: 0,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        origin_kind: |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        source_length: 16,
+        source_digest_id: 4242,
+        is_selected: true
+    };
+    let build: [|retained|::SourceFileDescriptor; 1] = [original];
+    mutable product: [|retained|::SourceFileDescriptor; 1] = [original];
+    product[0].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    product[0].source_id = 9;
+    let forward: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(@product[..], original, |provenance|::DEP_SCOPE_PRODUCT);
+    require_true(forward.status == |retained|::RETAINED_OK && forward.receiving_source_id == 9);
+    let reverse: |retained|::ReceivingFileLookup = |retained|::find_receiving_file(@build[..], product[0], |provenance|::DEP_SCOPE_BUILD);
+    require_true(reverse.status == |retained|::RETAINED_OK && reverse.receiving_source_id == 5);
+
+    // Toolchain origins can cross scopes, but cannot replace one another.
+    product[0].origin_kind = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    require_true(|retained|::find_receiving_file(@product[..], original, |provenance|::DEP_SCOPE_PRODUCT).status == |retained|::RETAINED_MISSING_SOURCE);
+    product[0].origin_kind = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    product[0].source_digest_id = 4243;
+    require_true(|retained|::find_receiving_file(@product[..], original, |provenance|::DEP_SCOPE_PRODUCT).status == |retained|::RETAINED_MISSING_SOURCE);
 }

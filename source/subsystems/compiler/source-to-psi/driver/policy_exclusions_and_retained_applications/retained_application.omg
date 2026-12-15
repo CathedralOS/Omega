@@ -7,15 +7,16 @@ retained Product operand applications from:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-public const SCOPE_BUILD: u8 = 0u8;
-public const SCOPE_PRODUCT: u8 = 1u8;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
 
-public const ORIGIN_USER: u8 = 0u8;
-public const ORIGIN_TOOLCHAIN_LIBRARY: u8 = 1u8;
-public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = 2u8;
-
-public const STRATUM_BASE: u8 = 0u8;
-public const STRATUM_GENERATED: u8 = 1u8;
+public const SCOPE_BUILD: u8 = |provenance|::DEP_SCOPE_BUILD;
+public const SCOPE_PRODUCT: u8 = |provenance|::DEP_SCOPE_PRODUCT;
+public const ORIGIN_USER: u8 = |custody|::SOURCE_ORIGIN_USER;
+public const ORIGIN_TOOLCHAIN_LIBRARY: u8 = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT;
+public const STRATUM_BASE: u8 = |custody|::STRATUM_BASE;
+public const STRATUM_GENERATED: u8 = |custody|::STRATUM_CURRENT_ACTIVATION_EXT;
 
 public const RETAINED_OK: u8 = 0u8;
 public const RETAINED_MISSING_SOURCE: u8 = 1u8;
@@ -70,7 +71,7 @@ public machine origin_is_toolchain(
 ) -> bool
     reaches none
 {
-    origin_kind == ORIGIN_TOOLCHAIN_LIBRARY || origin_kind == ORIGIN_TOOLCHAIN_CONTRACT
+    |custody|::source_origin_is_toolchain(origin_kind)
 }
 
 public machine source_file_matches_ignoring_id(
