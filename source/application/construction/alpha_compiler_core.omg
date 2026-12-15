@@ -251,7 +251,9 @@ public data CompilerState {
     out: [u8; 393216];
     out_len: u64;
     comparison_end: u64;
-    comparison_patch: u64;
+    comparison_start: u64;
+    comparison_equality: bool;
+    comparison_reverse: bool;
     comparison_inverted: bool;
     pending_push: u64;
     pos: u64;
@@ -6409,6 +6411,10 @@ machine emit_comparison(
         },
         _ -> {}
     };
+    // Preload the taken value in scratch r2 while both operands are
+    // live. Only the fallthrough path overwrites it before the join.
+    let start: u64 = st.out_len;
+    emit_imm(st, 2, (!invert) as u64);
     // A high unsigned word exceeds every narrower integer, including
     // a negative i32 with the same bit pattern. Otherwise signed order
     // suffices. Route this exceptional case to the same Boolean labels.
@@ -6429,20 +6435,20 @@ machine emit_comparison(
         true -> patch_here(st, high),
         _ -> {}
     };
-    emit_imm(st, 0, invert as u64);
-    let end: u64 = emit_jmp(st, 0);
+    emit_imm(st, 2, invert as u64);
     patch_here(st, branch);
     match high != 0 && take_high {
         true -> patch_here(st, high),
         _ -> {}
     };
-    emit_imm(st, 0, (!invert) as u64);
-    patch_here(st, end);
+    emit_rr(st, OP_MOV, 0, 2);
     // Mixed signed and unsigned comparisons have a second branch
     // into these labels. Keep their materialized result intact.
     match high == 0 {
         true -> {
-            st.comparison_patch = branch;
+            st.comparison_start = start;
+            st.comparison_equality = equality;
+            st.comparison_reverse = reverse;
             st.comparison_inverted = invert;
             st.comparison_end = st.out_len;
         },
@@ -6452,18 +6458,21 @@ machine emit_comparison(
 }
 
 // Only an immediately consumed comparison can discard its Boolean
-// loads. A join (including && and ||) clears comparison_end. Keep
-// everything through the comparison target, including any sign bias.
+// loads. A join (including && and ||) clears comparison_end. Emit
+// the branch in place of the preload, preserving any sign bias.
 public machine emit_arm_skip(
     st: @mutable CompilerState,
     op: u8
 ) -> u64 {
     let end: u64 = st.comparison_end;
-    let branch: u64 = st.comparison_patch;
+    let start: u64 = st.comparison_start;
     st.comparison_end = 0;
-    transition end != 0 && end == st.out_len && branch <= LAST_WORD {
+    transition end != 0 && end == st.out_len && start < end {
         true -> {
-            st.out_len = branch + 8;
+            let equality: bool = st.comparison_equality;
+            let reverse: bool = st.comparison_reverse;
+            st.out_len = start;
+            let branch: u64 = comparison_branch(st, equality, reverse);
             // A taken comparison produces !inverted. If that skips
             // the arm, patch it directly. Otherwise jump past the miss.
             transition (op == OP_JZ) == st.comparison_inverted {

@@ -2213,6 +2213,35 @@ machine main() -> u8 {{
             check_resolution(native, rebuilt, packet, 0, 42, f"{expr} {pattern}")
 
 
+def verify_comparison_values(native: Path, rebuilt: Path) -> None:
+    # Store both results before the transition. The second comparison
+    # reuses the same scratch register and must leave the first intact.
+    for lt, left, rt, right in (
+        ("u64", 9223372036854775808, "u64", 9223372036854775807),
+        ("i32", -1, "i32", -1),
+        ("i32", -1, "u64", 18446744073709551615),
+        ("u64", 7, "i32", 8),
+    ):
+        for op, value, reverse in (
+            ("==", left == right, right == left), ("!=", left != right, right != left),
+            ("<", left < right, right < left), (">", left > right, right > left),
+            ("<=", left <= right, right <= left), (">=", left >= right, right >= left),
+        ):
+            source = f"""
+machine main() -> u8 {{
+    let a: {lt} = {left};
+    let b: {rt} = {right};
+    let first: bool = a {op} b;
+    let second: bool = b {op} a;
+    transition first == {str(value).lower()} && second == {str(reverse).lower()} {{
+        true -> 42, _ -> 1
+    }}
+}}
+"""
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, 0, 42, source)
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2731,6 +2760,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_constant_limits(binary, g2_exe)
         verify_short_circuit_calls(binary, g2_exe)
         verify_comparison_arms(binary, g2_exe)
+        verify_comparison_values(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)
