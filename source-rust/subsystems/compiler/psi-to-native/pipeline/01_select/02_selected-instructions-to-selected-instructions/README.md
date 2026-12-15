@@ -39,6 +39,44 @@ scratch; completed inter-stage facts belong to the representation.
 [Choosing when to share an intermediate value](src/aegraph/README.md) explains
 how instruction selection compares plans and what the measurements support.
 
+## Measuring arithmetic scheduling before allocation
+
+Issuing an independent multiply early can hide a dependency delay while
+keeping more products live. The optional `schedule-research` feature lets
+an x86-64 Build that selects `SelectedPressureAwareScheduling` compare
+three alternatives in place of that pass. Use separate caches and outputs.
+Unset or unrecognized `OMEGA_RESEARCH_SCHEDULE` values leave the usual pass
+in place.
+
+- `original` keeps the incoming order as a control.
+- `near` considers up to four rows beyond the first pending instruction.
+- `height` considers the entire window of up to 32 movable instructions.
+
+For a single-machine comparison, set `OMEGA_RESEARCH_SCHEDULE_MACHINE` to
+the numeric machine ID in the baseline optimizer report. Other functions
+keep incoming order. Match IDs again after changing the Build or compiler.
+An invalid ID string falls back to the usual pass.
+
+The model issues one instruction per cycle. It favors the earliest ready
+operation, then the longest remaining dependency path, then original order.
+It charges three cycles for wrapping word multiplication and one for other
+admitted arithmetic. These weights describe the experiment, not measured
+hardware latencies. Moving instructions alone preserves the true dependency
+graph. Changes in physical homes and spill recovery can alter it later.
+
+The experiment only visits single-block functions with up to 1,024 rows.
+Calls, memory, unsupported operations, fixed or tied operands and implicit
+accesses split windows. The last clobber of each unit stays fixed. Each
+permutation must independently preserve all register conflicts before the
+stage renumbers instructions. An optimizer report records each changed
+function with `schedule arithmetic windows=`. Compare the emitted binaries
+and execution time with and without the allocator's
+[`allocation-research` retention modes](../../02_allocate/03_selected-instructions-to-bound-framed-machine/README.md#compare-accumulator-spill-priorities).
+
+```sh
+timeout 600 mbx test -p selected-instructions-to-selected-instructions --features schedule-research --lib pressure_order < /dev/null
+```
+
 ## Finding connected word reductions
 
 Enable `SelectedReductionReassociation` and call
