@@ -548,26 +548,33 @@ machine zero_field_scalar(
         false -> |vals|::zero_val(),
         true ->
             match field.field_type {
-                |sfield|::FieldType::Scalar { value } ->
-                    match value.tag {
-                        |places|::SCALAR_BOOLEAN -> |vals|::bool_val(false),
-                        |places|::SCALAR_INTEGER -> |vals|::int_val_from_type(value, 0, 0),
-                        |places|::SCALAR_IEEE_FLOAT -> float_zero(value.sub_tag),
-                        _ -> |vals|::zero_val()
-                    },
+                |sfield|::FieldType::Scalar { value } -> zero_scalar_for_type(value),
                 |sfield|::FieldType::IeeeFloat { format } -> float_zero(format),
                 _ -> |vals|::zero_val()
             }
     }
+}
 
-    machine float_zero(
-        format: u8
-    ) -> |vals|::ScalarVal {
-        match format {
-            |places|::FLOAT_BINARY32 -> |vals|::float32_val(0),
-            |places|::FLOAT_BINARY64 -> |vals|::float64_val(0),
-            _ -> |vals|::zero_val()
-        }
+// A missing scalar cell in zeroed storage has the declared scalar type.
+// Unit is a refusal sentinel for types without a scalar zero, such as a callable.
+machine zero_scalar_for_type(
+    value: |places|::ScalarTypeWire
+) -> |vals|::ScalarVal {
+    match value.tag {
+        |places|::SCALAR_BOOLEAN -> |vals|::bool_val(false),
+        |places|::SCALAR_INTEGER -> |vals|::int_val_from_type(value, 0, 0),
+        |places|::SCALAR_IEEE_FLOAT -> float_zero(value.sub_tag),
+        _ -> |vals|::zero_val()
+    }
+}
+
+machine float_zero(
+    format: u8
+) -> |vals|::ScalarVal {
+    match format {
+        |places|::FLOAT_BINARY32 -> |vals|::float32_val(0),
+        |places|::FLOAT_BINARY64 -> |vals|::float64_val(0),
+        _ -> |vals|::zero_val()
     }
 }
 
@@ -2384,9 +2391,9 @@ machine exec_op_payload(
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, pl.binding.path);
                     let val: |vals|::ScalarVal = match cell.found {
                         true -> cell.val,
-                        false -> |vals|::int_val_from_type(sres_ty, 0u64, 0u64)
+                        false -> zero_scalar_for_type(sres_ty)
                     };
-                    match |st|::frame_set_scalar(vm, sres_id, val) {
+                    match val.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, val) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 51u8 })
                     }
@@ -2411,9 +2418,9 @@ machine exec_op_payload(
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
                     let val: |vals|::ScalarVal = match cell.found {
                         true -> cell.val,
-                        false -> |vals|::int_val_from_type(sres_ty, 0u64, 0u64)
+                        false -> zero_scalar_for_type(sres_ty)
                     };
-                    match |st|::frame_set_scalar(vm, sres_id, val) {
+                    match val.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, val) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 53u8 })
                     }
