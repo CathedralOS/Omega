@@ -2159,6 +2159,18 @@ machine check_instruction(
                                         verdict
                                     );
                                     check_preconditions(program, typed, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, verdict);
+                                    // These are conditional facts on normal continuation. The module
+                                    // verdict also checks the selected callee, including recursive exits.
+                                    let callee_slot: u64 = (callee_id - 1u32) as u64;
+                                    match |cverdict|::is_ok(verdict) && !program.residual_ensures[callee_slot] && callee.return_type == inst.type_id {
+                                        true ->
+                                            match program.result_ranges[callee_slot] {
+                                                |lpir|::EntryRange::Unsigned { minimum, maximum } ->
+                                                    |cverdict|::set_value_bounds(verdict, inst_id, minimum, maximum),
+                                                _ -> {}
+                                            },
+                                        false -> {}
+                                    };
                                     let caller: CrashContract = contract_for(workspace, machine_idx);
                                     let called: CrashContract = contract_for(workspace, callee_id);
                                     match {
@@ -2365,6 +2377,29 @@ machine scan_for_cyclic_block(
     }
 }
 
+// Every normal exit must establish the entire declared interval. A residual
+// fact is an obligation for which this checker has no proof.
+machine proves_result(
+    program: @|lpir|::LoweredProgram,
+    machine_id: u32,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let owner: u64 = machine_id as u64;
+    let value: u64 = value_id as u64;
+    transition {
+        owner == 0 || owner > program.result_ranges.length || owner > program.residual_ensures.length -> false,
+        program.residual_ensures[owner - 1] -> false,
+        _ ->
+            match program.result_ranges[owner - 1] {
+                |lpir|::EntryRange::Unrestricted -> true,
+                |lpir|::EntryRange::Unsigned { minimum, maximum } ->
+                    value > 0 && value <= |lpir|::MAX_LOWERED_INSTS && verdict.value_has_bounds[value - 1] && verdict.value_min[value - 1] >= minimum
+                        && verdict.value_max[value - 1] <= maximum && verdict.value_min[value - 1] <= verdict.value_max[value - 1]
+            }
+    }
+}
+
 machine check_block(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -2408,6 +2443,10 @@ machine check_block(
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: CrashContract = contract_for(workspace, machine_idx);
+                    match workspace.normal_path && !proves_result(program, machine_idx, blk.term_val_a, verdict) {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_POSTCONDITION, machine_idx, block_id, 0, 0),
+                        false -> {}
+                    };
                     match workspace.normal_path && routes.guaranteed {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_NORMAL_RETURN, machine_idx, block_id, 0, 0),
                         false -> {}

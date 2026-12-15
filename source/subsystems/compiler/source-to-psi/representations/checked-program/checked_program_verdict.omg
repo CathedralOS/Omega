@@ -28,6 +28,7 @@ public const CHECK_REFUSAL_UNCOVERED_CRASH: u8 = 16;
 public const CHECK_REFUSAL_NORMAL_RETURN: u8 = 17;
 
 public const CHECK_REFUSAL_PRECONDITION: u8 = 18;
+public const CHECK_REFUSAL_POSTCONDITION: u8 = 19;
 
 public data CheckRefusal [copy] {
     kind: u8;

@@ -9,3 +9,7 @@
 [Call checking](check_calls.omg) can use a [lowered write footprint](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md) for a matching whole reborrow of the original parameter. The borrow and parent must have exact, unaliased roots. The checker retains only the scalar slots that lowering proved disjoint from all possible writes. Other fields lose their facts.
 
 Unclassified calls and projections keep whole-root invalidation. The ordinary loan, case, invariant and parameter-write checks still apply.
+
+## Unsigned result promises
+
+[Return checking](check_lowered.omg) requires the returned value's entire known interval to fit inside the [declared result interval](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#unsigned-result-promises) at every reachable normal exit. An unknown interval or an outstanding guarantee fails the proof. On normal continuation from a call the declared interval belongs to the call value. The module verdict also requires the selected callee to pass its own exit checks.

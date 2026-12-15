@@ -17,3 +17,7 @@ Forwarding preserves byte offsets. The union of writes in every reachable body i
 The projection covers flat, non-overlapping records up to 64 bytes and 16 slots. Each scalar slot uses its resolved offset and width. Array slots and unsupported layouts cannot retain facts through this mechanism. A worklist can hold 32 reachable declarations. Calls with a previously closed projection intersect their retained masks.
 
 The [checker](../../03_check/06_lowered-program-to-checked-program/README.md) still checks each body separately.
+
+## Unsigned result promises
+
+[Contract lowering](parameter_bounds.omg) intersects comparisons against prepared unsigned constants. A parameter's entry interval comes from `requires`. An `ensures` clause instead constrains the machine's result on normal exits. Only the resolved return subject can narrow this interval. A parameter named `result` keeps its own identity. Unsupported or contradictory guarantees leave an outstanding obligation for [return checking](../../03_check/06_lowered-program-to-checked-program/README.md#unsigned-result-promises).

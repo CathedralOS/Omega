@@ -172,6 +172,8 @@ public data LoweredProgram {
     identities: [ParameterIdentity; MAX_PARAMETER_IDENTITIES];
     identity_count: u64;
     // Predicates outside the supported intervals and identities remain owed.
+    result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
+    residual_ensures: [bool; MAX_LOWERED_MACHINES];
     residual_requires: [bool; MAX_LOWERED_MACHINES];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
@@ -218,6 +220,8 @@ public machine init_lowered_program(
     program.literal_count = 0;
     program.machine_count = 0u32;
     program.identity_count = 0;
+    program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
+    program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.local_count = 0u32;

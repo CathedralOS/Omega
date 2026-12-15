@@ -22,7 +22,11 @@ keep the original direct dependencies between them, even without a matching
 import. Accessing a field through another package can require its declaring
 package. For example, compiler_build reads BuildSourceSelection.source_id
 through the planner and needs inputs/anonymous-owner. Verify every retained
-path exists before compiling the group.
+path exists before compiling the group. Include the root in this check.
+For ParameterBoundsTests the lower_source_batch walk reads SourceId.index,
+so the source-to-psi root must keep its direct foundation/source-text edge.
+Compare the original direct edges whose endpoints remain against the scoped
+manifest after adding the test registration and provider grants.
 Preserve provider selections, bindings and bundled grants in dependency
 manifests. For the CLI, keep application/host_cpu/build.omg intact. Its
 HostCpu::capture implementation needs Build::select_provider even when
