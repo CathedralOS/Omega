@@ -16,6 +16,7 @@
 // - Sets `verdict.admitted = true` ONLY when every check passes with zero refusals
 //   and canonical `conclude_verdict` returns `VERDICT_ACCEPTED`.
 
+use branch_bounds.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
@@ -77,6 +78,7 @@ data MachineCheckWorkspace {
     dom_mask: [u64; MAX_MACHINE_BLOCKS];
     block_checked: [bool; MAX_MACHINE_BLOCKS];
     normal_entry: [bool; MAX_MACHINE_BLOCKS];
+    branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
     normal_path: bool;
     exit_init: [bool; MAX_BLOCK_LOCAL_SLOTS];
     exit_has_bounds: [bool; MAX_BLOCK_LOCAL_SLOTS];
@@ -478,9 +480,26 @@ machine merge_predecessor_local_states(
                             true -> |s6_reach|::reached_established(0u64),
                             false -> |s6_reach|::reached_unestablished()
                         };
-                        let pred_has_bounds: bool = workspace.exit_has_bounds[cell_slot];
-                        let pred_min: u64 = workspace.exit_min[cell_slot];
-                        let pred_max: u64 = workspace.exit_max[cell_slot];
+                        // Restrict this predecessor on the edge that actually reaches
+                        // the join. Its stored exit remains common to both successors.
+                        let edge: u64 = workspace.incoming_edges[edge_index];
+                        let target: u64 = match edge > 0 && edge <= workspace.cfg_edges.length {
+                            true -> workspace.cfg_edges[edge - 1].target_block,
+                            false -> 0
+                        };
+                        let range: |branch_bounds|::Interval = |branch_bounds|::narrow(
+                            workspace.branches[pred_slot],
+                            target,
+                            global_slot + 1,
+                            |branch_bounds|::Interval {
+                                known: workspace.exit_has_bounds[cell_slot],
+                                minimum: workspace.exit_min[cell_slot],
+                                maximum: workspace.exit_max[cell_slot]
+                            }
+                        );
+                        let pred_has_bounds: bool = range.known;
+                        let pred_min: u64 = range.minimum;
+                        let pred_max: u64 = range.maximum;
                         let pred_mask: u64 = workspace.exit_kb_mask[cell_slot];
                         let pred_val: u64 = workspace.exit_kb_value[cell_slot];
                         let pred_width: u32 = workspace.exit_kb_width[cell_slot];
@@ -2492,6 +2511,8 @@ public machine check_lowered_program(
                                 );
                                 match |cverdict|::is_ok(verdict) {
                                     true -> {
+                                        let block: |lpir|::LoweredBlock = program.blocks[block_start + block_local_slot];
+                                        workspace.branches[block_local_slot] = |branch_bounds|::read(program, typed, verdict, block, block_start);
                                         snapshot_block_exit_states(local_start as u64, local_count as u64, block_local_slot, states, workspace);
                                         workspace.block_checked[block_local_slot] = true;
                                         match verdict.checked_block_count < 4294967295u32 {

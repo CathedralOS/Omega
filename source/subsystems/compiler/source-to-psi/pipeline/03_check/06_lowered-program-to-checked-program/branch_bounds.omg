@@ -1,0 +1,177 @@
+// A comparison constrains each of its operands on the chosen edge.
+// Derive the constraint from the checked SSA operands. Repeated reads can
+// reuse it only while the local denotes that same value.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {stage06_proof_counterexample}/known_bits.omg as bits;
+
+public data Interval [copy] {
+    known: bool;
+    minimum: u64;
+    maximum: u64;
+}
+
+public data Operand [copy] {
+    local: u32;
+    range: Interval;
+}
+
+public data Branch [copy] {
+    positive: u64;
+    negative: u64;
+    op: u8;
+    left: Operand;
+    right: Operand;
+}
+
+machine operand(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    id: u32
+) -> Operand {
+    let index: u64 = id as u64;
+    transition index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && index <= verdict.value_has_bounds.length {
+        false -> Operand { .. },
+        true -> {
+            let slot: u64 = index - 1;
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            let ty: u32 = inst.type_id;
+            let width: u32 = |types|::type_data_b(@typed.pool, ty);
+            let limit: u64 = |bits|::all_bits_u64(width);
+            let local: u64 = inst.arg_a as u64;
+            let stable: bool = inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= program.local_count as u64 && local <= program.locals.length
+                && !program.locals[local - 1].is_mutable && program.locals[local - 1].type_id == ty;
+            let storage: u32 = match stable {
+                true -> inst.arg_a,
+                false -> 0
+            };
+            transition {
+                |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_INT || |types|::type_data_a(@typed.pool, ty) != 0 || width == 0 || width > 64 ->
+                    Operand { .. },
+                verdict.value_has_bounds[slot] && verdict.value_min[slot] <= verdict.value_max[slot] && verdict.value_max[slot] <= limit ->
+                    Operand {
+                        local: storage,
+                        range: Interval {
+                            known: true,
+                            minimum: verdict.value_min[slot],
+                            maximum: verdict.value_max[slot]
+                        }
+                    },
+                inst.op == |ir|::OP_CONST_UINT -> Operand { .. },
+                _ -> Operand {
+                        local: storage,
+                        range: Interval { known: true, maximum: limit, .. }
+                    }
+            }
+        }
+    }
+}
+
+public machine read(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    verdict: @|checks|::CheckedProgramVerdict,
+    block: |ir|::LoweredBlock,
+    first: u64
+) -> Branch {
+    let condition: u64 = block.term_val_a as u64;
+    let yes: u64 = block.term_target_true as u64;
+    let no: u64 = block.term_target_false as u64;
+    transition block.terminator_kind == |ir|::TERM_BRANCH && yes != no && yes > first && no > first && condition > 0 && condition <= program.inst_count as u64
+            && condition <= program.insts.length {
+        false -> Branch { .. },
+        true -> {
+            let test: |ir|::LoweredInst = program.insts[condition - 1];
+            let op: u8 = test.op;
+            transition test.type_id == |types|::TYPE_BOOL && (op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE
+                    || op == |ir|::OP_GT || op == |ir|::OP_GE) {
+                false -> Branch { .. },
+                true ->
+                    Branch {
+                        positive: yes - first,
+                        negative: no - first,
+                        op: op,
+                        left: operand(program, typed, verdict, test.arg_a),
+                        right: operand(program, typed, verdict, test.arg_b)
+                    }
+            }
+        }
+    }
+}
+
+// Normalize both operand orders and both edges to the possible orderings
+// of this local against the other operand. A disequality can remove an
+// endpoint, but a hole in the middle is not representable by one interval.
+public machine narrow(
+    branch: Branch,
+    destination: u64,
+    local: u64,
+    prior: Interval
+) -> Interval {
+    let left: bool = (branch.left.local as u64) == local;
+    let right: bool = (branch.right.local as u64) == local;
+    let positive: bool = destination == branch.positive;
+    transition {
+        !branch.left.range.known || !branch.right.range.known || left == right -> prior,
+        !positive && destination != branch.negative -> prior,
+        _ -> {
+            let value: Interval = match left {
+                true -> branch.left.range,
+                false -> branch.right.range
+            };
+            let other: Interval = match left {
+                true -> branch.right.range,
+                false -> branch.left.range
+            };
+            let less: bool = (branch.op == |ir|::OP_LT || branch.op == |ir|::OP_LE || branch.op == |ir|::OP_NE) == positive;
+            let greater: bool = (branch.op == |ir|::OP_GT || branch.op == |ir|::OP_GE || branch.op == |ir|::OP_NE) == positive;
+            let equal: bool = (branch.op == |ir|::OP_EQ || branch.op == |ir|::OP_LE || branch.op == |ir|::OP_GE) == positive;
+            let may_lower: bool = match left {
+                true -> less,
+                false -> greater
+            };
+            let may_higher: bool = match left {
+                true -> greater,
+                false -> less
+            };
+            let low: u64 = match prior.known && prior.minimum > value.minimum {
+                true -> prior.minimum,
+                false -> value.minimum
+            };
+            let high: u64 = match prior.known && prior.maximum < value.maximum {
+                true -> prior.maximum,
+                false -> value.maximum
+            };
+            let point: bool = other.minimum == other.maximum;
+            let floor: u64 = match !may_lower && low < other.minimum {
+                true -> other.minimum,
+                false -> low
+            };
+            let ceiling: u64 = match !may_higher && high > other.maximum {
+                true -> other.maximum,
+                false -> high
+            };
+            let exclude_floor: bool = !equal && (!may_lower || point) && floor == other.minimum;
+            let exclude_ceiling: bool = !equal && (!may_higher || point) && ceiling == other.maximum;
+            transition {
+                floor > ceiling || (floor == ceiling && (exclude_floor || exclude_ceiling)) -> prior,
+                _ -> {
+                    let minimum: u64 = match exclude_floor && floor < ceiling {
+                        true -> floor + 1,
+                        false -> floor
+                    };
+                    let maximum: u64 = match exclude_ceiling && ceiling > floor {
+                        true -> ceiling - 1,
+                        false -> ceiling
+                    };
+                    match minimum <= maximum {
+                        true -> Interval { known: true, minimum: minimum, maximum: maximum },
+                        false -> prior
+                    }
+                }
+            }
+        }
+    }
+}
