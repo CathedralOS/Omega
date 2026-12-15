@@ -1396,3 +1396,73 @@ public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
     );
     require_true(overflow_res.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
 }
+
+public machine test_root_modules_fail_closed_on_unknown_tags()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // 1. admission_and_classicality: unknown rule IDs, unknown route tags, unknown sign tags.
+    require_true(|bd|::accepted_rule_foundation(99u8) == |bd|::FOUNDATION_CLASSICAL);
+    let auth: |bd|::AuthorizedAdmission = |bd|::AuthorizedAdmission { site: 1u64, kind: 0u8, authority_identity: 1u64 };
+    let authorized: |bd|::ObligationClass = |bd|::ObligationClass { is_admission_authorized: true, authorized: auth };
+    let ev: |bd|::AdmissionEvidence = |bd|::AdmissionEvidence { site: 1u64, kind: 0u8, authority_identity: 1u64 };
+    require_true(|bd|::check_non_derivation_route(|bd|::ROUTE_KERNEL_DERIVED, false, authorized, ev) == |bd|::EVIDENCE_OK);
+    require_true(|bd|::check_non_derivation_route(9u8, false, authorized, ev) == |bd|::EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE);
+    require_true(!|bd|::fixed_carrier_min(9u8, 8u8).valid);
+    require_true(!|bd|::fixed_carrier_max(9u8, 8u8).valid);
+
+    // 2. affine_prefix_and_mapping: unknown EndpointStep kind fails closed.
+    let bad_aff_step: [|apm|::EndpointStep; 1] = [|apm|::EndpointStep { kind: 99u8, value: 1i64 }];
+    require_true(|apm|::walk_affine_endpoint_steps(false, 0i64, 255i64, false, true, 0i64, @bad_aff_step[..]).status == |apm|::AFF_ERR_INVALID_RANGE);
+
+    // 3. ieee_and_shift_cast_chains: unknown shift direction fails closed.
+    let bad_shift_dir: [|isc|::ShiftChainStep; 1] = [|isc|::ShiftChainStep { definition_axiom: 1u32, direction: 9u8, value_carrier: 2u8, operand_val: 100u32, next_val: 101u32, count: 1u16 }];
+    require_true(|isc|::check_shift_chain_steps(100u32, 101u32, 2u8, 32u16, @bad_shift_dir[..]) == |isc|::CHAIN_ERR_MISMATCH);
+
+    // 4. wrapping_forbidden_and_truth: unknown WrapRingNode kind, AffineBranchStep op, TruthImageStep kind.
+    let bad_wrap_nodes: [|wft|::WrapRingNode; 2] = [
+        |wft|::WrapRingNode { kind: |wft|::WRAP_LIT, left: 0u16, right: 0u16, val: 1i64 },
+        |wft|::WrapRingNode { kind: 99u8, left: 0u16, right: 0u16, val: 0i64 }
+    ];
+    require_true(!|wft|::project_wrap_ring_poly(@bad_wrap_nodes[..], 1u16, 8u16).ok);
+    let bad_branch: [|wft|::AffineBranchStep; 1] = [|wft|::AffineBranchStep { op: 99u8, literal: 1i64 }];
+    require_true(!|wft|::compose_affine_branch(@bad_branch[..]).ok);
+    let bad_truth: [|wft|::TruthImageStep; 1] = [|wft|::TruthImageStep { kind: 99u8, value: 0i64 }];
+    require_true(|wft|::compute_affine_truth_bounds(false, 0i64, 255i64, @bad_truth[..]).status == |wft|::TRUTH_ERR_NO_TOTAL_IMAGE);
+
+    // 5. kernel_decision_rules: unknown relation, unknown op kinds, OOB operands, out-of-mask state bits.
+    let good_bw: [|kdr|::BitwiseOp; 1] = [|kdr|::BitwiseOp { kind: |kdr|::BW_CONST, a: 0u8, b: 0u8, const_val: 0u64 }];
+    require_true(|kdr|::decide_bitwise_relation(9u8, 8u16, false, 1u8, @good_bw[..], 0u8, 0u8) == |kdr|::KERNEL_DECIDE_LIMIT);
+    let bad_bw_kind: [|kdr|::BitwiseOp; 2] = [
+        |kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 0u8, b: 0u8, const_val: 0u64 },
+        |kdr|::BitwiseOp { kind: 9u8, a: 0u8, b: 0u8, const_val: 0u64 }
+    ];
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 8u16, false, 1u8, @bad_bw_kind[..], 1u8, 1u8) == |kdr|::KERNEL_DECIDE_LIMIT);
+    let bad_bw_oob: [|kdr|::BitwiseOp; 1] = [|kdr|::BitwiseOp { kind: |kdr|::BW_ATOM, a: 3u8, b: 0u8, const_val: 0u64 }];
+    require_true(|kdr|::decide_bitwise_relation(|kdr|::REL_EQ, 8u16, false, 1u8, @bad_bw_oob[..], 0u8, 0u8) == |kdr|::KERNEL_DECIDE_LIMIT);
+
+    let bad_add_terms: [|kdr|::AdditiveOp; 2] = [
+        |kdr|::AdditiveOp {
+            kind: |kdr|::ADD_ATOM,
+            a: 0u8,
+            b: 0u8,
+            carry_bit: 0u16,
+            literal_val: 0u64
+        },
+        |kdr|::AdditiveOp {
+            kind: 9u8,
+            a: 0u8,
+            b: 0u8,
+            carry_bit: 1u16,
+            literal_val: 0u64
+        }
+    ];
+    let ok_add_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 0u8, right: 0u8, state_bit: 2u16 }];
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @bad_add_terms[..], @ok_add_cmps[..], 0u16, 2u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+
+    let ok_add_terms: [|kdr|::AdditiveOp; 1] = [|kdr|::AdditiveOp { kind: |kdr|::ADD_ATOM, a: 0u8, b: 0u8, carry_bit: 0u16, literal_val: 0u64 }];
+    let bad_add_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: 9u8, left: 0u8, right: 0u8, state_bit: 1u16 }];
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @ok_add_terms[..], @bad_add_cmps[..], 0u16, 1u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+    let oob_bit_cmps: [|kdr|::AdditiveCmp; 1] = [|kdr|::AdditiveCmp { rel: |kdr|::REL_EQ, left: 0u8, right: 0u8, state_bit: 16u16 }];
+    require_true(|kdr|::decide_additive_dfa(8u16, false, 1u8, 2u8, @ok_add_terms[..], @oob_bit_cmps[..], 0u16, 1u16) == |kdr|::KERNEL_DECIDE_LIMIT);
+}

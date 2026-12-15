@@ -74,7 +74,11 @@ public machine accepted_rule_foundation(
         22u8 -> FOUNDATION_CONSTRUCTIVE,
         23u8 -> FOUNDATION_CONSTRUCTIVE,
         38u8 -> FOUNDATION_CONSTRUCTIVE,
-        _ -> FOUNDATION_CONSTRUCTIVE_DECIDABLE
+        _ ->
+            match rule <= 38u8 {
+                true -> FOUNDATION_CONSTRUCTIVE_DECIDABLE,
+                _ -> FOUNDATION_CLASSICAL
+            }
     }
 }
 
@@ -156,6 +160,8 @@ public machine check_non_derivation_route(
     evidence: AdmissionEvidence
 ) -> u8 {
     match route_tag {
+        0u8 -> EVIDENCE_OK,
+        1u8 -> EVIDENCE_OK,
         2u8 ->
             match has_primitive_derivation || !class.is_admission_authorized {
                 true -> EVIDENCE_ERR_ADMISSION_CANNOT_REPLACE_DERIVATION,
@@ -166,7 +172,7 @@ public machine check_non_derivation_route(
                     }
             },
         3u8 -> EVIDENCE_ERR_SOURCE_CHECKED_OUTSIDE_OPERATION,
-        _ -> EVIDENCE_OK
+        _ -> EVIDENCE_ERR_ADMISSION_NOT_ACCEPTED_BY_PROFILE
     }
 }
 
@@ -197,12 +203,13 @@ public machine fixed_carrier_min(
 ) -> SignedEndpoint {
     match bits >= 1u8 && bits <= 64u8 {
         true ->
-            match sign == SIGN_UNSIGNED {
-                true -> SignedEndpoint { valid: true, is_negative: false, magnitude: 0u64 },
-                _ -> {
+            match sign {
+                0u8 -> SignedEndpoint { valid: true, is_negative: false, magnitude: 0u64 },
+                1u8 -> {
                     let shift: u64 = (bits - 1u8) as u64;
                     SignedEndpoint { valid: true, is_negative: true, magnitude: 1u64 << shift }
-                }
+                },
+                _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
             },
         _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
     }
@@ -214,8 +221,8 @@ public machine fixed_carrier_max(
 ) -> SignedEndpoint {
     match bits >= 1u8 && bits <= 64u8 {
         true ->
-            match sign == SIGN_UNSIGNED {
-                true ->
+            match sign {
+                0u8 ->
                     match bits == 64u8 {
                         true -> SignedEndpoint {
                                 valid: true,
@@ -231,14 +238,15 @@ public machine fixed_carrier_max(
                             }
                         }
                     },
-                _ -> {
+                1u8 -> {
                     let shift: u64 = (bits - 1u8) as u64;
                     SignedEndpoint {
                         valid: true,
                         is_negative: false,
                         magnitude: (1u64 << shift) - 1u64
                     }
-                }
+                },
+                _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
             },
         _ -> SignedEndpoint { valid: false, is_negative: false, magnitude: 0u64 }
     }
@@ -350,8 +358,7 @@ public machine excerpt_render_bytes(
                 dst[i] = src[i];
                 copy_n(src, dst, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

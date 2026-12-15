@@ -253,8 +253,7 @@ public machine project_wrap_ring_poly(
                 table[i] = ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 };
                 init_table(table, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -334,7 +333,7 @@ public machine project_wrap_ring_poly(
                             true -> poly_sub(table[n.left as u64], table[n.right as u64], mask),
                             _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
                         },
-                    _ ->
+                    5u8 ->
                         match (n.left as u64) < i && (n.right as u64) < i {
                             true -> {
                                 let lp: ModPoly4 = table[n.left as u64];
@@ -353,13 +352,13 @@ public machine project_wrap_ring_poly(
                                 }
                             },
                             _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
-                        }
+                        },
+                    _ -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 }
                 };
                 table[i] = res;
                 eval_dag(nodes, mask, table, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -422,8 +421,8 @@ public machine compose_affine_branch(
             true -> {
                 let idx: u64 = rem - 1u64;
                 let st: AffineBranchStep = steps[idx];
-                match coeff < -2147483647i64 || coeff > 2147483647i64 || offset < -2147483647i64 || offset > 2147483647i64 || st.literal < -2147483647i64
-                        || st.literal > 2147483647i64 {
+                match st.op > BRANCH_MUL || coeff < -2147483647i64 || coeff > 2147483647i64 || offset < -2147483647i64 || offset > 2147483647i64
+                        || st.literal < -2147483647i64 || st.literal > 2147483647i64 {
                     true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
                     _ -> {
                         let sc: i64 = match st.op == BRANCH_MUL {
@@ -706,7 +705,12 @@ public machine compute_affine_truth_bounds(
                                         },
                                     _ -> walk(signed, cmin, cmax, steps, i + 1u64, 0i64, st.value, true)
                                 },
-                            _ -> walk(signed, cmin, cmax, steps, i + 1u64, 0i64, 0i64, true)
+                            9u8 -> walk(signed, cmin, cmax, steps, i + 1u64, 0i64, 0i64, true),
+                            _ -> TruthBoundsResult {
+                                    status: TRUTH_ERR_NO_TOTAL_IMAGE,
+                                    min_val: 0i64,
+                                    max_val: 0i64
+                                }
                         }
                 }
             },
