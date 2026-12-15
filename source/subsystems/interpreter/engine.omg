@@ -543,7 +543,7 @@ machine index_one_structural_type(
                     let ext: |wire|::ReadU64Result = |wire|::read_u64(@mutable r, semantic);
                     transition {
                         ext.status != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
-                        |st|::register_array_extent(vm, tid, ext.value) -> INIT_OK,
+                        |st|::register_array_shape(vm, tid, elem.value, ext.value) -> INIT_OK,
                         _ -> INIT_ERR_CAPACITY
                     }
                 },
@@ -4296,6 +4296,8 @@ machine scalar_view_layout(
                 decoded.status != |codec|::CODEC_OK || width > 8u64 -> |st|::plain_layout(),
                 _ ->
                     |st|::ScalarViewLayout {
+                        array_type: 0u64,
+                        cells_per_element: 1u64,
                         byte_origin: 0u64,
                         writable: false,
                         backing_bytes: width as u8,
@@ -4303,6 +4305,41 @@ machine scalar_view_layout(
                         tag: scalar.tag,
                         sub_tag: scalar.sub_tag
                     }
+            }
+        }
+    }
+}
+
+// Fixed arrays of identical scalar leaves have no inter-element padding.
+// Reserve a path segment for the collection and for each nested index.
+machine representation_backing_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    element: u64,
+    remaining: u64
+) -> |st|::ScalarViewLayout
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> |st|::plain_layout(),
+        false -> {
+            let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, element);
+            transition {
+                shape.element == 0u64 -> scalar_view_layout(semantic, stypes, element),
+                shape.extent == 0u64 -> |st|::plain_layout(),
+                _ -> {
+                    mutable child: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, shape.element, remaining - 1u64);
+                    let cells: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, child.cells_per_element, shape.extent, 1u64);
+                    transition !cells.ok || child.tag == 0u8 {
+                        true -> |st|::plain_layout(),
+                        false -> {
+                            child.array_type = element;
+                            child.cells_per_element = cells.value;
+                            child
+                        }
+                    }
+                }
             }
         }
     }
@@ -4320,11 +4357,13 @@ machine bind_whole_representation(
         true -> lookup_elem_target_type(stypes, source.type_id),
         false -> source.type_id
     };
-    let original: |st|::ScalarViewLayout = match source.layout.backing_bytes != 0u8 {
-        true -> source.layout,
-        false -> scalar_view_layout(semantic, stypes, source_element)
-    };
     let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, whole.type_id);
+    let depth: u64 = source.path.len as u64;
+    let original: |st|::ScalarViewLayout = match {
+        source.layout.backing_bytes != 0u8 -> source.layout,
+        target.tag == 0u8 || depth >= |st|::MAX_PATH_DEPTH -> |st|::plain_layout(),
+        _ -> representation_backing_layout(semantic, stypes, vm, source_element, |vals|::wsub64(|st|::MAX_PATH_DEPTH, depth))
+    };
     let source_width: u64 = original.element_bytes as u64;
     let target_width: u64 = target.element_bytes as u64;
     transition {
@@ -4336,9 +4375,17 @@ machine bind_whole_representation(
             },
         source.kind != |st|::PLACE_HOME && source.kind != |st|::PLACE_ELEM_VIEW -> yield_op(RunEvent::Unavailable),
         original.tag == 0u8 || target.tag == 0u8 -> yield_op(RunEvent::Unavailable),
+        // A target must tile each leaf, even when it tiles the larger array.
+        target_width == 0u64 || source_width % target_width != 0u64 -> yield_op(RunEvent::Malformed { code: 144u8 }),
         _ -> {
-            let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, whole.len, source_width, target_width);
-            let start: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, whole.offset, source_width, target_width);
+            // A converted view already counts scalar elements.
+            let cells: u64 = match source.layout.backing_bytes == 0u8 {
+                true -> original.cells_per_element,
+                false -> 1u64
+            };
+            let stride: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, cells, source_width, 1u64);
+            let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(stride.ok, whole.len, stride.value, target_width);
+            let start: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(stride.ok, whole.offset, stride.value, target_width);
             transition {
                 !count.ok || !start.ok || start.value > |elem_views|::U64_MAX_EV - count.value -> yield_op(RunEvent::Malformed { code: 144u8 }),
                 _ -> {
@@ -4346,6 +4393,8 @@ machine bind_whole_representation(
                     view.layout = target;
                     view.layout.backing_bytes = original.backing_bytes;
                     view.layout.byte_origin = original.byte_origin;
+                    view.layout.array_type = original.array_type;
+                    view.layout.cells_per_element = original.cells_per_element;
                     view.offset = start.value;
                     view.len = count.value;
                     view.cap = count.value;
