@@ -1,0 +1,278 @@
+use receiver_inputs.omg as receiver;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/storage.omg;
+use {psi_artifact_codec}/canonical_publish.omg as publish;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {wire}/record_views.omg as views;
+
+public data Buffers {
+    input: |publish|::CanonicalPublishInput;
+    scratch: |publish|::CanonicalPublishScratch;
+    artifact: [u8; 16384];
+    identities: [|prefix|::IdentitySlot; 128];
+    declarations: [u8; 65536];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+    vm: |storage|::InterpreterState;
+}
+
+public data TestFunction = machine(buffers: @mutable Buffers) terminates? crashes? Trap;
+
+public machine with_buffers<const Test: TestFunction>()
+    terminates?
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    Test(@mutable buffers);
+}
+
+public trait ReceiverInputTests {
+    machine run(
+        buffers: @mutable Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Publish a unit machine borrowing a record with a nested proof policy
+// and an immutable list of immutable byte slices. Its body returns without
+// modifying the fields, so the returned record exposes the initial values.
+machine program(
+    buffers: @mutable Buffers,
+    access: u8
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::build");
+    let bytes: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Bytes");
+    let list: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::List");
+    let policy: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Policy");
+    let plan: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Plan");
+    let terms: u64 = |publish|::push_name_bytes(@mutable buffers.input, "index_expansion_terms");
+    let proof: u64 = |publish|::push_name_bytes(@mutable buffers.input, "proof");
+    let arguments: u64 = |publish|::push_name_bytes(@mutable buffers.input, "arguments");
+    buffers.input.structural_fields[0] = |publish|::PublishedStructuralField {
+        id: 1,
+        name_start: terms,
+        name_len: 21,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_UNSIGNED, width: 64 }),
+        ..
+    };
+    buffers.input.structural_fields[1] = |publish|::PublishedStructuralField {
+        id: 1,
+        name_start: proof,
+        name_len: 5,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |fields|::FieldType::Structural { type_id: 3 },
+        ..
+    };
+    buffers.input.structural_fields[2] = |publish|::PublishedStructuralField {
+        id: 2,
+        name_start: arguments,
+        name_len: 9,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |fields|::FieldType::Structural { type_id: 2 },
+        ..
+    };
+    buffers.input.structural_field_count = 3;
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: bytes,
+        name_len: 10,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_BYTE_SEQUENCE,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    buffers.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+        id: 2,
+        name_start: list,
+        name_len: 9,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_ELEMENT_VIEW,
+        target_type: 1,
+        target_access: |tags|::ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    buffers.input.structural_types[2] = |publish|::PublishedStructuralTypeSpec {
+        id: 3,
+        name_start: policy,
+        name_len: 11,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        field_count: 1,
+        ..
+    };
+    buffers.input.structural_types[3] = |publish|::PublishedStructuralTypeSpec {
+        id: 4,
+        name_start: plan,
+        name_len: 9,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        first_field: 1,
+        field_count: 2,
+        ..
+    };
+    buffers.input.structural_type_count = 4;
+    check(|publish|::push_parameter_order(@mutable buffers.input, true));
+    check(|publish|::push_parameter_place(@mutable buffers.input, 0, 4, access, false) != 0);
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    buffers.input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 17;
+    buffers.input.machines[0] = |publish|::PublishedMachineSpec {
+        package_key: key,
+        promises: |publish|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        param_order_count: 1,
+        structural_place_count: 1,
+        structural_param_count: 1,
+        ..
+    };
+    buffers.input.machine_count = 1;
+    let result: |publish|::CanonicalPublishResult = |publish|::publish_canonical_psiart_v4(
+        @buffers.input,
+        @mutable buffers.scratch,
+        @mutable buffers.artifact[..]
+    );
+    check(result.ok && result.written > 0);
+    result
+}
+
+machine invoke(
+    buffers: @mutable Buffers,
+    published: |publish|::CanonicalPublishResult,
+    selected: u64,
+    tokens: @[@[u8]]
+) -> |receiver|::Invocation
+    terminates?
+    crashes? Trap
+{
+    let size: u64 = published.written;
+    mutable spans: [|views|::FieldSpan; 4];
+    mutable bytes: [u8; 32];
+    transition size <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true ->
+            |receiver|::invoke_compiled_build(
+                @buffers.artifact[..size],
+                published.fingerprint,
+                selected,
+                tokens,
+                @mutable spans[..],
+                @mutable bytes[..],
+                10000,
+                @mutable buffers.identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.metadata,
+                @mutable buffers.tables,
+                @mutable buffers.vm
+            )
+    }
+}
+
+public machine test_returned_receiver_has_default_policy_and_retained_arguments(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    terminates?
+    crashes? Trap
+{
+    let published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let tokens: [@[u8]; 3] = ["--verbose", "", "--verbose"];
+    match invoke(buffers, published, 1, @tokens[..]) {
+        |receiver|::Invocation::Dispatch { receiver_type, result } -> {
+            check(receiver_type == 4 && result.event in |engine|::RunEvent::CompleteUnit && result.root_id != 0);
+            check(buffers.vm.cell_count == 1 && buffers.vm.cells[0].root_id == result.root_id);
+            check(buffers.vm.cells[0].path.len == 2 && buffers.vm.cells[0].val.lo == 64);
+            check(buffers.vm.byte_field_count == 4 && buffers.vm.byte_fields[0].root_id == result.root_id);
+            check(buffers.vm.byte_fields[0].binding.len == 3 && buffers.vm.byte_fields[2].binding.len == 0);
+            check(buffers.vm.byte_fields[3].binding.offset == 9 && buffers.vm.byte_arena_used == 18);
+            check(buffers.vm.byte_arena[0] == 45u8 && buffers.vm.byte_arena[17] == 101u8);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match invoke(buffers, published, 1, @tokens[..0]) {
+        |receiver|::Invocation::Dispatch { result,.. } -> {
+            check(result.event in |engine|::RunEvent::CompleteUnit && result.root_id != 0);
+            check(buffers.vm.byte_field_count == 1 && buffers.vm.byte_fields[0].binding.len == 0 && buffers.vm.byte_arena_used == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let tokens: [@[u8]; 2] = ["valid", "bad\0token"];
+    check(invoke(buffers, published, 2, @tokens[..1]) in |receiver|::Invocation::InvalidPublication);
+    match invoke(buffers, published, 1, @tokens[..]) {
+        |receiver|::Invocation::InvalidArgument { index } -> check(index == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    published.fingerprint[0] = published.fingerprint[0] ^ 1u8;
+    match invoke(buffers, published, 1, @tokens[..1]) {
+        |receiver|::Invocation::Dispatch { result,.. } -> check(result.event in |engine|::RunEvent::ManifestMismatch && result.root_id == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    published = program(buffers, |tags|::ACCESS_SHARED_BORROW);
+    match invoke(buffers, published, 1, @tokens[..1]) {
+        |receiver|::Invocation::Dispatch { result,.. } -> check(result.event in |engine|::RunEvent::Malformed && result.root_id == 0),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
