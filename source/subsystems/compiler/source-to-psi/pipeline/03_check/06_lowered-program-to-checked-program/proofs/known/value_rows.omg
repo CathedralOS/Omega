@@ -369,7 +369,7 @@ machine rebuild_overflow_slots_step(
     slot_count: u64,
     overflow_keys: @[u64],
     overflow_slots: @mutable [u64]
-) -> u64
+) -> bool
     requires slot_count > 0u64
     requires slot_count <= overflow_slots.length
     requires entry_limit <= overflow_keys.length
@@ -377,11 +377,13 @@ machine rebuild_overflow_slots_step(
     terminates by entry_limit - entry_index
 {
     transition entry_index == entry_limit {
-        true -> entry_limit,
+        true -> true,
         false -> {
             let start_slot: u64 = overflow_key_hash(overflow_keys[entry_index]) % slot_count;
-            _ = place_overflow_slot_step(0u64, start_slot, slot_count, entry_index, overflow_slots);
-            rebuild_overflow_slots_step(entry_index + 1u64, entry_limit, slot_count, overflow_keys, overflow_slots)
+            match place_overflow_slot_step(0u64, start_slot, slot_count, entry_index, overflow_slots) {
+                false -> false,
+                true -> rebuild_overflow_slots_step(entry_index + 1u64, entry_limit, slot_count, overflow_keys, overflow_slots)
+            }
         }
     }
 }
@@ -543,19 +545,17 @@ public machine value_rows_set(
                                     overflow_keys[entry_index] = value_id;
                                     overflow_vals[entry_index] = new_val;
                                     let next_count: u64 = entry_index + 1u64;
-                                    let next_using_open: bool = match next_count > OVERFLOW_INLINE_THRESHOLD && overflow_slots.length > 0u64 {
-                                        false -> meta.using_open_slots,
+                                    let next_using_open: bool = match next_count > OVERFLOW_INLINE_THRESHOLD && overflow_slots.length >= next_count {
+                                        false -> false,
                                         true ->
                                             match meta.using_open_slots {
                                                 true -> {
                                                     let start_slot: u64 = overflow_key_hash(value_id) % overflow_slots.length;
-                                                    _ = place_overflow_slot_step(0u64, start_slot, overflow_slots.length, entry_index, overflow_slots);
-                                                    true
+                                                    place_overflow_slot_step(0u64, start_slot, overflow_slots.length, entry_index, overflow_slots)
                                                 },
                                                 false -> {
                                                     _ = clear_overflow_slots_step(0u64, overflow_slots.length, overflow_slots);
-                                                    _ = rebuild_overflow_slots_step(0u64, next_count, overflow_slots.length, @overflow_keys[..], overflow_slots);
-                                                    true
+                                                    rebuild_overflow_slots_step(0u64, next_count, overflow_slots.length, @overflow_keys[..], overflow_slots)
                                                 }
                                             }
                                     };

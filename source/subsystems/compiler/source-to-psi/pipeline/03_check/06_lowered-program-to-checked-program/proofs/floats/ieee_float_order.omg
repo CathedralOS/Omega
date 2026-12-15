@@ -727,8 +727,12 @@ machine scan_refutations(
                                 true -> terms[f.right_term].kind == TERM_F64_LIT && !is_f64_nan(terms[f.right_term].f64_bits),
                                 false -> false
                             };
-                            let lit_res: ChainResult = match left_is_lit {
+                            let left_res: ChainResult = match left_is_lit {
                                 true -> prove_order_from_graph(f.left_term, f.left_term, true, term_count, order_edge_count, order_edges, seen, reached),
+                                false -> ChainResult { proved: false, step_count: 0u64 }
+                            };
+                            let lit_res: ChainResult = match left_res.proved {
+                                true -> left_res,
                                 false ->
                                     match right_is_lit {
                                         true ->
@@ -736,7 +740,7 @@ machine scan_refutations(
                                         false -> ChainResult { proved: false, step_count: 0u64 }
                                     }
                             };
-                            let lit_term: u64 = match left_is_lit {
+                            let lit_term: u64 = match left_res.proved {
                                 true -> f.left_term,
                                 false -> f.right_term
                             };
@@ -1113,37 +1117,30 @@ public machine prove_order_from_csr(
 ) -> ChainResult
     requires term_count < edge_offsets.length
 {
-    match start_term >= term_count || target_term >= term_count || reached.length == 0u64 {
+    let need_seen: u64 = match term_count <= 9223372036854775806u64 {
+        true -> term_count * 2u64,
+        false -> seen.length
+    };
+    match start_term >= term_count || target_term >= term_count || term_count > 9223372036854775806u64 || need_seen > seen.length || reached.length == 0u64 {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
-            let need_seen: u64 = match term_count <= 9223372036854775806u64 {
-                true -> term_count * 2u64,
-                false -> seen.length
-            };
-            let clear_n: u64 = match need_seen <= seen.length {
-                true -> need_seen,
-                false -> seen.length
-            };
-            clear_seen(0u64, clear_n, seen);
-            let start_slot: u64 = match start_term <= 9223372036854775806u64 {
-                true -> start_term * 2u64,
-                false -> seen.length
-            };
+            clear_seen(0u64, need_seen, seen);
+            let start_slot: u64 = start_term * 2u64;
             match start_slot < seen.length {
+                false -> ChainResult { proved: false, step_count: 0u64 },
                 true -> {
                     seen[start_slot] = true;
-                },
-                false -> {}
-            };
-            reached[0u64] = BfsNode {
-                term: start_term,
-                strict: false,
-                has_prev: false,
-                prev_slot: 0u64,
-                step_kind: 0u8,
-                fact_index: 0u64
-            };
-            bfs_order_csr_loop(0u64, 1u64, target_term, want_strict, term_count, edge_offsets, csr_edges, seen, reached)
+                    reached[0u64] = BfsNode {
+                        term: start_term,
+                        strict: false,
+                        has_prev: false,
+                        prev_slot: 0u64,
+                        step_kind: 0u8,
+                        fact_index: 0u64
+                    };
+                    bfs_order_csr_loop(0u64, 1u64, target_term, want_strict, term_count, edge_offsets, csr_edges, seen, reached)
+                }
+            }
         }
     }
 }

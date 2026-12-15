@@ -303,6 +303,11 @@ public machine check_inherited(
     }
 }
 
+data AppendEqResult [copy] {
+    ok: bool;
+    written: u64;
+}
+
 machine append_eq_facts(
     equations: @[u64],
     selected: @[u64],
@@ -310,25 +315,24 @@ machine append_eq_facts(
     len: u64,
     eq_facts: @mutable [u64],
     written: u64
-) -> u64
+) -> AppendEqResult
     requires len <= selected.length
     requires pos <= len
     requires written <= eq_facts.length
-    ensures result <= eq_facts.length
+    ensures result.written <= eq_facts.length
     terminates by len - pos
 {
     match pos < len {
-        false -> written,
+        false -> AppendEqResult { ok: true, written: written },
         true -> {
             let sel_idx: u64 = selected[pos];
-            let next_w: u64 = match sel_idx < equations.length && written < eq_facts.length {
+            match sel_idx < equations.length && written < eq_facts.length {
+                false -> AppendEqResult { ok: false, written: written },
                 true -> {
                     eq_facts[written] = equations[sel_idx];
-                    written + 1u64
-                },
-                false -> written
-            };
-            append_eq_facts(equations, selected, pos + 1u64, len, eq_facts, next_w)
+                    append_eq_facts(equations, selected, pos + 1u64, len, eq_facts, written + 1u64)
+                }
+            }
         }
     }
 }
@@ -352,17 +356,22 @@ public machine record_normalized_row(
         false -> meta,
         true -> {
             let start: u64 = meta.eq_fact_len;
-            let end: u64 = append_eq_facts(equations, selected, 0u64, selected_len, eq_facts, start);
-            rows[index] = ResultRow {
-                present: true,
-                eq_start: start,
-                eq_end: end,
-                result_fact: result_fact
-            };
-            NormalizedPremisesMeta {
-                assumption_count: meta.assumption_count,
-                declared_count: meta.declared_count,
-                eq_fact_len: end
+            let appended: AppendEqResult = append_eq_facts(equations, selected, 0u64, selected_len, eq_facts, start);
+            match appended.ok {
+                false -> meta,
+                true -> {
+                    rows[index] = ResultRow {
+                        present: true,
+                        eq_start: start,
+                        eq_end: appended.written,
+                        result_fact: result_fact
+                    };
+                    NormalizedPremisesMeta {
+                        assumption_count: meta.assumption_count,
+                        declared_count: meta.declared_count,
+                        eq_fact_len: appended.written
+                    }
+                }
             }
         }
     }

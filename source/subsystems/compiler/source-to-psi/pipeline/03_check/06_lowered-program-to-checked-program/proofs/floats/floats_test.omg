@@ -812,3 +812,84 @@ public machine test_attempted_cycle_set_inline_and_spill()
     expect(|io|::attempted_cycle_set_insert(@mutable attempted, @mutable overflow_slots[..], other_format_key) == |io|::CYCLE_SET_ADDED);
     expect(attempted.occupied_count == 18u64);
 }
+
+public machine test_ieee_order_dual_literal_cycle_and_seen_fail_closed()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    // 1. Fact between two literals where left literal (0: 1.0) has no self-cycle
+    //    while right literal (1: 2.0) has a strict self-cycle via x (2): 2.0 < x <= 2.0.
+    let terms: [|io|::FloatTermInfo; 3] = [
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_ONE },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_TWO },
+        |io|::FloatTermInfo { kind: |io|::TERM_VAR, f64_bits: 0u64 }
+    ];
+    let facts: [|io|::FloatFactRow; 3] = [
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 1u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LT,
+            format: 1u8,
+            left_term: 1u64,
+            right_term: 2u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 2u64,
+            right_term: 1u64,
+            is_axiom: false
+        }
+    ];
+    let ze: |io|::OrderEdge = zero_edge();
+    let zb: |io|::BfsNode = zero_bfs();
+    mutable order_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
+    mutable eq_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
+    mutable seen: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
+
+    let ref_res: |io|::RefuteResult = |io|::refute_ieee_relations(
+        1u8,
+        3u64,
+        3u64,
+        @terms[..],
+        @facts[..],
+        @mutable order_edges[..],
+        @mutable eq_edges[..],
+        @mutable seen[..],
+        @mutable reached[..]
+    );
+    expect(ref_res.kind == |io|::REFUTE_STRICT_CYCLE && ref_res.witness_fact == 0u64 && ref_res.cycle_term == 1u64);
+
+    // 2. Undersized seen buffer (< 2 * term_count) in prove_order_from_csr must fail closed.
+    mutable csr_edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable cursors: [u64; 3] = [0u64, 0u64, 0u64];
+    let ec: u64 = |io|::build_order_graph(1u8, 3u64, 3u64, @terms[..], @facts[..], @mutable order_edges[..]);
+    match ec <= 16u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            _ = |io|::build_order_csr_from_edges(3u64, ec, @order_edges[..], @mutable offsets[..], @mutable cursors[..], @mutable csr_edges[..]);
+            mutable tiny_seen: [bool; 4] = [false, false, false, false];
+            let bad_csr: |io|::ChainResult = |io|::prove_order_from_csr(
+                0u64,
+                1u64,
+                false,
+                3u64,
+                @offsets[..],
+                @csr_edges[..],
+                @mutable tiny_seen[..],
+                @mutable reached[..]
+            );
+            expect(!bad_csr.proved);
+        }
+    }
+}

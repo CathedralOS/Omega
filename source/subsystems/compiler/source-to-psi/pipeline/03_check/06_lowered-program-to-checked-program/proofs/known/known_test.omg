@@ -491,3 +491,75 @@ public machine test_value_rows_overflow_inline_and_open_spill()
     let oob: |vr|::LookupU64 = |vr|::value_rows_get(r_ow2.meta, @members[..], @rows[..], @ov_keys[..], @ov_vals[..], @ov_slots[..], 10001u64);
     assert_true(!oob.present);
 }
+
+public machine test_known_fail_closed_on_overflow_and_truncation()
+    satisfies KnownTests::run
+    crashes? Trap
+{
+    // 1. Undersized overflow_slots (16 slots for 17 overflow entries) must fall back to inline scan without losing the 17th entry.
+    let raw: [u64; 1] = [1u64];
+    mutable members: [u64; 2];
+    let fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 10001u64, @raw[..], 1u64, @mutable members[..]);
+    mutable rows: [u64; 2];
+    mutable ov_keys: [u64; 20];
+    mutable ov_vals: [u64; 20];
+    mutable tiny_slots: [u64; 16];
+    let m0: |vr|::ValueRowsMeta = |vr|::value_rows_init(fam, 0u64, @mutable rows[..]);
+    let r17: |vr|::SetRowResult = write_reverse_overflow_step(
+        17u64,
+        100u64,
+        3u64,
+        m0,
+        @members[..],
+        @mutable rows[..],
+        @mutable ov_keys[..],
+        @mutable ov_vals[..],
+        @mutable tiny_slots[..]
+    );
+    assert_true(r17.ok && r17.meta.overflow_count == 17u64 && !r17.meta.using_open_slots);
+    assert_true(verify_overflow_range_step(
+        0u64,
+        17u64,
+        100u64,
+        3u64,
+        9999u64,
+        0u64,
+        r17.meta,
+        @members[..],
+        @rows[..],
+        @ov_keys[..],
+        @ov_vals[..],
+        @tiny_slots[..]
+    ));
+
+    // 2. record_normalized_row with undersized eq_facts buffer or OOB equation index must NOT mark row present.
+    mutable p_rows: [|norm|::ResultRow; 2];
+    mutable tiny_eq_facts: [u64; 1];
+    let pm0: |norm|::NormalizedPremisesMeta = |norm|::begin_preparation(1u64, 2u64, @mutable p_rows[..]);
+    let eqs: [u64; 2] = [0u64, 1u64];
+    let sel_two: [u64; 2] = [0u64, 1u64];
+    let pm_trunc: |norm|::NormalizedPremisesMeta = |norm|::record_normalized_row(
+        pm0,
+        @mutable p_rows[..],
+        @mutable tiny_eq_facts[..],
+        1u64,
+        1u64,
+        @eqs[..],
+        @sel_two[..],
+        2u64
+    );
+    assert_true(!p_rows[1u64].present && pm_trunc.eq_fact_len == 0u64);
+
+    let sel_oob: [u64; 1] = [9u64];
+    let pm_oob: |norm|::NormalizedPremisesMeta = |norm|::record_normalized_row(
+        pm0,
+        @mutable p_rows[..],
+        @mutable tiny_eq_facts[..],
+        1u64,
+        1u64,
+        @eqs[..],
+        @sel_oob[..],
+        1u64
+    );
+    assert_true(!p_rows[1u64].present && pm_oob.eq_fact_len == 0u64);
+}
