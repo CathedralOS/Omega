@@ -11,6 +11,8 @@ path = "src/resolve_layout.rs"
 recovery-trace = []
 # Opt-in x86-64 post-allocation elimination of register-only CMOVcc identities.
 elide-self-cmov = []
+# Opt-in x86-64 layout experiment for loop entries reached by fallthrough.
+compact-loop-entry = []
 test-support = []
 
 [dependencies]
