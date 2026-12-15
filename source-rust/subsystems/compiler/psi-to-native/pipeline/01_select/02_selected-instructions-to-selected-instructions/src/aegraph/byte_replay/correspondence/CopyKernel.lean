@@ -83,6 +83,33 @@ theorem sound (before after : Program) (dead : List Nat)
   · simp only [List.mem_append, not_or] at touched
     rw [untouched before register touched.1, untouched after register touched.2]
 
+-- A reaching constant can justify materializing an input. Never use it
+-- to identify two distinct registers or to replace a literal by a read.
+abbrev Facts := Nat → Option (BitVec 64)
+
+def agrees (facts : Facts) (original replacement : Source) : Bool :=
+  match original, replacement with
+  | .input register, .literal word => decide (facts register = some word)
+  | left, right => decide (left = right)
+
+def checksWithFacts (facts : Facts) (before after : Program) (dead : List Nat) : Bool :=
+  (writes before ++ writes after).all (fun register =>
+    decide (register ∈ dead) || agrees facts (resolve before register) (resolve after register))
+
+theorem preservesWithFacts (facts : Facts) (before after : Program) (dead : List Nat)
+    (checked : checksWithFacts facts before after dead = true)
+    (state : State) (valid : ∀ register word, facts register = some word → state register = word)
+    (register : Nat) (visible : register ∉ dead) :
+    execute state before register = execute state after register := by
+  rw [← resolve_correct, ← resolve_correct]
+  by_cases touched : register ∈ writes before ++ writes after
+  · have agreement := List.all_eq_true.mp checked register touched
+    simp only [visible, decide_false, Bool.false_or] at agreement
+    cases original : resolve before register <;> cases replacement : resolve after register <;>
+      simp_all [agrees, read]
+  · simp only [List.mem_append, not_or] at touched
+    rw [untouched before register touched.1, untouched after register touched.2]
+
 -- Any continuation whose observations ignore the dead set may consume
 -- the replacement. Results can include termination and proof predicates.
 theorem contextual {Result : Type} (before after : Program) (dead : List Nat)
