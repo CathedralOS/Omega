@@ -193,7 +193,7 @@ machine opcode_is_imm_def_trackable(
         || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8
         || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_ROR_RI
 }
 
 machine try_reassociate_imm_chain(
@@ -461,6 +461,25 @@ machine try_reassociate_imm_chain(
                         shift: clamped_shift
                     }
                 },
+                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && s1 < 64u8 && s2 < 64u8 -> {
+                    let combined_rot: u8 = (((s1 as u64) + (s2 as u64)) & 63u64) as u8;
+                    match combined_rot == 0u8 {
+                        true -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        false -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ROR_RI,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: combined_rot
+                            }
+                    }
+                },
                 // 4. Zero-extension and sign-extension idempotence, redundant widening, and narrow-after-wide collapse.
                 op2 == |selected_ir|::SEL_OP_ZEXT_U8 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32 || op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32) ->
                     ImmReassocResult {
@@ -619,7 +638,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI
 }
 
 machine opcode_is_commutative_rr(
@@ -1096,6 +1115,17 @@ machine try_fold_constant_or_self_cancel(
             };
             ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
         },
+        lhs_known && op == |selected_ir|::SEL_OP_ROR_RI && inst.shift_amount < 64u8 -> {
+            let rot_val: u64 = match inst.shift_amount == 0u8 {
+                true -> lhs_val,
+                false -> {
+                    let right_sh: u64 = (inst.shift_amount as u64) & 63u64;
+                    let left_sh: u64 = (64u64 -% right_sh) & 63u64;
+                    (lhs_val >> right_sh) | (lhs_val <<% left_sh)
+                }
+            };
+            ConstantFoldOutcome { kind: 1u8, value: rot_val, copy_src: 0u64 }
+        },
         lhs_known && op == |selected_ir|::SEL_OP_NEG -> ConstantFoldOutcome { kind: 1u8, value: 0u64 -% lhs_val, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
             ConstantFoldOutcome {
@@ -1111,7 +1141,7 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         (op == |selected_ir|::SEL_OP_OR_RI || op == |selected_ir|::SEL_OP_XOR_RI) && inst.immediate_value == 0u64 && !inst.writes_flags ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
-        (op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI || op == |selected_ir|::SEL_OP_SHR_S_RI) && inst.shift_amount == 0u8 && !inst.writes_flags ->
+        (op == |selected_ir|::SEL_OP_SHL_RI || op == |selected_ir|::SEL_OP_SHR_U_RI || op == |selected_ir|::SEL_OP_SHR_S_RI || op == |selected_ir|::SEL_OP_ROR_RI) && inst.shift_amount == 0u8 && !inst.writes_flags ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == 0u64 && !inst.writes_flags ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
@@ -1759,8 +1789,45 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2d2. Strength-reduce wrapping `ADD_RR(x, x)` to `SHL_RI(x, 1)` (enabling shift chaining
-                    //      and AArch64 shifted-ALU fusion) and canonicalize `CMP_RI(x, 0)` to `CMP_ZERO(x)`.
+                    //      and AArch64 shifted-ALU fusion), fuse rotate-right `(x >> k) | (x << (64 - k))`
+                    //      (or XOR) into `SEL_OP_ROR_RI(x, k)`, and canonicalize `CMP_RI(x, 0)` to `CMP_ZERO(x)`.
                     let self_add_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                    match !folded_in_step0 && !self_add_cand.writes_flags && (self_add_cand.opcode == |selected_ir|::SEL_OP_OR_RR || self_add_cand.opcode == |selected_ir|::SEL_OP_XOR_RR)
+                            && self_add_cand.source_left_vreg < MAX_REWRITE_VREGS && self_add_cand.source_right_vreg < MAX_REWRITE_VREGS {
+                        true -> {
+                            let rot_lhs: u64 = self_add_cand.source_left_vreg;
+                            let rot_rhs: u64 = self_add_cand.source_right_vreg;
+                            match constants.has_imm_def[rot_lhs] && constants.has_imm_def[rot_rhs] && constants.imm_def_src[rot_lhs] == constants.imm_def_src[rot_rhs] {
+                                true -> {
+                                    let l_opc: u8 = constants.imm_def_opcode[rot_lhs];
+                                    let r_opc: u8 = constants.imm_def_opcode[rot_rhs];
+                                    let l_sh: u8 = constants.imm_def_shift[rot_lhs];
+                                    let r_sh: u8 = constants.imm_def_shift[rot_rhs];
+                                    let shr_first: bool = l_opc == |selected_ir|::SEL_OP_SHR_U_RI && r_opc == |selected_ir|::SEL_OP_SHL_RI && l_sh > 0u8
+                                        && l_sh < 64u8 && r_sh > 0u8 && r_sh < 64u8 && (l_sh as u64) + (r_sh as u64) == 64u64;
+                                    let shl_first: bool = l_opc == |selected_ir|::SEL_OP_SHL_RI && r_opc == |selected_ir|::SEL_OP_SHR_U_RI && l_sh > 0u8
+                                        && l_sh < 64u8 && r_sh > 0u8 && r_sh < 64u8 && (l_sh as u64) + (r_sh as u64) == 64u64;
+                                    match shr_first || shl_first {
+                                        true -> {
+                                            let rot_amount: u8 = match shr_first {
+                                                true -> l_sh,
+                                                false -> r_sh
+                                            };
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_ROR_RI;
+                                            program.instructions[cursor].source_left_vreg = constants.imm_def_src[rot_lhs];
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.instructions[cursor].shift_amount = rot_amount;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     match !folded_in_step0 && !self_add_cand.writes_flags && self_add_cand.opcode == |selected_ir|::SEL_OP_ADD_RR && self_add_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
                             && self_add_cand.source_left_vreg == self_add_cand.source_right_vreg {
                         true -> {
@@ -2771,7 +2838,8 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8
         || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI
+        || opcode == |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine opcode_reads_left_operand(
