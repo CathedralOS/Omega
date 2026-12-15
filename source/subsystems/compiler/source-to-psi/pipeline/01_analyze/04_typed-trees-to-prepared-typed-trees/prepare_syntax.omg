@@ -1673,6 +1673,10 @@ machine prepare_call_expression(
     let boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
     transition {
         callee_sym == |rside|::SYMBOL_NONE -> {},
+        // Integer embeddings in a content projection are proof terms. They
+        // cannot be scheduled as ordinary runtime calls.
+        selected != 0 && expr_slot < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, selected),
         boundary != |tside|::TYPE_NONE -> {
             transition {
                 !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->

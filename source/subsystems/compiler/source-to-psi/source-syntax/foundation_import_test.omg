@@ -5,6 +5,9 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use source-syntax/foundation_import.omg as foundation;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {symbol_resolved_trees_to_typed_trees}/projection_embeddings.omg as embeddings;
 use {omega_source}/source.omg as src;
 use {bundled_declarations}/bundled_declarations.omg as bundled;
 use {compiler_foundation}/declaration-identity/builtin.omg;
@@ -224,6 +227,47 @@ machine count_uses(
             },
         false -> tally
     }
+}
+
+public machine test_content_projection_embedding_is_not_an_ordinary_call()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Chunk { length: u64; } machine read(x: @Chunk) { _ = embed(x.length); }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    let outcome: |type_batch|::ModuleResult = type_foundation(bytes, 133, @mutable symbols, @mutable typed, @mutable output[..]);
+    check(outcome in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+}
+
+public machine test_content_sums_require_two_proof_integers_and_the_selected_machine()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    |typed_side|::init_typed_side_table(@mutable typed);
+    let integer: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+    let sum: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        operator: |exprs|::BinaryOperator::Add,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    let difference: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        operator: |exprs|::BinaryOperator::Subtract,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    check(!|embeddings|::sum(@typed, sum, integer, integer));
+    typed.projection.machine_symbol = 7;
+    typed.projection.embed = 11;
+    check(|embeddings|::selected(@typed, 11) && !|embeddings|::selected(@typed, 12));
+    check(|embeddings|::sum(@typed, sum, integer, integer));
+    check(!|embeddings|::sum(@typed, difference, integer, integer));
+    check(!|embeddings|::sum(@typed, sum, integer, |typed_side|::TYPE_U64));
+    check(!|embeddings|::sum(@typed, sum, |typed_side|::TYPE_U64, |typed_side|::TYPE_U64));
+    |typed_side|::init_typed_side_table(@mutable typed);
+    check(!|embeddings|::selected(@typed, 11));
 }
 
 public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()

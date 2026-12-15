@@ -15,6 +15,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg;
 use {symbol_resolved_trees_to_typed_trees}/policy_operators.omg;
+use {symbol_resolved_trees_to_typed_trees}/projection_embeddings.omg as projections;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 
 public machine type_resolved_file(
@@ -224,6 +225,48 @@ machine type_signatures(
     }
 }
 
+// domain_attachments.rs requires a projection on a domain of this package.
+machine select_projection(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine,
+    machine_sym: u32,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let first: u64 = declaration.path.start.arena_index as u64;
+    transition {
+        declaration.path.count != 2 || first == 0 || first >= roots.members.length || first >= (roots.used as u64) -> {},
+        _ -> {
+            let owner: u64 = |projections|::subject(@roots.tables, resolved, @roots.clauses, declaration, machine_sym, typed) as u64;
+            match owner > 0 && owner <= resolved.symbol_name.length {
+                false -> {},
+                true -> {
+                    let span: |rel|::SyntaxSpan = roots.members[first - 1].source_span.span;
+                    let name: u32 = match span.start < span.end && span.end <= source.length {
+                        true -> |rside|::lookup_name_id(@resolved.names, @source[span.start..span.end]),
+                        false -> 0
+                    };
+                    let domain: u64 = |declarations|::attached_domain(resolved, name, resolved.symbol_name[owner - 1], resolved.domain_count) as u64;
+                    match domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module
+                            && |tside|::type_data_a(@typed.pool, |type_declarations|::get_sym_type(typed, domain as u32)) as u64 == owner {
+                        true -> {
+                            typed.projection.machine_symbol = machine_sym;
+                            typed.projection.embed = |rside|::find_direct_child_in_namespace(
+                                resolved,
+                                |rside|::ROOT_SYMBOL,
+                                |rside|::lookup_name_id(@resolved.names, "embed"),
+                                |rside|::NS_BUILTIN_FUNCTION
+                            );
+                        },
+                        false -> {}
+                    };
+                }
+            };
+        }
+    }
+}
+
 machine type_bodies(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -256,7 +299,10 @@ machine type_bodies(
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
+                    select_projection(source, roots, declaration, machine_sym, resolved, typed);
                     |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
+                    typed.projection.machine_symbol = 0;
+                    typed.projection.embed = 0;
                 },
                 _ -> {}
             };
@@ -671,6 +717,32 @@ public machine type_with_entry(
                                 match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
                                     true -> {
                                         typed.numeric_policy_modules[scope - 1] = |installed|::is_numeric_policy(bytes, additional[index].file);
+                                        let module: u32 = bindings[index].module_scope;
+                                        match {
+                                            |installed|::is_content(bytes, additional[index].file) -> {
+                                                typed.projection.content = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    module,
+                                                    |rside|::lookup_name_id(@resolved.names, "Content"),
+                                                    |rside|::KIND_TRAIT
+                                                );
+                                                typed.projection.interval = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    module,
+                                                    |rside|::lookup_name_id(@resolved.names, "IntervalSet"),
+                                                    |rside|::KIND_DATA
+                                                );
+                                            },
+                                            |installed|::is_nat(bytes, additional[index].file) -> {
+                                                typed.projection.natural = |rside|::find_child_by_name_and_kind(
+                                                    resolved,
+                                                    module,
+                                                    |rside|::lookup_name_id(@resolved.names, "Nat"),
+                                                    |rside|::KIND_DATA
+                                                );
+                                            },
+                                            _ -> {}
+                                        };
                                     },
                                     false -> {}
                                 };
