@@ -852,6 +852,42 @@ machine is_valid_scalar_wire(
     }
 }
 
+// A byte view carries access directly. Other element views link to a
+// structural type, which can itself be a borrowed byte view.
+machine valid_borrowed_byte_view(
+    spec: PublishedStructuralTypeSpec
+) -> bool {
+    spec.has_target_access && spec.target_type == 0u64 && spec.array_length == 0u64 && spec.field_count == 0u64 && spec.case_count == 0u64 && ((spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
+        && spec.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED) || (spec.target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW && spec.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE))
+}
+
+machine write_borrowed_byte_view(
+    writer: @mutable |decl_wire|::WireWriter,
+    bytes: @mutable [u8],
+    access: u8
+) -> u8 {
+    let status: u8 = |decl_wire|::write_u8(writer, bytes, |stype|::TAG_BYTE_SEQUENCE);
+    transition status == |decl_err|::CODEC_OK {
+        false -> status,
+        true -> {
+            let carrier: |sfield|::ByteSequenceCarrierRecord = |sfield|::ByteSequenceCarrierRecord {
+                tag: |sfield|::TAG_CARRIER_BORROWED_VIEW,
+                access: access,
+                capacity: 0u64
+            };
+            let cur: |sfield|::WireCursor = |sfield|::encode_byte_sequence_carrier(bytes, writer.offset, carrier);
+            transition {
+                cur.code == |sfield|::ERR_BUFFER_TOO_SMALL -> |decl_err|::CODEC_ERR_UNEXPECTED_END,
+                cur.code != |sfield|::OK -> |decl_err|::CODEC_ERR_INVALID_TAG,
+                _ -> {
+                    writer.offset = cur.offset;
+                    |decl_err|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
 public machine structural_type_is_primitive_scalar(
     row: @PublishedStructuralTypeSpec,
     want: PublishedScalarSpec
@@ -3375,6 +3411,7 @@ machine build_identities(
                                     _ -> false
                                 }
                             },
+                            4u8 -> valid_borrowed_byte_view(spec),
                             6u8 -> validate_boundary_scalar_type(spec.primitive_scalar),
                             7u8 ->
                                 (has_structural_type_id(input, spec.target_type, 0u64) || has_structural_referent_id(input, spec.target_type, 0u64))
@@ -7665,6 +7702,7 @@ machine encode_semantic_module(
                                             }
                                         }
                                     },
+                                4u8 -> write_borrowed_byte_view(writer, @mutable scratch.semantic_bytes[..], spec.target_access),
                                 6u8 -> |stype|::encode_primitive_scalar_shape(writer, @mutable scratch.semantic_bytes[..], spec.primitive_scalar),
                                 7u8 -> |stype|::encode_reference_shape(writer, @mutable scratch.semantic_bytes[..], spec.target_type, spec.target_access),
                                 8u8 ->
