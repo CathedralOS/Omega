@@ -156,6 +156,29 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     require_ok(bufs.abstract_program.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64);
 }
 
+public machine test_uses_only_live_calling_policy_rows(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    // Both inactive rows look like matches. Neither can affect the default.
+    bufs.input_program.calling_policy.settled_count = 0;
+    bufs.input_program.calling_policy.policy_declaring_app_0 = 100;
+    let fallback: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(fallback == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && bufs.abstract_program.selected_application_id == 0);
+    bufs.input_program.calling_policy.policy_instance_count = 1;
+    let missing: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(missing == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+    bufs.input_program.calling_policy.settled_count = 1;
+    let selected: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(selected == |abstract_ir|::ADMIT_OK && bufs.abstract_program.selected_application_id == 501);
+    bufs.input_program.calling_policy.settled_count = 3;
+    let oversized: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(oversized == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
+}
+
 public machine test_refuses_target_mismatch_and_invalid_arithmetic(
     bufs: @mutable AdmitTestBufs
 )
