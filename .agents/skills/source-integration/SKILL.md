@@ -12,14 +12,18 @@ the original command and expected behavior across batches. Follow
 
 ## Find the first broken handoff
 
-1. Fetch `origin/main` and check what changed since the last run. Identify
+1. Start new work at the verified `origin/main` revision per AGENTS.md.
+   Check what changed since the last run before choosing a handoff. Identify
    the Rust reference binary and the hosted binary built from `source/application`
    by absolute path. Record which one produced each result.
 2. Choose the requested program. For an open-ended first run, start with
    [standalone](../../../samples/programs/basics/standalone/main.omg) and its
    Build binding. Expect exit 0 and empty output. Follow it with
-   [process_exit_binding](../../../samples/spec/language/process_exit_binding/main.omg)
-   when testing providers. It prints `before` and exits 35, so a no-op fails.
+   [process_exit_binding/build.omg](../../../samples/spec/language/process_exit_binding/build.omg)
+   when testing providers. Pass this Build root to both `run` and `build`.
+   Its `system` dependency supplies the console and process exit services.
+   Running the sibling `main.omg` alone fails during dependency resolution.
+   Expect `before` followed by a newline, empty stderr and exit 35.
 3. Trace the hosted entry through the actual callers. Work backwards from
    the first missing result to the producer that owns it. Name the input,
    output and next consumer. Compare with the corresponding
@@ -44,8 +48,11 @@ the original command and expected behavior across batches. Follow
   product once for the same inputs, target and settings. Reuse it across
   cases. Rebuild the hosted CLI when its inputs change. Avoid launching
   concurrent builds against the same output directory.
-- Start with the smallest registered test that crosses the changed boundary.
-  Combine relevant groups sharing a build root and mode in one invocation.
+- Before compiling, collect the positive case, refusal and nearest consumer
+  test for each changed handoff. Group them by Build root, mode, target and
+  settings. Pass repeated `--group` flags in one invocation per set. When
+  native comparison is required, `build --compare-tests` already runs both
+  engines. Skip a duplicate `run --tests` for those same cases.
   Check that each requested group ran. Read all failures before editing again.
   Stop a runaway build. Split by dependency and retain the original check.
 - Once the boundary passes, rerun the original command with the hosted binary.
