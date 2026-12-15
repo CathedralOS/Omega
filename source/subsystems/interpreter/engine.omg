@@ -2166,11 +2166,11 @@ machine exec_op_payload(
         93u8 -> exec_atomic_access_op(r, semantic, stypes, vm, false, has_sres, sres_id, sres_ty, has_pres, pres_id),
         131u8 -> exec_atomic_access_op(r, semantic, stypes, vm, true, has_sres, sres_id, sres_ty, has_pres, pres_id),
         // 58: StructuralByteSequenceFieldStore, 59: StructuralByteSequenceFieldLength
-        58u8 -> exec_struct_byte_field_store(r, semantic, stypes, vm),
-        59u8 -> exec_struct_byte_field_length(r, semantic, stypes, vm, has_sres, sres_id),
+        58u8 -> exec_struct_byte_field_store(r, semantic, stypes, vm, !has_sres && !has_pres),
+        59u8 -> exec_struct_byte_field_length(r, semantic, stypes, vm, has_sres && unsigned_result_type(sres_ty, 64u16), sres_id),
         // 60: StructuralByteSequenceFieldByteStore, 86: StructuralByteSequenceFieldRead
-        60u8 -> exec_struct_byte_field_byte_store(r, semantic, stypes, vm),
-        86u8 -> exec_struct_byte_field_read(r, semantic, stypes, vm, has_sres, sres_id),
+        60u8 -> exec_struct_byte_field_byte_store(r, semantic, stypes, vm, !has_sres && !has_pres),
+        86u8 -> exec_struct_byte_field_read(r, semantic, stypes, vm, has_sres && unsigned_result_type(sres_ty, 8u16), sres_id),
         // 100, 106: StructuralByteViewFieldStore
         100u8 -> exec_struct_byte_view_field_store(r, semantic, stypes, vm),
         106u8 -> exec_struct_byte_view_field_store(r, semantic, stypes, vm),
@@ -3006,11 +3006,19 @@ machine exec_byte_sequence_store(
     }
 }
 
+machine unsigned_result_type(
+    ty: |places|::ScalarTypeWire,
+    bits: u16
+) -> bool {
+    ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_UNSIGNED && ty.width_bits == bits
+}
+
 machine exec_struct_byte_field_store(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState
+    vm: @mutable |st|::InterpreterState,
+    unit_result: bool
 ) -> OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
@@ -3047,7 +3055,7 @@ machine exec_struct_byte_field_store(
         source_shape_valid: src_lookup.found,
         matches_shared_home: true
     });
-    transition len_id.status == |codec|::CODEC_OK && dest_lookup.found && len_lookup.found && store_valid {
+    transition unit_result && len_id.status == |codec|::CODEC_OK && dest_lookup.found && len_lookup.found && store_valid {
         false -> yield_op(RunEvent::Malformed { code: 181u8 }),
         true -> {
             let copied: |st|::ArenaAllocResult = |st|::copy_place_bytes_to_arena(semantic, vm, src_lookup.binding, len_lookup.val.lo);
@@ -3080,7 +3088,7 @@ machine exec_struct_byte_field_length(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool,
+    valid_result: bool,
     sres_id: u64
 ) -> OpOutcome {
     let src_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
@@ -3097,7 +3105,7 @@ machine exec_struct_byte_field_length(
         true -> |wire|::read_id(r, semantic),
         false -> |wire|::ReadU64Result { status: path_read.status, value: 0u64 }
     };
-    transition field_id.status == |codec|::CODEC_OK && src_lookup.found && has_sres {
+    transition field_id.status == |codec|::CODEC_OK && src_lookup.found && valid_result {
         false -> yield_op(RunEvent::Malformed { code: 184u8 }),
         true -> {
             let prefix_path: |st|::PathKey = |st|::path_concat_loop(src_lookup.binding.path, path_read.path, 0u64);
@@ -3119,7 +3127,8 @@ machine exec_struct_byte_field_byte_store(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState
+    vm: @mutable |st|::InterpreterState,
+    unit_result: bool
 ) -> OpOutcome {
     let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
@@ -3150,16 +3159,18 @@ machine exec_struct_byte_field_byte_store(
     let idx_val: |st|::ScalarLookupResult = view_count(vm, idx_id.value);
     let byte_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
     let len_val: |st|::ScalarLookupResult = view_count(vm, len_id.value);
-    transition len_id.status == |codec|::CODEC_OK && dest_lookup.found && idx_val.found && byte_val.found && len_val.found {
+    let byte: |vals|::ScalarVal = byte_val.val;
+    transition unit_result && len_id.status == |codec|::CODEC_OK && dest_lookup.found && idx_val.found && byte_val.found && len_val.found && byte.tag == |vals|::VAL_INT
+            && byte.sign == |places|::INT_WIRE_UNSIGNED && byte.width_bits == 8u16 && byte.hi == 0u64 && byte.lo <= 255u64 {
         false -> yield_op(RunEvent::Malformed { code: 186u8 }),
         true -> {
             let prefix_path: |st|::PathKey = |st|::path_concat_loop(dest_lookup.binding.path, path_read.path, 0u64);
             let field_path: |st|::PathKey = |st|::path_append(prefix_path, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, field_id.value));
             let field_lookup: |st|::PlaceLookupResult = |st|::byte_field_get(vm, dest_lookup.binding.root_id, field_path);
-            transition field_lookup.found {
+            transition field_lookup.found && len_val.val.lo == field_lookup.binding.len && idx_val.val.lo < len_val.val.lo {
                 false -> yield_op(RunEvent::Malformed { code: 187u8 }),
                 true ->
-                    match |st|::write_place_le_scalar(vm, field_lookup.binding, len_val.val.lo, idx_val.val.lo, byte_val.val) {
+                    match |st|::write_place_byte_at(vm, field_lookup.binding, idx_val.val.lo, byte.lo as u8) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 188u8 })
                     }
@@ -3173,7 +3184,7 @@ machine exec_struct_byte_field_read(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    has_sres: bool,
+    valid_result: bool,
     sres_id: u64
 ) -> OpOutcome {
     let src_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
@@ -3200,7 +3211,7 @@ machine exec_struct_byte_field_read(
     };
     let idx_val: |st|::ScalarLookupResult = view_count(vm, idx_id.value);
     let len_val: |st|::ScalarLookupResult = view_count(vm, len_id.value);
-    transition len_id.status == |codec|::CODEC_OK && src_lookup.found && idx_val.found && len_val.found && has_sres {
+    transition len_id.status == |codec|::CODEC_OK && src_lookup.found && idx_val.found && len_val.found && valid_result {
         false -> yield_op(RunEvent::Malformed { code: 189u8 }),
         true -> {
             let prefix_path: |st|::PathKey = |st|::path_concat_loop(src_lookup.binding.path, path_read.path, 0u64);
