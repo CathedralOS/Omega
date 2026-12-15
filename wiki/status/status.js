@@ -330,13 +330,17 @@
         if (activeView === "covering") {
           const items = ortho.covering_set || [];
           const covCount = items.filter((i) => i.status === "covered").length;
+          const sampleCount = items.filter((i) => i.sample && i.sample.startsWith("samples/")).length;
+          const testCount = items.filter((i) => i.sample && !i.sample.startsWith("samples/")).length;
           subtitleEl.innerHTML = "Minimum 24-pair orthogonal covering set audited against <code>mbx xtask sample-gate</code> (native + Psi agreement) and Rust integration suites.";
-          countsEl.textContent = `${covCount} / ${items.length} in samples/spec/ · ${items.length - covCount} in Rust integration tests · 0 compiler gaps`;
+          countsEl.textContent = `${covCount} / ${items.length} covered (${sampleCount} in samples/spec/, ${testCount} in Rust integration tests) · 0 compiler gaps`;
           const trs = items
             .map((item) => {
               const cls = orthoCls(item.status);
               const sampleLink = item.sample
-                ? `<a href="${REPO_URL}/tree/${esc(data.commit)}/${esc(item.sample)}" target="_blank" rel="noopener">Sample ↗</a>`
+                ? item.sample.startsWith("samples/")
+                  ? `<a href="${REPO_URL}/tree/${esc(data.commit)}/${esc(item.sample)}" target="_blank" rel="noopener">Sample ↗</a>`
+                  : `<a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(item.sample)}" target="_blank" rel="noopener">Test ↗</a>`
                 : `<span class="subcopy">Rust tests</span>`;
               const specLink = `<a href="${REPO_URL}/blob/${esc(data.commit)}/${esc(item.spec)}" target="_blank" rel="noopener">Spec ↗</a>`;
               return `<tr>
