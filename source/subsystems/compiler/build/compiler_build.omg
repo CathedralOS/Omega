@@ -250,3 +250,20 @@ public machine run_project_build_driver(
         }
     }
 }
+
+public machine prepare_build_sources(
+    plan: @|manifest_planner|::ValidatedBuildPlan,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection
+) -> |prelude|::PreparedSources {
+    transition plan.status == |manifest_planner|::PLAN_OK {
+        false -> |prelude|::PreparedSources {
+                units: |prelude|::PreludeSources { status: |prelude|::PRELUDE_INVALID_SOURCE, .. },
+                ..
+            },
+        true -> |prelude|::prepare_sources(plan.build_prelude, plan.authored_entry.source_id, files, file_count, bytes, byte_count, selection)
+    }
+}
