@@ -103,7 +103,7 @@ machine is_multi_def_at(
 ) -> bool {
     transition v < is_multi_def.length {
         true -> is_multi_def[v],
-        false -> false
+        false -> true
     }
 }
 
@@ -141,8 +141,13 @@ public machine compute_use_scopes(
     use_block: @mutable [u64]
 ) -> u64 {
     _ = clear_u8_loop(use_scope, 0u64);
-    _ = record_inst_uses_loop(insts, inst_count, use_scope, use_block, 0u64);
-    mark_nonlocal_loop(edge_args, edge_arg_count, use_scope, 0u64)
+    transition inst_count > insts.length || edge_arg_count > edge_args.length {
+        true -> 0u64,
+        false -> {
+            _ = record_inst_uses_loop(insts, inst_count, use_scope, use_block, 0u64);
+            mark_nonlocal_loop(edge_args, edge_arg_count, use_scope, 0u64)
+        }
+    }
 }
 
 machine clear_u8_loop(
@@ -510,7 +515,7 @@ machine cse_scan_block_loop(
                                 true -> {
                                     let prev: SeenEntry = seen[slot_pos];
                                     let within: bool = prev.inst_idx <= inst_index && (inst_index - prev.inst_idx) <= ext.max_dist;
-                                    transition local_ok && within && ext.dst < repl_map.length {
+                                    transition local_ok && within && ext.dst < repl_map.length && st.prov_count < prov_moves.length {
                                         true -> {
                                             repl_map[ext.dst] = prev.vreg;
                                             delete_flags[inst_index] = true;
@@ -694,7 +699,7 @@ public machine cse_same_block(
     delete_flags: @mutable [bool],
     prov_moves: @mutable [ProvMove]
 ) -> CseResult {
-    transition inst_count < 2u64 {
+    transition inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> CseResult { changed: false, kept_len: inst_count, prov_move_count: 0u64 },
         false -> {
             _ = clear_repl_map_loop(repl_map, 0u64);

@@ -934,3 +934,151 @@ public machine test_extract_bits_periodic_ranges_and_entry_ranges(
     };
     require_true(derived.has && derived.min_v == 2i64 && derived.max_v == 3i64);
 }
+
+public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
+    let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
+    let r0: |eg|::AddResult = |eg|::aegraph_add(
+        m0,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_const(7u64)
+    );
+    let r1: |eg|::AddResult = |eg|::aegraph_add(
+        r0.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_unary(|en|::ENODE_ZEXT, r0.class_id, 8u64)
+    );
+    let r2: |eg|::AddResult = |eg|::aegraph_add(
+        r1.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_unary(|en|::ENODE_ZEXT, r1.class_id, 16u64)
+    );
+    let r3: |eg|::AddResult = |eg|::aegraph_add(
+        r2.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_const(99u64)
+    );
+
+    // Normal stack proves r2 does not reach r3.
+    let clean: |eg|::ReachResult = |eg|::reaches_either(
+        @bufs.parent[..],
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        r2.class_id,
+        r3.class_id,
+        |en|::EMPTY_SLOT,
+        0u64,
+        @mutable bufs.reach_marks[..],
+        @mutable bufs.reach_stack[..]
+    );
+    require_true(!clean.reached);
+
+    // Zero-slot reach_stack must fail closed (reached == true) instead of falsely claiming acyclic.
+    let overflowed: |eg|::ReachResult = |eg|::reaches_either(
+        @bufs.parent[..],
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        r2.class_id,
+        r3.class_id,
+        |en|::EMPTY_SLOT,
+        clean.epoch,
+        @mutable bufs.reach_marks[..],
+        @mutable bufs.reach_stack[0u64..0u64]
+    );
+    require_true(overflowed.reached);
+
+    // Epoch wrap clears stale epoch-1 marks so r2 -> r1 -> r0 is still detected.
+    match r1.class_id < 32u64 {
+        true -> {
+            bufs.reach_marks[r1.class_id] = 1u64;
+        },
+        false -> {}
+    };
+    let wrapped: |eg|::ReachResult = |eg|::reaches_either(
+        @bufs.parent[..],
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        r2.class_id,
+        r0.class_id,
+        |en|::EMPTY_SLOT,
+        18446744073709551614u64,
+        @mutable bufs.reach_marks[..],
+        @mutable bufs.reach_stack[..]
+    );
+    require_true(wrapped.reached && wrapped.epoch == 1u64);
+
+    // Rebuild with a 1-slot hashcons table must keep all live nodes in their class lists on HASHCONS_FULL.
+    _ = |eg|::aegraph_rebuild(
+        r3.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[0u64..1u64],
+        @mutable bufs.topo_state[..],
+        @mutable bufs.topo_class[..],
+        @mutable bufs.topo_nid[..],
+        @mutable bufs.topo_out[..]
+    );
+    require_true(r0.class_id < 32u64 && r3.class_id < 32u64);
+    let h0: u64 = match r0.class_id < 32u64 {
+        true -> bufs.class_head[r0.class_id],
+        false -> |en|::EMPTY_SLOT
+    };
+    let h3: u64 = match r3.class_id < 32u64 {
+        true -> bufs.class_head[r3.class_id],
+        false -> |en|::EMPTY_SLOT
+    };
+    require_true(h0 != |en|::EMPTY_SLOT && h3 != |en|::EMPTY_SLOT);
+}

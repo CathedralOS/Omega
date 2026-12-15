@@ -290,6 +290,30 @@ machine hashcons_lookup_loop(
     }
 }
 
+public const HASHCONS_INSERTED: u8 = 0u8;
+public const HASHCONS_DUPLICATE: u8 = 1u8;
+public const HASHCONS_FULL: u8 = 2u8;
+
+// Inserts `node_id` if no equal node is already present, distinguishing an
+// already-present duplicate from a full or invalid slot table.
+public machine hashcons_try_insert(
+    slots: @mutable [u64],
+    nodes: @[|en|::ENode],
+    node_count: u64,
+    node_id: u64,
+    hash: u64
+) -> u8 {
+    transition (slots.length == 0u64 || node_id >= node_count || node_id >= nodes.length) {
+        true -> HASHCONS_FULL,
+        false -> {
+            let slen: u64 = slots.length;
+            let mask: u64 = slen - 1u64;
+            let start: u64 = hash & mask;
+            hashcons_try_insert_loop(slots, nodes, node_count, node_id, nodes[node_id], mask, start, 0u64)
+        }
+    }
+}
+
 // Inserts `node_id` if no equal node is already present; returns `true` iff newly inserted.
 public machine hashcons_insert_if_absent(
     slots: @mutable [u64],
@@ -298,18 +322,10 @@ public machine hashcons_insert_if_absent(
     node_id: u64,
     hash: u64
 ) -> bool {
-    transition (slots.length == 0u64 || node_id >= node_count || node_id >= nodes.length) {
-        true -> false,
-        false -> {
-            let slen: u64 = slots.length;
-            let mask: u64 = slen - 1u64;
-            let start: u64 = hash & mask;
-            hashcons_insert_loop(slots, nodes, node_count, node_id, nodes[node_id], mask, start, 0u64)
-        }
-    }
+    hashcons_try_insert(slots, nodes, node_count, node_id, hash) == HASHCONS_INSERTED
 }
 
-machine hashcons_insert_loop(
+machine hashcons_try_insert_loop(
     slots: @mutable [u64],
     nodes: @[|en|::ENode],
     node_count: u64,
@@ -318,25 +334,25 @@ machine hashcons_insert_loop(
     mask: u64,
     idx: u64,
     probe: u64
-) -> bool
+) -> u8
     requires probe <= slots.length
     terminates by slots.length - probe
 {
     transition (probe >= slots.length || idx >= slots.length) {
-        true -> false,
+        true -> HASHCONS_FULL,
         false -> {
             let slot: u64 = slots[idx];
             transition (slot == |en|::EMPTY_SLOT) {
                 true -> {
                     slots[idx] = node_id;
-                    true
+                    HASHCONS_INSERTED
                 },
                 false -> {
                     transition (slot < node_count && slot < nodes.length && |en|::enode_eq(nodes[slot], needle)) {
-                        true -> false,
+                        true -> HASHCONS_DUPLICATE,
                         false -> {
                             let next_idx: u64 = (idx + 1u64) & mask;
-                            hashcons_insert_loop(slots, nodes, node_count, node_id, needle, mask, next_idx, probe + 1u64)
+                            hashcons_try_insert_loop(slots, nodes, node_count, node_id, needle, mask, next_idx, probe + 1u64)
                         }
                     }
                 }
@@ -352,23 +368,38 @@ public data ReachResult [copy] {
     epoch: u64;
 }
 
+data PushMarkResult [copy] {
+    overflow: bool;
+    sp: u64;
+}
+
 machine push_if_unmarked(
     c: u64,
     epoch: u64,
     marks: @mutable [u64],
     stack: @mutable [u64],
     sp: u64
-) -> u64
+) -> PushMarkResult
     requires sp <= stack.length
-    ensures result >= sp && result <= stack.length
+    ensures result.sp >= sp && result.sp <= stack.length
 {
-    transition (c < marks.length && marks[c] != epoch && sp < stack.length) {
+    transition c < marks.length {
+        false -> PushMarkResult { overflow: true, sp: sp },
         true -> {
-            marks[c] = epoch;
-            stack[sp] = c;
-            sp + 1u64
-        },
-        false -> sp
+            transition marks[c] == epoch {
+                true -> PushMarkResult { overflow: false, sp: sp },
+                false -> {
+                    transition sp < stack.length {
+                        false -> PushMarkResult { overflow: true, sp: sp },
+                        true -> {
+                            marks[c] = epoch;
+                            stack[sp] = c;
+                            PushMarkResult { overflow: false, sp: sp + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -394,7 +425,7 @@ machine reaches_dfs_loop(
             let next_sp: u64 = sp - 1u64;
             let cur: u64 = stack[next_sp];
             transition (cur >= class_head.length) {
-                true -> reaches_dfs_loop(parent, nodes, class_head, node_next, target1, target2, epoch, marks, stack, next_sp, rem_unmarked),
+                true -> true,
                 false -> {
                     let res: ScanHit = scan_class_children_for_targets(
                         parent,
@@ -413,11 +444,11 @@ machine reaches_dfs_loop(
                         true -> true,
                         false -> {
                             transition (res.sp >= next_sp && res.sp <= stack.length && res.sp <= 1048576u64) {
-                                false -> false,
+                                false -> true,
                                 true -> {
                                     let added: u64 = res.sp - next_sp;
                                     transition (added <= rem_unmarked) {
-                                        false -> false,
+                                        false -> true,
                                         true -> {
                                             let next_rem: u64 = rem_unmarked - added;
                                             transition (2u64 * next_rem + res.sp < 2u64 * rem_unmarked + sp) {
@@ -435,7 +466,7 @@ machine reaches_dfs_loop(
                                                         res.sp,
                                                         next_rem
                                                     ),
-                                                false -> false
+                                                false -> true
                                             }
                                         }
                                     }
@@ -461,24 +492,44 @@ machine push_if_unmarked_when(
     marks: @mutable [u64],
     stack: @mutable [u64],
     sp: u64
-) -> u64
+) -> PushMarkResult
     requires sp <= stack.length
-    ensures result >= sp && result <= stack.length
+    ensures result.sp >= sp && result.sp <= stack.length
 {
     transition cond {
         true -> push_if_unmarked(c, epoch, marks, stack, sp),
-        false -> sp
+        false -> PushMarkResult { overflow: false, sp: sp }
     }
 }
 
-machine bump_epoch(
-    epoch: u64
+machine clear_marks_loop(
+    marks: @mutable [u64],
+    idx: u64
+) -> u64
+    requires idx <= marks.length
+    terminates by marks.length - idx
+{
+    transition idx >= marks.length {
+        true -> 0u64,
+        false -> {
+            marks[idx] = 0u64;
+            clear_marks_loop(marks, idx + 1u64)
+        }
+    }
+}
+
+machine advance_epoch(
+    epoch: u64,
+    marks: @mutable [u64]
 ) -> u64 {
     transition epoch < 18446744073709551614u64 {
         true -> {
             epoch + 1u64
         },
-        false -> 1u64
+        false -> {
+            _ = clear_marks_loop(marks, 0u64);
+            1u64
+        }
     }
 }
 
@@ -498,42 +549,61 @@ machine scan_class_children_for_targets(
     requires sp <= stack.length && visited <= nodes.length
     terminates by nodes.length - visited
 {
-    transition (nid == |en|::EMPTY_SLOT || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length) {
+    transition (nid == |en|::EMPTY_SLOT) {
         true -> ScanHit { hit: false, sp: sp },
         false -> {
-            let n: |en|::ENode = nodes[nid];
-            let arity: u8 = |en|::enode_arity(n.kind);
-            let ca: u64 = uf_find_const_if(arity >= 1u8, parent, n.a, |en|::EMPTY_SLOT);
-            let hit_a: bool = arity >= 1u8 && (ca == target1 || ca == target2);
-            transition (hit_a) {
+            transition (visited >= nodes.length || nid >= nodes.length || nid >= node_next.length) {
                 true -> ScanHit { hit: true, sp: sp },
                 false -> {
-                    let sp1: u64 = push_if_unmarked_when(arity >= 1u8, ca, epoch, marks, stack, sp);
-                    let cb: u64 = uf_find_const_if(arity >= 2u8, parent, n.b, |en|::EMPTY_SLOT);
-                    let hit_b: bool = arity >= 2u8 && (cb == target1 || cb == target2);
-                    transition (hit_b) {
-                        true -> ScanHit { hit: true, sp: sp1 },
+                    let n: |en|::ENode = nodes[nid];
+                    let arity: u8 = |en|::enode_arity(n.kind);
+                    let ca: u64 = uf_find_const_if(arity >= 1u8, parent, n.a, |en|::EMPTY_SLOT);
+                    let hit_a: bool = arity >= 1u8 && (ca == target1 || ca == target2);
+                    transition (hit_a) {
+                        true -> ScanHit { hit: true, sp: sp },
                         false -> {
-                            let sp2: u64 = push_if_unmarked_when(arity >= 2u8, cb, epoch, marks, stack, sp1);
-                            let cc: u64 = uf_find_const_if(arity >= 3u8, parent, n.c, |en|::EMPTY_SLOT);
-                            let hit_c: bool = arity >= 3u8 && (cc == target1 || cc == target2);
-                            transition (hit_c) {
-                                true -> ScanHit { hit: true, sp: sp2 },
+                            let p1: PushMarkResult = push_if_unmarked_when(arity >= 1u8, ca, epoch, marks, stack, sp);
+                            transition p1.overflow {
+                                true -> ScanHit { hit: true, sp: p1.sp },
                                 false -> {
-                                    let sp3: u64 = push_if_unmarked_when(arity >= 3u8, cc, epoch, marks, stack, sp2);
-                                    scan_class_children_for_targets(
-                                        parent,
-                                        nodes,
-                                        node_next,
-                                        node_next[nid],
-                                        target1,
-                                        target2,
-                                        epoch,
-                                        marks,
-                                        stack,
-                                        sp3,
-                                        visited + 1u64
-                                    )
+                                    let cb: u64 = uf_find_const_if(arity >= 2u8, parent, n.b, |en|::EMPTY_SLOT);
+                                    let hit_b: bool = arity >= 2u8 && (cb == target1 || cb == target2);
+                                    transition (hit_b) {
+                                        true -> ScanHit { hit: true, sp: p1.sp },
+                                        false -> {
+                                            let p2: PushMarkResult = push_if_unmarked_when(arity >= 2u8, cb, epoch, marks, stack, p1.sp);
+                                            transition p2.overflow {
+                                                true -> ScanHit { hit: true, sp: p2.sp },
+                                                false -> {
+                                                    let cc: u64 = uf_find_const_if(arity >= 3u8, parent, n.c, |en|::EMPTY_SLOT);
+                                                    let hit_c: bool = arity >= 3u8 && (cc == target1 || cc == target2);
+                                                    transition (hit_c) {
+                                                        true -> ScanHit { hit: true, sp: p2.sp },
+                                                        false -> {
+                                                            let p3: PushMarkResult = push_if_unmarked_when(arity >= 3u8, cc, epoch, marks, stack, p2.sp);
+                                                            transition p3.overflow {
+                                                                true -> ScanHit { hit: true, sp: p3.sp },
+                                                                false ->
+                                                                    scan_class_children_for_targets(
+                                                                        parent,
+                                                                        nodes,
+                                                                        node_next,
+                                                                        node_next[nid],
+                                                                        target1,
+                                                                        target2,
+                                                                        epoch,
+                                                                        marks,
+                                                                        stack,
+                                                                        p3.sp,
+                                                                        visited + 1u64
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -562,19 +632,24 @@ public machine reaches_either(
     transition (rs == rt1 || (rt2 != |en|::EMPTY_SLOT && rs == rt2)) {
         true -> ReachResult { reached: true, epoch: epoch },
         false -> {
-            let next_epoch: u64 = bump_epoch(epoch);
+            let next_epoch: u64 = advance_epoch(epoch, marks);
             let marks_cap: u64 = marks.length;
             let stack_cap: u64 = stack.length;
             transition (marks_cap > 1048576u64 || stack_cap > 1048576u64) {
-                true -> ReachResult { reached: false, epoch: next_epoch },
+                true -> ReachResult { reached: true, epoch: next_epoch },
                 false -> {
-                    let sp: u64 = push_if_unmarked(rs, next_epoch, marks, stack, 0u64);
-                    let rem: u64 = match sp <= marks_cap {
-                        true -> marks_cap - sp,
-                        false -> 0u64
-                    };
-                    let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt1, rt2, next_epoch, marks, stack, sp, rem);
-                    ReachResult { reached: hit, epoch: next_epoch }
+                    let p0: PushMarkResult = push_if_unmarked(rs, next_epoch, marks, stack, 0u64);
+                    transition p0.overflow {
+                        true -> ReachResult { reached: true, epoch: next_epoch },
+                        false -> {
+                            let rem: u64 = match p0.sp <= marks_cap {
+                                true -> marks_cap - p0.sp,
+                                false -> 0u64
+                            };
+                            let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt1, rt2, next_epoch, marks, stack, p0.sp, rem);
+                            ReachResult { reached: hit, epoch: next_epoch }
+                        }
+                    }
                 }
             }
         }
@@ -605,21 +680,48 @@ public machine children_reach_target(
             transition (direct) {
                 true -> ReachResult { reached: true, epoch: epoch },
                 false -> {
-                    let next_epoch: u64 = bump_epoch(epoch);
+                    let next_epoch: u64 = advance_epoch(epoch, marks);
                     let marks_cap: u64 = marks.length;
                     let stack_cap: u64 = stack.length;
                     transition (marks_cap > 1048576u64 || stack_cap > 1048576u64) {
-                        true -> ReachResult { reached: false, epoch: next_epoch },
+                        true -> ReachResult { reached: true, epoch: next_epoch },
                         false -> {
-                            let sp1: u64 = push_if_unmarked(ca, next_epoch, marks, stack, 0u64);
-                            let sp2: u64 = push_if_unmarked_when(arity >= 2u8, cb, next_epoch, marks, stack, sp1);
-                            let sp3: u64 = push_if_unmarked_when(arity >= 3u8, cc, next_epoch, marks, stack, sp2);
-                            let rem: u64 = match sp3 <= marks_cap {
-                                true -> marks_cap - sp3,
-                                false -> 0u64
-                            };
-                            let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt, |en|::EMPTY_SLOT, next_epoch, marks, stack, sp3, rem);
-                            ReachResult { reached: hit, epoch: next_epoch }
+                            let p1: PushMarkResult = push_if_unmarked(ca, next_epoch, marks, stack, 0u64);
+                            transition p1.overflow {
+                                true -> ReachResult { reached: true, epoch: next_epoch },
+                                false -> {
+                                    let p2: PushMarkResult = push_if_unmarked_when(arity >= 2u8, cb, next_epoch, marks, stack, p1.sp);
+                                    transition p2.overflow {
+                                        true -> ReachResult { reached: true, epoch: next_epoch },
+                                        false -> {
+                                            let p3: PushMarkResult = push_if_unmarked_when(arity >= 3u8, cc, next_epoch, marks, stack, p2.sp);
+                                            transition p3.overflow {
+                                                true -> ReachResult { reached: true, epoch: next_epoch },
+                                                false -> {
+                                                    let rem: u64 = match p3.sp <= marks_cap {
+                                                        true -> marks_cap - p3.sp,
+                                                        false -> 0u64
+                                                    };
+                                                    let hit: bool = reaches_dfs_loop(
+                                                        parent,
+                                                        nodes,
+                                                        class_head,
+                                                        node_next,
+                                                        rt,
+                                                        |en|::EMPTY_SLOT,
+                                                        next_epoch,
+                                                        marks,
+                                                        stack,
+                                                        p3.sp,
+                                                        rem
+                                                    );
+                                                    ReachResult { reached: hit, epoch: next_epoch }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1745,13 +1847,13 @@ machine rebuild_keep_node(
             nodes[nid] = canon;
             node_class[nid] = c;
             let hash: u64 = |en|::enode_fast_hash(canon);
-            let inserted: bool = hashcons_insert_if_absent(hc_slots, nodes, node_count, nid, hash);
-            transition inserted {
-                true -> {
+            let status: u8 = hashcons_try_insert(hc_slots, nodes, node_count, nid, hash);
+            transition status == HASHCONS_DUPLICATE {
+                true -> hc_count,
+                false -> {
                     _ = append_node_to_class(class_head, class_tail, node_next, c, nid);
-                    sat_add_u64(hc_count, 1u64)
-                },
-                false -> hc_count
+                    select_u64(status == HASHCONS_INSERTED, sat_add_u64(hc_count, 1u64), hc_count)
+                }
             }
         }
     }
