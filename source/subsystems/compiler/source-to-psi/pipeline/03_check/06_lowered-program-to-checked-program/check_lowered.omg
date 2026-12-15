@@ -2364,6 +2364,13 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                 true -> {
+                    verdict.payload_test[inst_slot] = |branch_bounds|::payload_test(
+                        program,
+                        typed,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        inst
+                    );
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;
                     workspace.val_origin_local[inst_slot] = workspace.val_origin_local[recv_slot];
                     let child_writable: bool = |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_REFERENCE || reference_allows_write(

@@ -834,7 +834,7 @@ machine emit_projection(
             let member: u64 = match {
                 membership -> |constructors|::case_identity(typed, program, @workspace.storage_types, @workspace.input, inst),
                 aggregate -> 0,
-                _ -> path.fields[0]
+                _ -> path.segments[0].u64_a
             };
             let omit_leaf: bool = !aggregate && !membership;
             let count: u64 = match !omit_leaf {
@@ -2038,6 +2038,8 @@ machine publish_selected(
                     false -> 0u8
                 };
                 match {
+                    opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && !|projection|::verified_payload(program, instruction, verdict.payload_test[inst_slot]) ->
+                        block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                     establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(
                             resolved,

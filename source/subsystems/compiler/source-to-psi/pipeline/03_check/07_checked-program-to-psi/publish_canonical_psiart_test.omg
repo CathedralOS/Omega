@@ -2710,6 +2710,12 @@ public machine test_sum_parameters_publish_case_payload_partitions(
     program.args[1] = selected;
     program.cases[1].first = 1;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.cases[1].first = 0;
+    // Even a well-typed read cannot use a test of another case.
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U64, selected, 0, full as u64);
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    verdict.payload_test[7] = 6;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
 public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operation_result(

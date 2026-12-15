@@ -74,6 +74,8 @@ public data CheckedProgramVerdict {
     // Indexed by SSA definition. Zero means no transfer. A move names
     // the one-based argument slot that consumes the whole value.
     moved_into_argument: [u32; MAX_CHECKED_VALUES];
+    // The dominating OP_CASE_TEST value for each proven payload read.
+    payload_test: [u32; MAX_CHECKED_VALUES];
     refusal: CheckRefusal;
 }
 
@@ -124,6 +126,7 @@ machine clear_bounds(
             verdict.ranges[index] = Interval { .. };
             verdict.exact_arithmetic_proved[index] = false;
             verdict.moved_into_argument[index] = 0;
+            verdict.payload_test[index] = 0;
             clear_bounds(verdict, index + 1u64)
         },
         false -> {}
