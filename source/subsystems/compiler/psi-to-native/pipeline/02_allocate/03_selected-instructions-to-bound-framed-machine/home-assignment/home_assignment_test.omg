@@ -1947,3 +1947,105 @@ public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
     );
     require_ok(homes_65[0u64] == 0u16 && homes_65[63u64] == 0u16);
 }
+
+public machine test_same_home_and_consecutive_tuples_fail_closed()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // 1. build_same_home_components rejects undersized registers, OOB vreg IDs, and undersized member_targets.
+    let rels: [|sh|::SameHomeRelation; 2] = [
+        |sh|::SameHomeRelation { left: 1u32, right: 2u32 },
+        |sh|::SameHomeRelation { left: 2u32, right: 3u32 }
+    ];
+    mutable short_regs: [u32; 2] = [0u32, 0u32];
+    mutable short_parents: [u32; 2] = [0u32, 0u32];
+    mutable rbi: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable short_offs: [u32; 3] = [9u32, 9u32, 9u32];
+    mutable targets_ok: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let s_trunc: |sh|::BuildSummary = |sh|::build_same_home_components(
+        @rels[..],
+        @mutable short_regs[..],
+        @mutable short_parents[..],
+        @mutable rbi[..],
+        @mutable short_offs[..],
+        @mutable targets_ok[..]
+    );
+    require_ok(!s_trunc.ok && s_trunc.register_count == 0u64 && short_offs[0u64] == 0u32 && rbi[1u64] == |sh|::ROOT_UNASSIGNED);
+
+    mutable regs_ok: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable parents_ok: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable offs_ok: [u32; 5] = [9u32, 9u32, 9u32, 9u32, 9u32];
+    let oob_rels: [|sh|::SameHomeRelation; 1] = [|sh|::SameHomeRelation { left: 1u32, right: 99u32 }];
+    let s_oob: |sh|::BuildSummary = |sh|::build_same_home_components(
+        @oob_rels[..],
+        @mutable regs_ok[..],
+        @mutable parents_ok[..],
+        @mutable rbi[..],
+        @mutable offs_ok[..],
+        @mutable targets_ok[..]
+    );
+    require_ok(!s_oob.ok && s_oob.register_count == 0u64 && offs_ok[0u64] == 0u32);
+
+    mutable tiny_targets: [u32; 2] = [0u32, 0u32];
+    let s_targets: |sh|::BuildSummary = |sh|::build_same_home_components(
+        @rels[..],
+        @mutable regs_ok[..],
+        @mutable parents_ok[..],
+        @mutable rbi[..],
+        @mutable offs_ok[..],
+        @mutable tiny_targets[..]
+    );
+    require_ok(!s_targets.ok && s_targets.register_count == 0u64);
+
+    // Positive twin succeeds with ok=true.
+    let s_ok: |sh|::BuildSummary = |sh|::build_same_home_components(
+        @rels[..],
+        @mutable regs_ok[..],
+        @mutable parents_ok[..],
+        @mutable rbi[..],
+        @mutable offs_ok[..],
+        @mutable targets_ok[..]
+    );
+    require_ok(s_ok.ok && s_ok.register_count == 3u64);
+
+    // 2. prepare_consecutive_tuples rejects arity > 4 and > 64 active tuples instead of clamping/truncating.
+    mutable cws: |ct|::ConsecutiveTuplesWorkspace;
+    let dom_of: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let bad_arity: [|ct|::RawConsecutiveTuple; 1] = [|ct|::RawConsecutiveTuple { count: 5u8, regs: [0u32, 1u32, 2u32, 3u32] }];
+    require_ok(!|ct|::prepare_consecutive_tuples(4u64, @dom_of[..], @bad_arity[..], @mutable cws));
+    require_ok(cws.tuple_count == 0u64 && cws.entry_count == 0u64);
+
+    mutable tuples_65: [|ct|::RawConsecutiveTuple; 65];
+    fill_tuples_65(@mutable tuples_65[..], 0u64);
+    require_ok(!|ct|::prepare_consecutive_tuples(4u64, @dom_of[..], @tuples_65[..], @mutable cws));
+    require_ok(cws.tuple_count == 0u64 && cws.entry_count == 0u64);
+
+    // 64 valid 4-slot tuples (256 entries exactly) succeed.
+    require_ok(|ct|::prepare_consecutive_tuples(4u64, @dom_of[..], @tuples_65[0u64..64u64], @mutable cws));
+    require_ok(cws.tuple_count == 64u64 && cws.entry_count == 256u64);
+
+    // 3. score_view_consecutive_mask treats an out-of-range peer domain as infeasible (fail closed).
+    let single_pair: [|ct|::RawConsecutiveTuple; 1] = [|ct|::RawConsecutiveTuple { count: 2u8, regs: [0u32, 1u32, 0u32, 0u32] }];
+    require_ok(|ct|::prepare_consecutive_tuples(2u64, @dom_of[0u64..2u64], @single_pair[..], @mutable cws));
+    let class_views: [u16; 2] = [0u16, 1u16];
+    let short_viable: [u64; 1] = [3u64];
+    let empty_homes: [u16; 2] = [|ct|::TUPLE_VIEW_NONE, |ct|::TUPLE_VIEW_NONE];
+    let sc_blocked: |ct|::TupleScore = |ct|::score_view_consecutive_mask(@cws, 0u64, 0u64, @class_views[..], @short_viable[..], @empty_homes[..]);
+    require_ok(sc_blocked.feasible == 0u64);
+
+    machine fill_tuples_65(
+        buf: @mutable [|ct|::RawConsecutiveTuple],
+        i: u64
+    )
+        requires buf.length == 65u64 && i <= 65u64
+        terminates by 65u64 - i
+    {
+        transition i < 65u64 {
+            false -> {},
+            true -> {
+                buf[i] = |ct|::RawConsecutiveTuple { count: 4u8, regs: [0u32, 1u32, 2u32, 3u32] };
+                fill_tuples_65(buf, i + 1u64)
+            }
+        }
+    }
+}
