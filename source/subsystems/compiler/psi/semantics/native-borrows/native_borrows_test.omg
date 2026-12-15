@@ -273,6 +273,9 @@ public machine test_returned_storage_necessary_block_and_authority()
     require_true(|nb|::required_authority_kind(|nb|::OP_BORROW_AT, true, |nb|::ACCESS_SHARED) == |nb|::AUTH_RAW_READ);
     require_true(|nb|::required_authority_kind(|nb|::OP_BORROW_AT, true, |nb|::ACCESS_MUTABLE) == |nb|::AUTH_RAW_READ_WRITE);
     require_true(|nb|::required_authority_kind(|nb|::OP_BORROW_AT, true, |nb|::ACCESS_OWNED) == |nb|::AUTH_ERR_INVALID);
+    require_true(|nb|::required_authority_kind(|nb|::OP_OTHER, false, 0u64) == |nb|::AUTH_NONE);
+    require_true(|nb|::required_authority_kind(0u64, false, 0u64) == |nb|::AUTH_ERR_INVALID);
+    require_true(|nb|::required_authority_kind(99u64, true, |nb|::ACCESS_SHARED) == |nb|::AUTH_ERR_INVALID);
 }
 
 public machine test_necessary_block_parallel_edges_and_cycles()
