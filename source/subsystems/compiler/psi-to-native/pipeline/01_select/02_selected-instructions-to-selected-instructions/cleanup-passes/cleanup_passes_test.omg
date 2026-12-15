@@ -125,7 +125,7 @@ public machine test_fuse_compare_zero_branches_and_guards()
     blk.terminator_kind = |cb|::TERM_COND_BRANCH_ZERO;
     blk.terminator_provenance_ops_mask = 1u64;
     blk.terminator_provenance_work_units = 1u64;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk, @classes, 1u16), true);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk, @classes[..], 1u16), true);
     require_true(blk.instruction_count == 0u64 && blk.terminator_kind == |cb|::TERM_BRANCH_IF_ZERO_I64 && blk.terminator_operand_count == 1u8
         && blk.terminator_operand_0 == 3u32 && blk.terminator_provenance_ops_mask == 9u64 && blk.terminator_provenance_work_units == 3u64);
 
@@ -147,14 +147,14 @@ public machine test_fuse_compare_zero_branches_and_guards()
         is_memory_access: false
     };
     blk_cont.terminator_kind = |cb|::TERM_COND_BRANCH_NONZERO;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes, 1u16), false);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), false);
     // Wrong register class also blocks fusion.
     blk_cont.instructions[0u64].provenance_work_units = 0u64;
     blk_cont.instructions[0u64].operand_0 = 4u32;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes, 1u16), false);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), false);
     // Fixing class allows fusion into BranchIfNonZeroI64.
     blk_cont.instructions[0u64].operand_0 = 3u32;
-    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes, 1u16), true);
+    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable blk_cont, @classes[..], 1u16), true);
     require_true(blk_cont.terminator_kind == |cb|::TERM_BRANCH_IF_NONZERO_I64);
 }
 
@@ -508,7 +508,7 @@ public machine test_cleanup_passes_fail_closed_guards()
     ovf_blk.terminator_kind = |cb|::TERM_COND_BRANCH_ZERO;
     ovf_blk.terminator_operand_count = 0u8;
     ovf_blk.terminator_provenance_work_units = 18446744073709551614u64;
-    require_true(!|cb|::fuse_compare_zero_branches_block(@mutable ovf_blk, @classes, 1u16));
+    require_true(!|cb|::fuse_compare_zero_branches_block(@mutable ovf_blk, @classes[..], 1u16));
 
     // 5. split_x86_tbl_u8x16_function rejects OOB entry_block_index, colliding next_vreg_id, and duplicate defs with stale is_multi_def=false.
     mutable dup_fn: |cb|::TblFunction;
@@ -556,4 +556,118 @@ public machine test_cleanup_passes_fail_closed_guards()
     dup_fn.entry_block_index = 2u64;
     let oob_entry_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable dup_fn, 100u32, 10u32);
     require_true(!oob_entry_res.changed && oob_entry_res.sanitizers_inserted == 0u64);
+}
+
+public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+{
+    // 1. fuse_compare_zero_branches_block handles vreg_classes above the old 32-vreg cap.
+    mutable wide_classes: [u16; 40];
+    wide_classes[37u64] = 1u16;
+    mutable wide_blk: |cb|::CmpBranchBlock;
+    wide_blk.instruction_count = 1u64;
+    wide_blk.instructions[0u64] = |cb|::CmpBranchInstruction {
+        instruction_id: 1u32,
+        kind_tag: |cb|::INST_COMPARE_I64_ZERO,
+        immediate_value: 0u64,
+        operand_0: 37u32,
+        operand_0_is_use: true,
+        operand_count: 1u8,
+        has_obligations: false,
+        has_edges: false,
+        provenance_ops_mask: 0u64,
+        provenance_work_units: 0u64,
+        is_memory_access: false
+    };
+    wide_blk.terminator_kind = |cb|::TERM_COND_BRANCH_ZERO;
+    assert_eq_bool(|cb|::fuse_compare_zero_branches_block(@mutable wide_blk, @wide_classes[..], 1u16), true);
+    require_true(wide_blk.terminator_kind == |cb|::TERM_BRANCH_IF_ZERO_I64 && wide_blk.terminator_operand_0 == 37u32);
+
+    // 2. split_x86_tbl_u8x16_blocks_into handles 6 blocks and 40 vregs (above MAX_BLOCKS=4 and MAX_VREGS=32)
+    //    even with dirty caller-supplied scratch slices.
+    mutable blocks: [|cb|::TblBlock; 6];
+    mutable vregs: [|cb|::TblVregMeta; 40];
+    vregs[0u64].origin_kind = |cb|::ORIGIN_ENTRY_PARAM;
+    // Block 4 defines v36 (unsanitized index); Block 5 uses v36 in TBL -> v38.
+    blocks[4u64].instruction_count = 1u64;
+    blocks[4u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 10u32,
+        kind_tag: |cb|::INST_OTHER,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 36u32
+    };
+    blocks[5u64].instruction_count = 1u64;
+    blocks[5u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 11u32,
+        kind_tag: |cb|::INST_PACKED_TBL_U8X16,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 36u32,
+        operand_2: 38u32,
+        has_def: true,
+        def_vreg: 38u32
+    };
+
+    mutable const_gprs: [|cb|::ConstGprEntry; 40];
+    mutable def_sites: [|cb|::DefSiteInfo; 40];
+    mutable tbl_index_used: [bool; 40];
+    mutable already_sanitized: [bool; 40];
+    mutable low_nibbles: [bool; 40];
+    mutable planned_per_block: [u64; 6];
+    mutable sanitized_map_valid: [bool; 40];
+    mutable sanitized_map_vreg: [u32; 40];
+    mutable insertions: [|cb|::InsertionItem; 8];
+    // Dirty scratch must be cleared by split_x86_tbl_u8x16_blocks_into.
+    already_sanitized[36u64] = true;
+    low_nibbles[36u64] = true;
+    planned_per_block[4u64] = 99u64;
+    sanitized_map_valid[36u64] = true;
+    sanitized_map_vreg[36u64] = 999u32;
+
+    let res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_blocks_into(
+        @mutable blocks[..],
+        0u64,
+        @vregs[..],
+        200u32,
+        40u32,
+        @mutable const_gprs[..],
+        @mutable def_sites[..],
+        @mutable tbl_index_used[..],
+        @mutable already_sanitized[..],
+        @mutable low_nibbles[..],
+        @mutable planned_per_block[..],
+        @mutable sanitized_map_valid[..],
+        @mutable sanitized_map_vreg[..],
+        @mutable insertions[..]
+    );
+    require_true(res.changed && res.sanitizers_inserted == 1u64 && blocks[4u64].instruction_count == 2u64
+        && blocks[4u64].instructions[1u64].kind_tag == |cb|::INST_PACKED_SANITIZE_TBL_U8X16
+        && blocks[4u64].instructions[1u64].operand_0 == 36u32 && blocks[4u64].instructions[1u64].operand_1 == 40u32
+        && blocks[5u64].instructions[0u64].kind_tag == |cb|::INST_PACKED_TBL_U8X16_RAW
+        && blocks[5u64].instructions[0u64].operand_1 == 40u32);
+
+    // 3. Undersized scratch fails closed with no change.
+    mutable tiny_planned: [u64; 2];
+    let ovf: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_blocks_into(
+        @mutable blocks[..],
+        0u64,
+        @vregs[..],
+        300u32,
+        41u32,
+        @mutable const_gprs[..],
+        @mutable def_sites[..],
+        @mutable tbl_index_used[..],
+        @mutable already_sanitized[..],
+        @mutable low_nibbles[..],
+        @mutable tiny_planned[..],
+        @mutable sanitized_map_valid[..],
+        @mutable sanitized_map_vreg[..],
+        @mutable insertions[..]
+    );
+    require_true(!ovf.changed && ovf.sanitizers_inserted == 0u64);
 }
