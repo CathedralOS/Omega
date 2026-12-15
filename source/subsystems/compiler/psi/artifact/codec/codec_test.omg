@@ -2676,36 +2676,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         && tables.structural_types[5].target_type == 10u64);
     require_ok(tables.structural_types[6].header.type_id == 7u64 && tables.structural_types[6].header.shape.shape_tag == |stype|::TAG_REFERENCE
         && tables.structural_types[6].target_type == 11u64 && tables.structural_types[6].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW);
-    let shared_start: u64 = tables.structural_types[7].header.shape.offset;
-    let shared_end: u64 = tables.structural_types[7].payload_end;
-    require_ok(tables.structural_types[7].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && shared_start <= shared_end && shared_end <= sem_bytes.length
-        && slices_eq(@sem_bytes[shared_start..shared_end], "\x01\x02"));
-    require_ok(tables.structural_types[8].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && tables.structural_types[8].target_type == 8u64
-        && tables.structural_types[8].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
-    let mutable_start: u64 = tables.structural_types[9].header.shape.offset;
-    let mutable_end: u64 = tables.structural_types[9].payload_end;
-    require_ok(tables.structural_types[9].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && mutable_start <= mutable_end && mutable_end <= sem_bytes.length
-        && slices_eq(@sem_bytes[mutable_start..mutable_end], "\x01\x03"));
-    mutable fields: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: tables.structural_types[10].header.shape.offset };
-    let count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable fields, sem_bytes, 1u64);
-    require_ok(count.status == 0u8 && count.value == 2u64);
-    mutable identifier: |sfield|::FieldDeclaration;
-    require_ok(|sfield|::decode_field(sem_bytes, fields.offset, @mutable identifier) == 0u8);
-    require_ok(
-        identifier.header.has_inline_carrier && identifier.header.inline_carrier == 8u64 && match identifier.field_type {
-            |sfield|::FieldType::ByteSequence { carrier } ->
-                carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW,
-            _ -> false
-        }
-    );
-    mutable arguments: |sfield|::FieldDeclaration;
-    require_ok(|sfield|::decode_field(sem_bytes, identifier.end, @mutable arguments) == 0u8);
-    require_ok(
-        !arguments.header.has_inline_carrier && match arguments.field_type {
-            |sfield|::FieldType::Structural { type_id } -> type_id == 9u64,
-            _ -> false
-        }
-    );
+    require_borrowed_byte_views(sem_bytes, @tables);
 
     require_ok(tables.structural_referents[0].referent_id == 10u64 && tables.structural_referents[0].foreign_descriptor && !tables.structural_referents[0].abstract_opaque);
     require_ok(tables.structural_referents[1].referent_id == 11u64 && !tables.structural_referents[1].foreign_descriptor && tables.structural_referents[1].abstract_opaque);
@@ -2811,6 +2782,44 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     bufs.input.structural_fields[3].inline_carrier = 0u64;
     bufs.input.structural_fields[3].field_type = |sfield|::FieldType::Structural { type_id: 8u64 };
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
+machine require_borrowed_byte_views(
+    sem_bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables
+)
+    crashes? Trap
+{
+    let shared_start: u64 = tables.structural_types[7].header.shape.offset;
+    let shared_end: u64 = tables.structural_types[7].payload_end;
+    require_ok(tables.structural_types[7].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && shared_start <= shared_end && shared_end <= sem_bytes.length
+        && slices_eq(@sem_bytes[shared_start..shared_end], "\x01\x02"));
+    require_ok(tables.structural_types[8].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && tables.structural_types[8].target_type == 8u64
+        && tables.structural_types[8].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
+    let mutable_start: u64 = tables.structural_types[9].header.shape.offset;
+    let mutable_end: u64 = tables.structural_types[9].payload_end;
+    require_ok(tables.structural_types[9].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && mutable_start <= mutable_end && mutable_end <= sem_bytes.length
+        && slices_eq(@sem_bytes[mutable_start..mutable_end], "\x01\x03"));
+    mutable fields: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: tables.structural_types[10].header.shape.offset };
+    let count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable fields, sem_bytes, 1u64);
+    require_ok(count.status == 0u8 && count.value == 2u64);
+    mutable identifier: |sfield|::FieldDeclaration;
+    require_ok(|sfield|::decode_field(sem_bytes, fields.offset, @mutable identifier) == 0u8);
+    require_ok(
+        identifier.header.has_inline_carrier && identifier.header.inline_carrier == 8u64 && match identifier.field_type {
+            |sfield|::FieldType::ByteSequence { carrier } ->
+                carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW,
+            _ -> false
+        }
+    );
+    mutable arguments: |sfield|::FieldDeclaration;
+    require_ok(|sfield|::decode_field(sem_bytes, identifier.end, @mutable arguments) == 0u8);
+    require_ok(
+        !arguments.header.has_inline_carrier && match arguments.field_type {
+            |sfield|::FieldType::Structural { type_id } -> type_id == 9u64,
+            _ -> false
+        }
+    );
 }
 
 public machine test_canonical_publish_domains_and_services(
