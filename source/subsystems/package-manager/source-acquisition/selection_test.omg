@@ -59,7 +59,7 @@ public machine test_source_capture_request_and_selected_table()
     let r2: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 1u64, p_other, |sel|::OBLIGATION_OPTIONAL);
     require_true(r2.status == |sel|::REQ_OK && r2.new_len == 2u64);
     require_true(req[0u64].path.start == 12u64 && req[1u64].path.start == 0u64);
-    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 2u64) == |sel|::REQ_OK);
+    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 2u64) in |sel|::CaptureOverlap::Disjoint);
 
     // Duplicate entry rejected.
     let r_dup: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 2u64, p_main_dup, |sel|::OBLIGATION_OPTIONAL);
@@ -68,7 +68,7 @@ public machine test_source_capture_request_and_selected_table()
     // Adding "src" beside "src/main.omg" triggers nested-entry refusal.
     let r3: |sel|::RequestInsertResult = |sel|::register_capture_entry(@pool[..], @mutable req[..], 2u64, p_src, |sel|::OBLIGATION_OPTIONAL);
     require_true(r3.status == |sel|::REQ_OK && r3.new_len == 3u64);
-    require_true(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 3u64) == |sel|::REQ_ERR_NESTED);
+    check_overlap(|sel|::validate_no_nested_capture_entries(@pool[..], @req[..], 3u64), p_main, p_src);
 
     // Subtle ASCII-interleaving case for the O(N) monotonic prefix stack:
     // '-' (45) < '.' (46) < '/' (47) < '0' (48), so "a-b" and "a.c" sort between "a" and "a/d".
@@ -84,9 +84,9 @@ public machine test_source_capture_request_and_selected_table()
         |sel|::CaptureEntry { path: span_a_dot_c, obligation: |sel|::OBLIGATION_REQUIRED },
         |sel|::CaptureEntry { path: span_a0, obligation: |sel|::OBLIGATION_REQUIRED }
     ];
-    require_true(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) == |sel|::REQ_OK);
+    require_true(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) in |sel|::CaptureOverlap::Disjoint);
     interleave_ok[3u64] = |sel|::CaptureEntry { path: span_a_slash_d, obligation: |sel|::OBLIGATION_REQUIRED };
-    require_true(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64) == |sel|::REQ_ERR_NESTED);
+    check_overlap(|sel|::validate_no_nested_capture_entries(@interleave_pool[..], @interleave_ok[..], 4u64), span_a_slash_d, span_a);
 
     // Open-addressed FNV-1a SelectedPathTable with row and path-byte budgets (3 rows, 15 path bytes).
     mutable rows: [|sel|::PathSpan; 4] = [p_root, p_root, p_root, p_root];
@@ -218,6 +218,59 @@ public machine test_capture_request_interior()
         transition path.start <= paths.length && path.len <= paths.length - path.start {
             true -> |sel|::register_capture_entry(paths, entries, count, path, obligation).status,
             _ -> |sel|::REQ_ERR_NONCANONICAL
+        }
+    }
+}
+
+machine check_overlap(
+    overlap: |sel|::CaptureOverlap,
+    child: |sel|::PathSpan,
+    parent: |sel|::PathSpan
+)
+    crashes? Trap
+{
+    match overlap {
+        |sel|::CaptureOverlap::Nested { path, ancestor } -> {
+            require_true(path.start == child.start && path.len == child.len);
+            require_true(ancestor.start == parent.start && ancestor.len == parent.len);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_capture_overlap_after_prefix_stack_fills()
+    satisfies SourceSelectionTests::run
+    crashes? Trap
+{
+    // 33 sorted prefixes ending below '/' force the last parent off the
+    // fixed stack. The child has its own copy of that parent's spelling.
+    let pool: @[u8] = "a--------------------------------a--------------------------------/d";
+    mutable entries: [|sel|::CaptureEntry; 34];
+    prefixes(@mutable entries, 0);
+    let child: |sel|::PathSpan = |sel|::PathSpan { start: 33, len: 35 };
+    entries[33] = |sel|::CaptureEntry { path: child, obligation: |sel|::OBLIGATION_OPTIONAL };
+    require_true(|sel|::validate_no_nested_capture_entries(pool, @entries[..], 33) in |sel|::CaptureOverlap::Disjoint);
+    check_overlap(|sel|::validate_no_nested_capture_entries(pool, @entries[..], 34), child, entries[32].path);
+    require_true(|sel|::validate_no_nested_capture_entries("", @entries[..], 1) in |sel|::CaptureOverlap::Invalid);
+
+    machine prefixes(
+        rows: @mutable [|sel|::CaptureEntry; 34],
+        pos: u64
+    )
+        requires pos <= 33
+        terminates by 33u64 - pos
+    {
+        transition pos < 33 {
+            false -> {},
+            true -> {
+                rows[pos] = |sel|::CaptureEntry {
+                    path: |sel|::PathSpan { start: 0, len: pos + 1 },
+                    obligation: |sel|::OBLIGATION_REQUIRED
+                };
+                prefixes(rows, pos + 1)
+            }
         }
     }
 }

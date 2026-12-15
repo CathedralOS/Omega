@@ -473,8 +473,8 @@ machine classify_sorted_prefix_relation(
 }
 
 data PrefixPopOutcome [copy] {
-    nested: bool;
-    stack_len: u64;
+    case Ancestor(path: PathSpan);
+    case Remaining(count: u64);
 }
 
 machine unwind_prefix_stack(
@@ -487,11 +487,10 @@ machine unwind_prefix_stack(
     requires candidate.start <= pool.length
     requires candidate.len <= pool.length - candidate.start
     requires stack_len <= 32u64
-    ensures result.stack_len <= 32u64
     terminates by stack_len
 {
     match stack_len == 0u64 {
-        true -> PrefixPopOutcome { nested: false, stack_len: 0u64 },
+        true -> PrefixPopOutcome::Remaining { count: 0 },
         false -> {
             let top_entry_index: u64 = prefix_stack[stack_len - 1u64];
             match top_entry_index >= entries.length {
@@ -503,10 +502,10 @@ machine unwind_prefix_stack(
                         true -> {
                             let relation: u8 = classify_sorted_prefix_relation(pool, candidate, top_path);
                             match relation == PREFIX_REL_NESTED {
-                                true -> PrefixPopOutcome { nested: true, stack_len: stack_len },
+                                true -> PrefixPopOutcome::Ancestor { path: top_path },
                                 false ->
                                     match relation == PREFIX_REL_KEEP_BELOW_SLASH {
-                                        true -> PrefixPopOutcome { nested: false, stack_len: stack_len },
+                                        true -> PrefixPopOutcome::Remaining { count: stack_len },
                                         false -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len - 1u64)
                                     }
                             }
@@ -518,36 +517,42 @@ machine unwind_prefix_stack(
     }
 }
 
-machine has_declared_ancestor_from(
+// Keep both original spans so callers can explain a collision without
+// searching the sorted inventory again or rebuilding names from prefixes.
+public data CaptureOverlap [copy] {
+    case Disjoint;
+    case Invalid;
+    case Nested(path: PathSpan, ancestor: PathSpan);
+}
+
+machine declared_ancestor_from(
     pool: @[u8],
     entries: @[CaptureEntry],
     path: PathSpan,
     offset: u64
-) -> bool
+) -> CaptureOverlap
     requires path.start <= pool.length
     requires path.len <= pool.length - path.start
     requires offset <= path.len
     terminates by path.len - offset
 {
-    match offset < path.len {
-        true ->
-            match pool[path.start + offset] == 47u8 {
+    transition {
+        offset >= path.len -> CaptureOverlap::Disjoint,
+        pool[path.start + offset] != 47u8 -> declared_ancestor_from(pool, entries, path, offset + 1),
+        _ -> {
+            let prefix: PathSpan = PathSpan { start: path.start, len: offset };
+            transition prefix.start <= pool.length && prefix.len <= pool.length - prefix.start {
+                false -> CaptureOverlap::Invalid,
                 true -> {
-                    let prefix: PathSpan = PathSpan { start: path.start, len: offset };
-                    match prefix.start <= pool.length && prefix.len <= pool.length - prefix.start {
-                        true -> {
-                            let found: PathSearchResult = search_capture_entries(pool, entries, prefix, 0u64, entries.length);
-                            match found.found {
-                                true -> true,
-                                false -> has_declared_ancestor_from(pool, entries, path, offset + 1u64)
-                            }
-                        },
-                        false -> false
+                    let found: PathSearchResult = search_capture_entries(pool, entries, prefix, 0, entries.length);
+                    transition {
+                        !found.found -> declared_ancestor_from(pool, entries, path, offset + 1),
+                        found.index >= entries.length -> CaptureOverlap::Invalid,
+                        _ -> CaptureOverlap::Nested { path: path, ancestor: entries[found.index].path }
                     }
-                },
-                false -> has_declared_ancestor_from(pool, entries, path, offset + 1u64)
-            },
-        false -> false
+                }
+            }
+        }
     }
 }
 
@@ -560,33 +565,36 @@ machine check_no_nested_monotonic_loop(
     entry_index: u64,
     prefix_stack: @mutable [u64; 32],
     stack_len: u64
-) -> u8
+) -> CaptureOverlap
     requires entry_index <= entries.length
     requires stack_len <= 32u64
     terminates by entries.length - entry_index
 {
-    match entry_index >= entries.length {
-        true -> REQ_OK,
-        false -> {
+    transition entry_index < entries.length {
+        false -> CaptureOverlap::Disjoint,
+        true -> {
             let candidate: PathSpan = entries[entry_index].path;
-            match candidate.start <= pool.length && candidate.len <= pool.length - candidate.start {
-                false -> REQ_ERR_NONCANONICAL,
+            transition candidate.start <= pool.length && candidate.len <= pool.length - candidate.start {
+                false -> CaptureOverlap::Invalid,
                 true -> {
-                    let popped: PrefixPopOutcome = unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len);
-                    match popped.nested {
-                        true -> REQ_ERR_NESTED,
-                        false ->
-                            match popped.stack_len < 32u64 {
-                                true -> {
-                                    prefix_stack[popped.stack_len] = entry_index;
-                                    check_no_nested_monotonic_loop(pool, entries, entry_index + 1u64, prefix_stack, popped.stack_len + 1u64)
+                    transition unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len) {
+                        PrefixPopOutcome::Ancestor { path } -> CaptureOverlap::Nested { path: candidate, ancestor: path },
+                        PrefixPopOutcome::Remaining { count } -> {
+                            transition {
+                                count < prefix_stack.length -> {
+                                    prefix_stack[count] = entry_index;
+                                    check_no_nested_monotonic_loop(pool, entries, entry_index + 1, prefix_stack, count + 1)
                                 },
-                                false ->
-                                    match has_declared_ancestor_from(pool, entries, candidate, 0u64) {
-                                        true -> REQ_ERR_NESTED,
-                                        false -> check_no_nested_monotonic_loop(pool, entries, entry_index + 1u64, prefix_stack, popped.stack_len)
+                                count == prefix_stack.length -> {
+                                    let overlap: CaptureOverlap = declared_ancestor_from(pool, entries, candidate, 0);
+                                    transition overlap in CaptureOverlap::Disjoint {
+                                        true -> check_no_nested_monotonic_loop(pool, entries, entry_index + 1, prefix_stack, count),
+                                        false -> overlap
                                     }
+                                },
+                                _ -> CaptureOverlap::Invalid
                             }
+                        }
                     }
                 }
             }
@@ -598,11 +606,11 @@ public machine validate_no_nested_capture_entries(
     pool: @[u8],
     entries: @[CaptureEntry],
     len: u64
-) -> u8
+) -> CaptureOverlap
     requires len <= entries.length
 {
-    match len <= 1u64 {
-        true -> REQ_OK,
+    match len == 0 {
+        true -> CaptureOverlap::Disjoint,
         false -> {
             mutable prefix_stack: [u64; 32];
             check_no_nested_monotonic_loop(pool, @entries[0u64..len], 0u64, @mutable prefix_stack, 0u64)
