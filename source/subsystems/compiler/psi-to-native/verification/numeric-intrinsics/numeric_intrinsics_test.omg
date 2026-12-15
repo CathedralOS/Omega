@@ -327,6 +327,12 @@ machine test_retained_provider_owners_and_signatures()
         retained_in_module: true
     };
     require_true(|sig|::float_arithmetic_signature(r_cls.value, cls_boundary, @cls_params[..], @st_types[..]).error == |sig|::SIG_OK);
+    mutable bad_cls_realization: |cat|::NearestIeeeFloatArithmeticRealization = r_cls.value;
+    bad_cls_realization.format = 99u8;
+    let bad_cls_params: [|sc|::ScalarTypeDesc; 1] = [|cat|::scalar_float(99u8)];
+    mutable bad_cls_boundary: |sig|::BoundaryDeclSummary = cls_boundary;
+    bad_cls_boundary.numeric_realization = bad_cls_realization;
+    require_true(|sig|::float_arithmetic_signature(bad_cls_realization, bad_cls_boundary, @bad_cls_params[..], @st_types[..]).error == |sig|::SIG_ERR_CLASSIFY_RESULT);
 }
 
 machine test_deployed_fma_requires_exact_features()
