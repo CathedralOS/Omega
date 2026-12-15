@@ -261,3 +261,22 @@ when a losing site belongs to the remaining copy nominations. Compare
 with `screen` in a fresh build directory by matching the measured rows
 for each mask, including digests. Apply the occupied-byte tiebreak to
 those rows separately because screen only ranks text and file sizes.
+
+## Diversifying the copy nominations
+
+`OMEGA_GRAPH_FRONTIER=literal` keeps the widest site and the best distinct
+copy reduction. For the last slot it prefers a copy reduction whose input and output
+start by materializing the same integer. Such a region can lose a coalescing
+opportunity even if it removes a virtual copy. Rank these regions by most
+copies remaining, then smallest local saving, numeric machine ID and full
+key. If the top literal nomination overlaps a prior choice or is absent,
+use the next ordinary copy choice.
+
+Compare the full veto and, for at least two sites, the veto excluding the
+widest site. Measure both even if the first improves size. They share the
+discovery snapshots and have separate observations. With discovery and
+uncached publication the limit is four native passes. The ordinary image
+remains eligible. This is a separate heuristic and may miss an improvement
+found by adaptive. To check the shortlisted subsets independently, pass
+the comma-separated sorted keys from the sites line as the frontier value
+in a fresh build directory and compare measurements by mask.
