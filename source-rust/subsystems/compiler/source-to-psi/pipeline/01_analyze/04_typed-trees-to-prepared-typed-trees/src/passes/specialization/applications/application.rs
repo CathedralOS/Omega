@@ -301,7 +301,7 @@ pub(super) fn serve(
 pub(super) fn specialize_application(
     program: &mut TypedTrees,
     callee: SymbolHandle,
-    parameters: &[crate::source_state::data::TypeParameter],
+    parameters: &[TypeParameter],
     application: StaticMachineApplicationHandle,
     arguments: &mut [StaticMachineArgument],
     generated: &mut GeneratedMachines,
@@ -320,12 +320,28 @@ pub(super) fn specialize_application(
 pub(super) fn specialize_application_with_mode(
     program: &mut TypedTrees,
     callee: SymbolHandle,
-    parameters: &[crate::source_state::data::TypeParameter],
+    parameters: &[TypeParameter],
     application: StaticMachineApplicationHandle,
     arguments: &mut [StaticMachineArgument],
     generated: &mut GeneratedMachines,
     allow_runtime_values: bool,
 ) -> Served<Option<(SymbolHandle, SymbolHandle)>> {
+    // Closing a callback can generate a machine and rewrite the retained
+    // arguments. Validate both tuples before processing even the first pair.
+    let table = &program.expression_table;
+    if !table.static_machine_application_is_valid(application) {
+        return Err(unserved("specialization lost its static application"));
+    }
+    if parameters.len() != arguments.len()
+        || table
+            .static_machine_application_arguments(application)
+            .len()
+            != arguments.len()
+    {
+        return Err(unserved(
+            "specialization needs one argument for each declared static parameter",
+        ));
+    }
     let mut open_callback = false;
     let mut any_argument_changed = false;
     for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
