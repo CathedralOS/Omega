@@ -558,7 +558,13 @@ public machine resolve_imported_with_entry(
                                     let result: ModuleResult = pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, false, 0);
                                     transition result in ModuleResult::Complete && resolved.outstanding_bodies > 0 {
                                         false -> result,
-                                        true -> complete_bodies(bytes, additional, bindings, resolved, |rside|::MAX_SYMBOLS)
+                                        true -> {
+                                            let completed: ModuleResult = complete_bodies(bytes, additional, bindings, resolved, |rside|::MAX_SYMBOLS);
+                                            let empty: ResolvedPage = ResolvedPage { .. };
+                                            load_binding(@empty, resolved);
+                                            resolved.active_module = |rside|::ROOT_SYMBOL;
+                                            completed
+                                        }
                                     }
                                 }
                             }
@@ -606,18 +612,19 @@ public machine resolve_imported_with_entry(
         terminates by pages.length - index
     {
         transition {
-            index == pages.length || resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
+            index >= pages.length || resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
             _ -> {
                 let start: u64 = pages[index].file.source.start;
                 let len: u64 = pages[index].file.source.len;
                 let id: u64 = pages[index].file.source_id.index;
+                let end: u64 = start +| len;
                 transition {
-                    start > bytes.length || len > bytes.length - start -> ModuleResult::InvalidPage { index: index },
+                    start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
                     _ -> {
                         match bindings[index].module_scope != |rside|::SYMBOL_NONE {
                             true -> {
                                 load_binding(@bindings[index], resolved);
-                                resume(@bytes[start..start + len], @pages[index].parsed.roots, @bindings[index].root_syms, resolved, 0);
+                                resume(@bytes[start..end], @pages[index].parsed.roots, @bindings[index].root_syms, resolved, 0);
                                 save_binding(resolved, @mutable bindings[index]);
                                 resolved.active_module = |rside|::ROOT_SYMBOL;
                             },
@@ -654,8 +661,8 @@ public machine resolve_imported_with_entry(
                         let item: |parser|::Root = roots.items[index];
                         match item {
                             |parser|::Root::Machine { declaration } -> {
-                                resolved.machine_bodies[id - 1] = |rside|::MachineBody::Resuming;
                                 resolved.outstanding_bodies = resolved.outstanding_bodies - 1;
+                                resolved.machine_bodies[id - 1] = |rside|::MachineBody::Resuming;
                                 |stage02_resolve|::resolve_machine_body(
                                     source,
                                     @roots.tables,
