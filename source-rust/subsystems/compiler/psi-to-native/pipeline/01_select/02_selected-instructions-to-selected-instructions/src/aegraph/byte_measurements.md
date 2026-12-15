@@ -678,13 +678,23 @@ pointer store, adjacent length store and resulting stack address.
 Each live count must match the selections for that payload. Only a
 full overwrite before use earns an extra reference in `overwritten`.
 
-The `indexed` and `descriptors` counters cover local instruction shapes.
-Grouped byte-array addresses with copies or unlabelled uses receive
-only content and ordering checks and appear in `address_only`. Other
-unsupported shapes fail. These checks do not establish the value of an
-arbitrary index, map every physical register to its selected origin,
-verify all control-flow paths or establish trace-to-image build identity.
-They do not change the semantic correspondence totals.
+For consecutive byte-array addresses, follow selected copies to a guard
+and two byte loads, or count stack views with matching constant lengths.
+From the end of the decoded address run, follow direct branches through
+joins and backedges. Any write to an alias kills that pointer, and a
+call kills all tracked registers on return. Reject branches into the
+middle of a checked sequence. Each loop needs the same unsigned bound
+as the array length and both loads must use the guarded index. Each
+view needs adjacent pointer and length slots and the original stack
+base. Unsupported consumer shapes fail.
+
+The `indexed`, `descriptors`, `loops` and `views` totals count selected
+addresses. One view address can supply several constructions. The
+comparison covers local instruction shapes and direct paths from the
+group. It does not establish entry from outside the group, the values
+of arbitrary indices, subsequent stack contents, the origin of every
+physical register or trace-to-image build identity. It does not change
+the semantic correspondence totals.
 
 ### Final call operands
 

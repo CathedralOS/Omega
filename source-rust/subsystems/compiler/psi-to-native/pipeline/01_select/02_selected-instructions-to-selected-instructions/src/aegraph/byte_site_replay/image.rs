@@ -1,15 +1,17 @@
 //! Independent literal-content census for a direct x86-64 Mach-O dylib.
 //! An address may be rematerialized. Check coverage and payloads without
 //! attributing physical registers to individual selected instructions.
-use iced_x86::{Code, Decoder, DecoderOptions, Register};
+use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Register};
 
 mod consumers;
+mod group;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Consumer {
     Indexed(usize),
     Descriptor(usize),
-    AddressOnly,
+    Loop { length: usize, position: usize },
+    Views { length: usize, uses: usize },
 }
 
 pub(super) struct Literal {
@@ -75,7 +77,12 @@ struct Reference {
 
 // A content census alone cannot distinguish two swapped addresses.
 // Bind consecutive selections to a unique consecutive instruction run.
-fn ordered_runs(text: &[u8], literals: &[Literal], references: &[Reference]) -> usize {
+fn ordered_runs(
+    text: &[u8],
+    rows: &[Instruction],
+    literals: &[Literal],
+    references: &[Reference],
+) -> usize {
     let mut used = vec![false; references.len()];
     let mut count = 0;
     let mut start = 0;
@@ -113,7 +120,16 @@ fn ordered_runs(text: &[u8], literals: &[Literal], references: &[Reference]) -> 
                     "overwritten literal pointer"
                 );
             }
+            group::check(rows, window, group);
             count += group.len();
+        } else {
+            assert!(
+                matches!(
+                    group[0].consumer,
+                    Consumer::Indexed(_) | Consumer::Descriptor(_)
+                ),
+                "ungrouped array consumer"
+            );
         }
         start = end;
     }
@@ -122,12 +138,14 @@ fn ordered_runs(text: &[u8], literals: &[Literal], references: &[Reference]) -> 
 
 // Direct images append the literal pool to code. Decode instructions,
 // including alignment padding, up to the earliest referenced pool byte.
-fn addresses(text: &[u8]) -> Vec<Reference> {
+fn addresses(text: &[u8]) -> (Vec<Reference>, Vec<Instruction>) {
+    let mut rows = Vec::new();
     let mut decoder = Decoder::new(64, text, DecoderOptions::NONE);
     let mut limit = text.len();
     let mut addresses = Vec::new();
     while decoder.position() < limit {
         let instruction = decoder.decode();
+        rows.push(instruction);
         assert!(
             !instruction.is_invalid(),
             "invalid instruction before literal pool"
@@ -152,12 +170,12 @@ fn addresses(text: &[u8]) -> Vec<Reference> {
         assert!(decoder.position() <= limit, "literal overlaps code");
     }
     assert!(!addresses.is_empty(), "missing literal references");
-    addresses
+    (addresses, rows)
 }
 pub(super) fn check(image: &[u8], literals: &[Literal]) {
     let text = text_section(image);
-    let mut references = addresses(text);
-    let ordered = ordered_runs(text, literals, &references);
+    let (mut references, rows) = addresses(text);
+    let ordered = ordered_runs(text, &rows, literals, &references);
     let total = references.len();
     references.sort_unstable_by_key(|reference| reference.offset);
     let mut covered = vec![false; literals.len()];
@@ -166,7 +184,8 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     let mut indexed = 0;
     let mut descriptors = 0;
     let mut overwritten = 0;
-    let mut address_only = 0;
+    let mut loops = 0;
+    let mut views = 0;
     let mut unique = 0;
     let mut bytes = 0;
     for group in references.chunk_by(|left, right| left.offset == right.offset) {
@@ -191,9 +210,13 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
         }
         assert!(count >= required, "missing selected literal use");
         match first.consumer {
-            Consumer::AddressOnly => {
-                assert_eq!(count, required, "unexplained address-only reference");
-                address_only += required;
+            Consumer::Loop { .. } => {
+                assert_eq!(count, required);
+                loops += required;
+            }
+            Consumer::Views { .. } => {
+                assert_eq!(count, required);
+                views += required;
             }
             Consumer::Indexed(_) | Consumer::Descriptor(_) => {
                 let live = group
@@ -226,7 +249,7 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     assert_eq!(cursor.next_multiple_of(16), text.len());
     assert!(text[cursor..].iter().all(|&byte| byte == 0));
     eprintln!(
-        "DAG image literals selected={} references={total} unique={unique} bytes={bytes} ordered={ordered} indexed={indexed} descriptors={descriptors} overwritten={overwritten} address_only={address_only}",
+        "DAG image literals selected={} references={total} unique={unique} bytes={bytes} ordered={ordered} indexed={indexed} descriptors={descriptors} overwritten={overwritten} loops={loops} views={views}",
         literals.len()
     );
 }
@@ -236,7 +259,7 @@ mod tests {
 
     fn fixture() -> Vec<u8> {
         // One section with two RIP-relative LEAs sharing a pool entry.
-        let mut image = vec![0; 224];
+        let mut image = vec![0; 256];
         for (offset, value) in [
             (0, 0xfeedfacfu32),
             (4, 0x01000007),
@@ -245,12 +268,12 @@ mod tests {
             (20, 152),
             (32, 0x19),
             (36, 152),
-            (64, 224),
-            (80, 224),
+            (64, 256),
+            (80, 256),
             (92, 5),
             (96, 1),
             (136, 192),
-            (144, 32),
+            (144, 64),
             (152, 192),
         ] {
             image[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -258,10 +281,13 @@ mod tests {
         image[40..46].copy_from_slice(b"__TEXT");
         image[104..110].copy_from_slice(b"__text");
         image[120..126].copy_from_slice(b"__TEXT");
-        image[192..208].copy_from_slice(&[
-            0x48, 0x8d, 0x05, 9, 0, 0, 0, 0x4c, 0x8d, 0x15, 2, 0, 0, 0, 0x90, 0x90,
+        image[192..240].copy_from_slice(&[
+            0x48, 0x8d, 0x05, 41, 0, 0, 0, 0x4c, 0x8d, 0x15, 34, 0, 0, 0,
+            // Two stack views, each with its own pointer and length.
+            0xb9, 4, 0, 0, 0, 0x48, 0x89, 0x44, 0x24, 8, 0x48, 0x89, 0x4c, 0x24, 16, 0xb9, 4, 0, 0,
+            0, 0x4c, 0x89, 0x54, 0x24, 24, 0x48, 0x89, 0x4c, 0x24, 32, 0xc3, 0x90, 0x90, 0x90,
         ]);
-        image[208..212].copy_from_slice(&[4, 3, 2, 1]);
+        image[240..244].copy_from_slice(&[4, 3, 2, 1]);
         image
     }
 
@@ -269,21 +295,22 @@ mod tests {
     fn byte_pool_requires_decoded_addresses_and_complete_contents() {
         let literals = [
             Literal {
-                consumer: Consumer::AddressOnly,
+                consumer: Consumer::Views { length: 4, uses: 1 },
                 follows: false,
                 bytes: vec![4, 3, 2, 1],
-                alignment: 4,
+                alignment: 1,
             },
             Literal {
-                consumer: Consumer::AddressOnly,
-                follows: false,
+                consumer: Consumer::Views { length: 4, uses: 1 },
+                follows: true,
                 bytes: vec![4, 3, 2, 1],
-                alignment: 4,
+                alignment: 1,
             },
         ];
         check(&fixture(), &literals);
         for offset in [
-            0, 4, 12, 20, 40, 92, 136, 144, 152, 193, 195, 202, 208, 211, 223,
+            0, 4, 12, 20, 40, 92, 136, 144, 152, 193, 195, 202, 207, 213, 220, 222, 228, 235, 240,
+            243, 255,
         ] {
             let mut changed = fixture();
             changed[offset] ^= 1;
@@ -293,25 +320,25 @@ mod tests {
             );
         }
         let mut ordered = fixture();
-        ordered[202] = 6;
-        ordered[212..216].copy_from_slice(&[8, 7, 6, 5]);
+        ordered[202] = 38;
+        ordered[244..248].copy_from_slice(&[8, 7, 6, 5]);
         let sequence = [
             Literal {
-                consumer: Consumer::AddressOnly,
+                consumer: Consumer::Views { length: 4, uses: 1 },
                 follows: false,
                 bytes: vec![4, 3, 2, 1],
-                alignment: 4,
+                alignment: 1,
             },
             Literal {
-                consumer: Consumer::AddressOnly,
+                consumer: Consumer::Views { length: 4, uses: 1 },
                 follows: true,
                 bytes: vec![8, 7, 6, 5],
-                alignment: 4,
+                alignment: 1,
             },
         ];
         check(&ordered, &sequence);
-        ordered[195] = 13;
-        ordered[202] = 2;
+        ordered[195] = 45;
+        ordered[202] = 34;
         assert!(std::panic::catch_unwind(|| check(&ordered, &sequence)).is_err());
         let mut missing = fixture();
         missing[192..199].fill(0x90);
