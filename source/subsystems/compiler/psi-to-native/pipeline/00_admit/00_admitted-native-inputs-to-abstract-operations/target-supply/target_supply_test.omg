@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -291,4 +290,59 @@ machine test_flat_direct_leaf_set_and_calling_commitment_index()
     assert_true(index[0u64].commitment_hash == 100u64);
     assert_true(index[1u64].commitment_hash == 100u64);
     assert_true(index[2u64].commitment_hash == 500u64);
+}
+
+machine test_target_supply_fail_closed_guards()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    let k1: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 10u64,
+        callable_identity_hash: 1u64
+    };
+    let k2: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 20u64,
+        callable_identity_hash: 2u64
+    };
+
+    // 1. Unsorted DirectLeafKey prefix [k2, k1] fails closed in both contains and insert without mutation.
+    mutable unsorted_keys: [|target_supply_rules|::DirectLeafKey; 4] = zero_value::<[|target_supply_rules|::DirectLeafKey; 4]>();
+    unsorted_keys[0u64] = k2;
+    unsorted_keys[1u64] = k1;
+    mutable unsorted_count: u64 = 2u64;
+    assert_true(!|target_supply_rules|::contains_sorted_direct_leaf_key(@unsorted_keys[..], unsorted_count, k2));
+    assert_true(!|target_supply_rules|::insert_sorted_direct_leaf_key(@mutable unsorted_keys[..], @mutable unsorted_count, k2));
+    assert_true(unsorted_count == 2u64);
+
+    // 2. Unsorted or corrupt CommitmentPositionEntry index fails closed without mutating rows or row_count.
+    let r_a: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 1u64,
+        commitment_hash: 100u64,
+        promise_hash: 10u64,
+        target_id: 1u64
+    };
+    let r_b: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 2u64,
+        commitment_hash: 500u64,
+        promise_hash: 20u64,
+        target_id: 1u64
+    };
+    mutable rows: [|target_supply_rules|::CallingApplicationRow; 4] = zero_value::<[|target_supply_rules|::CallingApplicationRow; 4]>();
+    rows[0u64] = r_a;
+    rows[1u64] = r_b;
+    mutable row_count: u64 = 2u64;
+
+    // Unsorted index [500, 100].
+    mutable bad_order_index: [|target_supply_rules|::CommitmentPositionEntry; 4] = zero_value::<[|target_supply_rules|::CommitmentPositionEntry; 4]>();
+    bad_order_index[0u64] = |target_supply_rules|::CommitmentPositionEntry { commitment_hash: 500u64, position: 1u64 };
+    bad_order_index[1u64] = |target_supply_rules|::CommitmentPositionEntry { commitment_hash: 100u64, position: 0u64 };
+    assert_true(!|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable bad_order_index[..], r_a));
+    assert_true(row_count == 2u64);
+
+    // Corrupt OOB position in index.
+    mutable oob_pos_index: [|target_supply_rules|::CommitmentPositionEntry; 4] = zero_value::<[|target_supply_rules|::CommitmentPositionEntry; 4]>();
+    oob_pos_index[0u64] = |target_supply_rules|::CommitmentPositionEntry { commitment_hash: 100u64, position: 99u64 };
+    oob_pos_index[1u64] = |target_supply_rules|::CommitmentPositionEntry { commitment_hash: 500u64, position: 1u64 };
+    assert_true(!|target_supply_rules|::admit_calling_application_by_commitment(@mutable rows[..], @mutable row_count, @mutable oob_pos_index[..], r_a));
+    assert_true(row_count == 2u64);
 }

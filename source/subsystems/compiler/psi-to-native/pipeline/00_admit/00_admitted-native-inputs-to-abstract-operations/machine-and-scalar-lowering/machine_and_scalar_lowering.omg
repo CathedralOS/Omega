@@ -61,8 +61,9 @@ public machine admit_integer_arithmetic(
     operator_kind: u8,
     has_obligation: bool
 ) -> bool {
+    let valid_tags: bool = overflow_policy <= OVERFLOW_SATURATING && operator_kind <= ARITH_REMAINDER;
     let requires_obligation: bool = overflow_policy == OVERFLOW_EXACT || operator_kind == ARITH_DIVIDE || operator_kind == ARITH_REMAINDER;
-    result_is_integer && (requires_obligation == has_obligation)
+    result_is_integer && valid_tags && (requires_obligation == has_obligation)
 }
 
 // Mirrors `scalars/shifts.rs::lower` operand and result integer checks.
@@ -131,19 +132,23 @@ public machine check_return_terminator_kind(
     machine_result_kind: u8,
     terminator_return_kind: u8
 ) -> u8 {
-    match terminator_return_kind == MACHINE_RESULT_UNIT {
-        true -> {
-            match machine_result_kind == MACHINE_RESULT_SCALAR {
-                true -> TERMINATOR_RETURN_MISMATCH,
-                _ -> TERMINATOR_OK
+    match machine_result_kind > MACHINE_RESULT_STRUCTURAL || terminator_return_kind > MACHINE_RESULT_STRUCTURAL {
+        true -> TERMINATOR_RETURN_MISMATCH,
+        _ ->
+            match terminator_return_kind == MACHINE_RESULT_UNIT {
+                true -> {
+                    match machine_result_kind == MACHINE_RESULT_SCALAR {
+                        true -> TERMINATOR_RETURN_MISMATCH,
+                        _ -> TERMINATOR_OK
+                    }
+                },
+                _ -> {
+                    match machine_result_kind == terminator_return_kind {
+                        true -> TERMINATOR_OK,
+                        _ -> TERMINATOR_RETURN_MISMATCH
+                    }
+                }
             }
-        },
-        _ -> {
-            match machine_result_kind == terminator_return_kind {
-                true -> TERMINATOR_OK,
-                _ -> TERMINATOR_RETURN_MISMATCH
-            }
-        }
     }
 }
 
@@ -202,41 +207,6 @@ machine binary_search_dense_table(
     }
 }
 
-// Mirrors `operations.rs` O(1) direct-slot fast path + O(log N) binary-search fallback
-// for `ValueTypeTable` and `BlockTable`.
-public machine lookup_dense_id_table(
-    entries: [DenseIdEntry; 8],
-    entry_count: u64,
-    target_identifier: u64
-) -> u64
-    requires entry_count <= 8u64
-{
-    transition target_identifier >= 1u64 {
-        true -> {
-            let direct_slot_index: u64 = target_identifier - 1u64;
-            transition direct_slot_index < entry_count {
-                true -> {
-                    let direct_row: DenseIdEntry = entries[direct_slot_index];
-                    transition direct_row.identifier == target_identifier {
-                        true -> {
-                            direct_row.payload
-                        },
-                        false -> {
-                            binary_search_dense_table(entries, entry_count, target_identifier, 0u64, entry_count)
-                        }
-                    }
-                },
-                false -> {
-                    binary_search_dense_table(entries, entry_count, target_identifier, 0u64, entry_count)
-                }
-            }
-        },
-        false -> {
-            binary_search_dense_table(entries, entry_count, target_identifier, 0u64, entry_count)
-        }
-    }
-}
-
 // Checks whether a `DenseIdEntry` table is already strictly sorted by `identifier`
 // (allowing `from_rows` / `from_blocks` to skip sorting and deduplication).
 machine strictly_sorted_loop(
@@ -275,6 +245,46 @@ public machine is_strictly_sorted_dense_table(
     strictly_sorted_loop(entries, entry_count, 0u64)
 }
 
+// Mirrors `operations.rs` O(1) direct-slot fast path + O(log N) binary-search fallback
+// for `ValueTypeTable` and `BlockTable`, failing closed if the table is not strictly sorted.
+public machine lookup_dense_id_table(
+    entries: [DenseIdEntry; 8],
+    entry_count: u64,
+    target_identifier: u64
+) -> u64
+    requires entry_count <= 8u64
+{
+    transition is_strictly_sorted_dense_table(entries, entry_count) {
+        false -> ENTRY_NOT_FOUND,
+        true -> {
+            transition target_identifier >= 1u64 {
+                true -> {
+                    let direct_slot_index: u64 = target_identifier - 1u64;
+                    transition direct_slot_index < entry_count {
+                        true -> {
+                            let direct_row: DenseIdEntry = entries[direct_slot_index];
+                            transition direct_row.identifier == target_identifier {
+                                true -> {
+                                    direct_row.payload
+                                },
+                                false -> {
+                                    binary_search_dense_table(entries, entry_count, target_identifier, 0u64, entry_count)
+                                }
+                            }
+                        },
+                        false -> {
+                            binary_search_dense_table(entries, entry_count, target_identifier, 0u64, entry_count)
+                        }
+                    }
+                },
+                false -> {
+                    binary_search_dense_table(entries, entry_count, target_identifier, 0u64, entry_count)
+                }
+            }
+        }
+    }
+}
+
 // Counts unique merged completion-claim sources from entry claims + content entry claims
 // (mirroring `calls.rs::BoundaryCall` merge semantics).
 machine contains_claim(
@@ -303,6 +313,30 @@ machine contains_claim(
     }
 }
 
+machine count_unique_entry_claims(
+    entry_claims: [u64; 8],
+    entry_claim_count: u64,
+    entry_index: u64,
+    unique_count: u64
+) -> u64
+    requires entry_claim_count <= 8u64 && entry_index <= entry_claim_count && unique_count <= entry_index
+    ensures result <= entry_claim_count
+    terminates by entry_claim_count - entry_index
+{
+    transition entry_index < entry_claim_count {
+        false -> unique_count,
+        true -> {
+            let claim: u64 = entry_claims[entry_index];
+            let seen_before: bool = contains_claim(entry_claims, entry_index, claim, 0u64);
+            let next_count: u64 = match seen_before {
+                true -> unique_count,
+                _ -> unique_count + 1u64
+            };
+            count_unique_entry_claims(entry_claims, entry_claim_count, entry_index + 1u64, next_count)
+        }
+    }
+}
+
 machine count_unmatched_content_claims(
     entry_claims: [u64; 8],
     entry_claim_count: u64,
@@ -319,7 +353,8 @@ machine count_unmatched_content_claims(
         true -> {
             let content_claim: u64 = content_claims[content_index];
             let matched_entry: bool = contains_claim(entry_claims, entry_claim_count, content_claim, 0u64);
-            let next_extra_count: u64 = match matched_entry {
+            let seen_in_content: bool = contains_claim(content_claims, content_index, content_claim, 0u64);
+            let next_extra_count: u64 = match matched_entry || seen_in_content {
                 true -> extra_count,
                 _ -> extra_count + 1u64
             };
@@ -344,8 +379,9 @@ public machine merged_completion_claim_count(
             0u64
         },
         false -> {
+            let unique_entry_claims: u64 = count_unique_entry_claims(entry_claims, entry_claim_count, 0u64, 0u64);
             let extra_content_claims: u64 = count_unmatched_content_claims(entry_claims, entry_claim_count, content_claims, content_claim_count, 0u64, 0u64);
-            entry_claim_count + extra_content_claims
+            unique_entry_claims + extra_content_claims
         }
     }
 }
