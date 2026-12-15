@@ -13,8 +13,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -28,8 +27,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -43,8 +41,7 @@ machine assert_eq_u16(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -58,8 +55,7 @@ machine assert_eq_u8(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -510,8 +506,7 @@ public machine test_oversized_frame_diagnostic_and_boundary_limit()
     assert_eq_u8(r_sysv_over.status, |fl|::LAYOUT_ERR_EXCEEDS_MAX_FRAME);
     assert_eq_u64(r_sysv_over.outgoing_byte_size, 0u64);
     match r_sysv_over.frame_size_bytes > |fl|::MAX_FRAME_BYTES && r_sysv_over.has_largest_local {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -539,4 +534,295 @@ public machine test_oversized_frame_diagnostic_and_boundary_limit()
     assert_eq_u64(r_arm64_over.outgoing_byte_size, 0u64);
     assert_eq_u64(r_arm64_over.largest_local_slot_id, 711u64);
     assert_eq_u32(r_arm64_over.largest_local_size_bytes, 2147483648u32);
+}
+
+public machine test_frame_layout_and_storage_fail_closed_guards()
+    satisfies FrameLayoutTests::run
+    crashes? Trap
+{
+    let zs: |cs|::CalleeSaveSlotOut = |cs|::CalleeSaveSlotOut {
+        slot_id: 0u16,
+        storage_group: 0u16,
+        storage_view: 0u16,
+        abstract_offset_bytes: 0u64,
+        size_bytes: 0u64,
+        alignment_bytes: 0u64,
+        modified_count: 0u64
+    };
+    mutable out_slots: [|cs|::CalleeSaveSlotOut; 4] = [zs, zs, zs, zs];
+
+    // 1. Overlapping groups covering unit 3 twice must NOT mask uncovered unit 99,
+    //    and error results must zero slot_count / abstract_area_bytes / alignment.
+    let overlap_units: [u16; 2] = [3u16, 3u16];
+    let overlap_groups: [|cs|::StorageGroupSpec; 2] = [
+        |cs|::StorageGroupSpec {
+            group_id: 0u16,
+            storage_view: 3u16,
+            unit_start: 0u64,
+            unit_end: 1u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        },
+        |cs|::StorageGroupSpec {
+            group_id: 1u16,
+            storage_view: 4u16,
+            unit_start: 1u64,
+            unit_end: 2u64,
+            size_bytes: 8u64,
+            alignment_bytes: 8u64
+        }
+    ];
+    let mod_with_missing: [u16; 2] = [3u16, 99u16];
+    let r_overlap_miss: |cs|::CalleeSaveStorageResult = |cs|::derive_callee_save_storage(
+        @mod_with_missing[..],
+        2u64,
+        @overlap_groups[..],
+        2u64,
+        @overlap_units[..],
+        @mutable out_slots[..]
+    );
+    assert_eq_u8(r_overlap_miss.status, |cs|::STORAGE_ERR_UNKNOWN_UNIT);
+    assert_eq_u16(r_overlap_miss.unknown_unit, 99u16);
+    assert_eq_u64(r_overlap_miss.slot_count, 0u64);
+    assert_eq_u64(r_overlap_miss.abstract_area_bytes, 0u64);
+    assert_eq_u64(r_overlap_miss.abstract_area_alignment, 0u64);
+
+    // 2. OOB group unit span refuses with STORAGE_ERR_CAPACITY instead of skipping.
+    let oob_groups: [|cs|::StorageGroupSpec; 1] = [|cs|::StorageGroupSpec { group_id: 0u16, storage_view: 3u16, unit_start: 0u64, unit_end: 5u64, size_bytes: 8u64, alignment_bytes: 8u64 }];
+    let mod_one: [u16; 1] = [3u16];
+    let r_oob_span: |cs|::CalleeSaveStorageResult = |cs|::derive_callee_save_storage(
+        @mod_one[..],
+        1u64,
+        @oob_groups[..],
+        1u64,
+        @overlap_units[..],
+        @mutable out_slots[..]
+    );
+    assert_eq_u8(r_oob_span.status, |cs|::STORAGE_ERR_CAPACITY);
+    assert_eq_u64(r_oob_span.slot_count, 0u64);
+
+    // 3. Zero-sized active storage group refuses with STORAGE_ERR_OVERFLOW.
+    let zero_size_groups: [|cs|::StorageGroupSpec; 1] = [|cs|::StorageGroupSpec { group_id: 0u16, storage_view: 3u16, unit_start: 0u64, unit_end: 1u64, size_bytes: 0u64, alignment_bytes: 8u64 }];
+    let r_zero_size: |cs|::CalleeSaveStorageResult = |cs|::derive_callee_save_storage(
+        @mod_one[..],
+        1u64,
+        @zero_size_groups[..],
+        1u64,
+        @overlap_units[..],
+        @mutable out_slots[..]
+    );
+    assert_eq_u8(r_zero_size.status, |cs|::STORAGE_ERR_OVERFLOW);
+    assert_eq_u64(r_zero_size.slot_count, 0u64);
+
+    // 4. Unknown ABI, preservation placement, policy, and out-of-range entry residue refuse LAYOUT_ERR_NON_CANONICAL.
+    let base_sysv: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_SYSV_AMD64,
+        continuation_kind: |fl|::CUSTODY_CALLER_STACK,
+        preservation_placement: |fl|::PRESERVE_ABOVE_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 8u64,
+        red_zone_bytes: 128u64,
+        return_or_link_size_bytes: 8u32,
+        commit_granule_bytes: 4096u64
+    };
+    let empty_out: [|fl|::OutgoingArgSlotIn; 1] = [|fl|::OutgoingArgSlotIn { slot_id: 0u64, invocation_site: 0u64, is_value_copy: false, abi_stack_byte_offset: 0u32, byte_size: 8u32, alignment: 8u32 }];
+    let empty_loans: [u64; 1] = [0u64];
+    let one_local: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 1u64, is_spill: false, byte_size: 8u32, alignment: 8u32 }];
+    let zl: |fl|::PlacedLocalSlot = |fl|::PlacedLocalSlot {
+        slot_id: 0u64,
+        frame_offset_bytes: 0u64,
+        size_bytes: 0u32,
+        alignment_bytes: 0u32
+    };
+    mutable placed: [|fl|::PlacedLocalSlot; 2] = [zl, zl];
+    let ok_cs: |fl|::CalleeSaveFrameSlot = |fl|::CalleeSaveFrameSlot {
+        abstract_slot: 0u16,
+        storage_view: 3u16,
+        frame_offset_bytes: 0u64,
+        size_bytes: 8u64,
+        alignment_bytes: 8u64
+    };
+    mutable cs_slots: [|fl|::CalleeSaveFrameSlot; 1] = [ok_cs];
+
+    mutable bad_abi: |fl|::TargetFrameContract = base_sysv;
+    bad_abi.abi = 99u8;
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            bad_abi,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            0u64,
+            @mutable cs_slots[..],
+            0u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    mutable bad_pres: |fl|::TargetFrameContract = base_sysv;
+    bad_pres.preservation_placement = 99u8;
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            bad_pres,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            0u64,
+            @mutable cs_slots[..],
+            0u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            99u8,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            0u64,
+            @mutable cs_slots[..],
+            0u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    mutable bad_residue: |fl|::TargetFrameContract = base_sysv;
+    bad_residue.entry_residue_bytes = 16u64;
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            bad_residue,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            0u64,
+            @mutable cs_slots[..],
+            0u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    // 5. Per-slot non-power-of-two callee-save alignment (3 < 8) and out-of-area callee-save slot refuse.
+    mutable bad_cs_align: [|fl|::CalleeSaveFrameSlot; 1] = [|fl|::CalleeSaveFrameSlot { abstract_slot: 0u16, storage_view: 3u16, frame_offset_bytes: 0u64, size_bytes: 8u64, alignment_bytes: 3u64 }];
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            8u64,
+            @mutable bad_cs_align[..],
+            1u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    mutable bad_cs_bounds: [|fl|::CalleeSaveFrameSlot; 1] = [|fl|::CalleeSaveFrameSlot { abstract_slot: 0u16, storage_view: 3u16, frame_offset_bytes: 8u64, size_bytes: 8u64, alignment_bytes: 8u64 }];
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            base_sysv,
+            |fl|::POLICY_STANDARD,
+            false,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            8u64,
+            @mutable bad_cs_bounds[..],
+            1u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    // 6. Non-power-of-two saved link register size refuses on ARM64 calls.
+    let bad_link_arm64: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
+        abi: |fl|::ABI_AAPCS64,
+        continuation_kind: |fl|::CUSTODY_LINK_REGISTER,
+        preservation_placement: |fl|::PRESERVE_BELOW_LOCALS,
+        stack_alignment_bytes: 16u32,
+        entry_residue_bytes: 0u64,
+        red_zone_bytes: 0u64,
+        return_or_link_size_bytes: 6u32,
+        commit_granule_bytes: 4096u64
+    };
+    assert_eq_u8(
+        |fl|::plan_function_frame_layout(
+            bad_link_arm64,
+            |fl|::POLICY_STANDARD,
+            true,
+            false,
+            @empty_out[..],
+            0u64,
+            @one_local[..],
+            1u64,
+            @empty_loans[..],
+            0u64,
+            0u64,
+            @mutable cs_slots[..],
+            0u64,
+            @mutable placed[..]
+        ).status,
+        |fl|::LAYOUT_ERR_NON_CANONICAL
+    );
+
+    // 7. Oversized frame leaves callee_save_slots unshifted on refusal.
+    let huge_local: [|fl|::LocalSlotIn; 1] = [|fl|::LocalSlotIn { slot_id: 9u64, is_spill: false, byte_size: 2147483648u32, alignment: 8u32 }];
+    mutable unmutated_cs: [|fl|::CalleeSaveFrameSlot; 1] = [ok_cs];
+    let r_huge: |fl|::FunctionFrameLayoutResult = |fl|::plan_function_frame_layout(
+        base_sysv,
+        |fl|::POLICY_STANDARD,
+        false,
+        false,
+        @empty_out[..],
+        0u64,
+        @huge_local[..],
+        1u64,
+        @empty_loans[..],
+        0u64,
+        8u64,
+        @mutable unmutated_cs[..],
+        1u64,
+        @mutable placed[..]
+    );
+    assert_eq_u8(r_huge.status, |fl|::LAYOUT_ERR_EXCEEDS_MAX_FRAME);
+    assert_eq_u64(unmutated_cs[0u64].frame_offset_bytes, 0u64);
 }
