@@ -122,6 +122,7 @@ public machine project_installed_entry(
                             shapes,
                             generation,
                             names.plan,
+                            @mutable surface.types,
                             workspace,
                             helpers
                         ))) {

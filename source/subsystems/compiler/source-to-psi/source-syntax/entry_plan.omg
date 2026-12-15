@@ -405,6 +405,7 @@ public machine bind_shapes(
     shapes: |driver|::EntryContractSourceFile,
     generation: u32,
     plan: Plan,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
     workspace: @mutable |candidates|::Workspace,
     page: @mutable Shapes
 ) -> bool
@@ -415,6 +416,7 @@ public machine bind_shapes(
     let pos: u64 = entry.source.offset;
     let size: u64 = entry.source.length;
     let scope: u32 = plan.scope;
+    let first: u64 = workspace.symbols.symbol_count as u64;
     transition {
         !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
             false,
@@ -437,7 +439,7 @@ public machine bind_shapes(
                         false -> false,
                         true ->
                             bind_imports(entry.source_id, source, shape_name, calling_name, id, generation, scope, @mutable workspace.symbols, page)
-                                && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols)
+                                && resolve_provider_helper(entry_source, @workspace.page.roots, plan, first, @mutable workspace.symbols, typed)
                     }
                 }
             }
@@ -522,7 +524,9 @@ machine resolve_provider_helper(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     plan: Plan,
-    table: @mutable |symbols|::ResolvedSyntaxSideTable
+    first: u64,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool {
     let id: u64 = plan.helper as u64;
     transition {
@@ -543,7 +547,14 @@ machine resolve_provider_helper(
                         plan.helper,
                         table
                     );
-                    |symbols|::is_ok(table)
+                    transition |symbols|::is_ok(table) {
+                        false -> false,
+                        true -> {
+                            |types|::extend_typed_side_table(table, typed, first);
+                            |types|::type_nested_signatures(@roots.tables, table, @roots.parameters, helper, plan.helper, typed);
+                            |typed|::is_ok(typed)
+                        }
+                    }
                 }
             }
         }
