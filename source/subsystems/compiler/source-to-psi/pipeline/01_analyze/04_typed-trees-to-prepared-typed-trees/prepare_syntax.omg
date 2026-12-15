@@ -45,8 +45,8 @@ use {stage04_specialization_index}/specialization_index.omg as spec_idx;
 use {stage04_template_copy_validation}/template_copy_validation.omg as copy_val;
 
 const WORKLIST_CAP: u64 = 512u64;
-// Expand and finish each expression, and visit each statement once.
-const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2u64 + |flow|::STATEMENT_CAPACITY;
+// Expand and finish each expression, and visit each statement and dispatch arm once.
+const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2u64 + |flow|::STATEMENT_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY;
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_U64: u64 = 4294967295u64;
 const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;
@@ -57,6 +57,7 @@ const MAX_CONST_GROUP_SIZE: u64 = 64u64;
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
 const WORK_EXPR_FINISH: u8 = 3u8;
+const WORK_DISPATCH_ARM: u8 = 4u8;
 
 data PrepWorkItem [copy] {
     kind: u8;
@@ -64,6 +65,7 @@ data PrepWorkItem [copy] {
     handle: |rel|::PageHandle;
     // Only the root of an initializer or closed argument has a destination.
     destination_symbol: u32;
+    remaining_arms: u32;
 }
 
 data PrepWorkStack {
@@ -889,7 +891,7 @@ machine push_constant(
 ) {
     transition symbol > 0 && symbol as u64 <= |tside|::MAX_TYPED_SYMBOLS {
         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        true -> push_item(stack, PrepWorkItem { kind: WORK_EXPR_EXPAND, handle: expression, require_const: true, destination_symbol: symbol }, prepared)
+        true -> push_item(stack, PrepWorkItem { kind: WORK_EXPR_EXPAND, handle: expression, require_const: true, destination_symbol: symbol,.. }, prepared)
     }
 }
 
@@ -991,7 +993,37 @@ machine push_domain_indices(
     }
 }
 
-machine push_dispatch_subjects(
+// Both forms of transition own a guard and a target. The worklist
+// evaluates the guard first, then prepares the target in the same way
+// as any other source expression.
+machine push_exit(
+    statements: @|flow|::StatementTable,
+    guard: |flow|::TransitionGuardNode,
+    target: |rel|::PageHandle,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let id: u64 = target.arena_index as u64;
+    match {
+        id == 0 -> {},
+        id > statements.target_count as u64 || id > statements.targets.length ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let exit: |flow|::TransitionTargetNode = statements.targets[id - 1];
+            match exit {
+                |flow|::TransitionTargetNode::Value { expression } -> push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
+                |flow|::TransitionTargetNode::Named { expression } -> push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
+                |flow|::TransitionTargetNode::Terminal -> {}
+            };
+        }
+    };
+    match guard {
+        |flow|::TransitionGuardNode::When { condition } -> push_work(stack, WORK_EXPR_EXPAND, condition, false, prepared),
+        |flow|::TransitionGuardNode::Always -> {}
+    };
+}
+
+machine push_dispatch(
     page: @|flow|::DispatchPage,
     handle: |rel|::PageHandle,
     stack: @mutable PrepWorkStack,
@@ -1000,10 +1032,50 @@ machine push_dispatch_subjects(
     let index: u64 = handle.arena_index as u64;
     let used: u64 = page.used.subjects as u64;
     transition index > 0 && index <= (page.used.count as u64) && index <= page.items.length && used <= page.subjects.length {
-        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
             let item: |flow|::TableDispatch = page.items[index - 1];
-            push_expr_handles(@page.subjects[..used], item.subjects, false, stack, prepared);
+            let first: |rel|::PageHandle = item.arms.start;
+            let end: u64 = (first.arena_index as u64) + (item.arms.count as u64);
+            transition {
+                item.arms.count == 0 || first.arena_index == 0 || first.generation != handle.generation || end >(page.used.arms as u64) + 1 || end > page.arms.length + 1 ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+                _ -> {
+                    push_item(stack, PrepWorkItem { kind: WORK_DISPATCH_ARM, handle: first, remaining_arms: item.arms.count,.. }, prepared);
+                    push_expr_handles(@page.subjects[..used], item.subjects, false, stack, prepared);
+                }
+            }
+        }
+    }
+}
+
+// A wide dispatch may contain more rows than fit on the expression
+// stack. Leave only the next row queued while visiting the current one.
+machine expand_dispatch_arm(
+    statements: @|flow|::StatementTable,
+    work: PrepWorkItem,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let id: u64 = work.handle.arena_index as u64;
+    transition id > 0 && id <= statements.dispatches.arms.length && id <= statements.dispatches.used.arms as u64 {
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        true -> {
+            let arm: |flow|::DispatchArm = statements.dispatches.arms[id - 1];
+            match work.remaining_arms > 1 {
+                true -> {
+                    let next: |rel|::PageHandle = |rel|::PageHandle {
+                        arena_index: (id + 1) as u32,
+                        generation: work.handle.generation
+                    };
+                    push_item(stack, PrepWorkItem { kind: WORK_DISPATCH_ARM, handle: next, remaining_arms: work.remaining_arms - 1,.. }, prepared);
+                },
+                false -> {}
+            };
+            match arm.target.arena_index != 0 && arm.target.generation == work.handle.generation {
+                true -> push_exit(statements, arm.guard, arm.target, stack, prepared),
+                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+            };
         }
     }
 }
@@ -2136,6 +2208,7 @@ machine drain_prep_worklist(
                             };
                         },
                         work.kind == WORK_EXPR_FINISH -> finish_prep_expr(tables, resolved, typed, work, indexed_predicate, prepared),
+                        work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(@tables.statements, work, stack, prepared),
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
@@ -2158,34 +2231,9 @@ machine drain_prep_worklist(
                                                 |flow|::StatementNode::ProofOutputBindingStatement { value } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, value.call, false, prepared),
                                                 |flow|::StatementNode::Dispatch { handle } ->
-                                                    push_dispatch_subjects(@tables.statements.dispatches, handle, stack, prepared),
-                                                |flow|::StatementNode::Transition { value } -> {
-                                                    match value.guard {
-                                                        |flow|::TransitionGuardNode::When { condition } ->
-                                                            push_work(stack, WORK_EXPR_EXPAND, condition, false, prepared),
-                                                        _ -> {}
-                                                    };
-                                                    match value.target.arena_index != 0u32 {
-                                                        true -> {
-                                                            let target_slot: u64 = (value.target.arena_index - 1u32) as u64;
-                                                            match target_slot < (tables.statements.target_count as u64) && target_slot < tables.statements.targets.length {
-                                                                true -> {
-                                                                    let target_node: |flow|::TransitionTargetNode = tables.statements.targets[target_slot];
-                                                                    match target_node {
-                                                                        |flow|::TransitionTargetNode::Value { expression } ->
-                                                                            push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
-                                                                        |flow|::TransitionTargetNode::Named { expression } ->
-                                                                            push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
-                                                                        _ -> {}
-                                                                    };
-                                                                },
-                                                                false ->
-                                                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
+                                                    push_dispatch(@tables.statements.dispatches, handle, stack, prepared),
+                                                |flow|::StatementNode::Transition { value } ->
+                                                    push_exit(@tables.statements, value.guard, value.target, stack, prepared),
                                                 _ -> {}
                                             };
                                         }

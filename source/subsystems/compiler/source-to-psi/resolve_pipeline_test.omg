@@ -1121,6 +1121,35 @@ public machine test_full_root_page_reaches_lowering()
     }
 }
 
+public machine test_prepare_dispatch_visits_guards_and_targets_once()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let guards: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { allowed(x) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
+    require_ok(|envelope|::parse_through_prepare_text(guards, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 3);
+    let subject: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true -> sample(x) +% 1u64, false -> sample(2u64) +% x } }";
+    require_ok(|envelope|::parse_through_prepare_text(subject, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 3);
+    let guarded: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true if allowed(2u64) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
+    require_ok(|envelope|::parse_through_prepare_text(guarded, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(workspace.prepared.metrics.call_sites_bound_count == 4);
+}
+
+public machine test_prepare_dispatch_checks_arithmetic_inside_every_arm()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let target: @[u8] = "machine choose(flag: bool) -> u64 { transition flag { true -> 1u64, false -> 10u64 / 0u64 } }";
+    require_ok(|envelope|::parse_through_prepare_text(target, @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    require_ok(workspace.prepared.refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO);
+    let guard: @[u8] = "machine choose(flag: bool) -> u64 { transition { 10u64 / 0u64 == 5u64 -> 1u64, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_prepare_text(guard, @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    require_ok(workspace.prepared.refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO);
+}
+
 public machine test_parse_through_prepare_const_eval_and_specs()
     satisfies ResolvePipelineTests::run
     crashes? Trap
