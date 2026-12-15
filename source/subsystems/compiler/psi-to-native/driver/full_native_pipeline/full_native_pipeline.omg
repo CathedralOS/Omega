@@ -654,11 +654,8 @@ machine evaluate_selected_constant_step(
             workspace.domain_const_value[destination_domain] = left_value *% right_value;
         },
         opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED -> {
-            let shifted_term: u64 = left_value <<% ((instruction.shift_amount as u64) & 63u64);
-            let combined_value: u64 = match instruction.auxiliary_kind == 1u8 {
-                true -> shifted_term -% left_value,
-                false -> shifted_term +% left_value
-            };
+            let add_shifted: u64 = left_value +% (left_value <<% ((instruction.auxiliary_kind as u64) & 63u64));
+            let combined_value: u64 = add_shifted <<% ((instruction.shift_amount as u64) & 63u64);
             workspace.domain_known_const[destination_domain] = left_known;
             workspace.domain_const_value[destination_domain] = combined_value;
         },
