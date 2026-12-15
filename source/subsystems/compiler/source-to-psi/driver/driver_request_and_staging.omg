@@ -263,14 +263,28 @@ machine admit_targets_and_roster(
                 selected_profile,
                 all_targets
             );
-            let slot_ok: bool = slot_selection.status == |entry_contracts|::ENTRY_SLOT_SELECTED || slot_selection.status == |entry_contracts|::ENTRY_SLOT_NONE;
-            match !slot_ok {
+            // Selection keeps the original binding ordinal, including inactive targets.
+            let selected: |source_targets|::SlotLookupResult = match {
+                slot_selection.status == |entry_contracts|::ENTRY_SLOT_NONE ->
+                    |source_targets|::SlotLookupResult { found: true, slot: selected_profile.primary_slot },
+                slot_selection.status == |entry_contracts|::ENTRY_SLOT_SELECTED && slot_selection.selected_ordinal < entry_slot_bindings.length -> {
+                    let binding: |entry_contracts|::RootSlotBindingInput = entry_slot_bindings[slot_selection.selected_ordinal];
+                    |source_targets|::target_entry_slot_for_binding(selected_profile, binding.owner_id, binding.slot_name_id)
+                },
+                _ -> |source_targets|::SlotLookupResult { found: false, slot: selected_profile.primary_slot }
+            };
+            match !selected.found {
                 true -> failure_outcome(REQUEST_STAGE_ERR_ENTRY_TARGET, 10u64 + (slot_selection.status as u64)),
                 false -> {
+                    let slot: |source_targets|::SourceEntrySlotDescriptor = selected.slot;
+                    let schema_id: u64 = match summary.has_override_schema {
+                        true -> summary.override_schema_id,
+                        false -> slot.boundary_schema_id
+                    };
                     let schema_selection: |entry_contracts|::SchemaSelectionResult = |entry_contracts|::select_entry_contract_schema(
                         selected_profile,
-                        summary.has_override_schema,
-                        summary.override_schema_id,
+                        summary.has_override_schema || slot.has_boundary_schema,
+                        schema_id,
                         entry_contract_input,
                         entry_contract_files,
                         boundary_trait_candidates
@@ -290,7 +304,7 @@ machine admit_targets_and_roster(
                             match shape_status != |entry_shapes|::SHAPE_OK {
                                 true -> failure_outcome(REQUEST_STAGE_ERR_ENTRY_TARGET, 30u64 + (shape_status as u64)),
                                 false -> {
-                                    let uses_arrival: bool = |source_targets|::entry_schema_uses_target_arrival(selected_profile.primary_slot.schema_kind);
+                                    let uses_arrival: bool = |source_targets|::entry_schema_uses_target_arrival(slot.schema_kind);
                                     admit_roster_and_declarations(
                                         summary,
                                         target_policies,

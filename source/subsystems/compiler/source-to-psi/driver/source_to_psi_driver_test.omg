@@ -1,3 +1,4 @@
+use {wire}/digest_encoder.omg as dde;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -97,7 +98,7 @@ machine run_request_phase_fixture(
     let occurrence_key: |authored_requests|::OccurrenceKey = |authored_requests|::OccurrenceKey { source_id: 1u64, span_start: 16u64, span_end: 48u64 };
     let primary_slot: |source_targets|::SourceEntrySlotDescriptor = |source_targets|::SourceEntrySlotDescriptor {
         owner_id: 100u64,
-        slot_name_id: 200u64,
+        slot_name_id: 199u64,
         schema_kind: |source_targets|::ENTRY_SCHEMA_HOSTED,
         semantic_requirement_id: 300u64,
         has_boundary_schema: false,
@@ -105,16 +106,29 @@ machine run_request_phase_fixture(
         visible_parameter_count: 0u64,
         visible_parameter_ordinals: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
     };
-    let target_profile: |source_targets|::SourceTargetProfile = |source_targets|::SourceTargetProfile {
+    // The primary slot is hosted. Only the alternate names this physical schema.
+    mutable alternate: |source_targets|::SourceEntrySlotDescriptor = primary_slot;
+    alternate.slot_name_id = 200;
+    alternate.schema_kind = |source_targets|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION;
+    alternate.has_boundary_schema = true;
+    alternate.boundary_schema_id = 500;
+    let input: [u8; 42] = "pkg::entryentry.omgboundary trait Entry {}";
+    mutable enc: |dde|::DomainDigestEncoder;
+    mutable target_profile: |source_targets|::SourceTargetProfile = |source_targets|::SourceTargetProfile {
         target_name_id: 1u64,
         primary_slot: primary_slot,
-        alternate_slot_count: 0u64,
-        alternate_slots: [primary_slot, primary_slot, primary_slot, primary_slot],
-        has_entry_contract: false,
+        alternate_slot_count: 1u64,
+        alternate_slots: [alternate, primary_slot, primary_slot, primary_slot],
+        has_entry_contract: true,
         has_address_model: true,
         address_model_id: 64u64,
         ..
     };
+    target_profile.entry_contract.installed_root_id = 77;
+    target_profile.entry_contract.manifest_identity.length = 10;
+    target_profile.entry_contract.relative_source.offset = 10;
+    target_profile.entry_contract.relative_source.length = 9;
+    target_profile.entry_contract.source_digest = |provenance|::entry_contract_digest(@mutable enc, @input[..10], @input[10..19], @input[19..]);
     let entry_symbol: |entry_roots|::EntrySymbolKey = |entry_roots|::EntrySymbolKey { arena_index: 7u64, generation: 1u64 };
     let export_symbol: |entry_roots|::EntrySymbolKey = |entry_roots|::EntrySymbolKey { arena_index: 9u64, generation: 1u64 };
     mutable product_roots: |entry_roots|::ProductRootsRecord = |entry_roots|::ProductRootsRecord {
@@ -168,10 +182,22 @@ machine run_request_phase_fixture(
     let declared: [|authored_requests|::DeclaredRequestRow; 1] = [|authored_requests|::DeclaredRequestRow { key: occurrence_key, request_signature_id: 500u64, author_id: 77u64 }];
     let targets: [|source_targets|::SourceTargetProfile; 1] = [target_profile];
     let slot_bindings: [|entry_contracts|::RootSlotBindingInput; 1] = [|entry_contracts|::RootSlotBindingInput { is_target_qualified: slot_is_qualified, owner_id: 100u64, slot_name_id: 200u64 }];
-    let empty_bytes: [u8; 0] = [];
-    let empty_contract_files: [|source_targets|::EntryContractSourceFile; 0] = [];
-    let empty_traits: [|entry_contracts|::BoundaryTraitCandidate; 0] = [];
-    let requirements: [|entry_shapes|::ArrivalRequirementDescriptor; 1] = [|entry_shapes|::ArrivalRequirementDescriptor { requirement_id: 300u64, is_target_physical: false, target_name_id: 1u64, schema_symbol_id: 301u64, requirement_symbol_id: 302u64, parameter_count: 0u64, parameter_symbol_ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
+    mutable file: |source_targets|::EntryContractSourceFile = |source_targets|::EntryContractSourceFile {
+        source_id: 7,
+        package_root_id: 77,
+        relative_path_matches_root: true,
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        origin_kind: |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        is_selected: true,
+        ..
+    };
+    file.relative_source = target_profile.entry_contract.relative_source;
+    file.source.offset = 19;
+    file.source.length = 23;
+    let files: [|source_targets|::EntryContractSourceFile; 1] = [file];
+    let traits: [|entry_contracts|::BoundaryTraitCandidate; 1] = [|entry_contracts|::BoundaryTraitCandidate { symbol_id: 301, is_boundary: true, source_id: 7, has_top_level_parent: true, declaration_path_id: 500 }];
+    let requirements: [|entry_shapes|::ArrivalRequirementDescriptor; 1] = [|entry_shapes|::ArrivalRequirementDescriptor { requirement_id: 300u64, is_target_physical: true, target_name_id: 1u64, schema_symbol_id: 301u64, requirement_symbol_id: 302u64, parameter_count: 0u64, parameter_symbol_ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64] }];
     let target_policies: [|product_roster|::TargetPolicyProfile; 2] = [
         |product_roster|::TargetPolicyProfile {
             target_id: 1u64,
@@ -298,9 +324,9 @@ machine run_request_phase_fixture(
         @declared[..],
         @targets[..],
         @slot_bindings[..],
-        @empty_bytes[..],
-        @empty_contract_files[..],
-        @empty_traits[..],
+        @input[..],
+        @files[..],
+        @traits[..],
         @requirements[..],
         @target_policies[..],
         @exported_machines[..],
@@ -932,6 +958,8 @@ public machine test_phase1_request_admission_targets_roster_and_staging()
     let ok_outcome: |request_phase|::RequestStagingOutcome = run_request_phase_fixture(1u64, true, true, 64u64, false, true, true, 1u64, true);
     require_ok(ok_outcome.status == |request_phase|::REQUEST_STAGE_OK);
     require_ok(ok_outcome.authored_owner_id == 77u64);
+    require_ok(ok_outcome.selected_schema_symbol_id == 301);
+    require_ok(ok_outcome.entry_uses_target_arrival);
     require_ok(ok_outcome.request_has_application);
     require_ok(ok_outcome.direct_root_count == 1u64);
     require_ok(ok_outcome.target_address_bits == 64u64);
