@@ -313,7 +313,7 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
     require_true(|cfg|::classify_edge_transfer_action(@cross_cont) == |cfg|::EDGE_ACTION_NONE);
 
     // 2. Trivial jump chain resolution + fallthrough cycle guard.
-    mutable blocks: [|cfg|::TrivialJumpBlockRow; 16];
+    mutable blocks: [|cfg|::TrivialJumpBlockRow; 4];
     blocks[0].block_id = 10;
     blocks[0].origin = |cfg|::ORIGIN_SOURCE;
     blocks[0].inst_count = 1;
@@ -332,23 +332,38 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
     blocks[3].origin = |cfg|::ORIGIN_SOURCE;
     blocks[3].inst_count = 2;
 
-    let chain: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain(@blocks, 4, 10, 1);
+    let chain: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain(@blocks[..], 10, 1);
     require_true(chain.resolved && chain.target_block_index == 3 && chain.hops == 2);
 
+    // 18-block trivial jump chain beyond old MAX_BLOCKS = 16 resolves cleanly.
+    mutable blocks18: [|cfg|::TrivialJumpBlockRow; 18];
+    blocks18[0].block_id = 100;
+    blocks18[0].origin = |cfg|::ORIGIN_SOURCE;
+    blocks18[0].inst_count = 1;
+    blocks18[1].block_id = 101;
+    blocks18[1].origin = |cfg|::ORIGIN_EDGE_TRANSFER;
+    blocks18[1].is_jump = true;
+    blocks18[1].jump_target_block_id = 117;
+    blocks18[17].block_id = 117;
+    blocks18[17].origin = |cfg|::ORIGIN_SOURCE;
+    blocks18[17].inst_count = 1;
+    let chain18: |cfg|::TrivialJumpChainResult = |cfg|::resolve_trivial_jump_chain(@blocks18[..], 100, 1);
+    require_true(chain18.resolved && chain18.target_block_index == 17 && chain18.hops == 1);
+
     // Fallthrough chain 3 -> 0 would form a cycle when threading 0 -> 3.
-    mutable ft_next: [u64; 16];
-    mutable has_ft: [bool; 16];
+    mutable ft_next: [u64; 4];
+    mutable has_ft: [bool; 4];
     ft_next[3] = 0;
     has_ft[3] = true;
-    require_true(!|cfg|::can_thread_fallthrough_edge(0, 3, 0, 0, @ft_next, @has_ft, 4, 1));
-    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 1, @ft_next, @has_ft, 4, 1));
+    require_true(!|cfg|::can_thread_fallthrough_edge(0, 3, 0, 0, @ft_next[..], @has_ft[..], 1));
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 1, @ft_next[..], @has_ft[..], 1));
     // Under-bounded fallthrough_edge_count (0 while chain 3 -> 0 is active) fails closed.
-    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 0));
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next[..], @has_ft[..], 0));
     // Corrupt out-of-bounds active fallthrough target fails closed.
     ft_next[3] = 99;
-    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 1));
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next[..], @has_ft[..], 1));
     has_ft[3] = false;
-    require_true(|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 0));
+    require_true(|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next[..], @has_ft[..], 0));
 }
 
 public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
@@ -372,19 +387,19 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     merge.b2_has_fallthrough = true;
     merge.b2_fallthrough_index = 2;
 
-    mutable ft_next: [u64; 16];
-    mutable has_ft: [bool; 16];
-    require_true(|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next, @has_ft, 3, 0));
+    mutable ft_next: [u64; 3];
+    mutable has_ft: [bool; 3];
+    require_true(|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next[..], @has_ft[..], 0));
 
     // Adding fallthrough 2 -> 0 creates cycle 0 -> 2 -> 0 -> refused.
     ft_next[2] = 0;
     has_ft[2] = true;
-    require_true(!|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next, @has_ft, 3, 1));
+    require_true(!|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next[..], @has_ft[..], 1));
 
     // Out-of-bounds b2_fallthrough_index fails closed.
     mutable bad_ft_merge: |cfg|::SinglePredMergeCandidate = merge;
     bad_ft_merge.b2_fallthrough_index = 99;
-    require_true(!|cfg|::can_merge_single_predecessor_pair(@bad_ft_merge, @ft_next, @has_ft, 3, 1));
+    require_true(!|cfg|::can_merge_single_predecessor_pair(@bad_ft_merge, @ft_next[..], @has_ft[..], 1));
 
     // 2. IEEE-754 float minmax diamond classification.
     mutable diamond: |cfg|::FloatMinMaxDiamondInput;
@@ -414,62 +429,110 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     require_true(mm.op0_vreg == 6 && mm.op1_vreg == 5 && mm.diff_binding_index == 1 && mm.pop_count == 3);
 
     // 3. Float-bit roundtrip cancellation across CopyI64.
-    mutable insts: [|cfg|::RoundtripInstRow; 16];
-    // v1 = Float32ToBits(v0); v2 = CopyI64(v1); v3 = BitsToFloat32(v2) -> aliases v3 -> v0
-    insts[0] = |cfg|::RoundtripInstRow {
-        kind: |cfg|::INST_FLOAT32_TO_BITS,
-        src_vreg: 0,
-        dst_vreg: 1,
-        has_fixed_or_early_clobber: false,
-        has_distinct_other_scratch: false,
-        dst_used_after_rewrite: false
-    };
-    insts[1] = |cfg|::RoundtripInstRow {
-        kind: |cfg|::INST_COPY_I64,
-        src_vreg: 1,
-        dst_vreg: 2,
-        has_fixed_or_early_clobber: false,
-        has_distinct_other_scratch: false,
-        dst_used_after_rewrite: false
-    };
-    insts[2] = |cfg|::RoundtripInstRow {
-        kind: |cfg|::INST_BITS_TO_FLOAT32,
-        src_vreg: 2,
-        dst_vreg: 3,
-        has_fixed_or_early_clobber: false,
-        has_distinct_other_scratch: false,
-        dst_used_after_rewrite: false
-    };
+    let insts: [|cfg|::RoundtripInstRow; 3] = [
+        // v1 = Float32ToBits(v0); v2 = CopyI64(v1); v3 = BitsToFloat32(v2) -> aliases v3 -> v0
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT32_TO_BITS,
+            src_vreg: 0,
+            dst_vreg: 1,
+            has_fixed_or_early_clobber: false,
+            has_distinct_other_scratch: false,
+            dst_used_after_rewrite: false
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_COPY_I64,
+            src_vreg: 1,
+            dst_vreg: 2,
+            has_fixed_or_early_clobber: false,
+            has_distinct_other_scratch: false,
+            dst_used_after_rewrite: false
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT32,
+            src_vreg: 2,
+            dst_vreg: 3,
+            has_fixed_or_early_clobber: false,
+            has_distinct_other_scratch: false,
+            dst_used_after_rewrite: false
+        }
+    ];
 
-    mutable defs: [u64; 32];
-    defs[0] = 1;
-    defs[1] = 1;
-    defs[2] = 1;
-    defs[3] = 1;
-    mutable classes: [u64; 32];
-    classes[0] = 2;
-    classes[1] = 1;
-    classes[2] = 1;
-    classes[3] = 2;
+    let defs: [u64; 4] = [1, 1, 1, 1];
+    let classes: [u64; 4] = [2, 1, 1, 2];
 
-    let rt: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, false);
+    let rt: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts[..], @defs[..], @classes[..], false);
     require_true(rt.alias_count == 1 && rt.aliased_dst_vregs[0] == 3 && rt.aliased_target_vregs[0] == 0);
     require_true(rt.deleted_count == 2);
 
     // Settlement block preserves dead transfer instructions.
-    let rt_settled: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts, 3, @defs, @classes, true);
+    let rt_settled: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@insts[..], @defs[..], @classes[..], true);
     require_true(rt_settled.alias_count == 1 && rt_settled.deleted_count == 0);
 
     // Incremental retain + def_counts decrement removes both dead xfers and clears candidate block.
-    mutable inc_defs: [u64; 32] = defs;
-    let inc_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts, 3, false, @mutable inc_defs);
+    mutable inc_defs: [u64; 4] = defs;
+    let inc_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts[..], false, @mutable inc_defs[..]);
     require_true(inc_out.deleted_count == 2 && !inc_out.still_has_xfer);
     require_true(inc_defs[1] == 0 && inc_defs[3] == 0 && inc_defs[2] == 1);
 
     // Settlement block keeps candidate block active without decrementing def_counts.
-    mutable settled_defs: [u64; 32] = defs;
-    let settled_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts, 3, true, @mutable settled_defs);
+    mutable settled_defs: [u64; 4] = defs;
+    let settled_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@insts[..], true, @mutable settled_defs[..]);
     require_true(settled_out.deleted_count == 0 && settled_out.still_has_xfer && settled_defs[1] == 1);
+
+    // 40-vreg roundtrip cancellation beyond old MAX_VREGS = 32 via `_into`.
+    let wide_insts: [|cfg|::RoundtripInstRow; 2] = [
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT64_TO_BITS,
+            src_vreg: 35,
+            dst_vreg: 36,
+            has_fixed_or_early_clobber: false,
+            has_distinct_other_scratch: false,
+            dst_used_after_rewrite: false
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT64,
+            src_vreg: 36,
+            dst_vreg: 37,
+            has_fixed_or_early_clobber: false,
+            has_distinct_other_scratch: false,
+            dst_used_after_rewrite: false
+        }
+    ];
+    mutable defs40: [u64; 40];
+    defs40[35] = 1;
+    defs40[36] = 1;
+    defs40[37] = 1;
+    mutable classes40: [u64; 40];
+    classes40[35] = 2;
+    classes40[36] = 1;
+    classes40[37] = 2;
+    mutable hf32: [bool; 40];
+    mutable vf32: [u64; 40];
+    mutable hb32: [bool; 40];
+    mutable vb32: [u64; 40];
+    mutable hf64: [bool; 40];
+    mutable vf64: [u64; 40];
+    mutable hb64: [bool; 40];
+    mutable vb64: [u64; 40];
+    mutable alias_dst: [u64; 2];
+    mutable alias_tgt: [u64; 2];
+    let wide_rt: |cfg|::RoundtripSliceResult = |cfg|::cancel_float_bit_roundtrips_block_into(
+        @wide_insts[..],
+        @defs40[..],
+        @classes40[..],
+        false,
+        @mutable hf32[..],
+        @mutable vf32[..],
+        @mutable hb32[..],
+        @mutable vb32[..],
+        @mutable hf64[..],
+        @mutable vf64[..],
+        @mutable hb64[..],
+        @mutable vb64[..],
+        @mutable alias_dst[..],
+        @mutable alias_tgt[..]
+    );
+    require_true(wide_rt.alias_count == 1 && alias_dst[0] == 37 && alias_tgt[0] == 35 && wide_rt.deleted_count == 2);
 }
 
 public machine test_eligibility_incoming_slots_and_byte_literal_budget()
