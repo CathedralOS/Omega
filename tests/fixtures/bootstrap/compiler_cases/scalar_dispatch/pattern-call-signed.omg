@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    transition key() { 2147483648 -> 42, _ -> 8 }
+}
+
+machine key() -> i32 { 1 }
