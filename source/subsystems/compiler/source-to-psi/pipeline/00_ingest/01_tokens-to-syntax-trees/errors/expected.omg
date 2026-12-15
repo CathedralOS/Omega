@@ -24,6 +24,14 @@ use {psi_tokens}/punctuation.omg as punct;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {syntax_trees_text}/relocation.omg as spans;
 
+public data DomainError [copy] {
+    case Lifetimes;
+    case SubjectBinder;
+    case EmptyBody;
+    case RetiredEstablished;
+    case ExpectedEnd;
+}
+
 public data DataError [copy] {
     case ReservedSlice;
     case AliasSome;
@@ -86,6 +94,7 @@ data Reason [copy] {
     case RetiredLetMutable;
     case RetiredProofPackage;
     case Pattern(issue: |fields|::Issue);
+    case Domain(issue: DomainError);
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
@@ -282,6 +291,14 @@ public machine type_error(
         |refs|::TypeError::Expression { issue } -> expression_error(stream, cursor, issue),
         _ -> here(stream, cursor, Reason::TypeReference { issue: problem })
     }
+}
+
+public machine domain_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: DomainError
+) -> ParseError {
+    here(stream, cursor, Reason::Domain { issue: issue })
 }
 
 public machine data_error(
@@ -827,6 +844,20 @@ public machine error_message(
         Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, |refs|::error_message(issue)),
         Reason::Contract { issue } -> contract_message(source, issue, out),
         Reason::Generic { issue } -> generic_message(source, issue, out),
+        Reason::Domain { issue } ->
+            match issue {
+                DomainError::Lifetimes -> |src|::append_bytes(out, 0, "domain families take a base type and const parameters, not lifetime parameters"),
+                DomainError::SubjectBinder ->
+                    |src|::append_bytes(out, 0, "explicit domain subject binders are retired; use `self` in the domain's `requires` predicates"),
+                DomainError::EmptyBody -> |src|::append_bytes(out, 0, "empty domain bodies are retired; end the declaration with `;`"),
+                DomainError::RetiredEstablished ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "the `established by` domain clause is retired; use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or `access |layout|::IssuedByAny<N, [...]>;`"
+                    ),
+                DomainError::ExpectedEnd -> |src|::append_bytes(out, 0, "expected `;` to end the domain declaration or an `access` clause")
+            },
         Reason::Data { issue } -> data_message(source, issue, out),
         Reason::Packed ->
             |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),

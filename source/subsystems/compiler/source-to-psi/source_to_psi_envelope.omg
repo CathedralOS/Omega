@@ -148,6 +148,8 @@ public machine resolve_parsed_file(
                             |records|::DataItem::Alias { definition } ->
                                 |stage02_resolve|::index_type_alias(source, @roots.tables, definition, root_index as u32, resolved)
                         },
+                    |parser|::Root::Domain { declaration } ->
+                        |stage02_resolve|::index_domain_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
                     |parser|::Root::Constant { declaration } ->
                         |stage02_resolve|::index_const_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
                     |parser|::Root::Conformance { declaration } -> |stage02_resolve|::SYMBOL_NONE,
@@ -200,6 +202,7 @@ public machine resolve_parsed_file(
                             |records|::DataItem::Alias { definition } ->
                                 |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, definition, sym, resolved)
                         },
+                    |parser|::Root::Domain { declaration } -> |stage02_resolve|::resolve_domain_declaration(source, @roots.tables, declaration, sym, resolved),
                     |parser|::Root::Constant { declaration } -> |stage02_resolve|::resolve_const_body(source, @roots.tables, declaration, resolved),
                     |parser|::Root::Machine { declaration } ->
                         |stage02_resolve|::resolve_machine_body(source, @roots.tables, @roots.parameters, members, declaration, sym, resolved),
@@ -244,6 +247,7 @@ public machine resolved_lookup_symbol(
 public const STAGE02_ROOT_SYMBOL: u32 = |stage02_resolve|::ROOT_SYMBOL;
 public const STAGE02_SYMBOL_NONE: u32 = |stage02_resolve|::SYMBOL_NONE;
 public const STAGE02_NS_TYPE: u32 = |stage02_resolve|::NS_TYPE;
+public const STAGE02_NS_DOMAIN: u32 = |stage02_resolve|::NS_DOMAIN;
 public const STAGE02_NS_VALUE: u32 = |stage02_resolve|::NS_VALUE;
 public const STAGE02_REFUSAL_DUPLICATE_DECLARATION: u8 = |stage02_resolve|::REFUSAL_DUPLICATE_DECLARATION;
 public const STAGE02_REFUSAL_BINDING_NAME_CONFLICT: u8 = |stage02_resolve|::REFUSAL_BINDING_NAME_CONFLICT;
@@ -909,6 +913,7 @@ machine project_symbol_unit_roots(
                         |records|::DataItem::Definition { definition } -> |stage02_resolved_unit|::RootDeclaration::DataDefinition { definition: definition },
                         |records|::DataItem::Alias { definition } -> |stage02_resolved_unit|::RootDeclaration::TypeAlias { definition: definition }
                     },
+                |parser|::Root::Domain { declaration } -> |stage02_resolved_unit|::RootDeclaration::Domain { declaration: declaration },
                 |parser|::Root::Constant { declaration } -> |stage02_resolved_unit|::RootDeclaration::Constant { declaration: declaration },
                 |parser|::Root::Conformance { declaration } -> |stage02_resolved_unit|::RootDeclaration::Conformance { declaration: declaration },
                 |parser|::Root::Trait { declaration } -> |stage02_resolved_unit|::RootDeclaration::Trait { declaration: declaration },

@@ -18,12 +18,14 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/constants.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/domains.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/traits_and_capabilities.omg as tc;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
 use {syntax_trees_text}/relocation.omg as spans;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
+    case Domain(declaration: |declarations|::DomainDefinition);
     case Constant(declaration: |declarations|::ConstSyntax);
     case Conformance(declaration: |machine_declarations|::ConformanceItem);
     case Trait(declaration: |machine_declarations|::TraitDefinition);
@@ -180,6 +182,13 @@ machine parse_definition(
                 |tc|::CapabilityResult::Incomplete -> DefinitionResult::Incomplete
             }
         },
+        word == |items|::ITEM_WORD_DOMAIN -> {
+            transition |domains|::parse_domain_definition(source, stream, cursor, generation, visible, tables) {
+                |domains|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Domain { declaration: declaration }, rest: rest },
+                |domains|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
+                |domains|::Result::Incomplete -> DefinitionResult::Incomplete
+            }
+        },
         word == |items|::ITEM_WORD_CONST -> {
             transition |constants|::parse_const_definition(source, stream, cursor, generation, visible, tables) {
                 |constants|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed {
@@ -264,7 +273,7 @@ machine parse_input_items(
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
+                boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
                     let parsed: DefinitionResult = parse_definition(
                         source,
@@ -380,6 +389,10 @@ machine parse_input_items(
                 boundary && kind == |items|::BOUNDARY_ITEM_RETIRED_OPERATOR ->
                     ParseResult::Refused {
                         error: |expected|::retired_boundary_operator(next_span.start as u64, next_span.end as u64)
+                    },
+                boundary && kind == |items|::BOUNDARY_ITEM_TRAIT ->
+                    ParseResult::Refused {
+                        error: |expected|::member_error(stream, after, |expected|::MemberError::ExpectedTrait)
                     },
                 boundary -> ParseResult::Incomplete,
                 word == |items|::ITEM_WORD_RETIRED_ABI -> ParseResult::Refused { error: |expected|::retired_abi(start, end) },

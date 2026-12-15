@@ -56,6 +56,70 @@ public machine test_parse_and_resolve_generics_and_match_bindings()
     require_ok(option_sym != |envelope|::STAGE02_SYMBOL_NONE && some_sym != |envelope|::STAGE02_SYMBOL_NONE);
 }
 
+public machine test_domain_carriers_and_indices_resolve_in_their_own_scope()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data C {} public domain C::Point; domain<T> T::Live; domain<T, P> T::Selected<P>;";
+    mutable workspace: |envelope|::Stage02Workspace;
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
+    let carrier: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "C", |envelope|::STAGE02_NS_TYPE);
+    let point: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "C::Point", |envelope|::STAGE02_NS_DOMAIN);
+    let live: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "Live", |envelope|::STAGE02_NS_DOMAIN);
+    let selected: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "Selected", |envelope|::STAGE02_NS_DOMAIN);
+    require_ok(point != |envelope|::STAGE02_SYMBOL_NONE && live != |envelope|::STAGE02_SYMBOL_NONE && selected != |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(|envelope|::resolved_lookup_symbol(@workspace, root, "Point", |envelope|::STAGE02_NS_DOMAIN) == |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(|envelope|::resolved_lookup_symbol(@workspace, root, "Live", |envelope|::STAGE02_NS_TYPE) == |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(|envelope|::resolved_lookup_symbol(@workspace, point, "self", |envelope|::STAGE02_NS_VALUE) != |envelope|::STAGE02_SYMBOL_NONE);
+    let live_t: u32 = |envelope|::resolved_lookup_symbol(@workspace, live, "T", |envelope|::STAGE02_NS_TYPE);
+    let selected_t: u32 = |envelope|::resolved_lookup_symbol(@workspace, selected, "T", |envelope|::STAGE02_NS_TYPE);
+    let selected_p: u32 = |envelope|::resolved_lookup_symbol(@workspace, selected, "P", |envelope|::STAGE02_NS_TYPE);
+    require_ok(live_t != selected_t);
+    require_ok(|envelope|::resolved_lookup_symbol(@workspace, root, "T", |envelope|::STAGE02_NS_TYPE) == |envelope|::STAGE02_SYMBOL_NONE);
+    require_ok(carrier != |envelope|::STAGE02_SYMBOL_NONE && selects(@workspace.resolved.type_syms[..], carrier, 0u64));
+    require_ok(live_t != |envelope|::STAGE02_SYMBOL_NONE && selects(@workspace.resolved.type_syms[..], live_t, 0u64));
+    require_ok(selected_t != |envelope|::STAGE02_SYMBOL_NONE && selects(@workspace.resolved.type_syms[..], selected_t, 0u64));
+    require_ok(selected_p != |envelope|::STAGE02_SYMBOL_NONE && selects(@workspace.resolved.type_syms[..], selected_p, 0u64));
+}
+
+public machine test_domain_constraints_require_the_complete_domain_name()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "data A {} domain A::Point; domain<T> T::Live; machine ok(x: A in A :: Point, y: A in Live, z: u64 in Wrapping) {}";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    match |envelope|::parse_and_resolve_text("data A {} domain A::Point; machine bad(x: A in A::Unknown) {}", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE);
+            require_ok(refusal.span_start == 50u64 && refusal.span_end == 57u64);
+        },
+        _ -> require_ok(false)
+    };
+    match |envelope|::parse_and_resolve_text("data A {} machine bad(x: A in A) {}", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_duplicate_domain_reports_the_second_terminal_name()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data C {} domain C::Point; domain C::Point;";
+    mutable workspace: |envelope|::Stage02Workspace;
+    match |envelope|::parse_and_resolve_text(source, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_DECLARATION);
+            require_ok(refusal.span_start == 37u64 && refusal.span_end == 42u64);
+            let original: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "C::Point", |envelope|::STAGE02_NS_DOMAIN);
+            require_ok(original != |envelope|::STAGE02_SYMBOL_NONE && refusal.existing_symbol == original);
+        },
+        _ -> require_ok(false)
+    };
+}
+
 // The only use of port is inside the nested machine. Check the symbol
 // published for the expression, since both declarations have the same type.
 public machine test_nested_machine_reads_package_constant()
@@ -68,20 +132,20 @@ public machine test_nested_machine_reads_package_constant()
     let constant: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "port", |envelope|::STAGE02_NS_VALUE);
     require_ok(constant != |envelope|::STAGE02_SYMBOL_NONE);
     require_ok(selects(@workspace.resolved.expr_syms[..], constant, 0u64));
+}
 
-    machine selects(
-        symbols: @[u32],
-        expected: u32,
-        index: u64
-    ) -> bool
-        requires index <= symbols.length
-        terminates by symbols.length - index
-    {
-        transition {
-            index == symbols.length -> false,
-            symbols[index] == expected -> true,
-            _ -> selects(symbols, expected, index + 1u64)
-        }
+machine selects(
+    symbols: @[u32],
+    expected: u32,
+    index: u64
+) -> bool
+    requires index <= symbols.length
+    terminates by symbols.length - index
+{
+    transition {
+        index == symbols.length -> false,
+        symbols[index] == expected -> true,
+        _ -> selects(symbols, expected, index + 1u64)
     }
 }
 

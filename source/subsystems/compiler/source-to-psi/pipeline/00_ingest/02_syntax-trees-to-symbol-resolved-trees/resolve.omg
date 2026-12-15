@@ -1188,6 +1188,48 @@ machine index_capability_members(
     }
 }
 
+machine index_domain(
+    source: @[u8],
+    declaration: |syntax_decl|::DomainDefinition,
+    root_index: u32,
+    resolved: @mutable |unit|::SymbolResolvedUnit
+) {
+    let leaf: |syntax_spans|::SyntaxSpan = declaration.name.source_span.span;
+    let owner: |syntax_spans|::SyntaxSpan = declaration.carrier.source_span.span;
+    let name: @[u8] = |unit|::span_bytes(source, leaf);
+    let carrier: @[u8] = |unit|::span_bytes(source, owner);
+    let fixed: bool = declaration.carrier.kind != |syntax_ids|::IDENT_KIND_MISSING;
+    let existing: u64 = |unit|::find_scoped_declaration_index(source, resolved, carrier, name, |unit|::SYMBOL_KIND_DOMAIN, false) as u64;
+    transition {
+        name.length == 0 || declaration.name.kind == |syntax_ids|::IDENT_KIND_MISSING || (fixed && !identifier_is_valid_source_name(source, declaration.carrier)) || (!fixed && carrier.length != 0) -> {
+            |unit|::record_diagnostic(resolved, |unit|::DIAG_MALFORMED_SYNTAX_HANDLE, leaf, owner, |unit|::SYMBOL_KIND_DOMAIN);
+        },
+        existing < resolved.declarations.length -> {
+            let previous: |syntax_spans|::SyntaxSpan = resolved.declarations[existing].name_span;
+            |unit|::record_diagnostic(resolved, |unit|::DIAG_DUPLICATE_DECLARATION, leaf, previous, |unit|::SYMBOL_KIND_DOMAIN);
+        },
+        _ -> {
+            let root: |sym_storage|::SymbolHandle = resolved.root_module_symbol;
+            let name_hash: u64 = |unit|::hash_name_bytes(name);
+            let symbol: |sym_storage|::SymbolHandle = |unit|::allocate_symbol(resolved, |unit|::SYMBOL_KIND_DOMAIN, root, name_hash, leaf);
+            _ = |unit|::append_declaration_row(
+                resolved,
+                |unit|::ResolvedDeclarationRow {
+                    symbol: symbol,
+                    kind: |unit|::SYMBOL_KIND_DOMAIN,
+                    is_public: declaration.is_public,
+                    root_index: root_index,
+                    parent_symbol: root,
+                    name_span: leaf,
+                    name_hash: name_hash,
+                    owner_scope_span: owner,
+                    owner_scope_hash: |unit|::hash_name_bytes(carrier)
+                }
+            );
+        }
+    }
+}
+
 machine index_declarations_pass(
     source: @[u8],
     roots: @[|unit|::RootDeclaration],
@@ -1249,6 +1291,10 @@ machine index_declarations_pass(
                             };
                         }
                     };
+                },
+                |unit|::RootDeclaration::Domain { declaration } -> {
+                    index_domain(source, declaration, clamp_u32(root_cursor), resolved);
+                    check_duplicate_generic_parameters(source, declaration.generics, @tables.generics, generation, resolved);
                 },
                 |unit|::RootDeclaration::DataDefinition { definition } -> {
                     let name_span: |syntax_spans|::SyntaxSpan = definition.name.source_span.span;
@@ -1978,6 +2024,54 @@ machine resolve_static_type_name(
     }
 }
 
+// names/namespaces/lookup.rs::membership_selection. An exact carrier
+// may also name a real data case. A field with that spelling is not a case.
+machine names_case(
+    source: @[u8],
+    owner: @[u8],
+    name: @[u8],
+    resolved: @|unit|::SymbolResolvedUnit
+) -> bool {
+    let data_index: u64 = |unit|::find_top_level_declaration_index(source, resolved, owner, |unit|::SYMBOL_KIND_DATA, false) as u64;
+    transition data_index < resolved.declarations.length {
+        false -> false,
+        true -> {
+            let parent: |sym_storage|::SymbolHandle = resolved.declarations[data_index].symbol;
+            let member: u64 = |unit|::find_member_declaration_index(source, resolved, parent, "", name) as u64;
+            member < resolved.declarations.length && resolved.declarations[member].kind == |unit|::SYMBOL_KIND_DATA_CASE
+        }
+    }
+}
+
+machine resolve_local_domain(
+    source: @[u8],
+    head: |syntax_spans|::SyntaxSpan,
+    leaf: |syntax_spans|::SyntaxSpan,
+    count: u64,
+    membership: bool,
+    resolved: @mutable |unit|::SymbolResolvedUnit
+) {
+    let name: @[u8] = |unit|::span_bytes(source, leaf);
+    let owner: @[u8] = match count == 2 {
+        true -> |unit|::span_bytes(source, head),
+        false -> @source[..0]
+    };
+    let is_case: bool = membership && owner.length > 0 && names_case(source, owner, name, resolved);
+    let declared: bool = (count == 1 || (count == 2 && owner.length > 0)) && |unit|::find_scoped_declaration_index(
+        source,
+        resolved,
+        owner,
+        name,
+        |unit|::SYMBOL_KIND_DOMAIN,
+        false
+    ) != |unit|::RESOLVED_ABSENT_INDEX;
+    transition {
+        is_case && declared -> |unit|::record_diagnostic(resolved, |unit|::DIAG_AMBIGUOUS_MEMBERSHIP, leaf, head, |unit|::SYMBOL_KIND_DOMAIN),
+        is_case || declared || (count == 1 && |unit|::lookup_semantic_domain(resolved, name) != 0u32) -> {},
+        _ -> |unit|::record_diagnostic(resolved, |unit|::DIAG_UNRESOLVED_DOMAIN, leaf, head, |unit|::SYMBOL_KIND_DOMAIN)
+    }
+}
+
 machine resolve_domain_constraint_head(
     source: @[u8],
     constraint: |syntax_types|::DomainConstraint,
@@ -2000,9 +2094,6 @@ machine resolve_domain_constraint_head(
         false -> {
             let head_ident: |syntax_ids|::Identifier = tables.type_references.names[path_check.start_index];
             let head_span: |syntax_spans|::SyntaxSpan = head_ident.source_span.span;
-            mutable head_buf: |unit|::IdentifierTextBuffer;
-            let head_len: u64 = |unit|::load_identifier_buffer(source, @tables.type_references.generated_names.owned_bytes[..], head_ident, @mutable head_buf);
-            let head_bytes: @[u8] = @head_buf.bytes[0..head_len];
             match constraint.name.qualifier.kind != |syntax_ids|::IDENT_KIND_MISSING {
                 true -> {
                     let qualifier_span: |syntax_spans|::SyntaxSpan = constraint.name.qualifier.source_span.span;
@@ -2016,20 +2107,8 @@ machine resolve_domain_constraint_head(
                     };
                 },
                 false -> {
-                    let domain_id: u32 = |unit|::lookup_semantic_domain(resolved, head_bytes);
-                    let type_lookup: |lookup|::SymbolLookup = |unit|::lookup_top_level_type_declaration(source, resolved, head_bytes);
-                    match domain_id == 0u32 && type_lookup.tag == |lookup|::LOOKUP_NOT_FOUND {
-                        true -> {
-                            |unit|::record_diagnostic(
-                                resolved,
-                                |unit|::DIAG_UNRESOLVED_DOMAIN,
-                                head_span,
-                                |syntax_spans|::SyntaxSpan { .. },
-                                |unit|::SYMBOL_KIND_DOMAIN
-                            );
-                        },
-                        false -> {}
-                    };
+                    let leaf: |syntax_spans|::SyntaxSpan = tables.type_references.names[path_check.last_index].source_span.span;
+                    resolve_local_domain(source, head_span, leaf, path_check.count, false, resolved);
                 }
             };
             let arg_check: SpanCheck = validate_handle_span(constraint.arguments, generation, tables.type_references.arguments.length);
@@ -2711,35 +2790,24 @@ machine expand_expression_work(
                             push_work(work, WorkItem::Expr { handle: expression.start });
                         },
                         |syntax_expr|::ExpressionNode::Membership { expression } -> {
-                            let domain_check: SpanCheck = validate_handle_span(expression.domain, generation, tables.type_references.names.length);
-                            match domain_check.valid && domain_check.count > 0u64 {
+                            let domain_check: SpanCheck = validate_handle_span(expression.domain, generation, tables.expressions.path_members.length);
+                            let indices: SpanCheck = validate_handle_span(expression.domain_arguments, generation, tables.type_references.arguments.length);
+                            match domain_check.valid && domain_check.count > 0u64 && domain_check.last_index < (tables.expressions.path_count as u64)
+                                    && indices.valid && (indices.count == 0 || indices.last_index < tables.type_references.argument_count) {
                                 true -> {
-                                    let head_ident: |syntax_ids|::Identifier = tables.type_references.names[domain_check.start_index];
-                                    let head_span: |syntax_spans|::SyntaxSpan = head_ident.source_span.span;
-                                    mutable head_buf: |unit|::IdentifierTextBuffer;
-                                    let head_len: u64 = |unit|::load_identifier_buffer(
-                                        source,
-                                        @tables.type_references.generated_names.owned_bytes[..],
-                                        head_ident,
-                                        @mutable head_buf
-                                    );
-                                    let head_bytes: @[u8] = @head_buf.bytes[0..head_len];
-                                    let domain_id: u32 = |unit|::lookup_semantic_domain(resolved, head_bytes);
-                                    let type_lookup: |lookup|::SymbolLookup = |unit|::lookup_top_level_type_declaration(source, resolved, head_bytes);
-                                    match domain_id == 0u32 && type_lookup.tag == |lookup|::LOOKUP_NOT_FOUND {
-                                        true -> {
-                                            |unit|::record_diagnostic(
-                                                resolved,
-                                                |unit|::DIAG_UNRESOLVED_DOMAIN,
-                                                head_span,
-                                                site_span,
-                                                |unit|::SYMBOL_KIND_DOMAIN
-                                            );
-                                        },
-                                        false -> {}
-                                    };
+                                    let head: |syntax_spans|::SyntaxSpan = tables.expressions.path_members[domain_check.start_index].source_span.span;
+                                    let leaf: |syntax_spans|::SyntaxSpan = tables.expressions.path_members[domain_check.last_index].source_span.span;
+                                    resolve_local_domain(source, head, leaf, domain_check.count, true, resolved);
+                                    push_work(work, WorkItem::TypeArgRange { start_index: indices.start_index, remaining: indices.count });
                                 },
-                                false -> {}
+                                false ->
+                                    |unit|::record_diagnostic(
+                                        resolved,
+                                        |unit|::DIAG_MALFORMED_SYNTAX_HANDLE,
+                                        site_span,
+                                        |syntax_spans|::SyntaxSpan { .. },
+                                        |unit|::SYMBOL_KIND_DOMAIN
+                                    )
                             };
                             push_work(work, WorkItem::Expr { handle: expression.value });
                         },
@@ -3602,6 +3670,29 @@ machine resolve_signatures_pass(
             scope.count = 0u64;
             let root_entry: |unit|::RootDeclaration = roots[root_cursor];
             match root_entry {
+                |unit|::RootDeclaration::Domain { declaration } -> {
+                    push_generic_parameters_to_scope(source, declaration.generics, tables, generation, scope, work, resolved);
+                    let used: u64 = tables.type_references.argument_count;
+                    let indices: SpanCheck = validate_handle_span(declaration.index_arguments, generation, used);
+                    let carrier: u64 = validate_handle(declaration.target_type, generation, tables.type_references.count);
+                    match carrier >= tables.type_references.count || used > tables.type_references.arguments.length || !indices.valid {
+                        true ->
+                            |unit|::record_diagnostic(
+                                resolved,
+                                |unit|::DIAG_MALFORMED_SYNTAX_HANDLE,
+                                declaration.name.source_span.span,
+                                |syntax_spans|::SyntaxSpan { .. },
+                                |unit|::SYMBOL_KIND_DOMAIN
+                            ),
+                        false -> {
+                            // Visit the carrier before the indices under the family's binders.
+                            work.depth = 0u64;
+                            push_work(work, WorkItem::TypeArgRange { start_index: indices.start_index, remaining: indices.count });
+                            push_work(work, WorkItem::TypeRef { handle: declaration.target_type });
+                            drain_work_stack(source, tables, generation, scope, work, WORK_STEP_BUDGET, resolved);
+                        }
+                    };
+                },
                 |unit|::RootDeclaration::DataDefinition { definition } -> {
                     push_generic_parameters_to_scope(source, definition.generics, tables, generation, scope, work, resolved);
                     resolve_data_member_types(source, definition.members, tables, generation, scope, work, resolved);

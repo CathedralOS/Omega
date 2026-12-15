@@ -46,6 +46,17 @@ public data GenericParameterPage {
     type_count: u32;
 }
 
+// domains.rs exposes the carrier only for a fixed target. The normalized
+// name keeps the final segment's source span for diagnostics.
+public data DomainDefinition [copy] {
+    generics: GenericParameters;
+    name: |ids|::Identifier;
+    carrier: |ids|::Identifier;
+    target_type: |spans|::PageHandle;
+    index_arguments: |spans|::PageHandleSpan;
+    is_public: bool;
+}
+
 public data TypeAliasDefinition [copy] {
     generics: GenericParameters;
     name: |ids|::Identifier;

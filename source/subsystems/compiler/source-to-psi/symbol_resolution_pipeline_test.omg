@@ -3,6 +3,7 @@
 // and negative fail-closed twins (duplicates, unresolved types/symbols/imports/members/domains).
 
 use source_to_psi_envelope.omg as envelope;
+use {syntax_trees_to_symbol_resolved_trees}/resolved_unit.omg as unit;
 
 public trait SymbolResolutionTests {
     machine run()
@@ -134,4 +135,33 @@ public machine test_end_to_end_unresolved_types_symbols_imports_and_domains()
     expect_refused("machine check_domain(value: u64 in UnknownDomain) -> u64 { value }", |envelope|::STAGE02_UNIT_DIAG_UNRESOLVED_DOMAIN, @mutable workspace);
     // Unresolved constructor type in struct literal.
     expect_refused("machine make_missing() { MissingRecord { count: 1u64 } }", |envelope|::STAGE02_UNIT_DIAG_UNRESOLVED_TYPE, @mutable workspace);
+}
+
+public machine test_domain_declarations_keep_carriers_and_generic_scope()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::SymbolUnitWorkspace;
+    let source: @[u8] = "data A { x: u8; } data B { x: u8; } public domain A::Point; domain B::Point; domain<T> T::Selected; domain<P> u64::Indexed<P>; machine use_point(x: A in A::Point, y: B in Selected) -> bool { x in A::Point }";
+    require_ok(|envelope|::parse_and_resolve_symbol_unit(source, @mutable workspace) in |envelope|::SymbolUnitOutcome::Complete);
+    let a: u64 = |unit|::find_scoped_declaration_index(source, @workspace.resolved, "A", "Point", |unit|::SYMBOL_KIND_DOMAIN, false) as u64;
+    let b: u64 = |unit|::find_scoped_declaration_index(source, @workspace.resolved, "B", "Point", |unit|::SYMBOL_KIND_DOMAIN, false) as u64;
+    require_ok(a != b && a < workspace.resolved.declarations.length && workspace.resolved.declarations[a].is_public);
+    require_ok(b < workspace.resolved.declarations.length && !workspace.resolved.declarations[b].is_public);
+    expect_refused("domain u64::Point; domain u64 :: Point;", |envelope|::STAGE02_UNIT_DIAG_DUPLICATE_DECLARATION, @mutable workspace);
+    expect_refused("domain<T> T::Selected; domain<U> U::Selected;", |envelope|::STAGE02_UNIT_DIAG_DUPLICATE_DECLARATION, @mutable workspace);
+    expect_refused("domain<P> u64::Indexed<Missing>;", |envelope|::STAGE02_UNIT_DIAG_UNRESOLVED_TYPE, @mutable workspace);
+    expect_refused("domain Missing::Point;", |envelope|::STAGE02_UNIT_DIAG_UNRESOLVED_TYPE, @mutable workspace);
+    expect_refused("data A { x: u8; } domain A::Point; machine bad(x: A in A::Other) {}", |envelope|::STAGE02_UNIT_DIAG_UNRESOLVED_DOMAIN, @mutable workspace);
+}
+
+public machine test_case_and_domain_membership_share_the_exact_carrier()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::SymbolUnitWorkspace;
+    let source: @[u8] = "data A { case One; case Two; } domain A::Point; machine first(x: A) -> bool { x in A::One }";
+    require_ok(|envelope|::parse_and_resolve_symbol_unit(source, @mutable workspace) in |envelope|::SymbolUnitOutcome::Complete);
+    expect_refused("data A { case One; } domain A::One; machine f(x: A) -> bool { x in A::One }", |unit|::DIAG_AMBIGUOUS_MEMBERSHIP, @mutable workspace);
+    expect_refused("data A { value: u8 } machine f(x: A) -> bool { x in A::value }", |unit|::DIAG_UNRESOLVED_DOMAIN, @mutable workspace);
 }

@@ -14,12 +14,14 @@ use {source_parser_expressions}/membership.omg;
 public data NamedPostCheck [copy] {
     authored: |input|::ParserCursor;
     trait_application: bool;
+    domain_target: bool;
     types_before: |types|::TypeCheckpoint;
     values_before: |values|::ExpressionCheckpoint;
 }
 
 public data Target [copy] {
     case Generic(lifetimes: |spans|::PageHandleSpan, post_check: NamedPostCheck);
+    case DomainIndices;
     case Domain(base: |spans|::PageHandle, first: u64);
     case Membership(test: |membership|::Test);
     case Cast(site: |casts|::Site);
