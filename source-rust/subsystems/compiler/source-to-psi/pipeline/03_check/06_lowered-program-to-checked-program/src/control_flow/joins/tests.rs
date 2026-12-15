@@ -453,6 +453,40 @@ fn fit_inferred_predicate_drops_oversized_disjunction_and_keeps_common_facts() {
 }
 
 #[test]
+fn arrival_retry_only_weakens_inferred_choices() {
+    use super::{checking::direct_arrival_fallback, scope::connective};
+
+    let fact = |n| {
+        Proposition::Equal(
+            ScalarTerm::value(ValueId::new(n).unwrap(), ScalarType::Boolean),
+            ScalarTerm::Boolean(true),
+        )
+    };
+    let indexed = connective(vec![fact(3), fact(4)], false);
+    let branch = connective(vec![fact(2), indexed], true);
+    let required = connective(vec![fact(1), branch], false);
+    let current = connective(vec![required.clone(), fact(5)], true);
+
+    // Inference can forget the indexed split while retaining both paths.
+    let expected = connective(
+        vec![connective(vec![fact(1), fact(2)], false), fact(5)],
+        true,
+    );
+    assert_eq!(
+        direct_arrival_fallback(&current, &Proposition::Truth),
+        Some(expected.clone())
+    );
+    assert_eq!(
+        direct_arrival_fallback(&expected, &Proposition::Truth),
+        None
+    );
+
+    // When the choice is declared it survives even the last retry. Adding
+    // a weaker copy beside it would undo the identity-only fallback.
+    assert_eq!(direct_arrival_fallback(&current, &required), None);
+}
+
+#[test]
 fn connective_flattens_nested_connectives_and_bounds_chained_joins() {
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 
