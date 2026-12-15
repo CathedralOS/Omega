@@ -1,0 +1,543 @@
+// Stage 06 lowered-form verdict checker over `LoweredProgram` + `TypedSyntaxSideTable`.
+//
+// Follows `wiki/drafts/designs/compiler_pipeline_architecture.md`:
+// - Reads `LoweredProgram` and `TypedSyntaxSideTable` by immutable reference.
+// - Enforces fail-closed invariants across every machine, basic block, and SSA instruction:
+//   * Every block has a valid terminator (`TERM_NONE` refused).
+//   * Every SSA value operand is strictly defined before use (`0 < val < inst_id`).
+//   * Every local read is definitely initialized (`OP_LOAD_LOCAL` before store refused).
+//   * Immutable locals/parameters cannot be overwritten after initialization (`CHECK_REFUSAL_IMMUTABLE_STORE`).
+//   * Every `OP_CALL` targets a valid `LoweredMachine` with matching parameter count and defined args.
+//   * Division/modulo (`OP_DIV`/`OP_MOD`) requires provably non-zero divisor (`divisor_min > 0`).
+//   * Constant-interval `OP_ADD`/`OP_SUB` checks for provable overflow/underflow.
+//   * `TERM_RETURN` value type agrees with machine `return_type`.
+// - Sets `verdict.admitted = true` ONLY when every check passes with zero refusals.
+
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+
+const MAX_U64: u64 = 18446744073709551615u64;
+
+data LocalStateTable {
+    initialized: [bool; |lpir|::MAX_LOWERED_LOCALS];
+    has_bounds: [bool; |lpir|::MAX_LOWERED_LOCALS];
+    min_val: [u64; |lpir|::MAX_LOWERED_LOCALS];
+    max_val: [u64; |lpir|::MAX_LOWERED_LOCALS];
+}
+
+public machine is_admitted(
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    |cverdict|::is_admitted(verdict)
+}
+
+machine init_local_states(
+    program: @|lpir|::LoweredProgram,
+    local_start: u64,
+    offset: u64,
+    count: u64,
+    states: @mutable LocalStateTable
+)
+    requires offset <= count && local_start <= |lpir|::MAX_LOWERED_LOCALS && count <= |lpir|::MAX_LOWERED_LOCALS - local_start
+    terminates by count - offset
+{
+    transition offset < count {
+        true -> {
+            let slot: u64 = local_start + offset;
+            states.initialized[slot] = program.locals[slot].is_param;
+            states.has_bounds[slot] = false;
+            states.min_val[slot] = 0u64;
+            states.max_val[slot] = 0u64;
+            init_local_states(program, local_start, offset + 1u64, count, states)
+        },
+        false -> {}
+    }
+}
+
+machine check_ssa_use(
+    val_id: u32,
+    current_inst_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_idx: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    match val_id == |lpir|::VALUE_NONE || val_id >= current_inst_id {
+        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, val_id),
+        false -> {}
+    };
+}
+
+machine check_arg_list(
+    program: @|lpir|::LoweredProgram,
+    args_start: u32,
+    arg_count: u32,
+    current_inst_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_idx: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let base: u64 = args_start as u64;
+    let count: u64 = arg_count as u64;
+    transition base <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - base {
+        true -> loop (program, base, 0u64, count, current_inst_id, machine_idx, block_idx, inst_idx, verdict),
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, args_start)
+    }
+
+    machine loop(
+        program: @|lpir|::LoweredProgram,
+        base: u64,
+        offset: u64,
+        count: u64,
+        current_inst_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_idx: u32,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= count && base <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - base
+        terminates by count - offset
+    {
+        transition offset < count && |cverdict|::is_ok(verdict) {
+            true -> {
+                check_ssa_use(program.args[base + offset], current_inst_id, machine_idx, block_idx, inst_idx, verdict);
+                loop (program, base, offset + 1u64, count, current_inst_id, machine_idx, block_idx, inst_idx, verdict)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine check_instruction(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_slot: u64,
+    local_start: u32,
+    local_count: u32,
+    states: @mutable LocalStateTable,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires inst_slot < |lpir|::MAX_LOWERED_INSTS
+{
+    let inst_id: u32 = (inst_slot + 1u64) as u32;
+    let inst: |lpir|::LoweredInst = program.insts[inst_slot];
+    let op: u8 = inst.op;
+
+    match {
+        op == |lpir|::OP_CONST_UINT -> {
+            |cverdict|::set_value_bounds(verdict, inst_id, inst.imm_u64, inst.imm_u64);
+        },
+        op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_BOOL -> {},
+        op == |lpir|::OP_PARAM -> {
+            let local_end: u64 = (local_start as u64) + (local_count as u64);
+            match inst.arg_a == |lpir|::LOCAL_NONE || (inst.arg_a - 1u32) < local_start || ((inst.arg_a - 1u32) as u64) >= local_end {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
+                false -> {}
+            };
+        },
+        op == |lpir|::OP_LOAD_LOCAL -> {
+            match inst.arg_a == |lpir|::LOCAL_NONE || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
+                false -> {
+                    let lslot: u64 = (inst.arg_a - 1u32) as u64;
+                    match states.initialized[lslot] {
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
+                        true -> {
+                            match states.has_bounds[lslot] {
+                                true -> |cverdict|::set_value_bounds(verdict, inst_id, states.min_val[lslot], states.max_val[lslot]),
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+        },
+        op == |lpir|::OP_STORE_LOCAL -> {
+            check_ssa_use(inst.arg_b, inst_id, machine_idx, block_idx, inst_id, verdict);
+            match |cverdict|::is_ok(verdict) {
+                true -> {
+                    match inst.arg_a == |lpir|::LOCAL_NONE || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
+                        false -> {
+                            let lslot: u64 = (inst.arg_a - 1u32) as u64;
+                            match states.initialized[lslot] && !program.locals[lslot].is_mutable {
+                                true ->
+                                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, inst.arg_a),
+                                false -> {
+                                    states.initialized[lslot] = true;
+                                    match inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                                        true -> {
+                                            let vslot: u64 = (inst.arg_b - 1u32) as u64;
+                                            states.has_bounds[lslot] = verdict.value_has_bounds[vslot];
+                                            states.min_val[lslot] = verdict.value_min[vslot];
+                                            states.max_val[lslot] = verdict.value_max[vslot];
+                                        },
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        }
+                    };
+                },
+                false -> {}
+            };
+        },
+        op == |lpir|::OP_DIV || op == |lpir|::OP_MOD -> {
+            check_ssa_use(inst.arg_a, inst_id, machine_idx, block_idx, inst_id, verdict);
+            check_ssa_use(inst.arg_b, inst_id, machine_idx, block_idx, inst_id, verdict);
+            match |cverdict|::is_ok(verdict) && inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                true -> {
+                    let rslot: u64 = (inst.arg_b - 1u32) as u64;
+                    let divisor_nonzero: bool = verdict.value_has_bounds[rslot] && verdict.value_min[rslot] > 0u64;
+                    match divisor_nonzero {
+                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO, machine_idx, block_idx, inst_id, inst.arg_b),
+                        true -> {
+                            match verdict.discharged_obligations < 4294967295u32 {
+                                true -> {
+                                    verdict.discharged_obligations = verdict.discharged_obligations + 1u32;
+                                },
+                                false -> {}
+                            };
+                            match inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                                true -> {
+                                    let lslot: u64 = (inst.arg_a - 1u32) as u64;
+                                    let rmin: u64 = verdict.value_min[rslot];
+                                    let rmax: u64 = verdict.value_max[rslot];
+                                    match verdict.value_has_bounds[lslot] && op == |lpir|::OP_DIV && rmin > 0u64 && rmax > 0u64 {
+                                        true -> {
+                                            let lo: u64 = verdict.value_min[lslot] / rmax;
+                                            let hi: u64 = verdict.value_max[lslot] / rmin;
+                                            |cverdict|::set_value_bounds(verdict, inst_id, lo, hi);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                },
+                false -> {}
+            };
+        },
+        op == |lpir|::OP_ADD || op == |lpir|::OP_SUB -> {
+            check_ssa_use(inst.arg_a, inst_id, machine_idx, block_idx, inst_id, verdict);
+            check_ssa_use(inst.arg_b, inst_id, machine_idx, block_idx, inst_id, verdict);
+            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && inst.arg_b > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
+                    && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                true -> {
+                    let lslot: u64 = (inst.arg_a - 1u32) as u64;
+                    let rslot: u64 = (inst.arg_b - 1u32) as u64;
+                    match verdict.value_has_bounds[lslot] && verdict.value_has_bounds[rslot] {
+                        true -> {
+                            match {
+                                op == |lpir|::OP_ADD -> {
+                                    match verdict.value_max[rslot] <= MAX_U64 - verdict.value_max[lslot] && verdict.value_min[rslot] <= MAX_U64 - verdict.value_min[lslot] {
+                                        true -> {
+                                            let sum_min: u64 = verdict.value_min[lslot] + verdict.value_min[rslot];
+                                            let sum_max: u64 = verdict.value_max[lslot] + verdict.value_max[rslot];
+                                            |cverdict|::set_value_bounds(verdict, inst_id, sum_min, sum_max);
+                                            match verdict.discharged_obligations < 4294967295u32 {
+                                                true -> {
+                                                    verdict.discharged_obligations = verdict.discharged_obligations + 1u32;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                inst.arg_b
+                                            )
+                                    };
+                                },
+                                _ -> {
+                                    match verdict.value_min[lslot] >= verdict.value_max[rslot] && verdict.value_max[lslot] >= verdict.value_min[rslot] {
+                                        true -> {
+                                            let diff_min: u64 = verdict.value_min[lslot] - verdict.value_max[rslot];
+                                            let diff_max: u64 = verdict.value_max[lslot] - verdict.value_min[rslot];
+                                            |cverdict|::set_value_bounds(verdict, inst_id, diff_min, diff_max);
+                                            match verdict.discharged_obligations < 4294967295u32 {
+                                                true -> {
+                                                    verdict.discharged_obligations = verdict.discharged_obligations + 1u32;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                inst.arg_b
+                                            )
+                                    };
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        op == |lpir|::OP_MUL || op == |lpir|::OP_BIT_AND || op == |lpir|::OP_BIT_OR || op == |lpir|::OP_BIT_XOR || op == |lpir|::OP_SHL || op == |lpir|::OP_SHR || op == |lpir|::OP_EQ || op == |lpir|::OP_NE || op == |lpir|::OP_LT || op == |lpir|::OP_LE || op == |lpir|::OP_GT || op == |lpir|::OP_GE || op == |lpir|::OP_LOG_AND || op == |lpir|::OP_LOG_OR || op == |lpir|::OP_INDEX_READ -> {
+            check_ssa_use(inst.arg_a, inst_id, machine_idx, block_idx, inst_id, verdict);
+            check_ssa_use(inst.arg_b, inst_id, machine_idx, block_idx, inst_id, verdict);
+        },
+        op == |lpir|::OP_LOG_NOT || op == |lpir|::OP_BIT_NOT || op == |lpir|::OP_BORROW || op == |lpir|::OP_DEREF || op == |lpir|::OP_CAST || op == |lpir|::OP_FIELD_READ -> {
+            check_ssa_use(inst.arg_a, inst_id, machine_idx, block_idx, inst_id, verdict);
+        },
+        op == |lpir|::OP_STRUCT_INIT -> {
+            check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, machine_idx, block_idx, inst_id, verdict);
+        },
+        op == |lpir|::OP_CALL -> {
+            let callee_id: u32 = |lpir|::find_machine_by_spec(program, inst.arg_a);
+            match callee_id == |lpir|::MACHINE_NONE || ((callee_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_MACHINES {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
+                false -> {
+                    let callee: |lpir|::LoweredMachine = program.machines[(callee_id - 1u32) as u64];
+                    let arg_count: u32 = match inst.imm_u64 <= 4294967295u64 {
+                        true -> inst.imm_u64 as u32,
+                        false -> 4294967295u32
+                    };
+                    match arg_count != callee.param_count {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, arg_count),
+                        false -> check_arg_list(program, inst.arg_b, arg_count, inst_id, machine_idx, block_idx, inst_id, verdict)
+                    };
+                }
+            };
+        },
+        _ -> {}
+    };
+}
+
+machine check_block(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    machine_idx: u32,
+    block_slot: u64,
+    return_type: u32,
+    local_start: u32,
+    local_count: u32,
+    states: @mutable LocalStateTable,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires block_slot < |lpir|::MAX_LOWERED_BLOCKS
+{
+    let block_id: u32 = (block_slot + 1u64) as u32;
+    let blk: |lpir|::LoweredBlock = program.blocks[block_slot];
+    let ibase: u64 = blk.inst_start as u64;
+    let icount: u64 = blk.inst_count as u64;
+    match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
+        true -> loop_insts(program, machine_idx, block_id, ibase, 0u64, icount, local_start, local_count, states, verdict),
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32)
+    };
+    match |cverdict|::is_ok(verdict) {
+        true -> {
+            let max_defined_id: u32 = match (ibase + icount) <= 4294967295u64 {
+                true -> (ibase + icount) as u32,
+                false -> 4294967295u32
+            };
+            match {
+                blk.terminator_kind == |lpir|::TERM_NONE ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR, machine_idx, block_id, 0u32, 0u32),
+                blk.terminator_kind == |lpir|::TERM_RETURN -> {
+                    match return_type != |tside|::TYPE_NONE && return_type != |tside|::TYPE_UNIT {
+                        true -> {
+                            match blk.term_val_a == |lpir|::VALUE_NONE || blk.term_val_a > max_defined_id || ((blk.term_val_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
+                                true ->
+                                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, blk.term_val_a),
+                                false -> {
+                                    let ret_val_ty: u32 = program.insts[(blk.term_val_a - 1u32) as u64].type_id;
+                                    match ret_val_ty != |tside|::TYPE_NONE && !|tside|::types_compatible(@typed.pool, return_type, ret_val_ty) {
+                                        true ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH,
+                                                machine_idx,
+                                                block_id,
+                                                0u32,
+                                                ret_val_ty
+                                            ),
+                                        false -> {}
+                                    };
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                blk.terminator_kind == |lpir|::TERM_JUMP -> {
+                    match blk.term_target_true == |lpir|::BLOCK_NONE || blk.term_target_true > program.block_count {
+                        true ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                machine_idx,
+                                block_id,
+                                0u32,
+                                blk.term_target_true
+                            ),
+                        false -> {}
+                    };
+                },
+                blk.terminator_kind == |lpir|::TERM_BRANCH -> {
+                    match blk.term_val_a == |lpir|::VALUE_NONE || blk.term_val_a > max_defined_id {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, blk.term_val_a),
+                        false -> {}
+                    };
+                    match blk.term_target_true == |lpir|::BLOCK_NONE || blk.term_target_true > program.block_count || blk.term_target_false == |lpir|::BLOCK_NONE
+                            || blk.term_target_false > program.block_count {
+                        true ->
+                            |cverdict|::record_refusal(
+                                verdict,
+                                |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET,
+                                machine_idx,
+                                block_id,
+                                0u32,
+                                blk.term_target_true
+                            ),
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+        },
+        false -> {}
+    };
+
+    machine loop_insts(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        block_id: u32,
+        ibase: u64,
+        offset: u64,
+        icount: u64,
+        local_start: u32,
+        local_count: u32,
+        states: @mutable LocalStateTable,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= icount && ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase
+        terminates by icount - offset
+    {
+        transition offset < icount && |cverdict|::is_ok(verdict) {
+            true -> {
+                check_instruction(program, machine_idx, block_id, ibase + offset, local_start, local_count, states, verdict);
+                match verdict.checked_inst_count < 4294967295u32 {
+                    true -> {
+                        verdict.checked_inst_count = verdict.checked_inst_count + 1u32;
+                    },
+                    false -> {}
+                };
+                loop_insts(program, machine_idx, block_id, ibase, offset + 1u64, icount, local_start, local_count, states, verdict)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Checks every lowered machine, block, instruction, local, and obligation in `program`.
+public machine check_lowered_program(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    |cverdict|::init_checked_verdict(verdict);
+    let mcount: u64 = program.machine_count as u64;
+    transition mcount <= |lpir|::MAX_LOWERED_MACHINES {
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
+        true -> {
+            mutable states: LocalStateTable;
+            loop_machines(program, typed, 0u64, mcount, @mutable states, verdict);
+            match |cverdict|::is_ok(verdict) {
+                true -> {
+                    verdict.admitted = true;
+                },
+                false -> {
+                    verdict.admitted = false;
+                }
+            };
+        }
+    }
+
+    machine loop_machines(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        states: @mutable LocalStateTable,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires slot <= limit && limit <= |lpir|::MAX_LOWERED_MACHINES
+        terminates by limit - slot
+    {
+        transition slot < limit && |cverdict|::is_ok(verdict) {
+            true -> {
+                let m: |lpir|::LoweredMachine = program.machines[slot];
+                let m_id: u32 = (slot + 1u64) as u32;
+                let lstart: u64 = m.local_start as u64;
+                let lcount: u64 = m.local_count as u64;
+                match lstart <= |lpir|::MAX_LOWERED_LOCALS && lcount <= |lpir|::MAX_LOWERED_LOCALS - lstart {
+                    true -> init_local_states(program, lstart, 0u64, lcount, states),
+                    false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, m_id, 0u32, 0u32, 0u32)
+                };
+                let bstart: u64 = m.block_start as u64;
+                let bcount: u64 = m.block_count as u64;
+                match |cverdict|::is_ok(verdict) && bstart <= |lpir|::MAX_LOWERED_BLOCKS && bcount <= |lpir|::MAX_LOWERED_BLOCKS - bstart {
+                    true -> loop_blocks(program, typed, m_id, bstart, 0u64, bcount, m.return_type, m.local_start, m.local_count, states, verdict),
+                    false -> {}
+                };
+                match |cverdict|::is_ok(verdict) && verdict.checked_machine_count < 4294967295u32 {
+                    true -> {
+                        verdict.checked_machine_count = verdict.checked_machine_count + 1u32;
+                    },
+                    false -> {}
+                };
+                loop_machines(program, typed, slot + 1u64, limit, states, verdict)
+            },
+            false -> {}
+        }
+    }
+
+    machine loop_blocks(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        machine_idx: u32,
+        bstart: u64,
+        offset: u64,
+        bcount: u64,
+        return_type: u32,
+        local_start: u32,
+        local_count: u32,
+        states: @mutable LocalStateTable,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= bcount && bstart <= |lpir|::MAX_LOWERED_BLOCKS && bcount <= |lpir|::MAX_LOWERED_BLOCKS - bstart
+        terminates by bcount - offset
+    {
+        transition offset < bcount && |cverdict|::is_ok(verdict) {
+            true -> {
+                check_block(program, typed, machine_idx, bstart + offset, return_type, local_start, local_count, states, verdict);
+                match |cverdict|::is_ok(verdict) && verdict.checked_block_count < 4294967295u32 {
+                    true -> {
+                        verdict.checked_block_count = verdict.checked_block_count + 1u32;
+                    },
+                    false -> {}
+                };
+                loop_blocks(program, typed, machine_idx, bstart, offset + 1u64, bcount, return_type, local_start, local_count, states, verdict)
+            },
+            false -> {}
+        }
+    }
+}

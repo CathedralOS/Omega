@@ -23,10 +23,12 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05_lower;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 
 public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
 
@@ -688,3 +690,75 @@ public const STAGE05_OP_CALL: u8 = |lpir|::OP_CALL;
 public const STAGE05_OP_FIELD_READ: u8 = |lpir|::OP_FIELD_READ;
 public const STAGE05_OP_CONST_UINT: u8 = |lpir|::OP_CONST_UINT;
 public const STAGE05_TERM_RETURN: u8 = |lpir|::TERM_RETURN;
+
+public data ParseThroughCheckResult [copy] {
+    case Complete;
+    case ParseFailed(result: |syntax|::ParseResult);
+    case ResolveRefused(refusal: |rside|::ResolveRefusal);
+    case TypeRefused(refusal: |tside|::TypeRefusal);
+    case PrepareRefused(refusal: |pside|::PrepareRefusal);
+    case LowerRefused(refusal: |lpir|::LowerRefusal);
+    case CheckRefused(refusal: |cverdict|::CheckRefusal);
+}
+
+public data Stage06Workspace {
+    parsed: |syntax|::ParsedText;
+    resolved: |rside|::ResolvedSyntaxSideTable;
+    typed: |tside|::TypedSyntaxSideTable;
+    prepared: |pside|::PreparedSyntaxSideTable;
+    lowered: |lpir|::LoweredProgram;
+    verdict: |cverdict|::CheckedProgramVerdict;
+}
+
+public machine parse_through_check_text(
+    source: @[u8],
+    workspace: @mutable Stage06Workspace
+) -> ParseThroughCheckResult
+    crashes? Trap
+{
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    transition parse_result {
+        |syntax|::ParseResult::Complete -> {
+            resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
+            transition |rside|::is_ok(@workspace.resolved) {
+                false -> ParseThroughCheckResult::ResolveRefused { refusal: workspace.resolved.refusal },
+                true -> {
+                    type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
+                    transition |tside|::is_ok(@workspace.typed) {
+                        false -> ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
+                        true -> {
+                            prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.prepared);
+                            transition |pside|::is_ok(@workspace.prepared) {
+                                false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
+                                true -> {
+                                    lower_prepared_file(
+                                        source,
+                                        @workspace.parsed.roots,
+                                        @workspace.resolved,
+                                        @workspace.typed,
+                                        @workspace.prepared,
+                                        @mutable workspace.lowered
+                                    );
+                                    transition |lpir|::is_ok(@workspace.lowered) {
+                                        false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
+                                        true -> {
+                                            |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+                                            transition |stage06_check|::is_admitted(@workspace.verdict) {
+                                                true -> ParseThroughCheckResult::Complete,
+                                                false -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ParseThroughCheckResult::ParseFailed { result: parse_result }
+    }
+}
+
+public const STAGE06_REFUSAL_IMMUTABLE_STORE: u8 = |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE;
+public const STAGE06_REFUSAL_DIV_BY_ZERO: u8 = |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO;

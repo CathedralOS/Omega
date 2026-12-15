@@ -338,3 +338,31 @@ public machine test_parse_through_lower_to_flat_ssa()
     require_ok(workspace.lowered.insts[8].op == |envelope|::STAGE05_OP_CONST_UINT && workspace.lowered.insts[8].imm_u64 == 42u64);
     require_ok(workspace.lowered.insts[9].op == |envelope|::STAGE05_OP_CALL);
 }
+
+public machine test_parse_through_check_verdict_admits_and_refuses()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+
+    // Positive: full valid program admitted through Stage 00 -> 06.
+    let valid_src: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    require_ok(|envelope|::parse_through_check_text(valid_src, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted);
+    require_ok(workspace.verdict.checked_machine_count == 2u32);
+    require_ok(workspace.verdict.checked_inst_count == 10u32);
+
+    // Negative 1: mutating an immutable local binding fails closed in Stage 06.
+    let imm_src: @[u8] = "machine bad() -> u64 { let x: u64 = 1u64; x = 2u64; x }";
+    match |envelope|::parse_through_check_text(imm_src, @mutable workspace) {
+        |envelope|::ParseThroughCheckResult::CheckRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE06_REFUSAL_IMMUTABLE_STORE),
+        _ -> require_ok(false)
+    };
+
+    // Negative 2: unguarded division by runtime parameter fails closed in Stage 06.
+    let div_src: @[u8] = "machine bad_div(a: u64, b: u64) -> u64 { a / b }";
+    match |envelope|::parse_through_check_text(div_src, @mutable workspace) {
+        |envelope|::ParseThroughCheckResult::CheckRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE06_REFUSAL_DIV_BY_ZERO),
+        _ -> require_ok(false)
+    };
+}
