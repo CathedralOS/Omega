@@ -68,6 +68,12 @@ public const SEL_ARITH_SAT_I64: u8 = 2u8;
 public const SEL_DIV_UNSIGNED: u8 = 0u8;
 public const SEL_DIV_SIGNED: u8 = 1u8;
 
+// Conditional-select variants (`shift_amount` on `SEL_OP_CSEL`; non-zero variants are AArch64-only).
+public const SEL_CSEL_PLAIN: u8 = 0u8;
+public const SEL_CSEL_INC: u8 = 1u8;
+public const SEL_CSEL_INV: u8 = 2u8;
+public const SEL_CSEL_NEG: u8 = 3u8;
+
 // Selected terminator kinds.
 public const SEL_TERM_RETURN_VALUE: u8 = 1u8;
 public const SEL_TERM_RETURN_UNIT: u8 = 2u8;

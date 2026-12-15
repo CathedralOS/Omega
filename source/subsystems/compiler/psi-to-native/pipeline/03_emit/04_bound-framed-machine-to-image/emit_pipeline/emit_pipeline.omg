@@ -108,6 +108,9 @@ const ARM64_OPC_STR_X_PRE: u32 = 4160752640u32; // 0xF800_0C00 (STR Xt, [Xn, #si
 const ARM64_OPC_LDR_X_POST: u32 = 4164944896u32; // 0xF840_0400 (LDR Xt, [Xn], #simm9)
 const ARM64_OPC_EXTR_X: u32 = 2478833664u32; // 0x93C0_0000 (EXTR Xd, Xn, Xm, #imms; ROR when Xn == Xm)
 const ARM64_OPC_CSEL_X: u32 = 2592079872u32; // 0x9A80_0000 (CSEL Xd, Xn, Xm, cond)
+const ARM64_OPC_CSINC_X: u32 = 2592080896u32; // 0x9A80_0400 (CSINC Xd, Xn, Xm, cond)
+const ARM64_OPC_CSINV_X: u32 = 3665821696u32; // 0xDA80_0000 (CSINV Xd, Xn, Xm, cond)
+const ARM64_OPC_CSNEG_X: u32 = 3665822720u32; // 0xDA80_0400 (CSNEG Xd, Xn, Xm, cond)
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -2453,7 +2456,7 @@ machine encode_x86_64_instruction(
             }
         },
         op == |selected_ir|::SEL_OP_CSEL -> {
-            transition dst >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 {
+            transition dst >= 16u8 || lhs >= 16u8 || rhs >= 16u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount != |selected_ir|::SEL_CSEL_PLAIN {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -4343,7 +4346,7 @@ machine encode_aarch64_instruction(
             }
         },
         op == |selected_ir|::SEL_OP_CSEL -> {
-            transition dst > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 {
+            transition dst > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount > |selected_ir|::SEL_CSEL_NEG {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -4352,7 +4355,13 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let cond_bits: u32 = arm64_bcond_code(inst.auxiliary_kind as u64) as u32;
-                    let word: u32 = ARM64_OPC_CSEL_X | ((rhs as u32) << 16u32) | (cond_bits << 12u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                    let base_opc: u32 = match inst.shift_amount {
+                        |selected_ir|::SEL_CSEL_INC -> ARM64_OPC_CSINC_X,
+                        |selected_ir|::SEL_CSEL_INV -> ARM64_OPC_CSINV_X,
+                        |selected_ir|::SEL_CSEL_NEG -> ARM64_OPC_CSNEG_X,
+                        _ -> ARM64_OPC_CSEL_X
+                    };
+                    let word: u32 = base_opc | ((rhs as u32) << 16u32) | (cond_bits << 12u32) | ((lhs as u32) << 5u32) | (dst as u32);
                     let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
                     match next_len > MAX_TEXT_BYTES {
                         true -> EncodeCursor {
