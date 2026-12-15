@@ -1,6 +1,7 @@
 //! Close retained calls against the sealed main inventory. Each selected
 //! snapshot must independently exhaust it. Visit and output audits check
 //! the actual register declarations and writers against those contracts.
+mod source;
 use super::{
     Plan,
     bindings::Input,
@@ -11,54 +12,12 @@ use terminal_psi::execution::callable_reach::{CallableInvocationTarget, ReachedC
 
 #[derive(Default)]
 pub(super) struct Audit {
+    source: source::Source,
     calls: Vec<Call>,
     providers: Vec<((usize, u64, u32), u64, u64)>,
     formals: Vec<((usize, u64), Vec<Scalar>)>,
     foreign: Vec<Foreign>,
     final_sites: Vec<((usize, u64), String)>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Audit;
-
-    #[test]
-    fn retained_slots_preserve_order_and_multiplicity() {
-        let mut audit = Audit::default();
-        let argument = |value| {
-            format!(
-                "Scalar {{ source: AbstractResult {{ value: ValueId({value}), scalar_type: u32 }}, placement: register }}"
-            )
-        };
-        audit.record(&format!("DAGCONTRACT1 0 5 0 88\tOperation(OperationId(7))\t[]\t\"authored\"\tMachine(MachineId(2))\t[{}, {}, {}]\t[]\t[]\tNone",argument(8),argument(9),argument(8)));
-        let call = &audit.calls[0];
-        call.check_actuals([8, 9, 8].into_iter());
-        for changed in [vec![9, 8, 8], vec![8, 9], vec![8, 8, 8]] {
-            assert!(std::panic::catch_unwind(|| call.check_actuals(changed.into_iter())).is_err());
-        }
-    }
-
-    #[test]
-    fn foreign_inputs_bind_the_boundary_site_and_producer() {
-        let row = "DAGFINAL1 4 5 0~0~u32~EntryParameter{source_value:ValueId(8),parameter_index:0}~None~None~;1~0~u32~InstructionResult{instruction:SelectedInstructionId(3),source_value:ValueId(8)}~None~None~;!CopyI64~0,~1,~v8,;NormalizedForeignCall{boundary:BoundaryMachineId(2),ordinal:0}~1,~~v8,;~~~;!";
-        let check = |row: &str| {
-            let mut audit = Audit::default();
-            audit.record("DAGFUNC1 4 5 i3,i4.7,t5,");
-            audit.record("DAGFOREIGN1 4 5 4 0 2 Operation(OperationId(7)) None 0:8:u32;");
-            audit.record(row);
-            audit.check_foreign(&audit.calls[0], 4, 7, true);
-        };
-        check(row);
-        for changed in [
-            row.replace("MachineId(2)", "MachineId(3)"),
-            row.replace("ValueId(8)", "ValueId(9)"),
-            row.replace("InstructionId(3)", "InstructionId(4)"),
-            row.replace("~u32~", "~i32~"),
-            row.replace("~1,~~", "~~~"),
-        ] {
-            assert!(std::panic::catch_unwind(|| check(&changed)).is_err());
-        }
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -120,6 +79,10 @@ fn actuals(text: &str) -> Vec<Scalar> {
 
 impl Audit {
     pub(super) fn record(&mut self, line: &str) {
+        if line.starts_with("DAGPSI") {
+            self.source.record(line);
+            return;
+        }
         if let Some(row) = line.strip_prefix("DAGFUNC1 ") {
             let mut fields = row.split(' ');
             let serial = fields.next().unwrap().parse().unwrap();
@@ -222,6 +185,12 @@ impl Audit {
                 });
             }
             "DAGABI1" => {
+                let index = self
+                    .final_sites
+                    .iter()
+                    .position(|(key, _)| *key == (serial, caller))
+                    .expect("missing selected function");
+                self.final_sites.swap_remove(index);
                 header.next().unwrap();
                 header.next().unwrap();
                 let parameters = columns
@@ -337,6 +306,7 @@ impl Audit {
         sealed: &sealed::Audit,
         passes: &[(usize, super::Visit)],
     ) {
+        assert!(self.final_sites.is_empty(), "missing selected ABI");
         self.formals.sort_unstable_by_key(|item| item.0);
         self.providers.sort_unstable();
         self.calls
@@ -347,11 +317,20 @@ impl Audit {
                 .all(|pair| pair[0].key() != pair[1].key()),
             "duplicate retained call"
         );
+        let (module, fingerprint) = self.source.decode();
         let mut checked = 0;
         let mut installed = 0;
         let mut observed = 0;
         for plan in plans {
-            let main = sealed.main(plan.owner);
+            let main = sealed.main(plan.owner, fingerprint);
+            let mut substitutions = 0;
+            let forwards = plans
+                .iter()
+                .find(|item| item.serial == plan.owner)
+                .unwrap()
+                .arguments
+                .as_ref()
+                .expect("missing argument table");
             let mut slots = 0;
             let mut forwarded = 0;
             let mut foreign = 0;
@@ -369,8 +348,34 @@ impl Audit {
                     .binary_search_by(|row| row.key().cmp(&(plan.serial, caller, name.as_str())))
                     .unwrap_or_else(|_| panic!("missing retained call {caller} {name}"));
                 let call = &self.calls[index];
+                if plan.serial != plan.owner {
+                    let source = self
+                        .calls
+                        .binary_search_by(|row| row.key().cmp(&(plan.owner, caller, name.as_str())))
+                        .unwrap();
+                    let prior = &self.calls[source];
+                    assert_eq!(call.target, prior.target, "changed selected target");
+                    assert_eq!(
+                        call.arguments, prior.arguments,
+                        "changed selected scalar arguments"
+                    );
+                }
                 checked += 1;
-                call.check_actuals(invocation.scalar_arguments.iter().map(|value| value.get()));
+                let machine = module
+                    .machine(reached.caller)
+                    .expect("unknown caller in Psi");
+                source::check_site(machine, invocation, site);
+                substitutions +=
+                    call.check_actuals(&invocation.scalar_arguments, |original, argument| {
+                        let selected = semantic_vocabulary::ValueId::new(argument.value).unwrap();
+                        assert!(
+                            source::equivalent(machine, original, selected, &argument.kind),
+                            "unproved substitution in {caller} {name} from {} to {} type {}",
+                            source::explain(machine, original),
+                            source::explain(machine, selected),
+                            argument.kind
+                        );
+                    });
                 slots += call.arguments.len();
                 let boundary = invocation.boundary.map(|id| id.get());
                 match (&invocation.target, &reached.target) {
@@ -421,26 +426,21 @@ impl Audit {
                                 .parameters(plan.serial, caller)
                                 .iter()
                                 .enumerate()
-                                .find(|(_, item)| item.value == argument.value)
+                                .find(|(_, item)| {
+                                    item.value == invocation.scalar_arguments[slot].get()
+                                })
                         {
                             assert_eq!(source.kind, formal.kind);
-                            plans
-                                .iter()
-                                .find(|item| item.serial == plan.owner)
-                                .unwrap()
-                                .arguments
-                                .as_ref()
-                                .unwrap()
-                                .check_forward(
-                                    (caller, operation.get(), slot),
-                                    (
-                                        target,
-                                        formal.value,
-                                        parameter,
-                                        argument.value,
-                                        &formal.kind,
-                                    ),
-                                );
+                            forwards.check_forward(
+                                (caller, operation.get(), slot),
+                                (
+                                    target,
+                                    formal.value,
+                                    parameter,
+                                    invocation.scalar_arguments[slot].get(),
+                                    &formal.kind,
+                                ),
+                            );
                             forwarded += 1;
                         }
                     }
@@ -480,12 +480,13 @@ impl Audit {
                     .unwrap()
                     .check_totals(slots, forwarded);
                 eprintln!(
-                    "DAG retained stage={} calls={} boundary_resolved={opaque} foreign={foreign} slots={slots} forwarded={forwarded}",
+                    "DAG retained stage={} calls={} boundary_resolved={opaque} foreign={foreign} slots={slots} forwarded={forwarded} substitutions={substitutions}",
                     plan.serial,
                     main.invocations.len()
                 );
             }
         }
+        assert!(checked > 0, "empty retained call population");
         assert_eq!(checked, self.calls.len(), "unmatched selected call");
         assert_eq!(
             installed,
@@ -530,10 +531,69 @@ impl Call {
     fn key(&self) -> (usize, u64, &str) {
         (self.serial, self.caller, &self.site)
     }
-    fn check_actuals(&self, values: impl Iterator<Item = u64>) {
-        assert!(
-            self.arguments.iter().map(|item| item.value).eq(values),
-            "wrong ordered retained arguments"
-        );
+    fn check_actuals(
+        &self,
+        values: &[semantic_vocabulary::ValueId],
+        mut validate: impl FnMut(semantic_vocabulary::ValueId, &Scalar),
+    ) -> usize {
+        assert_eq!(self.arguments.len(), values.len(), "wrong retained arity");
+        let mut substitutions = 0;
+        for (&original, argument) in values.iter().zip(&self.arguments) {
+            validate(original, argument);
+            substitutions += usize::from(original.get() != argument.value);
+        }
+        substitutions
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Audit;
+
+    #[test]
+    fn retained_slots_preserve_order_and_multiplicity() {
+        let mut audit = Audit::default();
+        let argument = |value| {
+            format!(
+                "Scalar {{ source: AbstractResult {{ value: ValueId({value}), scalar_type: u32 }}, placement: register }}"
+            )
+        };
+        audit.record(&format!("DAGCONTRACT1 0 5 0 88\tOperation(OperationId(7))\t[]\t\"authored\"\tMachine(MachineId(2))\t[{}, {}, {}]\t[]\t[]\tNone",argument(8),argument(9),argument(8)));
+        let call = &audit.calls[0];
+        let check = |values: Vec<u64>| {
+            let ids = values
+                .into_iter()
+                .map(|value| semantic_vocabulary::ValueId::new(value).unwrap())
+                .collect::<Vec<_>>();
+            call.check_actuals(&ids, |original, argument| {
+                assert_eq!(original.get(), argument.value)
+            })
+        };
+        assert_eq!(check(vec![8, 9, 8]), 0);
+        for changed in [vec![9, 8, 8], vec![8, 9], vec![8, 8, 8]] {
+            assert!(std::panic::catch_unwind(|| check(changed)).is_err());
+        }
+    }
+
+    #[test]
+    fn foreign_inputs_bind_the_boundary_site_and_producer() {
+        let row = "DAGFINAL1 4 5 0~0~u32~EntryParameter{source_value:ValueId(8),parameter_index:0}~None~None~;1~0~u32~InstructionResult{instruction:SelectedInstructionId(3),source_value:ValueId(8)}~None~None~;!CopyI64~0,~1,~v8,;NormalizedForeignCall{boundary:BoundaryMachineId(2),ordinal:0}~1,~~v8,;~~~;!";
+        let check = |row: &str| {
+            let mut audit = Audit::default();
+            audit.record("DAGFUNC1 4 5 i3,i4.7,t5,");
+            audit.record("DAGFOREIGN1 4 5 4 0 2 Operation(OperationId(7)) None 0:8:u32;");
+            audit.record(row);
+            audit.check_foreign(&audit.calls[0], 4, 7, true);
+        };
+        check(row);
+        for changed in [
+            row.replace("MachineId(2)", "MachineId(3)"),
+            row.replace("ValueId(8)", "ValueId(9)"),
+            row.replace("InstructionId(3)", "InstructionId(4)"),
+            row.replace("~u32~", "~i32~"),
+            row.replace("~1,~~", "~~~"),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(&changed)).is_err());
+        }
     }
 }

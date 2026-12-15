@@ -6,6 +6,7 @@ use wire::digest_encoder::DomainDigestEncoder;
 
 #[derive(Default)]
 pub(super) struct Audit {
+    pub(super) require_retained: bool,
     stages: Vec<Contract>,
     visits: Vec<Contract>,
     calls: Vec<Call>,
@@ -360,6 +361,16 @@ impl Audit {
             for machine in group.chunk_by(|left, right| left.machine == right.machine) {
                 for visit in machine {
                     let calls = occurrences(&self.visits, visit.serial, visit.machine);
+                    if self.require_retained {
+                        let original = occurrences(&inputs, input.serial, visit.machine);
+                        assert!(
+                            original
+                                .iter()
+                                .map(|row| &row.origin)
+                                .eq(calls.iter().map(|row| &row.origin)),
+                            "incomplete retained visit"
+                        );
+                    }
                     for call in calls {
                         call.check_source(input.serial, &inputs);
                         visited += 1;

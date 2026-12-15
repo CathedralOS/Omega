@@ -449,7 +449,7 @@ fn untied_x86_left_shifts_can_avoid_a_copy_without_clobbering_live_flags() {
     let rows = EmitRows::resolve(&environment, &keys, target.architecture).unwrap();
     let flags = &rows.mul_imm_key.unwrap().1.clobbers;
     assert!(!flags.is_empty());
-    for shift in [1, 2, 3, 4, 5, 6, 7, 30, 31, 63] {
+    for shift in 1..=63 {
         for live in [false, true] {
             let caps = rows.rewrite_caps(if live { flags } else { &[] }, None);
             let mut graph = AeGraph::with_capacity(4);
@@ -465,13 +465,17 @@ fn untied_x86_left_shifts_can_avoid_a_copy_without_clobbering_live_flags() {
             };
             assert!(contains(ENode::ShlImm(input, shift)));
             assert_eq!(contains(ENode::Add(input, input)), shift == 1);
-            let product = graph.class_nodes(root).iter().find_map(|&id| {
+            let products = graph.class_nodes(root).iter().filter_map(|&id| {
                 let ENode::MulImm(source, factor) = graph.node(id) else {
                     return None;
                 };
-                (source == input).then_some(factor)
+                Some((source, factor))
             });
-            assert_eq!(product, (!live && shift <= 30).then(|| 1i32 << shift));
+            let expected = (!live && shift <= 30).then(|| (input, 1i32 << shift));
+            assert!(
+                products.eq(expected),
+                "wrong product for shift {shift} with live flags {live}"
+            );
         }
         let (before, after, _) = optimize(
             target,

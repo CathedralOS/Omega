@@ -358,18 +358,27 @@ separately and fail the final identity check even if their words match.
 This comparison alone cannot establish the identity of equal-valued
 operands, a proof transfer or the sign of an immediate spelling.
 
+Set `OMEGA_DAG_REQUIRE_SHIFTS=1` to require a nonempty x86 shift
+inventory and fail if the catalog audit skips even one observed shift.
+This checks the captured shift family only.
+
 ### Verify retained calls
 
 The inline copy audit misses arguments when selection keeps the call.
-Capture a fresh trace with `OMEGA_DAG_COVERAGE=1 OMEGA_DAG_CALLS=1
-OMEGA_DAG_INVOCATIONS=1 OMEGA_DAG_FINAL_OPERANDS=1`. Then run
+Build with `mbx build -p omega -p native-compiler --features dag-bytes`.
+Capture a single application per trace with `OMEGA_DAG_COVERAGE=1 OMEGA_DAG_CALLS=1
+OMEGA_DAG_INVOCATIONS=1 OMEGA_DAG_FINAL_OPERANDS=1 OMEGA_DAG_PSI=1`.
+These traces contain the canonical Psi program, including its constants.
+Treat them as program artifacts. Then run
 
 ```sh
 OMEGA_DAG_REQUIRE_CALLS=1 OMEGA_DAG_TRACES=/tmp/omega-calls.trace timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
 ```
 
 This enables the sealed, visit and final operand checks together.
-For a single execution root, each sealed caller and site must appear once
+The verifier decodes the captured Psi and compares its program fingerprint
+with the execution record. It checks scalar call arguments against the
+original operation or completion edge. For a single execution root, each sealed caller and site must appear once
 in each selected snapshot. Check ordered scalar values, formal types,
 placements and the complete direct forwarding table. Check ARM64 and
 System V x86-64 register inputs at visits and publication. A provider call
@@ -379,7 +388,7 @@ opcode, operation and scalar register producers. The retained line counts
 each site once, including boundary resolutions of opaque execution edges.
 
 The check rejects inline paths, additional roots, indirect targets,
-suspended foreign calls and scalar arguments outside its register model.
+unverified suspension crossings and scalar arguments outside its register model.
 It assumes the captured execution facts and provider declarations. It
 cannot prove external behavior, physical register allocation, structural
 argument contents or the provenance of the capture itself.

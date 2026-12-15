@@ -250,6 +250,7 @@ impl Coverage {
         self.require_final_operands();
         self.calls.as_mut().unwrap().strict = true;
         self.outputs.as_mut().unwrap().strict = true;
+        self.origins.as_mut().unwrap().require_retained = true;
         self.retained = Some(Default::default());
     }
     pub(super) fn require_sealed_invocations(&mut self) {
