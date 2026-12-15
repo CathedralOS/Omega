@@ -86,6 +86,96 @@ machine power_of_two_shift(
     }
 }
 
+data ConstantFoldOutcome [copy] {
+    kind: u8; // 0 = none, 1 = MOV_IMM64(value), 2 = COPY_I64(copy_src)
+    value: u64;
+    copy_src: u64;
+}
+
+machine try_fold_constant_or_self_cancel(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable
+) -> ConstantFoldOutcome {
+    let op: u8 = inst.opcode;
+    let lhs_known: bool = inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg];
+    let rhs_known: bool = inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_right_vreg];
+    let lhs_val: u64 = match lhs_known {
+        true -> constants.values[inst.source_left_vreg],
+        false -> 0u64
+    };
+    let rhs_val: u64 = match rhs_known {
+        true -> constants.values[inst.source_right_vreg],
+        false -> 0u64
+    };
+    let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
+    match {
+        // 1. Binary RR constant folding when both operands are known constants.
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_ADD_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val +% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SUB_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val -% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_MUL_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val *% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_AND_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_OR_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val | rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_XOR_RR -> ConstantFoldOutcome { kind: 1u8, value: lhs_val ^ rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHL_RR && rhs_val < 64u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val <<% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHR_U_RR && rhs_val < 64u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val >>% rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val / rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: lhs_val % rhs_val, copy_src: 0u64 },
+        // 2. Unary / RI constant folding when LHS is a known constant.
+        lhs_known && op == |selected_ir|::SEL_OP_COPY_I64 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_ADD_RI -> ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val +% inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_SUB_RI -> ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val -% inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val & inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_OR_RI -> ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val | inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_XOR_RI -> ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val ^ inst.immediate_value,
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_SHL_RI && inst.shift_amount < 64u8 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val <<% (inst.shift_amount as u64),
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_SHR_U_RI && inst.shift_amount < 64u8 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val >>% (inst.shift_amount as u64),
+                copy_src: 0u64
+            },
+        lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U8 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 255u64, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U16 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 65535u64, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U32 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 4294967295u64, copy_src: 0u64 },
+        // 3. Self-cancellation identities on any runtime vreg (`x - x == 0`, `x ^ x == 0`, `x & x == x`, `x | x == x`).
+        inst.source_left_vreg == inst.source_right_vreg && (op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_XOR_RR) ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        inst.source_left_vreg == inst.source_right_vreg && (op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR) ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        _ -> none_res
+    }
+}
+
 machine opcode_writes_destination(
     opcode: u8
 ) -> bool {
@@ -179,8 +269,27 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> flag_clobber_count
                     };
+                    // 0. Fold constant-to-constant expressions and self-cancellation identities in place.
+                    let fold_outcome: ConstantFoldOutcome = try_fold_constant_or_self_cancel(inst, constants);
+                    let folded_in_step0: bool = fold_outcome.kind != 0u8;
+                    match fold_outcome.kind {
+                        1u8 -> {
+                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MOV_IMM64;
+                            program.instructions[cursor].source_left_vreg = 0u64;
+                            program.instructions[cursor].source_right_vreg = 0u64;
+                            program.instructions[cursor].immediate_value = fold_outcome.value;
+                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                        },
+                        2u8 -> {
+                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_COPY_I64;
+                            program.instructions[cursor].source_left_vreg = fold_outcome.copy_src;
+                            program.instructions[cursor].source_right_vreg = 0u64;
+                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                        },
+                        _ -> {}
+                    };
                     // 1. Strength-reduce constant multiplications (`decompose_mul_constant`).
-                    match inst.opcode == |selected_ir|::SEL_OP_MUL_RR {
+                    match !folded_in_step0 && inst.opcode == |selected_ir|::SEL_OP_MUL_RR {
                         true -> {
                             mutable has_mul_const: bool = false;
                             mutable mul_const_val: u64 = 0u64;
@@ -266,7 +375,7 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2. Fold bitwise-AND with constant mask into zero-extend / logical immediate (`fold_bitwise_and_with_constant`).
-                    match inst.opcode == |selected_ir|::SEL_OP_AND_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK {
+                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_AND_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK) {
                         true -> {
                             let use_imm_field: bool = inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK;
                             mutable has_mask_val: bool = use_imm_field;
@@ -350,7 +459,7 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2b. Strength-reduce unsigned power-of-2 division and remainder (`auxiliary_kind == 0u8`).
-                    match (inst.opcode == |selected_ir|::SEL_OP_DIV_RR || inst.opcode == |selected_ir|::SEL_OP_REM_RR) && inst.auxiliary_kind == 0u8
+                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_DIV_RR || inst.opcode == |selected_ir|::SEL_OP_REM_RR) && inst.auxiliary_kind == 0u8
                             && inst.source_right_vreg < MAX_REWRITE_VREGS {
                         true ->
                             match constants.known[inst.source_right_vreg] {
@@ -416,7 +525,7 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2c. Fold variable shifts with known constant shift count `< 64`.
-                    match (inst.opcode == |selected_ir|::SEL_OP_SHL_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RR)
+                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_SHL_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RR)
                             && inst.source_right_vreg < MAX_REWRITE_VREGS {
                         true ->
                             match constants.known[inst.source_right_vreg] {
@@ -452,8 +561,8 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2d. Fold algebraic zero identities (`x + 0`, `x - 0`, `x | 0`, `x ^ 0`).
-                    match inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_OR_RR
-                            || inst.opcode == |selected_ir|::SEL_OP_XOR_RR {
+                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_OR_RR
+                            || inst.opcode == |selected_ir|::SEL_OP_XOR_RR) {
                         true -> {
                             let rhs_is_zero: bool = inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_right_vreg] && constants.values[inst.source_right_vreg] == 0u64;
                             let lhs_is_zero: bool = inst.opcode != |selected_ir|::SEL_OP_SUB_RR && inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg]

@@ -281,3 +281,92 @@ public machine test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_z
     require_ok(bufs.selected_program.instructions[8u64].opcode == |selected_ir|::SEL_OP_COPY_I64);
     require_ok(bufs.selected_program.instructions[8u64].source_right_vreg == 0u64);
 }
+
+public machine test_constant_chain_folding_and_self_cancellation_identities(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 8u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 8u64;
+    // Constant chain: v1 = 19; v2 = 23; v3 = v1 + v2 (= 42); v4 = v3 << 1 (= 84); v5 = v4 / 2 (= 42)
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        immediate_value: 19u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        immediate_value: 23u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 2u64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 3u64,
+        shift_amount: 1u8,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u64,
+        immediate_value: 2u64,
+        ..
+    };
+    bufs.selected_program.instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6u64,
+        source_left_vreg: 4u64,
+        source_right_vreg: 5u64,
+        auxiliary_kind: 0u8,
+        ..
+    };
+    // Self-cancellation on runtime vreg v0: v7 = v0 ^ v0 (= 0); v8 = v0 & v0 (= copy v0)
+    bufs.selected_program.instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_XOR_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.instructions[7u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 8u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 6u64,
+        ..
+    };
+
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[2u64].immediate_value == 42u64);
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[3u64].immediate_value == 84u64);
+    require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[5u64].immediate_value == 42u64);
+    require_ok(bufs.selected_program.instructions[6u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[6u64].immediate_value == 0u64);
+    require_ok(bufs.selected_program.instructions[7u64].opcode == |selected_ir|::SEL_OP_COPY_I64 && bufs.selected_program.instructions[7u64].source_left_vreg == 0u64);
+}
