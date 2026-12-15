@@ -1362,6 +1362,7 @@ machine direct_signature(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     call: |exprs|::TableCallExpression,
     selected: u32,
+    destination: u32,
     slot: u64,
     start: u64,
     end: u64,
@@ -1380,8 +1381,7 @@ machine direct_signature(
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
         resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || !resolved.generic_binders[owner - 1].plain_types || |rside|::overloaded(resolved, symbol) ->
             raw,
-        args.count == 0 && resolved.generic_binders[owner - 1].bounded -> raw,
-        args.count > resolved.type_parameters[owner - 1].count || (args.count < resolved.type_parameters[owner - 1].count && resolved.generic_binders[owner - 1].bounded) -> {
+        args.count > resolved.type_parameters[owner - 1].count -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
             |tside|::TYPE_NONE
         },
@@ -1397,7 +1397,7 @@ machine direct_signature(
             };
             let partial: bool = args.count < parameters.count;
             let receiver: u32 = match partial && |tside|::is_ok(typed) {
-                true -> |inferred_call_types|::complete_arguments(tables, resolved, symbol, parameters, raw, written, call.arguments, typed),
+                true -> |inferred_call_types|::complete_arguments(tables, resolved, symbol, parameters, raw, written, destination, call.arguments, typed),
                 false -> written
             };
             transition {
@@ -1407,6 +1407,10 @@ machine direct_signature(
                     |tside|::TYPE_NONE
                 },
                 _ -> {
+                    match resolved.generic_binders[owner - 1].bounded {
+                        true -> |type_declarations|::check_type_bounds(resolved, symbol, parameters, receiver, 0, typed),
+                        false -> {}
+                    };
                     let signature: u32 = |field_types|::instantiate(resolved, receiver, raw, @mutable typed.pool);
                     match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
                         true -> {
@@ -2916,7 +2920,7 @@ machine finish_expression_type(
                                         map_symbol_kind_to_call_probe_kind(callee_sym_kind)
                                     );
                                     let callee_ty: u32 = match value.callee.arena_index != 0u32 {
-                                        true -> direct_signature(tables, resolved, value, callee_sym, slot, span_start, span_end, typed),
+                                        true -> direct_signature(tables, resolved, value, callee_sym, expected_type, slot, span_start, span_end, typed),
                                         false -> {
                                             let signature: u32 = |type_declarations|::get_sym_type(typed, callee_sym);
                                             match value.target_is_static && callee_sym_kind == |rside|::KIND_STATE {

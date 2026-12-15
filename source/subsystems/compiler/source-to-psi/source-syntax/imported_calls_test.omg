@@ -328,3 +328,51 @@ machine call(
         }
     }
 }
+
+public machine test_inferred_imported_type_arguments_obey_declared_multiplicity()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    check(call(
+        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        108,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        108,
+        true
+    ) in Result::Mismatch);
+    check(call("use other.omg as src; machine direct() -> bool { |src|::take(true) }public machine take<T [copy]>(v: T) -> T { v }", 68, true) in Result::Typed);
+    check(call(
+        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        115,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [linear]>(v: T) -> T { v }",
+        117,
+        true
+    ) in Result::Typed);
+    check(call("use other.omg as src; machine direct() -> bool { |src|::take(true) }public machine take<T [linear]>(v: T) -> T { v }", 68, true) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box [linear] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        117,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; data Box [copy] { value: bool; } machine direct() -> Box { |src|::take(Box { value: true }) }public machine take<T [copy]>(v: T) -> T { v }",
+        115,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool>(true, 4u64) }public machine take<T [copy], U [copy]>(value: T, extra: U) -> U { extra }",
+        81,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool>(true, 4u64) }public machine take<T [copy], U [linear]>(value: T, extra: U) -> U { extra }",
+        81,
+        true
+    ) in Result::Mismatch);
+}

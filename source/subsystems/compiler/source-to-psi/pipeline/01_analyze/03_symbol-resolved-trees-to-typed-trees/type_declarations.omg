@@ -603,35 +603,29 @@ machine stored_multiplicity(
     }
 }
 
-machine bound_argument_type(
-    typed: @|tside|::TypedSyntaxSideTable,
-    index: u64
-) -> u32 {
-    transition index > 0 && index <= typed.static_types.length {
-        true -> typed.static_types[index - 1],
-        false -> |tside|::TYPE_NONE
-    }
-}
-
-machine check_type_bounds(
+// Written and inferred arguments use the same completed type list.
+public machine check_type_bounds(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32,
     formals: |rel|::PageHandleSpan,
-    arguments: |rel|::PageHandleSpan,
+    instance: u32,
     offset: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires offset <= arguments.count
-    terminates by arguments.count - offset
+    requires offset <= formals.count
+    terminates by formals.count - offset
 {
-    transition offset < arguments.count && |tside|::is_ok(typed) {
+    transition offset < formals.count && |tside|::is_ok(typed) {
         false -> {},
         true -> {
             let formal: u64 = (formals.start.arena_index as u64) + (offset as u64);
-            let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
-            let ty: u32 = bound_argument_type(typed, index);
+            let index: u64 = (|tside|::type_data_b(@typed.pool, instance) as u64) + (offset as u64);
+            let ty: u32 = match index < typed.pool.args.length && index < (typed.pool.args_count as u64) {
+                true -> typed.pool.args[index],
+                false -> |tside|::TYPE_NONE
+            };
             transition {
-                formal == 0 || formal > 4294967295u64 || ty == |tside|::TYPE_NONE || formals.count != arguments.count ->
+                formal == 0 || formal > 4294967295u64 || ty == |tside|::TYPE_NONE || |tside|::type_kind(@typed.pool, instance) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_data_a(@typed.pool, instance) != owner || |tside|::type_data_c(@typed.pool, instance) != formals.count ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
                     let binder: u64 = |rside|::find_child_by_decl_and_kind(resolved, owner, (formal - 1) as u32, |rside|::KIND_GENERIC_PARAM) as u64;
@@ -643,7 +637,7 @@ machine check_type_bounds(
                             let actual: u8 = stored_multiplicity(resolved, @typed.pool, ty, typed.pool.count);
                             transition |binding|::type_argument_meets_bounds(required, actual) == |binding|::BIND_OK {
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, parameter, ty),
-                                true -> check_type_bounds(resolved, owner, formals, arguments, offset + 1, typed)
+                                true -> check_type_bounds(resolved, owner, formals, instance, offset + 1, typed)
                             }
                         }
                     }
@@ -669,15 +663,6 @@ public machine lower_type_or_application(
             stack.len = 0;
             type_arguments(tables, arguments, STATIC_EXPAND, @mutable stack, typed);
             drain(tables, resolved, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-            let id: u64 = owner as u64;
-            match id > 0 && id <= |rside|::MAX_SYMBOLS {
-                true ->
-                    match resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE && resolved.generic_binders[id - 1].bounded {
-                        true -> check_type_bounds(resolved, owner, resolved.type_parameters[id - 1], arguments, 0, typed),
-                        false -> {}
-                    },
-                false -> {}
-            };
             instance_type(tables, owner, arguments, STATIC_FINISH, @mutable stack, typed)
         },
         handle.arena_index == 0u32 -> |tside|::TYPE_UNIT,
