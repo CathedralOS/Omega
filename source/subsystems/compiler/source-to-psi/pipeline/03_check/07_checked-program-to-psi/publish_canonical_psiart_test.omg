@@ -1,3 +1,4 @@
+use {psi_declaration_encoding}/tags.omg as declaration;
 use publish_canonical_psiart.omg as canonical_stage07;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/module_psi_report.omg as report;
@@ -335,6 +336,82 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
         @mutable bufs.out_bytes[..]
     );
     require_ok(!exact_shift.ok && exact_shift.written == 0 && exact_shift.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+}
+
+public machine test_interleaved_structural_and_scalar_parameters(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U64, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let borrow: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_U64,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0
+    );
+    _ = |lowered_ir|::append_local(@mutable program, 100, |typed_table|::TYPE_U64, true, false);
+    let pair: u32 = |lowered_ir|::append_local(@mutable program, 101, array, true, false);
+    let last: u32 = |lowered_ir|::append_local(@mutable program, 102, |typed_table|::TYPE_U64, true, false);
+    let receiver: u32 = |lowered_ir|::append_local(@mutable program, 103, borrow, true, false);
+    program.machines[0].local_count = 4;
+    program.machines[0].param_count = 4;
+    program.insts[0] = |lowered_ir|::LoweredInst { op: |lowered_ir|::OP_PARAM, type_id: array, arg_a: pair, .. };
+    program.insts[1] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_CONST_UINT,
+        type_id: |typed_table|::TYPE_U64,
+        imm_u64: 1,
+        ..
+    };
+    program.insts[2] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_INDEX_READ,
+        type_id: |typed_table|::TYPE_U64,
+        arg_a: 1,
+        arg_b: 2,
+        ..
+    };
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_PARAM, borrow, receiver, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_U64, last, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(published.ok && published.written > 0);
+    require_ok(bufs.workspace.input.machines[0].param_count == 2 && bufs.workspace.input.machines[0].structural_param_count == 2);
+    require_ok(bufs.workspace.input.machines[0].structural_place_count == 2 && bufs.workspace.input.machines[0].param_order_count == 4);
+    require_ok(bufs.workspace.input.machine_param_order[0] == 0 && bufs.workspace.input.machine_param_order[1] == 1 && bufs.workspace.input.machine_param_order[2] == 0
+        && bufs.workspace.input.machine_param_order[3] == 1);
+    require_ok(bufs.workspace.input.structural_params[0].position == 0 && bufs.workspace.input.structural_params[1].position == 1);
+    require_ok(bufs.workspace.input.structural_params[1].access == |declaration|::ACCESS_MUTABLE_BORROW);
+    require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_params[1].structural_type == bufs.workspace.input.structural_types[1].target_type);
+    require_ok(bufs.workspace.val_remap[4] == 2 && bufs.workspace.value_places[3] == bufs.workspace.input.structural_params[1].place_id);
+    require_ok(bufs.workspace.input.struct_ops[0].id_a == bufs.workspace.input.structural_params[0].place_id);
+    program.insts[0].arg_a = receiver;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[0].arg_a = pair;
+    let pointer: u32 = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_REFERENCE,
+        |typed_table|::TYPE_ADDRESS,
+        |typed_table|::REF_ACCESS_MUTABLE,
+        0
+    );
+    program.locals[3].type_id = pointer;
+    program.insts[3].type_id = pointer;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
 }
 
 public machine test_fixed_array_places_and_constant_projections(
