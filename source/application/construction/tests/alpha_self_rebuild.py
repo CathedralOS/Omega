@@ -628,6 +628,10 @@ machine main()->u8 {{42}}
         "u64", "zero", "u32-nested", "two-files", "helper-descent",
         "different-argument-decreases", "signed-carrier", "equal-self", "zero-step",
         "wrong-subject", "wrong-view", "stalled-subcycle",
+        "stale-decrement", "stale-inline-decrement", "stale-increment",
+        "stale-nested-increment", "stale-inline-increment", "saved-inline-increment",
+        "stale-limit", "stale-inline-limit", "difference-stale", "difference-step",
+        "difference-inline",
         "max-distance-word", "max-distance-wide", "max-distance-unsuffixed",
         "max-distance-forward", "max-distance-helper",
         "max-distance-same", "max-distance-stall", "max-distance-decrement",
@@ -645,6 +649,28 @@ machine main()->u8 {{42}}
             else:
                 assert result.returncode == 0 and result.stdout, (name, compiler)
                 assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+
+    # A write invalidates the step value before capture. A new binding
+    # in a later arm must also forget the previous occupant of its slot.
+    for body in (
+        "mutable k:u64=0; k=1; transition n > 0 && k <= n && k >= 1 "
+        "{ true -> { let saved:u64=n-k; step(saved) }, _ -> 42 }",
+        "match n==0 { true -> { let first:u64=n; }, _ -> {} }; "
+        "transition n > 0 { true -> { let other:u64=n-1; step(other) }, _ -> 42 }",
+    ):
+        source = f"machine main()->u8 {{ step(3) }} machine step(n:u64)->u8 terminates by n {{ {body} }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, 0, 42, source)
+
+    for args, status in (("i + 1, x", 0), ("i, x - 1", 0), ("i, x", 247)):
+        source = f"""
+machine main()->u8 {{ step(0, 3) }}
+machine step(i:u64, x:u64)->u8 requires i <= x terminates by x - i {{
+    transition i < x {{ true -> step({args}), _ -> 42 }}
+}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
 
     for measure, step, status in (
         ("(4294967295u32 - pos) * 1", "pos + 1", 0),
