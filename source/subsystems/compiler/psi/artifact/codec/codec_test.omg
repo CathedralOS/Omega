@@ -3711,6 +3711,40 @@ public machine test_canonical_publish_boundary_machines(
     };
     require_ok(inspected_and_reported);
 
+    // A declaration alone does not change the machine's empty frame.
+    // Calling it has an opaque effect until a provider is known.
+    require_ok(tables.machines[0].contract.has_published_writes && tables.machines[0].contract.published_write_count == 0);
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_BOUNDARY_CALL,
+        result_kind: |decl_tags|::CALL_RESULT_SCALAR,
+        id_a: 2,
+        ..
+    };
+    bufs.input.struct_op_count = 1;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(32) },
+        ..
+    };
+    bufs.input.op_count = 1;
+    bufs.input.blocks.rows[0].op_count = 1;
+    let call: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(call.ok && call.written > 0 && call.written <= bufs.artifact.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..call.written], |cm|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let size: u64 = envelope.slices.semantic_len;
+    require_ok(envelope.status == |env|::ENV_OK && start <= call.written && size <= call.written - start);
+    let invoked: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[start..start + size],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(invoked.status == 0 && invoked.counts.machine_count == 1 && !tables.machines[0].contract.has_published_writes);
+    bufs.input.struct_op_count = 0;
+    bufs.input.op_count = 0;
+    bufs.input.blocks.rows[0].op_count = 0;
+
     // Negative twin 1a: unknown attachment type refuses.
     bufs.input.boundary_machines[0].attachment = 99u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
