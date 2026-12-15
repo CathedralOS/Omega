@@ -138,10 +138,13 @@ public data ExpressionQualifier [copy] {
 // The operands still fit the node page with room for the enclosing calls.
 public const EXPRESSION_HANDLE_CAPACITY: u64 = 3584u64;
 const EXPRESSION_CAPACITY: u64 = 4096u64;
-const PATH_MEMBER_CAPACITY: u64 = 2048u64;
+// A qualified call can use several path members per expression.
+// The system provider manifest has over 500 static applications in one file.
+const PATH_MEMBER_CAPACITY: u64 = 6144u64;
+const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
 // Matches and transition dispatches share the file's subject captures.
 public const SUBJECT_CAPTURE_CAPACITY: u64 = 256u64;
-public const STRUCT_FIELD_CAPACITY: u64 = 512u64;
+public const STRUCT_FIELD_CAPACITY: u64 = 1024u64;
 // A match in the compiler can have hundreds of arms on one subject.
 // The unfinished arm list and the published patterns use this same bound.
 public const MATCH_ARM_CAPACITY: u64 = 512u64;
@@ -167,7 +170,7 @@ public data ExpressionTable {
     field_count: u32;
     match_field_count: u32;
     evidence: [|identifiers|::Identifier; 128];
-    static_arguments: [StaticMachineArgument; 128];
+    static_arguments: [StaticMachineArgument; STATIC_ARGUMENT_CAPACITY];
     lifetimes: [|identifiers|::Identifier; 128];
     evidence_count: u32;
     static_count: u32;

@@ -42,7 +42,8 @@ public data ParsedRootItems {
     clauses: |machine_declarations|::ClausePage;
     parameters: |machine_declarations|::ParameterPage;
     count: u64;
-    members: [|ids|::Identifier; 128];
+    // Each import and declaration can own multiple path components.
+    members: [|ids|::Identifier; 512];
     used: u32;
     imports: [|imports|::UseItem; 128];
     import_count: u64;
@@ -320,7 +321,7 @@ machine parse_input_items(
                             let n: u32 = declaration.path.count;
                             transition {
                                 visible -> refuse_visibility(stream, rest),
-                                used <= 128u32 && n <= 128u32 - used && rest.pos > cursor.pos -> {
+                                (used as u64) + (n as u64) <= roots.members.length && n <= 4294967295u32 - used && rest.pos > cursor.pos -> {
                                     roots.items[slot] = Root::Package { declaration: declaration };
                                     roots.used = used + n;
                                     roots.count = slot + 1;
@@ -341,7 +342,7 @@ machine parse_input_items(
                         parsed.status in |imports|::ImportStatus::PageFull || parsed.status in |imports|::ImportStatus::InvalidInput -> ParseResult::Incomplete,
                         !(parsed.status in |imports|::ImportStatus::Parsed) -> ParseResult::Refused { error: |expected|::import_error(stream, parsed) },
                         visible -> refuse_visibility(stream, parsed.rest),
-                        index < roots.imports.length && used <= 128u32 && n <= 128u32 - used && parsed.rest.pos > cursor.pos -> {
+                        index < roots.imports.length && (used as u64) + (n as u64) <= roots.members.length && n <= 4294967295u32 - used && parsed.rest.pos > cursor.pos -> {
                             roots.imports[index] = parsed.item;
                             roots.import_count = index + 1;
                             roots.items[slot] = Root::Use { index: index };
