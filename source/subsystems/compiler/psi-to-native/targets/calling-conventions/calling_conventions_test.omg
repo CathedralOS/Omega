@@ -1642,3 +1642,145 @@ machine test_structural_shapes_leaf_classifier(
     let r_nonhom: |ss|::LeafClassificationResult = |ss|::classify_scalar_leaves(@one_f32[..], pad_f32, |voc|::POLICY_SYSTEM_V_AMD64);
     assert_true(!r_nonhom.ok && r_nonhom.error_code == |ss|::SYSV_ERR_ONE_EIGHTBYTE_NON_HOMOGENEOUS_SSE);
 }
+
+machine test_calling_conventions_fail_closed(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // 1. vocabulary: shape_for_closed_scalar rejects non-4/8 float sizes;
+    //    encode_state_plan_identity rejects unknown regime/stack/preemption tags.
+    assert_true(|voc|::shape_for_closed_scalar(|voc|::SCALAR_IEEE_FLOAT, 4u16).some);
+    assert_true(|voc|::shape_for_closed_scalar(|voc|::SCALAR_IEEE_FLOAT, 8u16).some);
+    assert_true(!|voc|::shape_for_closed_scalar(|voc|::SCALAR_IEEE_FLOAT, 0u16).some);
+    assert_true(!|voc|::shape_for_closed_scalar(|voc|::SCALAR_IEEE_FLOAT, 16u16).some);
+
+    mutable enc_buf: [u8; 32];
+    let empty_regs: [|na|::MachineRegister; 0] = [];
+    let good_sp: |voc|::StatePlan = |pl|::ordinary_boundary_state_plan(|voc|::POLICY_SYSTEM_V_AMD64, @empty_regs[..]);
+    assert_true(|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, good_sp).ok);
+    mutable bad_regime_sp: |voc|::StatePlan = good_sp;
+    bad_regime_sp.initial_regime.kind = 99u8;
+    assert_true(!|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, bad_regime_sp).ok);
+    mutable bad_stack_sp: |voc|::StatePlan = good_sp;
+    bad_stack_sp.stack.kind = 99u8;
+    assert_true(!|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, bad_stack_sp).ok);
+    mutable bad_preempt_sp: |voc|::StatePlan = good_sp;
+    bad_preempt_sp.preemption.kind = 99u8;
+    assert_true(!|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, bad_preempt_sp).ok);
+
+    // 2. plans: validate_boundary_state_plan rejects ARCH_INVALID == ARCH_INVALID;
+    //    ordinary_boundary_state_plan produces invalid regime for POLICY_NONE;
+    //    validate_generated_entry_evidence rejects unknown control_kind.
+    let invalid_sp: |voc|::StatePlan = |pl|::ordinary_boundary_state_plan(|voc|::POLICY_NONE, @empty_regs[..]);
+    assert_true(|voc|::regime_architecture(invalid_sp.initial_regime) == |voc|::ARCH_INVALID);
+    assert_true(|pl|::validate_boundary_state_plan(|voc|::POLICY_NONE, @empty_regs[..], invalid_sp) == |pl|::BSTATE_ERR_ARCH_MISMATCH);
+    assert_true(|pl|::validate_boundary_state_plan(|voc|::POLICY_SYSTEM_V_AMD64, @empty_regs[..], good_sp) == |pl|::BSTATE_OK);
+
+    let empty_eff: |pl|::StateEffectsSummary = |pl|::StateEffectsSummary {
+        reads_range: |pi|::SliceRange { start: 0u64, end: 0u64 },
+        writes_range: |pi|::SliceRange { start: 0u64, end: 0u64 },
+        machine_state: |voc|::mstate_set_empty(),
+        clobbered_state: |voc|::mstate_set_empty()
+    };
+    let bad_ctrl_insts: [|pl|::GeneratedEntryInstruction; 1] = [|pl|::GeneratedEntryInstruction { effects: empty_eff, target_byte_offset: 0i64, byte_offset: 0u32, byte_count: 1u32, field_byte_offset: 0u32, control_kind: 99u8, conditional: false }];
+    let bad_ctrl_res: |pl|::GeneratedEntryResult = |pl|::validate_generated_entry_evidence(
+        1u64,
+        @bad_ctrl_insts[..],
+        @empty_regs[..],
+        false,
+        0u32,
+        @mutable bufs.gen_reads[..],
+        @mutable bufs.gen_writes[..]
+    );
+    assert_true(bad_ctrl_res.error != |pl|::GEN_OK);
+
+    // 3. boundary_values: zero-width leaf at non-zero offset fails with BV_ERR_ZERO_WIDTH_LEAF;
+    //    unknown class_kind fails even under POLICY_MICROSOFT_X64.
+    let rec_shape: |voc|::ValueShape = |voc|::shape_integer(8u32, 4u16);
+    mutable lc: |bv|::LeafClassifier = |bv|::leaf_classifier_new(rec_shape, |voc|::POLICY_SYSTEM_V_AMD64);
+    |bv|::leaf_classifier_push(@mutable lc, 0u32, 4u32, false);
+    |bv|::leaf_classifier_push(@mutable lc, 4u32, 0u32, false);
+    assert_true(|bv|::leaf_classifier_finish(@lc).error == |bv|::BV_ERR_ZERO_WIDTH_LEAF);
+
+    let bad_bv_shapes: [|bv|::BoundaryValueShape; 1] = [|bv|::BoundaryValueShape { class_kind: 99u8, aux_a: 0u16, aux_b: 0u16, byte_size: 8u16, alignment: 8u16 }];
+    let empty_fields: [|bv|::BoundaryValueField; 0] = [];
+    assert_true(|bv|::classify_boundary_value(@bad_bv_shapes[..], @empty_fields[..], 0u16, |voc|::POLICY_MICROSOFT_X64).error == |bv|::BV_ERR_ROOT_OUT_OF_RANGE);
+
+    // 4. call_plan_evaluation: rejects unknown policy, unknown ValueClass, invalid SysV eightbyte,
+    //    unknown loc.kind / pointer_kind, ARCH_INVALID, and unknown EntryControl kind.
+    let empty_shapes: [|voc|::ValueShape; 0] = [];
+    let dummy_shape: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
+    assert_true(|cpe|::validate_signature_shapes(|voc|::POLICY_NONE, @empty_shapes[..], false, dummy_shape) == |cpe|::PLAN_ERR_UNKNOWN_POLICY);
+    let bad_class_params: [|voc|::ValueShape; 1] = [|voc|::ValueShape { class_kind: 99u8, aux_a: 0u8, aux_b: 0u8, byte_size: 8u32, alignment: 8u16 }];
+    assert_true(|cpe|::validate_signature_shapes(|voc|::POLICY_SYSTEM_V_AMD64, @bad_class_params[..], false, dummy_shape) != |cpe|::PLAN_OK);
+    let bad_sysv_params: [|voc|::ValueShape; 1] = [|voc|::shape_system_v_aggregate(16u32, 8u16, 99u8, |voc|::SYSV_EIGHTBYTE_SSE)];
+    assert_true(|cpe|::validate_signature_shapes(|voc|::POLICY_SYSTEM_V_AMD64, @bad_sysv_params[..], false, dummy_shape) == |cpe|::PLAN_ERR_BAD_SYSV_AGGREGATE);
+
+    mutable bad_loc: [|voc|::ValueLocation; 1] = [|voc|::loc_register(|na|::reg_x86_gpr(0u8), 0u32, 8u32)];
+    bad_loc[0u64].kind = 99u8;
+    assert_true(|cpe|::validate_value_placement(dummy_shape, @bad_loc[..], |tp|::ARCH_X86_64, @mutable bufs.scratch_ranges[..]) == |cpe|::PLAN_ERR_BAD_INDIRECT_SHAPE);
+    mutable bad_ptr_loc: [|voc|::ValueLocation; 1] = [|voc|::loc_indirect_register(|na|::reg_x86_gpr(0u8), false, 0u32, 8u32, 8u16)];
+    bad_ptr_loc[0u64].pointer_kind = 99u8;
+    assert_true(|cpe|::validate_value_placement(dummy_shape, @bad_ptr_loc[..], |tp|::ARCH_X86_64, @mutable bufs.scratch_ranges[..]) == |cpe|::PLAN_ERR_BAD_INDIRECT_SHAPE);
+    let inv_reg_loc: [|voc|::ValueLocation; 1] = [|voc|::loc_register(|na|::MachineRegister { wire_class: 99u8, index: 0u8 }, 0u32, 8u32)];
+    assert_true(|cpe|::validate_value_placement(dummy_shape, @inv_reg_loc[..], |voc|::ARCH_INVALID, @mutable bufs.scratch_ranges[..]) == |cpe|::PLAN_ERR_REGISTER_ARCH_MISMATCH);
+
+    let empty_plan_params: [|pi|::PlacementRef; 0] = [];
+    let empty_locs: [|voc|::ValueLocation; 0] = [];
+    let empty_res: |pi|::PlacementRef = |pi|::PlacementRef {
+        shape: dummy_shape,
+        locations: |pi|::SliceRange { start: 0u64, end: 0u64 }
+    };
+    let ok_ctrl: |voc|::EntryControl = |voc|::EntryControl {
+        kind: |voc|::ENTRY_CTRL_CALL_RETURN,
+        number_register: |na|::reg_x86_gpr(0u8),
+        immediate: 0u16
+    };
+    let bad_ctrl: |voc|::EntryControl = |voc|::EntryControl {
+        kind: 99u8,
+        number_register: |na|::reg_x86_gpr(0u8),
+        immediate: 0u16
+    };
+    assert_true(|cpe|::validate_call_plan_structure(
+        |voc|::POLICY_NONE,
+        16u16,
+        ok_ctrl,
+        @empty_plan_params[..],
+        false,
+        empty_res,
+        @empty_locs[..],
+        @empty_regs[..],
+        @empty_shapes[..],
+        false,
+        dummy_shape,
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    ) == |cpe|::PLAN_ERR_UNKNOWN_POLICY);
+    assert_true(|cpe|::validate_call_plan_structure(
+        |voc|::POLICY_SYSTEM_V_AMD64,
+        16u16,
+        bad_ctrl,
+        @empty_plan_params[..],
+        false,
+        empty_res,
+        @empty_locs[..],
+        @empty_regs[..],
+        @empty_shapes[..],
+        false,
+        dummy_shape,
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    ) == |cpe|::PLAN_ERR_ENTRY_CTRL_ARCH_MISMATCH);
+
+    // 5. callback_materializations: validate_native_place rejects unknown place_kind.
+    let bad_place: |cm|::NativePlaceRef = |cm|::NativePlaceRef {
+        place_kind: 99u8,
+        parameter: 0u64,
+        layout: 0u64,
+        field_path: |pi|::SliceRange { start: 0u64, end: 0u64 }
+    };
+    assert_true(|cm|::validate_native_place(bad_place, 4u64) != |cm|::CB_OK);
+    assert_true(|cm|::validate_native_place(|cm|::place_parameter(0u64), 4u64) == |cm|::CB_OK);
+}

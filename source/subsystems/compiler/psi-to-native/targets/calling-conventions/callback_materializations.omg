@@ -218,8 +218,9 @@ public machine validate_native_place(
     place: NativePlaceRef,
     slot_pool_len: u64
 ) -> u8 {
-    transition place.place_kind == |pi|::NATIVE_PLACE_FIELD {
-        true -> {
+    transition place.place_kind {
+        0u8 -> CB_OK,
+        1u8 -> {
             transition place.field_path.start > place.field_path.end || place.field_path.end > slot_pool_len {
                 true -> CB_ERR_INVALID_SLOT_RANGE,
                 _ -> {
@@ -230,7 +231,7 @@ public machine validate_native_place(
                 }
             }
         },
-        _ -> CB_OK
+        _ -> CB_ERR_INVALID_SLOT_RANGE
     }
 }
 
