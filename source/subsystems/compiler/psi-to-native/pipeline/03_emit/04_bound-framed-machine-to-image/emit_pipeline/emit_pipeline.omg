@@ -668,6 +668,105 @@ machine find_next_mask_reg(
     }
 }
 
+machine emit_x86_push_callee_saved(
+    mask: u32,
+    cur_reg: u64,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64
+    requires cur_reg <= 16u64
+    terminates by 16u64 - cur_reg
+{
+    transition cur_reg < 16u64 && text_len <= MAX_TEXT_BYTES {
+        false -> text_len,
+        true -> {
+            let next_len: u64 = match (mask & (1u32 << (cur_reg as u32))) != 0u32 {
+                false -> text_len,
+                true ->
+                    match cur_reg < 8u64 {
+                        true -> {
+                            let seq: [u8; 1] = [80u8 | (cur_reg as u8)];
+                            append_text_slice(@seq[..], 1u64, text_len, @mutable workspace.text_bytes)
+                        },
+                        false -> {
+                            let seq: [u8; 2] = [65u8, 80u8 | ((cur_reg & 7u64) as u8)];
+                            append_text_slice(@seq[..], 2u64, text_len, @mutable workspace.text_bytes)
+                        }
+                    }
+            };
+            emit_x86_push_callee_saved(mask, cur_reg + 1u64, next_len, workspace)
+        }
+    }
+}
+
+machine emit_x86_pop_callee_saved(
+    mask: u32,
+    remaining_regs: u64,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64
+    requires remaining_regs <= 16u64
+    terminates by remaining_regs
+{
+    transition remaining_regs > 0u64 && text_len <= MAX_TEXT_BYTES {
+        false -> text_len,
+        true -> {
+            let cur_reg: u64 = remaining_regs - 1u64;
+            let next_len: u64 = match (mask & (1u32 << (cur_reg as u32))) != 0u32 {
+                false -> text_len,
+                true ->
+                    match cur_reg < 8u64 {
+                        true -> {
+                            let seq: [u8; 1] = [88u8 | (cur_reg as u8)];
+                            append_text_slice(@seq[..], 1u64, text_len, @mutable workspace.text_bytes)
+                        },
+                        false -> {
+                            let seq: [u8; 2] = [65u8, 88u8 | ((cur_reg & 7u64) as u8)];
+                            append_text_slice(@seq[..], 2u64, text_len, @mutable workspace.text_bytes)
+                        }
+                    }
+            };
+            emit_x86_pop_callee_saved(mask, cur_reg, next_len, workspace)
+        }
+    }
+}
+
+machine emit_x86_adjust_rsp(
+    is_add: bool,
+    byte_count: u64,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64 {
+    match byte_count == 0u64 || text_len > MAX_TEXT_BYTES {
+        true -> text_len,
+        false -> {
+            let modrm: u8 = match is_add {
+                true -> 196u8,
+                false -> 236u8
+            };
+            match byte_count <= 127u64 {
+                true -> {
+                    let seq: [u8; 4] = [72u8, 131u8, modrm, (byte_count & 255u64) as u8];
+                    append_text_slice(@seq[..], 4u64, text_len, @mutable workspace.text_bytes)
+                },
+                false -> {
+                    let imm32: u32 = (byte_count & 4294967295u64) as u32;
+                    let seq: [u8; 7] = [
+                        72u8,
+                        129u8,
+                        modrm,
+                        (imm32 & 255u32) as u8,
+                        ((imm32 >> 8u32) & 255u32) as u8,
+                        ((imm32 >> 16u32) & 255u32) as u8,
+                        ((imm32 >> 24u32) & 255u32) as u8
+                    ];
+                    append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
+                }
+            }
+        }
+    }
+}
+
 machine emit_function_prologue(
     target_arch: u8,
     frame_bytes: u64,
@@ -695,7 +794,14 @@ machine emit_function_prologue(
                         && frame_bytes <= 240u64;
                     let arm64_pair_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
                         && total_slots >= saved_count && frame_bytes <= 504u64;
+                    let x86_push_pop: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
                     match {
+                        x86_push_pop -> {
+                            // Push callee-saved regs (1-2B each) and subtract only the remaining frame bytes (elided when 0).
+                            let after_push: u64 = emit_x86_push_callee_saved(callee_saved_mask, 0u64, text_len, workspace);
+                            let remaining_bytes: u64 = (total_slots - saved_count) << 3u64;
+                            emit_x86_adjust_rsp(false, remaining_bytes, after_push, workspace)
+                        },
                         arm64_single_pre -> {
                             // Fold `SUB SP, SP, #frame_bytes` + `STR reg, [SP, #off]` into `STR reg, [SP, #-frame_bytes]!`.
                             let reg0: u8 = match include_lr {
@@ -845,7 +951,14 @@ machine emit_function_epilogue(
                         && frame_bytes <= 240u64;
                     let arm64_pair_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
                         && total_slots >= saved_count && frame_bytes <= 504u64;
+                    let x86_push_pop: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
                     match {
+                        x86_push_pop -> {
+                            // Add back remaining frame bytes (elided when 0), then pop callee-saved regs in reverse order.
+                            let remaining_bytes: u64 = (total_slots - saved_count) << 3u64;
+                            let after_add: u64 = emit_x86_adjust_rsp(true, remaining_bytes, text_len, workspace);
+                            emit_x86_pop_callee_saved(callee_saved_mask, 16u64, after_add, workspace)
+                        },
                         arm64_single_post -> {
                             // Fold `LDR reg, [SP, #off]` + `ADD SP, SP, #frame_bytes` into `LDR reg, [SP], #frame_bytes`.
                             let reg0: u8 = match include_lr {

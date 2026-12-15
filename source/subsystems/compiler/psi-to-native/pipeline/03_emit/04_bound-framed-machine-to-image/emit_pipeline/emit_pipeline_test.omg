@@ -1446,7 +1446,8 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     crashes? Trap
 {
     // 1. x86-64 (Linux ELF64 & Windows PE64): saving/restoring rbx (3) and r12 (12) on helper function
-    //    adds 2x 5-byte disp8 MOV stores in prologue + 2x 5-byte disp8 MOV loads in epilogue = +20 bytes.
+    //    emits PUSH rbx (1B) + PUSH r12 (2B) + SUB RSP, 16 (4B) and ADD RSP, 16 (4B) + POP r12 (2B) + POP rbx (1B)
+    //    = +6 bytes over `SUB/ADD RSP, 32` (down from +20 bytes!).
     seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.functions[0].frame_size_bytes = 32u64;
     bufs.bound.functions[0].callee_saved_mask = 0u32;
@@ -1466,7 +1467,7 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
         @mutable bufs.image_output[..]
     );
     require_ok(x64_saved.admitted && x64_saved.status == |emitter|::EMIT_OK);
-    require_ok(x64_saved.text_byte_length >= 20u64 && x64_saved.text_byte_length - 20u64 == x64_base.text_byte_length);
+    require_ok(x64_saved.text_byte_length >= 6u64 && x64_saved.text_byte_length - 6u64 == x64_base.text_byte_length);
 
     // Windows x64 PE64 with the same callee-saved mask also emits cleanly.
     bufs.bound.abi = 2u8;
@@ -2463,11 +2464,11 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
     crashes? Trap
 {
     // Frame of 16 bytes with 1 callee-saved reg (rbx=3, mask=8) and 1 spill slot:
-    // - Prologue: SUB RSP, 16 (48 83 EC 10, 4 bytes) + MOV [RSP+8], RBX (48 89 5C 24 08, 5 bytes)
+    // - Prologue: PUSH RBX (53, 1 byte) + SUB RSP, 8 (48 83 EC 08, 4 bytes) = 5 bytes (down from 9 bytes!)
     // - Body: MOV_IMM64(spill_slot=1, 42) -> MOV r10d, 42 (6 bytes) + MOV [RSP], r10 (4C 89 14 24, 4 bytes)
     // - Return from spill_slot=1: MOV RAX, [RSP] (48 8B 04 24, 4 bytes)
-    // - Epilogue: MOV RBX, [RSP+8] (48 8B 5C 24 08, 5 bytes) + ADD RSP, 16 (48 83 C4 10, 4 bytes) + RET (C3, 1 byte)
-    // Total = 33 bytes (down from 51 bytes!)
+    // - Epilogue: ADD RSP, 8 (48 83 C4 08, 4 bytes) + POP RBX (5B, 1 byte) + RET (C3, 1 byte) = 6 bytes (down from 10 bytes!)
+    // Total = 25 bytes (down from 33 bytes!)
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.functions[0].frame_size_bytes = 16u64;
     bufs.bound.functions[0].spill_slot_count = 1u64;
@@ -2495,17 +2496,14 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
         @mutable bufs.image_output[..]
     );
     let total_len: u64 = img.text_byte_length;
-    require_ok(img.admitted && total_len >= 14u64 && total_len <= 40u64);
-    // Prologue: SUB RSP, 16 (48 83 EC 10); MOV [RSP+8], RBX (48 89 5C 24 08)
-    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 131u8 && bufs.workspace.text_bytes[2] == 236u8 && bufs.workspace.text_bytes[3] == 16u8);
-    require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 137u8 && bufs.workspace.text_bytes[6] == 92u8 && bufs.workspace.text_bytes[7] == 36u8
-        && bufs.workspace.text_bytes[8] == 8u8);
-    // Epilogue tail: MOV RBX, [RSP+8] (48 8B 5C 24 08); ADD RSP, 16 (48 83 C4 10); RET (C3)
-    let ep_start: u64 = total_len - 10u64;
-    require_ok(bufs.workspace.text_bytes[ep_start] == 72u8 && bufs.workspace.text_bytes[ep_start + 1u64] == 139u8 && bufs.workspace.text_bytes[ep_start + 2u64] == 92u8
-        && bufs.workspace.text_bytes[ep_start + 3u64] == 36u8 && bufs.workspace.text_bytes[ep_start + 4u64] == 8u8);
-    require_ok(bufs.workspace.text_bytes[ep_start + 5u64] == 72u8 && bufs.workspace.text_bytes[ep_start + 6u64] == 131u8 && bufs.workspace.text_bytes[ep_start + 7u64] == 196u8
-        && bufs.workspace.text_bytes[ep_start + 8u64] == 16u8 && bufs.workspace.text_bytes[ep_start + 9u64] == 195u8);
+    require_ok(img.admitted && total_len >= 14u64 && total_len <= 32u64);
+    // Prologue: PUSH RBX (53); SUB RSP, 8 (48 83 EC 08)
+    require_ok(bufs.workspace.text_bytes[0] == 83u8 && bufs.workspace.text_bytes[1] == 72u8 && bufs.workspace.text_bytes[2] == 131u8 && bufs.workspace.text_bytes[3] == 236u8
+        && bufs.workspace.text_bytes[4] == 8u8);
+    // Epilogue tail: ADD RSP, 8 (48 83 C4 08); POP RBX (5B); RET (C3)
+    let ep_start: u64 = total_len - 6u64;
+    require_ok(bufs.workspace.text_bytes[ep_start] == 72u8 && bufs.workspace.text_bytes[ep_start + 1u64] == 131u8 && bufs.workspace.text_bytes[ep_start + 2u64] == 196u8
+        && bufs.workspace.text_bytes[ep_start + 3u64] == 8u8 && bufs.workspace.text_bytes[ep_start + 4u64] == 91u8 && bufs.workspace.text_bytes[ep_start + 5u64] == 195u8);
 }
 
 public machine test_emit_sel_op_neg_x86_64_and_aarch64(
@@ -3335,4 +3333,51 @@ public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
     require_ok(img4.admitted && img4.text_byte_length == 20u64);
     require_ok(bufs.workspace.text_bytes[0] == 243u8 && bufs.workspace.text_bytes[1] == 123u8 && bufs.workspace.text_bytes[2] == 190u8 && bufs.workspace.text_bytes[3] == 169u8,);
     require_ok(bufs.workspace.text_bytes[12] == 243u8 && bufs.workspace.text_bytes[13] == 123u8 && bufs.workspace.text_bytes[14] == 194u8 && bufs.workspace.text_bytes[15] == 168u8,);
+}
+
+public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. x86-64 rbx + r12 with frame_size_bytes = 16 (remaining_bytes = 0, SUB/ADD RSP elided):
+    //    PUSH rbx (53) + PUSH r12 (41 54) + POP r12 (41 5C) + POP rbx (5B) + RET (C3) = 7 bytes!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 0u64;
+    bufs.bound.blocks[0].instructions_len = 0u64;
+    bufs.bound.functions[0].frame_size_bytes = 16u64;
+    bufs.bound.functions[0].spill_slot_count = 0u64;
+    bufs.bound.functions[0].callee_saved_mask = (1u32 << 3u32) | (1u32 << 12u32);
+    bufs.bound.functions[0].callee_saved_count = 2u64;
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let img_exact: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img_exact.admitted && img_exact.text_byte_length == 7u64);
+    require_ok(bufs.workspace.text_bytes[0] == 83u8 && bufs.workspace.text_bytes[1] == 65u8 && bufs.workspace.text_bytes[2] == 84u8 && bufs.workspace.text_bytes[3] == 65u8
+        && bufs.workspace.text_bytes[4] == 92u8 && bufs.workspace.text_bytes[5] == 91u8 && bufs.workspace.text_bytes[6] == 195u8,);
+
+    // 2. x86-64 rbx + r12 with frame_size_bytes = 32 (remaining_bytes = 16):
+    //    PUSH rbx (53) + PUSH r12 (41 54) + SUB RSP, 16 (48 83 EC 10)
+    //    + ADD RSP, 16 (48 83 C4 10) + POP r12 (41 5C) + POP rbx (5B) + RET (C3) = 15 bytes!
+    bufs.bound.functions[0].frame_size_bytes = 32u64;
+    let img_pad: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img_pad.admitted && img_pad.text_byte_length == 15u64);
+    require_ok(bufs.workspace.text_bytes[0] == 83u8 && bufs.workspace.text_bytes[1] == 65u8 && bufs.workspace.text_bytes[2] == 84u8 && bufs.workspace.text_bytes[3] == 72u8
+        && bufs.workspace.text_bytes[4] == 131u8 && bufs.workspace.text_bytes[5] == 236u8 && bufs.workspace.text_bytes[6] == 16u8 && bufs.workspace.text_bytes[7] == 72u8
+        && bufs.workspace.text_bytes[8] == 131u8 && bufs.workspace.text_bytes[9] == 196u8 && bufs.workspace.text_bytes[10] == 16u8 && bufs.workspace.text_bytes[11] == 65u8
+        && bufs.workspace.text_bytes[12] == 92u8 && bufs.workspace.text_bytes[13] == 91u8 && bufs.workspace.text_bytes[14] == 195u8,);
 }
