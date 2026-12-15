@@ -43,6 +43,34 @@ fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool 
         )
 }
 
+// Retain the actual frame opcode and the slot geometry independently
+// of the argument placement on the call contract.
+fn outgoing(
+    function: &SelectedFunction,
+    kind: &SelectedInstructionKind,
+    result: &mut String,
+) -> bool {
+    let Some(access) = kind.frame_slot_access() else {
+        return false;
+    };
+    let selected_instructions::FrameStorageSlotId::Outgoing(id) = access.slot else {
+        return false;
+    };
+    let mut slots = function
+        .outgoing_arguments
+        .iter()
+        .filter(|entry| entry.id == id);
+    let entry = slots.next().expect("missing outgoing slot");
+    assert!(slots.next().is_none(), "duplicate outgoing slot");
+    write!(
+        result,
+        "{kind:?}#{}:{}:{}",
+        entry.abi_stack_byte_offset, entry.byte_size, entry.alignment
+    )
+    .unwrap();
+    true
+}
+
 // Preserve the typed register census before any region rewrites. Include
 // successor transfers, which are not instruction operands.
 fn bindings(
@@ -86,16 +114,18 @@ fn bindings(
             .chain([terminator_instruction(&block.terminator)])
         {
             let site = roster.next().unwrap();
-            if record_opcode(site.as_bytes()[0], &instruction.kind, calls)
-                || matches!(
-                    instruction.kind,
-                    super::SelectedInstructionKind::CompareI64Zero
-                        | super::SelectedInstructionKind::CompareI64Immediate { .. }
-                        | super::SelectedInstructionKind::ConditionalBranchI64LessThan
-                        | super::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
-                        | super::SelectedInstructionKind::ConditionalBranchU64LessThan
-                        | super::SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
-                ) && control
+            let recorded = calls && outgoing(function, &instruction.kind, &mut result);
+            if !recorded
+                && (record_opcode(site.as_bytes()[0], &instruction.kind, calls)
+                    || matches!(
+                        instruction.kind,
+                        super::SelectedInstructionKind::CompareI64Zero
+                            | super::SelectedInstructionKind::CompareI64Immediate { .. }
+                            | super::SelectedInstructionKind::ConditionalBranchI64LessThan
+                            | super::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual
+                            | super::SelectedInstructionKind::ConditionalBranchU64LessThan
+                            | super::SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual
+                    ) && control)
             {
                 write!(result, "{:?}", instruction.kind).unwrap();
             }

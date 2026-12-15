@@ -149,6 +149,7 @@ impl Audit {
                 );
                 let input = Input::new(serial, 0, &frame.sites, &operands);
                 input.check_scalar_inputs(&scalars);
+                frame.calls.verify_stack(&input, &operands);
                 self.outputs.push(Observation {
                     serial,
                     machine,

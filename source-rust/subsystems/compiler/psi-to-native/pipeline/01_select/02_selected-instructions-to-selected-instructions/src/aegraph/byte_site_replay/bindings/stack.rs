@@ -1,0 +1,219 @@
+//! Match the outgoing store suffix against each call's parameter order.
+//! Slot IDs and registers are local to this observation.
+use super::super::visits::{field, list};
+use super::Input;
+
+impl Input {
+    pub(in crate::aegraph::byte_site_replay) fn check_stack(
+        &self,
+        stream: &str,
+        position: usize,
+        site: &str,
+        arguments: &str,
+    ) -> usize {
+        let declarations = stream
+            .split_once('!')
+            .unwrap()
+            .0
+            .split_terminator(';')
+            .collect::<Vec<_>>();
+        let block = self.blocks.partition_point(|&start| start <= position) - 1;
+        let mut cursor = position;
+        let mut checked = 0;
+        let operation = site
+            .strip_prefix("Operation(OperationId(")
+            .and_then(|number| number.strip_suffix("))"))
+            .expect("stack argument without operation");
+        assert!(
+            self.rows[position]
+                .operations
+                .split_terminator(',')
+                .any(|id| id == operation),
+            "wrong stack call operation"
+        );
+        let arguments = list(arguments).enumerate().collect::<Vec<_>>();
+        for (index, argument) in arguments.into_iter().rev() {
+            let scalar = argument.starts_with("Scalar { ");
+            let placement = if scalar {
+                field(argument, "placement: ")
+            } else {
+                field(field(argument, "target: "), "destination: ")
+            };
+            let locations = list(field(placement, "locations: ")).collect::<Vec<_>>();
+            assert_eq!(locations.len(), 1, "split stack call argument");
+            let location = locations[0];
+            let storage = if location.starts_with("Indirect { ") {
+                field(location, "pointer: ")
+            } else {
+                location
+            };
+            if !storage.starts_with("Stack { ") {
+                continue;
+            }
+            let offset = field(storage, "stack_byte_offset: ");
+            let alignment = field(storage, "alignment: ");
+            let bytes = if scalar {
+                field(storage, "byte_size: ")
+            } else {
+                assert!(
+                    location.starts_with("Indirect { "),
+                    "unsupported structural stack store"
+                );
+                "8"
+            };
+            let opcode = match bytes {
+                "1" => "Store8Frame",
+                "2" => "Store16Frame",
+                "4" => "Store32Frame",
+                "8" => "Store64",
+                _ => panic!("unsupported outgoing width"),
+            };
+            let slot = format!(
+                "{{slot:Outgoing(OutgoingArgumentSlotId{{invocation_site:{site},argument_index:{index},role:Argument}}),byte_offset:0}}#{offset}:{bytes}:{alignment}"
+            );
+            assert!(
+                cursor > self.blocks[block],
+                "stack store outside call block"
+            );
+            cursor -= 1;
+            let store = &self.rows[cursor];
+            assert_eq!(
+                store.kind,
+                format!("{opcode}{slot}"),
+                "wrong outgoing store"
+            );
+            let [source] = store.reads.as_slice() else {
+                panic!("wrong outgoing store reads")
+            };
+            if !scalar {
+                continue;
+            }
+            let expected = field(argument, "source: ");
+            assert!(expected.starts_with("AbstractResult { "));
+            let value = field(expected, "value: ")
+                .strip_prefix("ValueId(")
+                .unwrap()
+                .strip_suffix(')')
+                .unwrap();
+            let kind = field(expected, "scalar_type: ").replace(' ', "");
+            let shape = field(placement, "shape: ");
+            assert_eq!(field(shape, "class: "), "Integer");
+            let width = bytes.parse::<u32>().unwrap() * 8;
+            assert!(
+                kind.starts_with(&format!(
+                    "Integer(IntegerType{{kind:Fixed(Bits({width})),sign:"
+                )),
+                "stack scalar width does not match type"
+            );
+            assert_eq!(field(shape, "byte_size: "), bytes);
+            assert_eq!(field(shape, "alignment: "), alignment);
+            let references = format!("{operation},v{value},");
+            assert_eq!(store.operations, references, "wrong stack value provenance");
+            assert_eq!(store.writes.len(), 1, "missing store scratch register");
+            let scratch = store.writes[0];
+            assert_eq!(
+                self.registers[scratch].definitions, 1,
+                "reused stack scratch"
+            );
+            assert_eq!(
+                declarations[scratch].split('~').nth(3).unwrap(),
+                format!(
+                    "InstructionScratch{{instruction:SelectedInstructionId({}),operand:1}}",
+                    store.id
+                )
+            );
+            self.check_stack_source(&declarations, *source, block, cursor, &kind, value);
+            if cursor > self.blocks[block]
+                && self.rows[cursor - 1].kind.starts_with("FrameAddress{")
+            {
+                cursor -= 1;
+                let address = &self.rows[cursor];
+                assert_eq!(
+                    address.kind,
+                    format!("FrameAddress{slot}"),
+                    "wrong outgoing address"
+                );
+                assert_eq!(address.operations, references);
+                assert!(address.reads.is_empty() && address.writes.len() == 1);
+                let destination = address.writes[0];
+                assert_eq!(
+                    declarations[destination].split('~').nth(3).unwrap(),
+                    format!(
+                        "ScalarAbiAddress{{instruction:SelectedInstructionId({}),source_value:ValueId({value})}}",
+                        address.id
+                    )
+                );
+            }
+            checked += 1;
+        }
+        checked
+    }
+    fn check_stack_source(
+        &self,
+        declarations: &[&str],
+        source: usize,
+        block: usize,
+        position: usize,
+        kind: &str,
+        value: &str,
+    ) {
+        let register = &self.registers[source];
+        assert!(
+            register.integer && register.class == 0 && register.definitions == 1,
+            "ambiguous stack input"
+        );
+        let writer = register.producer.expect("missing stack writer");
+        let defining = self.blocks.partition_point(|&start| start <= writer) - 1;
+        assert!(
+            if defining == block {
+                writer < position
+            } else {
+                writer + 1 < self.blocks[defining + 1] && self.flow.dominates(defining, block)
+            },
+            "stack input does not dominate store"
+        );
+        let mut declaration = declarations[source].split('~').skip(2);
+        assert_eq!(declaration.next().unwrap(), kind, "wrong stack input type");
+        assert_eq!(
+            declaration.next().unwrap(),
+            format!(
+                "InstructionResult{{instruction:SelectedInstructionId({}),source_value:ValueId({value})}}",
+                self.rows[writer].id
+            ),
+            "wrong stack input identity"
+        );
+    }
+}
+
+#[test]
+fn scalar_stack_writes_bind_each_slot_to_its_source() {
+    let word = "Integer(IntegerType{kind:Fixed(Bits(32)),sign:Unsigned})";
+    let contract = format!(
+        "[Scalar {{ source: AbstractResult {{ value: ValueId(8), scalar_type: {word} }}, placement: ValuePlacement {{ shape: ValueShape {{ class: Integer, byte_size: 4, alignment: 4 }}, locations: [Stack {{ stack_byte_offset: 0, value_byte_offset: 0, byte_size: 4, alignment: 4 }}] }} }}]"
+    );
+    let site = "Operation(OperationId(9))";
+    let stream = format!(
+        "0~0~{word}~InstructionResult{{instruction:SelectedInstructionId(1),source_value:ValueId(8)}}~None~None~;1~0~{word}~InstructionScratch{{instruction:SelectedInstructionId(2),operand:1}}~None~None~;2~0~{word}~InstructionResult{{instruction:SelectedInstructionId(0),source_value:ValueId(7)}}~None~None~;!MaterializeI64{{value:Unsigned(3)}}~~2,~v7,;MaterializeI64{{value:Unsigned(3)}}~~0,~v8,;Store32Frame{{slot:Outgoing(OutgoingArgumentSlotId{{invocation_site:{site},argument_index:0,role:Argument}}),byte_offset:0}}#0:4:4~0,~1,~v8,;CallUnit~~~v8,;~~~;!"
+    );
+    let check = |record: &str| {
+        let input = Input::new(1, 0, "p0,p1,b2.9,b3.9,t4,", record);
+        input.check_stack(record, 3, site, &contract)
+    };
+    assert_eq!(check(&stream), 1);
+    for mutation in [
+        stream.replace("Store32Frame", "Store64"),
+        stream.replace("OperationId(9)", "OperationId(10)"),
+        stream.replace("argument_index:0", "argument_index:1"),
+        stream.replace("role:Argument", "role:ValueCopy"),
+        stream.replace("byte_offset:0", "byte_offset:1"),
+        stream.replace("#0:4:4", "#8:4:4"),
+        stream.replace("#0:4:4", "#0:8:4"),
+        stream.replace("~0,~1,", "~2,~1,"),
+        stream.replace("~1,~v8,", "~1,~v7,"),
+        stream.replace("SelectedInstructionId(1)", "SelectedInstructionId(0)"),
+        stream.replace("operand:1", "operand:0"),
+    ] {
+        assert_ne!(mutation, stream);
+        assert!(std::panic::catch_unwind(|| check(&mutation)).is_err());
+    }
+}

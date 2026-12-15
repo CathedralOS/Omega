@@ -368,8 +368,22 @@ On x86-64, consume integer register operands in RDI, RSI, RDX, RCX, R8,
 R9 order, including indirect pointers. Check each fixed view and reject
 extra or missing operands. After those six registers, check consecutive
 eight-byte stack slots and report scalar and structural counts separately.
-`unchecked_stack_scalars` counts arguments whose values this check cannot
-verify. The retained-call gate still refuses scalar stack placements.
+For calls with stack scalars, check the outgoing stores at both the visit
+and publication. Reconstruct the expected store suffix in argument order
+from the contract, including any intervening structural pointer stores.
+The opcode records the outgoing slot identity and appends
+`#offset:size:alignment` from the selected function’s slot table.
+Require the correct operation, argument index, role, byte offset, store
+width, declared type, scalar identity and scratch writer. A remaining
+frame address must match the same slot and source. The scalar's unique
+writer must precede the store or dominate it across blocks.
+
+The `stack_scalars` count covers these selected stores. Captures missing
+the outgoing opcodes for such calls fail the check. The audit assumes
+the selected contract and register declarations. Structural pointer
+contents, the semantics of the input writer, machine encoding and
+callee loads still need their own evidence. The separate retained-call
+gate continues to refuse x86 stack inputs.
 This register audit does not cover Windows x64 or vector calling conventions.
 
 An argument with a known literal at the visit requires the same

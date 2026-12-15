@@ -609,12 +609,19 @@ impl Coverage {
             if let Some(outputs) = &mut self.outputs {
                 outputs.visit(serial, machine, architecture);
             }
-            if remaining != 0 || !scalars.is_empty() || (arguments.is_some() && operands != "!!") {
+            if remaining != 0
+                || !scalars.is_empty()
+                || self.calls.as_ref().is_some_and(visits::Visits::needs_stack)
+                || (arguments.is_some() && operands != "!!")
+            {
                 let mut input = bindings::Input::new(serial, remaining, sites, operands);
                 if self.audit_entries && remaining != 0 {
                     input.record_entries(operands);
                 }
                 input.check_scalar_inputs(&scalars);
+                if let Some(calls) = &mut self.calls {
+                    calls.verify_stack(&input, operands);
+                }
                 if let Some(outputs) = &mut self.outputs {
                     outputs.inputs(&input, &scalars, operands);
                 }
