@@ -603,6 +603,62 @@ machine get_type_ref_type(
     }
 }
 
+// Rust normalizes a payload-free case path to an empty constructor.
+// At a known destination, construction_destinations::land_destination
+// records the receiving application on the occurrence. The variant is shared.
+machine case_destination_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let actual: u32 = get_expr_type(typed, handle);
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_kind(@typed.pool, actual) != |tside|::TY_KIND_DATA ->
+            actual,
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
+            actual,
+        _ -> {
+            let owner: u64 = |tside|::type_data_a(@typed.pool, expected) as u64;
+            let variant: u32 = resolved.expr_syms[index - 1];
+            let arity: u32 = |tside|::type_data_c(@typed.pool, expected);
+            transition {
+                owner == 0 || owner > resolved.type_parameters.length || arity == 0 || arity != resolved.type_parameters[owner - 1].count -> actual,
+                !empty_case(typed, variant, expected) -> actual,
+                _ -> {
+                    let implicit: bool = match tables.expressions.nodes[index - 1] {
+                        |exprs|::ExpressionNode::Name { members, application,.. } ->
+                            members.count > 1 && application.member.arena_index == 0 && !|exprs|::has_application(application),
+                        |exprs|::ExpressionNode::StructLiteral { value } -> value.application_type.arena_index == 0 && value.fields.count == 0,
+                        _ -> false
+                    };
+                    transition implicit {
+                        true -> {
+                            typed.expr_types[index - 1] = expected;
+                            expected
+                        },
+                        false -> actual
+                    }
+                }
+            }
+        }
+    }
+
+    machine empty_case(
+        typed: @|tside|::TypedSyntaxSideTable,
+        variant: u32,
+        expected: u32
+    ) -> bool {
+        let index: u64 = variant as u64;
+        transition index > 0 && index <= typed.variant_arity.length {
+            true -> typed.variant_arity[index - 1] == 0 && |tside|::case_matches_subject(typed, variant, expected),
+            false -> false
+        }
+    }
+}
+
 machine get_expr_type(
     typed: @|tside|::TypedSyntaxSideTable,
     handle: |rel|::PageHandle
@@ -3937,7 +3993,7 @@ machine drain_expr_worklist(
                             };
                         },
                         work.kind == WORK_CHECK_LOCAL -> {
-                            let init_ty: u32 = get_expr_type(typed, work.handle);
+                            let init_ty: u32 = case_destination_type(tables, resolved, work.handle, work.expected_type, typed);
                             let ann_ty: u32 = work.expected_type;
                             let final_ty: u32 = match ann_ty != |tside|::TYPE_NONE {
                                 true -> {
@@ -3972,7 +4028,7 @@ machine drain_expr_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let target_ty: u32 = get_expr_type(typed, value.target);
-                                                    let rhs_ty: u32 = get_expr_type(typed, value.value);
+                                                    let rhs_ty: u32 = case_destination_type(tables, resolved, value.value, target_ty, typed);
                                                     match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) {
                                                         true -> {},
                                                         false ->
@@ -3996,7 +4052,7 @@ machine drain_expr_worklist(
                             };
                         },
                         work.kind == WORK_CHECK_RETURN -> {
-                            let actual_ty: u32 = get_expr_type(typed, work.handle);
+                            let actual_ty: u32 = case_destination_type(tables, resolved, work.handle, work.expected_type, typed);
                             match |tside|::types_compatible(@typed.pool, work.expected_type, actual_ty) {
                                 true -> {},
                                 false ->
