@@ -98,6 +98,7 @@ machine find_machine_index(
 
 machine translate_scalar_ops(
     ops: @[|scalar_body|::ScalarOperation; 64],
+    arguments: @[u64; 64],
     op_start: u64,
     dest_start: u64,
     offset: u64,
@@ -213,11 +214,60 @@ machine translate_scalar_ops(
                     };
                     true
                 },
+                op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
+                    let arg_start: u64 = op.argument_start;
+                    let arg_count: u64 = op.argument_count;
+                    match arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
+                        false -> false,
+                        true -> {
+                            let arg0: u64 = match arg_count > 0u64 && arg_start < 64u64 {
+                                true -> arguments[arg_start],
+                                false -> 0u64
+                            };
+                            let arg1: u64 = match arg_count > 1u64 && arg_start < 63u64 {
+                                true -> arguments[arg_start + 1u64],
+                                false -> 0u64
+                            };
+                            let arg2: u64 = match arg_count > 2u64 && arg_start < 62u64 {
+                                true -> arguments[arg_start + 2u64],
+                                false -> 0u64
+                            };
+                            let arg3: u64 = match arg_count > 3u64 && arg_start < 61u64 {
+                                true -> arguments[arg_start + 3u64],
+                                false -> 0u64
+                            };
+                            let res_id: u64 = match op_kind == |scalar_body|::SCALAR_CALL {
+                                true -> op.result.id,
+                                false -> 0u64
+                            };
+                            let res_ty: u8 = match op_kind == |scalar_body|::SCALAR_CALL {
+                                true -> |abstract_ir|::SCALAR_TYPE_U64,
+                                false -> |abstract_ir|::SCALAR_TYPE_UNIT
+                            };
+                            out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+                                result_value_id: res_id,
+                                result_scalar_type: res_ty,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                call_target_id: op.callee,
+                                call_arg_count: arg_count,
+                                call_arg_0: arg0,
+                                call_arg_1: arg1,
+                                call_arg_2: arg2,
+                                call_arg_3: arg3,
+                                scalar_application_kind: 1u8,
+                                carrier_matches_result: true,
+                                ..
+                            };
+                            true
+                        }
+                    }
+                },
                 _ -> false
             };
             transition !mapped_ok {
                 true -> false,
-                false -> translate_scalar_ops(ops, op_start, dest_start, offset + 1u64, count, out_input)
+                false -> translate_scalar_ops(ops, arguments, op_start, dest_start, offset + 1u64, count, out_input)
             }
         }
     }
@@ -227,20 +277,24 @@ data BlockTranslationStatus [copy] {
     ok: bool;
     error_code: u32;
     error_site: u64;
+    total_blocks: u64;
     total_ops: u64;
 }
 
 machine translate_blocks(
     blocks_table: @|scalar_body|::ScalarBlocks,
     ops: @[|scalar_body|::ScalarOperation; 64],
+    arguments: @[u64; 64],
     first_block: u64,
+    dest_block_start: u64,
     block_offset: u64,
     block_count: u64,
     op_cursor: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
     requires block_offset <= block_count
-        && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && dest_block_start <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS - dest_block_start
         && first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && op_cursor <= 64u64
@@ -251,6 +305,7 @@ machine translate_blocks(
                 ok: true,
                 error_code: 0u32,
                 error_site: 0u64,
+                total_blocks: dest_block_start + block_count,
                 total_ops: op_cursor
             },
         true -> {
@@ -258,19 +313,23 @@ machine translate_blocks(
             let op_start: u64 = blk.first_op;
             let op_count: u64 = blk.op_count;
             transition blk.param_count != 0u64 || op_start > 64u64 || op_count > 64u64 - op_start || op_count > 64u64 - op_cursor {
-                true -> BlockTranslationStatus {
+                true ->
+                    BlockTranslationStatus {
                         ok: false,
                         error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
                         error_site: blk.id,
+                        total_blocks: dest_block_start + block_offset,
                         total_ops: op_cursor
                     },
                 false -> {
-                    let ops_ok: bool = translate_scalar_ops(ops, op_start, op_cursor, 0u64, op_count, out_input);
+                    let ops_ok: bool = translate_scalar_ops(ops, arguments, op_start, op_cursor, 0u64, op_count, out_input);
                     transition !ops_ok {
-                        true -> BlockTranslationStatus {
+                        true ->
+                            BlockTranslationStatus {
                                 ok: false,
                                 error_code: BRIDGE_ERR_UNSUPPORTED_OP,
                                 error_site: blk.id,
+                                total_blocks: dest_block_start + block_offset,
                                 total_ops: op_cursor
                             },
                         false -> {
@@ -312,14 +371,16 @@ machine translate_blocks(
                                 _ -> {}
                             };
                             transition term_kind == 0u8 {
-                                true -> BlockTranslationStatus {
+                                true ->
+                                    BlockTranslationStatus {
                                         ok: false,
                                         error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
                                         error_site: blk.id,
+                                        total_blocks: dest_block_start + block_offset,
                                         total_ops: op_cursor
                                     },
                                 false -> {
-                                    out_input.blocks[block_offset] = |abstract_ir|::AdmittedBlockInput {
+                                    out_input.blocks[dest_block_start + block_offset] = |abstract_ir|::AdmittedBlockInput {
                                         block_id: blk.id,
                                         scalar_param_count: 0u64,
                                         structural_param_count: 0u64,
@@ -333,9 +394,104 @@ machine translate_blocks(
                                         edge_scalar_arg_count: 0u64,
                                         edge_structural_arg_count: 0u64
                                     };
-                                    translate_blocks(blocks_table, ops, first_block, block_offset + 1u64, block_count, op_cursor + op_count, out_input)
+                                    translate_blocks(
+                                        blocks_table,
+                                        ops,
+                                        arguments,
+                                        first_block,
+                                        dest_block_start,
+                                        block_offset + 1u64,
+                                        block_count,
+                                        op_cursor + op_count,
+                                        out_input
+                                    )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine translate_machines(
+    summary: @|scalar_inspection|::ScalarProgram,
+    ops: @[|scalar_body|::ScalarOperation; 64],
+    arguments: @[u64; 64],
+    machine_index: u64,
+    machine_count: u64,
+    block_cursor: u64,
+    op_cursor: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> BlockTranslationStatus
+    requires machine_index <= machine_count
+        && machine_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+        && block_cursor <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+        && op_cursor <= 64u64
+    terminates by machine_count - machine_index
+{
+    transition machine_index < machine_count {
+        false -> BlockTranslationStatus {
+                ok: true,
+                error_code: 0u32,
+                error_site: 0u64,
+                total_blocks: block_cursor,
+                total_ops: op_cursor
+            },
+        true -> {
+            let machine_summary: |scalar_inspection|::MachineSummary = summary.machines[machine_index];
+            let first_block: u64 = machine_summary.body.first_block;
+            let block_count: u64 = machine_summary.body.block_count;
+            transition !machine_summary.body.ok || machine_summary.body.parameter_count != 0u64 || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
+                    || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
+                true ->
+                    BlockTranslationStatus {
+                        ok: false,
+                        error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
+                        error_site: machine_summary.id,
+                        total_blocks: block_cursor,
+                        total_ops: op_cursor
+                    },
+                false -> {
+                    let translated: BlockTranslationStatus = translate_blocks(
+                        @summary.blocks,
+                        ops,
+                        arguments,
+                        first_block,
+                        block_cursor,
+                        0u64,
+                        block_count,
+                        op_cursor,
+                        out_input
+                    );
+                    transition !translated.ok || translated.total_blocks > |abstract_ir|::MAX_ABSTRACT_BLOCKS || translated.total_ops > 64u64 {
+                        true -> translated,
+                        false -> {
+                            let result_kind: u8 = match machine_summary.body.result.scalar_type.tag != |scalar_body|::unit_result_type().tag {
+                                true -> 1u8,
+                                false -> 0u8
+                            };
+                            out_input.functions[machine_index] = |abstract_ir|::AdmittedFunctionInput {
+                                machine_id: machine_summary.id,
+                                entry_block_id: machine_summary.body.entry_block,
+                                assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+                                parameter_count: 0u64,
+                                result_kind: result_kind,
+                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                blocks_start: block_cursor,
+                                blocks_len: block_count
+                            };
+                            translate_machines(
+                                summary,
+                                ops,
+                                arguments,
+                                machine_index + 1u64,
+                                machine_count,
+                                translated.total_blocks,
+                                translated.total_ops,
+                                out_input
+                            )
                         }
                     }
                 }
@@ -369,29 +525,23 @@ public machine compile_psiart_v4_via_canonical_native_pipeline(
                             transition m_idx >= 128u64 {
                                 true -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),
                                 false -> {
-                                    let entry_m: |scalar_inspection|::MachineSummary = summary.machines[m_idx];
-                                    let first_block: u64 = entry_m.body.first_block;
-                                    let block_count: u64 = entry_m.body.block_count;
-                                    transition !entry_m.body.ok || entry_m.body.parameter_count != 0u64 || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS
-                                            || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
-                                        true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, id, selected_profile),
+                                    let machine_count: u64 = summary.count;
+                                    transition machine_count == 0u64 || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
+                                        true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, machine_count, selected_profile),
                                         false -> {
-                                            let translated: BlockTranslationStatus = translate_blocks(
-                                                @summary.blocks,
+                                            let translated: BlockTranslationStatus = translate_machines(
+                                                @summary,
                                                 @workspace.operations,
-                                                first_block,
+                                                @workspace.arguments,
                                                 0u64,
-                                                block_count,
+                                                machine_count,
+                                                0u64,
                                                 0u64,
                                                 @mutable workspace.input_program
                                             );
                                             transition !translated.ok {
                                                 true -> failed_bridge(translated.error_code, translated.error_site, selected_profile),
                                                 false -> {
-                                                    let result_kind: u8 = match entry_m.body.result.scalar_type.tag != |scalar_body|::unit_result_type().tag {
-                                                        true -> 1u8,
-                                                        false -> 0u8
-                                                    };
                                                     workspace.input_program.target_arch = target_arch;
                                                     workspace.input_program.entry_machine_id = id;
                                                     workspace.input_program.entry_custody = |abstract_ir|::AdmittedEntryCustodyInput {
@@ -432,19 +582,9 @@ public machine compile_psiart_v4_via_canonical_native_pipeline(
                                                         policy_instance_count: 0u64,
                                                         policy_declaring_app_0: 0u64
                                                     };
-                                                    workspace.input_program.function_count = 1u64;
-                                                    workspace.input_program.block_count = block_count;
+                                                    workspace.input_program.function_count = machine_count;
+                                                    workspace.input_program.block_count = translated.total_blocks;
                                                     workspace.input_program.operation_count = translated.total_ops;
-                                                    workspace.input_program.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
-                                                        machine_id: id,
-                                                        entry_block_id: entry_m.body.entry_block,
-                                                        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
-                                                        parameter_count: 0u64,
-                                                        result_kind: result_kind,
-                                                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
-                                                        blocks_start: 0u64,
-                                                        blocks_len: block_count
-                                                    };
                                                     |driver|::run_canonical_native_pipeline(
                                                         @workspace.input_program,
                                                         selected_profile,

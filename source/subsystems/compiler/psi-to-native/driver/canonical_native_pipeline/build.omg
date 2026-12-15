@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use canonical_native_pipeline_test.omg as test;
+use psiart_multifunc_bridge_test.omg as multifunc_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -25,4 +26,5 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline" })
     );
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();
+    _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
 }
