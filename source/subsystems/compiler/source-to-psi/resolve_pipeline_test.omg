@@ -239,3 +239,26 @@ public machine test_binding_conflict_stops_before_typing()
         _ -> require_ok(false)
     };
 }
+
+public machine test_parse_through_prepare_const_eval_and_specs()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    mutable workspace: |envelope|::Stage04Workspace;
+    require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+
+    let scale_val: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "SCALE");
+    require_ok(scale_val.kind == |envelope|::STAGE04_CONST_UINT && scale_val.u64_val == 42u64);
+
+    let add_spec: u32 = |envelope|::prepared_lookup_spec_id(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "add_u64");
+    let compute_spec: u32 = |envelope|::prepared_lookup_spec_id(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "compute");
+    require_ok(add_spec != |envelope|::STAGE04_SPEC_NONE && compute_spec != |envelope|::STAGE04_SPEC_NONE && add_spec != compute_spec);
+
+    // Negative: compile-time division by zero in const declaration fails closed.
+    let div_zero: @[u8] = "const BAD: u64 = 10u64 / 0u64;";
+    match |envelope|::parse_through_prepare_text(div_zero, @mutable workspace) {
+        |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO),
+        _ -> require_ok(false)
+    };
+}

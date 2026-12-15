@@ -21,8 +21,10 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
+use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
 public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
 
@@ -416,3 +418,157 @@ public const STAGE03_REFUSAL_TYPE_MISMATCH: u8 = |tside|::TYPE_REFUSAL_TYPE_MISM
 public const STAGE03_REFUSAL_ARITY_MISMATCH: u8 = |tside|::TYPE_REFUSAL_ARITY_MISMATCH;
 public const STAGE03_REFUSAL_UNKNOWN_FIELD: u8 = |tside|::TYPE_REFUSAL_UNKNOWN_FIELD;
 public const STAGE03_REFUSAL_NON_BOOL_CONDITION: u8 = |tside|::TYPE_REFUSAL_NON_BOOL_CONDITION;
+
+public data ParseThroughPrepareResult [copy] {
+    case Complete;
+    case ParseFailed(result: |syntax|::ParseResult);
+    case ResolveRefused(refusal: |rside|::ResolveRefusal);
+    case TypeRefused(refusal: |tside|::TypeRefusal);
+    case PrepareRefused(refusal: |pside|::PrepareRefusal);
+}
+
+public data Stage04Workspace {
+    parsed: |syntax|::ParsedText;
+    resolved: |rside|::ResolvedSyntaxSideTable;
+    typed: |tside|::TypedSyntaxSideTable;
+    prepared: |pside|::PreparedSyntaxSideTable;
+}
+
+// Two-pass Stage 04 driver adapter connecting frozen `ParsedRootItems` +
+// `ResolvedSyntaxSideTable` + `TypedSyntaxSideTable` to `PreparedSyntaxSideTable`.
+public machine prepare_typed_file(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    |stage04_prepare|::init_prepared_side_table(prepared);
+    let item_count: u64 = roots.count;
+    transition item_count <= roots.items.length {
+        false -> {},
+        true -> {
+            prepare_decls(roots, resolved, 0u64, item_count, prepared);
+            prepare_bodies(roots, resolved, 0u64, item_count, prepared);
+        }
+    }
+
+    machine prepare_decls(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_index: u64,
+        limit: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires root_index <= limit && limit <= 128u64
+        terminates by limit - root_index
+    {
+        transition root_index < limit && |stage04_prepare|::is_ok(prepared) {
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root_index];
+                match root_entry {
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } -> {
+                                let data_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_DATA);
+                                |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, data_sym, prepared);
+                            },
+                            _ -> {}
+                        },
+                    |parser|::Root::Constant { declaration } -> {
+                        let const_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_CONSTANT);
+                        |stage04_prepare|::prepare_const_declaration(@roots.tables, resolved, declaration, const_sym, prepared);
+                    },
+                    |parser|::Root::Machine { declaration } -> {
+                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
+                        |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, declaration, machine_sym, root_index as u32, prepared);
+                    },
+                    _ -> {}
+                };
+                prepare_decls(roots, resolved, root_index + 1u64, limit, prepared)
+            },
+            false -> {}
+        }
+    }
+
+    machine prepare_bodies(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_index: u64,
+        limit: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires root_index <= limit && limit <= 128u64
+        terminates by limit - root_index
+    {
+        transition root_index < limit && |stage04_prepare|::is_ok(prepared) {
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root_index];
+                match root_entry {
+                    |parser|::Root::Machine { declaration } -> {
+                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
+                        |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, declaration, machine_sym, prepared);
+                    },
+                    _ -> {}
+                };
+                prepare_bodies(roots, resolved, root_index + 1u64, limit, prepared)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine parse_through_prepare_text(
+    source: @[u8],
+    workspace: @mutable Stage04Workspace
+) -> ParseThroughPrepareResult
+    crashes? Trap
+{
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    transition parse_result {
+        |syntax|::ParseResult::Complete -> {
+            resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
+            transition |rside|::is_ok(@workspace.resolved) {
+                false -> ParseThroughPrepareResult::ResolveRefused { refusal: workspace.resolved.refusal },
+                true -> {
+                    type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
+                    transition |tside|::is_ok(@workspace.typed) {
+                        false -> ParseThroughPrepareResult::TypeRefused { refusal: workspace.typed.refusal },
+                        true -> {
+                            prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.prepared);
+                            transition |pside|::is_ok(@workspace.prepared) {
+                                true -> ParseThroughPrepareResult::Complete,
+                                false -> ParseThroughPrepareResult::PrepareRefused { refusal: workspace.prepared.refusal }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ParseThroughPrepareResult::ParseFailed { result: parse_result }
+    }
+}
+
+public data Stage04ConstValue = |pside|::ConstValue;
+
+public machine prepared_lookup_const(
+    workspace: @Stage04Workspace,
+    name: @[u8]
+) -> Stage04ConstValue {
+    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, name);
+    let sym: u32 = |rside|::lookup_lexical(@workspace.resolved, |rside|::ROOT_SYMBOL, name_id, |rside|::NS_VALUE);
+    |pside|::get_sym_const(@workspace.prepared, sym)
+}
+
+public machine prepared_lookup_spec_id(
+    workspace: @Stage04Workspace,
+    scope_symbol: u32,
+    name: @[u8]
+) -> u32 {
+    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, name);
+    let sym: u32 = |rside|::lookup_lexical(@workspace.resolved, scope_symbol, name_id, |rside|::NS_VALUE);
+    |pside|::find_monomorphic_spec(@workspace.prepared.specs, sym)
+}
+
+public const STAGE04_CONST_UINT: u8 = |pside|::CONST_UINT;
+public const STAGE04_SPEC_NONE: u32 = |pside|::SPEC_NONE;
+public const STAGE04_REFUSAL_DIV_BY_ZERO: u8 = |pside|::PREP_REFUSAL_DIV_BY_ZERO;
+public const STAGE04_REFUSAL_CONST_OVERFLOW: u8 = |pside|::PREP_REFUSAL_CONST_OVERFLOW;
