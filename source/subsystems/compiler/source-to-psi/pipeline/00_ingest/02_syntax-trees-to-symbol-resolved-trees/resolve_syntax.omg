@@ -2230,7 +2230,7 @@ machine direct_call_group(
                             let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
                             let member: u32 = selected.symbol;
                             transition {
-                                qualified && (member == 0 || (member as u64) > MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != KIND_MACHINE) ->
+                                qualified && (member == 0 || (member as u64) > MAX_SYMBOLS || resolved.symbol_kind[(member - 1) as u64] != |rside|::KIND_MACHINE) ->
                                     Candidate { .. },
                                 // Select a proof declaration even when the written
                                 // application is invalid. Stage 03 checks its arguments.
