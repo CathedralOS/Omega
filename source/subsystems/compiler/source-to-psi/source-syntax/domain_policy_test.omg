@@ -61,7 +61,7 @@ machine imported(
             @pages[0].parsed.roots,
             bytes,
             @pages[1..],
-            0,
+            |sources|::SourceRoots { .. },
             @imports[..],
             @mutable first,
             @mutable bindings[..],
