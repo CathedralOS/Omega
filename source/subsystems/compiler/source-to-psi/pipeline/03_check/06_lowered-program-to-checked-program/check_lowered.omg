@@ -1411,6 +1411,57 @@ data SignedArithmetic [copy] {
     word: u64;
 }
 
+// Signed nonnegative bounds and untyped constants also participate when
+// available. Never publish a carrier fallback as a narrowed local fact.
+machine interval(
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    slot: u64,
+    fallback: |branch_bounds|::Interval
+) -> |branch_bounds|::Interval
+    requires slot < |cverdict|::MAX_CHECKED_VALUES
+{
+    transition verdict.value_has_bounds[slot] {
+        true -> |branch_bounds|::Interval {
+                known: true,
+                minimum: verdict.value_min[slot],
+                maximum: verdict.value_max[slot]
+            },
+        false -> fallback
+    }
+}
+
+machine exact_interval(
+    op: u8,
+    a: |branch_bounds|::Interval,
+    b: |branch_bounds|::Interval,
+    same: bool,
+    limit: u64
+) -> |branch_bounds|::Interval {
+    transition {
+        !a.known || !b.known || a.minimum > a.maximum || b.minimum > b.maximum || a.maximum > limit || b.maximum > limit -> |branch_bounds|::Interval { .. },
+        op == |lpir|::OP_SUB && same -> |branch_bounds|::Interval { known: true, .. },
+        op == |lpir|::OP_SUB && a.minimum >= b.maximum && a.maximum >= b.minimum ->
+            |branch_bounds|::Interval {
+                known: true,
+                minimum: a.minimum - b.maximum,
+                maximum: a.maximum - b.minimum
+            },
+        op == |lpir|::OP_ADD && a.maximum <= limit && b.maximum <= limit - a.maximum && a.minimum <= limit && b.minimum <= limit - a.minimum ->
+            |branch_bounds|::Interval {
+                known: true,
+                minimum: a.minimum + b.minimum,
+                maximum: a.maximum + b.maximum
+            },
+        op == |lpir|::OP_MUL && (a.maximum == 0 || b.maximum <= limit / a.maximum) && (a.minimum == 0 || b.minimum <= limit / a.minimum) -> {
+            // The guards establish that both low words are the exact products.
+            let lo: u64 = a.minimum *% b.minimum;
+            let hi: u64 = a.maximum *% b.maximum;
+            |branch_bounds|::Interval { known: lo <= hi, minimum: lo, maximum: hi }
+        },
+        _ -> |branch_bounds|::Interval { .. }
+    }
+}
+
 machine known_signed_arithmetic(
     operation: u8,
     width: u32,
@@ -1597,6 +1648,9 @@ machine check_instruction(
         true -> 64u32,
         false -> bit_width
     };
+    // Even when an instruction proves no bits, its result has a width.
+    // Copies and masks must operate on that carrier from the first use.
+    workspace.val_kb_width[inst_slot] = effective_width;
     let is_signed: bool = int_type_is_signed(typed, inst.type_id);
     // Bounds are nonnegative u64 intervals. Exclude the sign bit and leave
     // negative words without an interval until signed endpoints are available.
@@ -1811,78 +1865,30 @@ machine check_instruction(
                                     };
                                     record_discharged_obligation(verdict);
                                 },
-                                verdict.value_has_bounds[lhs_slot] && verdict.value_has_bounds[rhs_slot] && verdict.value_max[lhs_slot] <= carrier_max && verdict.value_max[rhs_slot] <= carrier_max -> {
+                                _ -> {
+                                    let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
+                                    let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_b);
+                                    let a: |branch_bounds|::Interval = interval(verdict, lhs_slot, left.range);
+                                    let b: |branch_bounds|::Interval = interval(verdict, rhs_slot, right.range);
+                                    let same: bool = inst.arg_a == inst.arg_b || (left.local != 0 && left.local == right.local);
+                                    let result_range: |branch_bounds|::Interval = exact_interval(op, a, b, same, carrier_max);
                                     match {
-                                        op == |lpir|::OP_ADD -> {
-                                            match verdict.value_max[lhs_slot] <= carrier_max && verdict.value_max[rhs_slot] <= carrier_max - verdict.value_max[lhs_slot]
-                                                    && verdict.value_min[lhs_slot] <= carrier_max && verdict.value_min[rhs_slot] <= carrier_max - verdict.value_min[lhs_slot] {
-                                                true -> {
-                                                    let sum_min: u64 = verdict.value_min[lhs_slot] + verdict.value_min[rhs_slot];
-                                                    let sum_max: u64 = verdict.value_max[lhs_slot] + verdict.value_max[rhs_slot];
-                                                    |cverdict|::set_value_bounds(verdict, inst_id, sum_min, sum_max);
-                                                    record_discharged_obligation(verdict);
-                                                },
-                                                false ->
-                                                    |cverdict|::record_refusal(
-                                                        verdict,
-                                                        |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
-                                                        machine_idx,
-                                                        block_idx,
-                                                        inst_id,
-                                                        inst.arg_b
-                                                    )
-                                            };
+                                        result_range.known -> {
+                                            |cverdict|::set_value_bounds(verdict, inst_id, result_range.minimum, result_range.maximum);
+                                            record_discharged_obligation(verdict);
                                         },
-                                        op == |lpir|::OP_SUB -> {
-                                            match verdict.value_min[lhs_slot] >= verdict.value_max[rhs_slot] && verdict.value_max[lhs_slot] >= verdict.value_min[rhs_slot] {
-                                                true -> {
-                                                    let diff_min: u64 = verdict.value_min[lhs_slot] - verdict.value_max[rhs_slot];
-                                                    let diff_max: u64 = verdict.value_max[lhs_slot] - verdict.value_min[rhs_slot];
-                                                    |cverdict|::set_value_bounds(verdict, inst_id, diff_min, diff_max);
-                                                    record_discharged_obligation(verdict);
-                                                },
-                                                false ->
-                                                    |cverdict|::record_refusal(
-                                                        verdict,
-                                                        |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
-                                                        machine_idx,
-                                                        block_idx,
-                                                        inst_id,
-                                                        inst.arg_b
-                                                    )
-                                            };
-                                        },
-                                        _ -> {
-                                            let lhs_max: u64 = verdict.value_max[lhs_slot];
-                                            let rhs_max: u64 = verdict.value_max[rhs_slot];
-                                            let lhs_min: u64 = verdict.value_min[lhs_slot];
-                                            let rhs_min: u64 = verdict.value_min[rhs_slot];
-                                            match (lhs_max == 0u64 || rhs_max <= carrier_max / lhs_max) && (lhs_min == 0u64 || rhs_min <= carrier_max / lhs_min) {
-                                                true -> {
-                                                    // Both products fit by the division guards above. The low
-                                                    // word is therefore the entire mathematical product.
-                                                    let prod_min: u64 = lhs_min *% rhs_min;
-                                                    let prod_max: u64 = lhs_max *% rhs_max;
-                                                    match prod_min <= prod_max {
-                                                        true -> |cverdict|::set_value_bounds(verdict, inst_id, prod_min, prod_max),
-                                                        false -> {}
-                                                    };
-                                                    record_discharged_obligation(verdict);
-                                                },
-                                                false ->
-                                                    |cverdict|::record_refusal(
-                                                        verdict,
-                                                        |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
-                                                        machine_idx,
-                                                        block_idx,
-                                                        inst_id,
-                                                        inst.arg_b
-                                                    )
-                                            };
-                                        }
+                                        (a.known && b.known) || (!is_signed && bit_width > 0 && bit_width <= 64) ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                inst.arg_b
+                                            ),
+                                        _ -> {}
                                     };
-                                },
-                                _ -> {}
+                                }
                             };
                             verdict.exact_arithmetic_proved[inst_slot] = |cverdict|::is_ok(verdict) && (signed.known || verdict.value_has_bounds[inst_slot]);
                         },

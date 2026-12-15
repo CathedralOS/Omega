@@ -234,3 +234,45 @@ public machine test_discharge_direct_parameter_identities()
         @mutable workspace
     );
 }
+
+public machine test_exact_arithmetic_on_copied_fields()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total - used }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total + 1u32 }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total * 2u32 }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total - total }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total * 1u32 }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; total +% 1u32 }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Counts { count: u32; used: u32; } machine gap(c: @Counts) -> u32 { let total: u32 = c.count; let used: u32 = c.used; (total & 7u32) + 1u32 }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}

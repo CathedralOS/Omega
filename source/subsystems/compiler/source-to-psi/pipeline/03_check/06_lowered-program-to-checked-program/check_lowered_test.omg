@@ -56,6 +56,75 @@ public machine test_admits_valid_div_and_discharges_bounds()
     require_ok(verdict.value_has_bounds[2] && verdict.value_min[2] == 5u64 && verdict.value_max[2] == 5u64);
 }
 
+public machine test_subtraction_needs_operand_order()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let first: u32 = |lpir|::append_local(@mutable program, 2, |tside|::TYPE_U32, true, false);
+    let second: u32 = |lpir|::append_local(@mutable program, 3, |tside|::TYPE_U32, true, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let a: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U32, first, 0, 0);
+    let b: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U32, second, 0, 0);
+    let gap: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_SUB, |tside|::TYPE_U32, a, b, 0);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, gap, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 2,
+        local_count: 2,
+        return_type: |tside|::TYPE_U32,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    program.insts[1].arg_a = first;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.exact_arithmetic_proved[2] && verdict.value_has_bounds[2] && verdict.value_min[2] == 0 && verdict.value_max[2] == 0);
+    program.locals[0].is_mutable = true;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    program.insts[2].arg_b = a;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.exact_arithmetic_proved[2]);
+}
+
+public machine test_unknown_words_keep_their_carrier_width()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let mask: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U32, 0, 0, 7);
+    // Arithmetic with a policy need not produce any known bits. Masking
+    // its result still clears the upper 29 bits of the word.
+    let word: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_ADD, |tside|::TYPE_U32, mask, mask, 1);
+    let low: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BIT_AND, |tside|::TYPE_U32, word, mask, 0);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, low, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        return_type: |tside|::TYPE_U32,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.value_has_bounds[2] && verdict.value_max[2] <= 7);
+}
+
 public machine test_full_width_product_as_divisor()
     satisfies CheckLoweredTests::run
     crashes? Trap
