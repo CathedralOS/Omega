@@ -5,6 +5,7 @@ use type_declarations.omg;
 use policy_casts.omg;
 use policy_operators.omg;
 use field_types.omg;
+use inferred_call_types.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use saved_subjects.omg;
@@ -1353,27 +1354,33 @@ machine select_direct_call(
     }
 }
 
-// Apply written type arguments at this occurrence only. Other calls
-// continue to read the original generic signature from the declaration.
+// Instantiate only this occurrence. A simple call without written arguments
+// resolves its callee name directly, leaving the group slot empty.
 machine direct_signature(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     call: |exprs|::TableCallExpression,
-    symbol: u32,
+    selected: u32,
     slot: u64,
     start: u64,
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let raw: u32 = get_expr_type(typed, call.callee);
-    let owner: u64 = symbol as u64;
     let head: u64 = call.callee.arena_index as u64;
+    let symbol: u32 = match selected == |rside|::SYMBOL_NONE && call.machine_arguments.count == 0 && call.receiver.arena_index == 0 && call.lifetime_arguments.count == 0
+            && call.evidence_arguments.count == 0 && head > 0 && head <= resolved.expr_syms.length {
+        true -> resolved.expr_syms[head - 1],
+        false -> selected
+    };
+    let owner: u64 = symbol as u64;
     let args: |rel|::PageHandleSpan = call.machine_arguments;
     transition {
-        args.count == 0 || owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
+        owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
         resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || !resolved.generic_binders[owner - 1].plain_types || |rside|::overloaded(resolved, symbol) ->
             raw,
-        resolved.type_parameters[owner - 1].count != args.count -> {
+        args.count == 0 && resolved.generic_binders[owner - 1].bounded -> raw,
+        args.count > resolved.type_parameters[owner - 1].count || (args.count < resolved.type_parameters[owner - 1].count && resolved.generic_binders[owner - 1].bounded) -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
             |tside|::TYPE_NONE
         },
@@ -1382,16 +1389,40 @@ machine direct_signature(
             |tside|::TYPE_NONE
         },
         _ -> {
-            let receiver: u32 = |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, symbol, args, typed);
-            let signature: u32 = |field_types|::instantiate(resolved, receiver, raw, @mutable typed.pool);
-            match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
-                true -> {
-                    typed.expr_types[head - 1] = signature;
-                    typed.call_targets[slot] = symbol;
-                },
-                false -> {}
+            let parameters: |rel|::PageHandleSpan = resolved.type_parameters[owner - 1];
+            let written: u32 = match args.count == 0 {
+                true -> |tside|::TYPE_NONE,
+                false -> |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, symbol, args, typed)
             };
-            signature
+            let partial: bool = args.count < parameters.count;
+            let receiver: u32 = match partial && |tside|::is_ok(typed) {
+                true -> |inferred_call_types|::complete_arguments(tables, resolved, symbol, parameters, raw, written, call.arguments, typed),
+                false -> written
+            };
+            transition {
+                receiver == |tside|::TYPE_NONE && args.count == 0 -> raw,
+                receiver == |tside|::TYPE_NONE -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, parameters.count, args.count);
+                    |tside|::TYPE_NONE
+                },
+                _ -> {
+                    let signature: u32 = |field_types|::instantiate(resolved, receiver, raw, @mutable typed.pool);
+                    match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
+                        true -> {
+                            typed.expr_types[head - 1] = signature;
+                            typed.call_targets[slot] = symbol;
+                            match partial {
+                                true -> {
+                                    typed.inferred_calls[slot] = receiver;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    signature
+                }
+            }
         }
     }
 }

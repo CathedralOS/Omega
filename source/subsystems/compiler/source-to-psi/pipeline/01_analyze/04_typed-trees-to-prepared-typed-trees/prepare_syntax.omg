@@ -1666,20 +1666,24 @@ machine prepare_call_expression(
                 false -> callee_sym
             };
 
+            let inferred: u32 = typed.inferred_calls[expr_slot];
+            let supplied_static_count: u32 = match inferred == |tside|::TYPE_NONE {
+                true -> call_value.machine_arguments.count,
+                false -> |tside|::type_data_c(@typed.pool, inferred)
+            };
             let site_row: |call_sites|::CallNodeRow = |call_sites|::CallNodeRow {
                 site_kind: |call_sites|::SITE_KIND_EXPRESSION,
                 target_symbol: target_sym as u64,
                 application_handle: expr_slot + 1u64,
                 has_dispatch: entered.entered_via_state,
                 dispatch_realization_state: callee_sym as u64,
-                static_argument_count: call_value.machine_arguments.count as u64,
+                static_argument_count: supplied_static_count as u64,
                 argument_offset: 0u64,
                 argument_count: call_value.arguments.count as u64
             };
             let applied_site: |call_sites|::AppliedSiteInfo = |call_sites|::classify_applied_site(site_row);
 
             let expected_generic_count: u32 = |pside|::get_sym_generic_param_count(prepared, target_sym);
-            let supplied_static_count: u32 = call_value.machine_arguments.count;
             let is_bodyless: bool = |pside|::has_sym_flag_bits(prepared, target_sym, |pside|::SYM_FLAG_BODYLESS);
             let site_facts: |spec_app|::ApplicationSiteFacts = |spec_app|::ApplicationSiteFacts {
                 selected_otherwise: applied_site.selected_otherwise,
@@ -1712,23 +1716,22 @@ machine prepare_call_expression(
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
                 runtime_arity_mismatch -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, body_sym),
                 expected_generic_count > 0u32 || supplied_static_count > 0u32 -> {
-                    match supplied_static_count != expected_generic_count {
+                    match supplied_static_count != expected_generic_count || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
+                            || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
                         false -> {
                             let template_copyable: bool = |pside|::has_sym_flag_bits(prepared, target_sym, |pside|::SYM_FLAG_COPYABLE);
                             match {
                                 !template_copyable ->
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, span_start, span_end, target_sym),
-                                defer_open_call(tables, resolved, caller, target_sym, expr_slot, call_value.machine_arguments, prepared) -> {},
+                                inferred == 0 && defer_open_call(tables, resolved, caller, target_sym, expr_slot, call_value.machine_arguments, prepared) -> {},
                                 _ -> {
                                     mutable static_type_args: [u32; MAX_SPEC_TYPE_ARGS];
-                                    let extracted_count: u64 = extract_call_static_type_args(
-                                        tables,
-                                        resolved,
-                                        call_value.machine_arguments,
-                                        @mutable static_type_args,
-                                        prepared
-                                    );
+                                    let extracted_count: u64 = match inferred == 0 {
+                                        true ->
+                                            extract_call_static_type_args(tables, resolved, call_value.machine_arguments, @mutable static_type_args, prepared),
+                                        false -> extract_inferred_arguments(resolved, typed, inferred, @mutable static_type_args, prepared)
+                                    };
                                     match |pside|::is_ok(prepared) && extracted_count == (expected_generic_count as u64) && target_sym > 0u32 {
                                         false -> {},
                                         true -> {
@@ -3679,6 +3682,74 @@ machine close_type(
                     }
                 }
             }
+        }
+    }
+}
+
+// Preparation keys use declaration symbols, not indices in the type pool.
+machine extract_inferred_arguments(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    instance: u32,
+    result_symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> u64
+    ensures result <= MAX_SPEC_TYPE_ARGS
+{
+    let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
+    transition count <= MAX_SPEC_TYPE_ARGS && fill(resolved, typed, |tside|::type_data_b(@typed.pool, instance), 0, count, result_symbols) {
+        true -> count,
+        false -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+            0
+        }
+    }
+
+    machine fill(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        base: u32,
+        offset: u64,
+        count: u64,
+        result_symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS]
+    ) -> bool
+        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS
+        terminates by count - offset
+    {
+        let index: u64 = (base as u64) + offset;
+        transition {
+            offset >= count -> true,
+            index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) -> false,
+            _ -> {
+                let ty: u32 = typed.pool.args[index];
+                let symbol: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA {
+                    true -> |tside|::type_data_a(@typed.pool, ty),
+                    false -> builtin(resolved, typed, ty, 0)
+                };
+                transition concrete_type_symbol(resolved, symbol) == 0 {
+                    true -> false,
+                    false -> {
+                        result_symbols[offset] = symbol;
+                        fill(resolved, typed, base, offset + 1, count, result_symbols)
+                    }
+                }
+            }
+        }
+    }
+
+    machine builtin(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32,
+        index: u64
+    ) -> u32
+        requires index <= |rside|::MAX_SYMBOLS
+        terminates by |rside|::MAX_SYMBOLS - index
+    {
+        transition {
+            ty == 0 || index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> 0,
+            resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == ty -> (index + 1) as u32,
+            _ -> builtin(resolved, typed, ty, index + 1)
         }
     }
 }

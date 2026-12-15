@@ -324,6 +324,8 @@ public data TypedPage {
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
     member_fields: [u32; |tside|::MAX_EXPR_TYPES];
     call_targets: [u32; |tside|::MAX_EXPR_TYPES];
+    // An application completed from value arguments belongs to this page.
+    inferred_calls: [u32; |tside|::MAX_EXPR_TYPES];
     membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
     fact_indices: [|rel|::PageHandleSpan; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
@@ -385,6 +387,7 @@ public machine save_page(
     page.expr_types = typed.expr_types;
     page.member_fields = typed.member_fields;
     page.call_targets = typed.call_targets;
+    page.inferred_calls = typed.inferred_calls;
     page.membership_domains = typed.membership_domains;
     page.fact_indices = typed.fact_indices;
     page.fact_values = typed.fact_values;
@@ -402,6 +405,7 @@ public machine load_page(
     typed.expr_types = page.expr_types;
     typed.member_fields = page.member_fields;
     typed.call_targets = page.call_targets;
+    typed.inferred_calls = page.inferred_calls;
     typed.membership_domains = page.membership_domains;
     typed.fact_indices = page.fact_indices;
     typed.fact_values = page.fact_values;
