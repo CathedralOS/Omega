@@ -188,8 +188,8 @@ machine insert_reverse_keys_loop(
         false -> {
             let arena_index: u32 = remaining - 1u32;
             let key: |ls|::SymbolKey = |ls|::SymbolKey { arena_index: arena_index, generation: generation };
-            require_true(|ls|::seen_symbol_set_insert(set, overflow_slots, key));
-            require_true(!|ls|::seen_symbol_set_insert(set, overflow_slots, key));
+            require_true(|ls|::seen_symbol_set_insert(set, overflow_slots, key) == |ls|::SEEN_SYMBOL_ADDED);
+            require_true(|ls|::seen_symbol_set_insert(set, overflow_slots, key) == |ls|::SEEN_SYMBOL_DUPLICATE);
             insert_reverse_keys_loop(set, overflow_slots, generation, remaining - 1u32)
         }
     }
@@ -275,15 +275,29 @@ public machine test_seen_symbol_set_inline_and_spill()
     insert_reverse_keys_loop(@mutable seen, @mutable overflow_slots[..], 1u32, 16u32);
     require_true(!seen.spilled && seen.inline_count == 16u64 && seen.occupied_count == 16u64);
 
-    // 17th distinct key triggers open-addressed spill while preserving prior entries.
+    // Undersized overflow table (8 slots for 16 inline keys) must fail closed without flipping `spilled`.
     let spilled_key: |ls|::SymbolKey = |ls|::SymbolKey { arena_index: 16u32, generation: 1u32 };
-    require_true(|ls|::seen_symbol_set_insert(@mutable seen, @mutable overflow_slots[..], spilled_key));
+    mutable tiny_slots: [|ls|::SeenSymbolSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    require_true(|ls|::seen_symbol_set_insert(@mutable seen, @mutable tiny_slots[..], spilled_key) == |ls|::SEEN_SYMBOL_FULL);
+    require_true(!seen.spilled && seen.occupied_count == 16u64);
+
+    // 17th distinct key triggers open-addressed spill while preserving prior entries.
+    require_true(|ls|::seen_symbol_set_insert(@mutable seen, @mutable overflow_slots[..], spilled_key) == |ls|::SEEN_SYMBOL_ADDED);
     require_true(seen.spilled && seen.occupied_count == 17u64);
-    require_true(!|ls|::seen_symbol_set_insert(@mutable seen, @mutable overflow_slots[..], spilled_key));
+    require_true(|ls|::seen_symbol_set_insert(@mutable seen, @mutable overflow_slots[..], spilled_key) == |ls|::SEEN_SYMBOL_DUPLICATE);
 
     // Existing inline key is still recognized after spilling.
     let earlier_key: |ls|::SymbolKey = |ls|::SymbolKey { arena_index: 5u32, generation: 1u32 };
-    require_true(!|ls|::seen_symbol_set_insert(@mutable seen, @mutable overflow_slots[..], earlier_key));
+    require_true(|ls|::seen_symbol_set_insert(@mutable seen, @mutable overflow_slots[..], earlier_key) == |ls|::SEEN_SYMBOL_DUPLICATE);
 
     // Same arena_index with a different generation is distinct.
     insert_reverse_keys_loop(@mutable seen, @mutable overflow_slots[..], 2u32, 20u32);
