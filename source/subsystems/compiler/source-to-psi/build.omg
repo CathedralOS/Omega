@@ -11,6 +11,7 @@ use source-syntax/type_source_batch_test.omg;
 use source-syntax/foundation_import_test.omg;
 use source-syntax/imported_types_test.omg;
 use source-syntax/overloads_test.omg;
+use source-syntax/qualified_patterns_test.omg;
 use source-syntax/qualified_machines_test.omg;
 use source-syntax/direct_call_overloads_test.omg;
 use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
@@ -180,6 +181,7 @@ machine build(
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
     _ = builder.tests.group::<|overloads_test|::OverloadTests::run>();
+    _ = builder.tests.group::<|qualified_patterns_test|::QualifiedPatternTests::run>();
     _ = builder.tests.group::<|qualified_machines_test|::QualifiedMachineTests::run>();
     _ = builder.tests.group::<|direct_call_overloads_test|::DirectCallOverloadTests::run>();
     _ = builder.tests.group::<|resolve_pipeline_test|::ResolvePipelineTests::run>();

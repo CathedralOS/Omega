@@ -79,6 +79,7 @@ const WORK_BIND_LOCAL: u8 = 4u8;
 const WORK_MATCH_ARM: u8 = 5u8;
 const WORK_DISPATCH_ARM: u8 = 6u8;
 const WORK_STATIC_TYPE: u8 = 7u8;
+const WORK_PATTERN_HEAD: u8 = 8u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -2243,13 +2244,13 @@ machine enqueue_match_pattern(
     match entry_pattern {
         |exprs|::MatchPattern::Wildcard -> {},
         |exprs|::MatchPattern::Value { value } -> {
-            push_work(stack, WORK_EXPR, value, arm_scope, resolved);
+            push_work(stack, WORK_PATTERN_HEAD, value, arm_scope, resolved);
         },
         |exprs|::MatchPattern::Destructure { pattern } -> {
             bind_pattern_subject(source, @tables.expressions, pattern.subject_binding, arm_scope, resolved);
             push_work(stack, WORK_EXPR, pattern.guard, arm_scope, resolved);
             enqueue_pattern_fields(source, tables, pattern.fields, arm_scope, stack, resolved);
-            push_work(stack, WORK_EXPR, pattern.head, arm_scope, resolved);
+            push_work(stack, WORK_PATTERN_HEAD, pattern.head, arm_scope, resolved);
             push_work(stack, WORK_TYPE, pattern.application_type, arm_scope, resolved);
         }
     };
@@ -2643,7 +2644,8 @@ machine drain_worklist(
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
-                            item.kind == WORK_EXPR -> process_expr_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_EXPR || item.kind == WORK_PATTERN_HEAD ->
+                                process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_PATTERN_HEAD, stack, resolved),
                             item.kind == WORK_STMT -> process_stmt_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
                             item.kind == WORK_MATCH_ARM -> process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
@@ -2807,6 +2809,7 @@ machine drain_worklist(
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle,
         scope_symbol: u32,
+        pattern_head: bool,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
@@ -2831,7 +2834,32 @@ machine drain_worklist(
                                 push_work(stack, WORK_TYPE, type_reference, scope_symbol, resolved);
                             },
                             |exprs|::ExpressionNode::Name { name, members, application } -> {
-                                resolved.expr_syms[slot] = resolve_name_expression(source, tables, name, members, scope_symbol, resolved);
+                                // Rust assign_pattern_head_symbol retains the selected declaration.
+                                // Both compact source-backed names and normalized path spellings
+                                // start at the opening | in the authored source. Resolve their full
+                                // spelling through the same visible owner as a constructor.
+                                let start: u64 = name.source_span.span.start;
+                                let imported: bool = pattern_head && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
+                                resolved.expr_syms[slot] = match imported {
+                                    false -> resolve_name_expression(source, tables, name, members, scope_symbol, resolved),
+                                    true -> {
+                                        let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+                                        let selected: u32 = resolve_constructor(resolved, scope_symbol, id, name.source_span.source_id);
+                                        match selected == SYMBOL_NONE {
+                                            true ->
+                                                record_refusal(
+                                                    resolved,
+                                                    REFUSAL_UNDECLARED_IDENTIFIER,
+                                                    name.source_span.span.start,
+                                                    name.source_span.span.end,
+                                                    0,
+                                                    0
+                                                ),
+                                            false -> {}
+                                        };
+                                        selected
+                                    }
+                                };
                             },
                             |exprs|::ExpressionNode::Call { value } -> {
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
