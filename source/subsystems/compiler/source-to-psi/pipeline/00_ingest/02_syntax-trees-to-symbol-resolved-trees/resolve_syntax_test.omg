@@ -77,6 +77,70 @@ public machine test_seed_builtins_and_domains()
     require_ok(|resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, wrap_name, |resolver|::NS_TYPE) == |resolver|::SYMBOL_NONE);
 }
 
+public machine test_refinement_membership_requires_the_complete_parent_path()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "Packet Open Ready Message Other";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let packet: |ids|::Identifier = make_ident(0, 6);
+    let opened: |ids|::Identifier = make_ident(7, 11);
+    let ready: |ids|::Identifier = make_ident(12, 17);
+    let domain: |decl|::DomainDefinition = |decl|::DomainDefinition {
+        carrier: packet,
+        name: |ids|::ident_new_owned(@mutable tables.type_references.generated_names, "Packet::Open::Ready", ready.source_span),
+        ..
+    };
+    let selected: u32 = |resolver|::index_domain_declaration(source, @tables, domain, 0u32, @mutable resolved);
+    require_ok(selected != |resolver|::SYMBOL_NONE);
+    tables.expressions.path_members[0] = packet;
+    tables.expressions.path_members[1] = opened;
+    tables.expressions.path_members[2] = ready;
+    tables.expressions.path_members[3] = packet;
+    tables.expressions.path_members[4] = ready;
+    tables.expressions.path_members[5] = packet;
+    tables.expressions.path_members[6] = make_ident(26, 31);
+    tables.expressions.path_members[7] = ready;
+    tables.expressions.path_count = 8u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = 1;
+    require_ok(membership(source, @mutable tables, make_span(0, 3), @mutable resolved) == selected);
+    require_ok(membership(source, @mutable tables, make_span(1, 2), @mutable resolved) == selected);
+    require_ok(membership(source, @mutable tables, make_span(3, 2), @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(membership(source, @mutable tables, make_span(5, 3), @mutable resolved) == |resolver|::SYMBOL_NONE);
+
+    let competing: |decl|::DomainDefinition = |decl|::DomainDefinition {
+        carrier: make_ident(18, 25),
+        name: |ids|::ident_new_owned(@mutable tables.type_references.generated_names, "Message::Open::Ready", ready.source_span),
+        ..
+    };
+    require_ok(|resolver|::index_domain_declaration(source, @tables, competing, 1u32, @mutable resolved) != |resolver|::SYMBOL_NONE);
+    require_ok(membership(source, @mutable tables, make_span(1, 2), @mutable resolved) == |resolver|::SYMBOL_NONE);
+    require_ok(membership(source, @mutable tables, make_span(0, 3), @mutable resolved) == selected);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    machine membership(
+        source: @[u8],
+        tables: @mutable |trees|::SyntaxTreeTables,
+        path: |rel|::PageHandleSpan,
+        resolved: @mutable |resolver|::ResolvedSyntaxSideTable
+    ) -> u32 {
+        mutable signatures: |machines|::MachinePage;
+        mutable parameters: |machines|::ParameterPage;
+        let test: |exprs|::TableMembershipExpression = |exprs|::TableMembershipExpression { value: make_handle(0), domain: path, .. };
+        let expression: |rel|::PageHandle = |exprs|::insert(
+            @mutable tables.expressions,
+            1u32,
+            |rel|::SyntaxSourceSpan { .. },
+            |exprs|::ExpressionNode::Membership { expression: test }
+        );
+        |resolver|::resolve_expression(source, tables, @signatures, @parameters, expression, |resolver|::ROOT_SYMBOL, resolved)
+    }
+}
+
 public machine test_index_data_and_resolve_fields_and_duplicates()
     satisfies ResolveSyntaxTests::run
     crashes? Trap

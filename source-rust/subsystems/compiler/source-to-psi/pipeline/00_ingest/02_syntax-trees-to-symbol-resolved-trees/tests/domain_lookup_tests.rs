@@ -163,6 +163,57 @@ fn proof_fact_membership_keeps_a_domain_when_no_case_competes() {
 }
 
 #[test]
+fn refinement_membership_preserves_every_parent_in_facts_and_expressions() {
+    use crate::source_resolved::expression::ExpressionNode;
+
+    let program = resolve_source(
+        "data Packet {}
+         domain Packet::Open;
+         domain Packet::Open::Ready;
+         domain Packet::Open::Ready::Verified;
+         domain Packet::Checked requires (self in Open :: Ready) || false;",
+    );
+    let mut domains = program.domain_definitions.iter();
+    let open = domains.next().unwrap();
+    let ready = domains.next().unwrap();
+    let verified = domains.next().unwrap();
+    for (child, parent) in [(ready, open), (verified, ready)] {
+        let [ProofFact::Membership(fact)] = program.proof_facts(child.facts) else {
+            panic!("expected the immediate parent membership");
+        };
+        assert_eq!(fact.domain_symbol, parent.symbol);
+    }
+    let selected = program
+        .tables
+        .bodies
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| {
+            let ExpressionNode::Membership(test) = node else {
+                return None;
+            };
+            assert!(!test.case_symbol.is_valid() && !test.case_type_symbol.is_valid());
+            Some(test.domain_symbol)
+        });
+    assert_eq!(selected, Some(ready.symbol));
+}
+
+#[test]
+fn refinement_membership_does_not_skip_a_parent_or_guess_a_carrier() {
+    for reference in ["Packet::Ready", "Packet::Other::Ready", "Open::Ready"] {
+        let program = resolve_source(&format!(
+            "data Packet requires self in {reference} {{}}
+             data Message {{}}
+             domain Packet::Open;
+             domain Packet::Open::Ready;
+             domain Message::Open;
+             domain Message::Open::Ready;"
+        ));
+        assert!(!fact_domain(&program).is_valid(), "{reference}");
+    }
+}
+
+#[test]
 fn proof_expression_membership_rejects_a_domain_competing_with_a_case() {
     let source = r#"
             data Player

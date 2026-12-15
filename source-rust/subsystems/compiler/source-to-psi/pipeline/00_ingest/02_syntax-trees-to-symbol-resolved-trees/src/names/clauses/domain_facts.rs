@@ -1081,10 +1081,6 @@ impl ProofExpressionContext<'_> {
                     self.assign_type_arguments(domain_arguments.handles());
                 }
                 self.assign(value);
-                let (name, reference_span) = {
-                    let members = self.expression_table.name_path_members(domain);
-                    (members.joined_path(), diagnostic_path_source_span(members))
-                };
                 assign_membership_symbol(
                     self.symbols,
                     None,
@@ -1092,17 +1088,6 @@ impl ProofExpressionContext<'_> {
                     domain,
                     expression,
                 );
-                let domain_symbol =
-                    proof_fact_membership_domain(self.symbols, &name, reference_span);
-                if let ExpressionNode::Membership(membership) =
-                    self.expression_table.expression_mut(expression)
-                {
-                    membership.domain_symbol = domain_symbol;
-                    if domain_symbol.is_valid() {
-                        membership.case_type_symbol = SymbolHandle::invalid();
-                        membership.case_symbol = SymbolHandle::invalid();
-                    }
-                }
             }
             Action::Member { receiver } => {
                 let logical_receiver = self.logical_data_subject
