@@ -107,11 +107,11 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     satisfies FoundationImportTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
-    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 190), file(1, 224, 157)];
-    files[1].path = |custody|::TextSpan { start: 190, len: 34 };
+    let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base, self.length); let next(y: u64): u64 = same(y); let same(x: u64): u64 = x; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 373), file(1, 407, 157)];
+    files[1].path = |custody|::TextSpan { start: 373, len: 34 };
     files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-    let entry: @[u8] = @bytes[..190];
+    let entry: @[u8] = @bytes[..373];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
@@ -140,6 +140,14 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     check(count_uses(@first.expr_syms[..], embed_fn, 0, 0) == 2);
     check(count_uses(@first.expr_syms[..], bound, 0, 0) == 1);
     check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, embed_id, |side|::NS_VALUE) == 0);
+
+    // Extent::Granted calls no_wrap, and next calls a later declaration.
+    // Both uses must select the source declaration on the call itself.
+    let predicate: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "no_wrap"), |side|::NS_MATHEMATICAL);
+    let later: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "same"), |side|::NS_MATHEMATICAL);
+    check(predicate != 0 && later != 0 && predicate != later);
+    check(count_uses(@first.expr_syms[..], predicate, 0, 0) == 1);
+    check(count_uses(@first.expr_syms[..], later, 0, 0) == 1);
 
     machine count_uses(
         rows: @[u32],

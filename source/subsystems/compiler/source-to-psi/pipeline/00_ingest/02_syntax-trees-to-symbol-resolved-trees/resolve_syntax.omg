@@ -1914,7 +1914,7 @@ machine direct_call_group(
     tables: @|trees|::SyntaxTreeTables,
     call: |exprs|::TableCallExpression,
     scope: u32,
-    resolved: @ResolvedSyntaxSideTable
+    resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let index: u64 = call.callee.arena_index as u64;
     transition {
@@ -1935,10 +1935,8 @@ machine direct_call_group(
                             let member: u32 = |rside|::lexical_candidate(resolved, scope, id, NS_VALUE | NS_TYPE);
                             transition {
                                 member > 0 && (member as u64) <= MAX_SYMBOLS -> resolved.machine_overloads[(member - 1) as u64].group,
-                                // Mathematical calls have no runtime overload group. Keep
-                                // the actual builtin declaration on the call node.
-                                member == SYMBOL_NONE && id != 0 && scope > 0 && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |rside|::KIND_MATHEMATICAL_DEFINITION ->
-                                    find_direct_child_in_namespace(resolved, ROOT_SYMBOL, id, |rside|::NS_BUILTIN_FUNCTION),
+                                member == SYMBOL_NONE && id != 0 && scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS ->
+                                    proof_target(resolved, scope, id, name.source_span.span),
                                 _ -> SYMBOL_NONE
                             }
                         }
@@ -1946,6 +1944,44 @@ machine direct_call_group(
                 },
                 _ -> SYMBOL_NONE
             }
+    }
+
+    // As in resolve_free_call_target_symbol, keep the selected declaration
+    // on the call. Its application is checked separately from name lookup.
+    machine proof_target(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        scope: u32,
+        id: u32,
+        span: |rel|::SyntaxSpan
+    ) -> u32
+        requires scope > 0 && (scope as u64) <= MAX_SYMBOLS
+    {
+        let slot: u64 = (scope - 1) as u64;
+        let kind: u8 = resolved.symbol_kind[slot];
+        transition kind == |rside|::KIND_MATHEMATICAL_DEFINITION || kind == |rside|::KIND_DOMAIN {
+            false -> SYMBOL_NONE,
+            true -> {
+                // Only this file's declarations participate. A seeded kernel
+                // slot has no source root and requires its foundation import.
+                let owner: u32 = resolved.symbol_parent[slot];
+                let first: u32 = find_direct_child_in_namespace(resolved, owner, id, |rside|::NS_MATHEMATICAL);
+                transition {
+                    first == SYMBOL_NONE -> find_direct_child_in_namespace(resolved, ROOT_SYMBOL, id, |rside|::NS_BUILTIN_FUNCTION),
+                    (first as u64) > MAX_SYMBOLS || resolved.symbol_decl_index[(first - 1) as u64] == |rside|::NO_ROOT_DECLARATION -> SYMBOL_NONE,
+                    _ -> {
+                        // Direct lookup walks forward, lexical lookup backward.
+                        let last: u32 = |rside|::lexical_candidate(resolved, owner, id, |rside|::NS_MATHEMATICAL);
+                        transition first == last {
+                            true -> first,
+                            false -> {
+                                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, first, last);
+                                SYMBOL_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
