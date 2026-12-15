@@ -1275,3 +1275,68 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(!bad_arm_div.admitted && bad_arm_div.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 }
 
+public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. x86-64 (Linux ELF64 & Windows PE64): saving/restoring rbx (3) and r12 (12) on helper function
+    //    adds 2x 8-byte MOV stores in prologue + 2x 8-byte MOV loads in epilogue = +32 bytes.
+    seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.functions[0].frame_size_bytes = 32u64;
+    bufs.bound.functions[0].callee_saved_mask = 0u32;
+    let x64_base: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_base.admitted && x64_base.status == |emitter|::EMIT_OK);
+    bufs.bound.functions[0].callee_saved_mask = (1u32 << 3u32) | (1u32 << 12u32);
+    bufs.bound.functions[0].callee_saved_count = 2u64;
+    let x64_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_saved.admitted && x64_saved.status == |emitter|::EMIT_OK);
+    require_ok(x64_saved.text_byte_length >= 32u64 && x64_saved.text_byte_length - 32u64 == x64_base.text_byte_length);
+
+    // Windows x64 PE64 with the same callee-saved mask also emits cleanly.
+    bufs.bound.abi = 2u8;
+    let win_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_saved.admitted && win_saved.status == |emitter|::EMIT_OK);
+    require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
+
+    // 2. AArch64 (macOS Mach-O & Linux ELF64): saving/restoring x19 (19) and x20 (20) alongside LR (x30)
+    //    adds 2x 4-byte STR in prologue + 2x 4-byte LDR in epilogue = +16 bytes.
+    seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.functions[0].frame_size_bytes = 32u64;
+    bufs.bound.functions[0].has_calls = true;
+    bufs.bound.functions[0].callee_saved_mask = 0u32;
+    let arm_base: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_base.admitted && arm_base.status == |emitter|::EMIT_OK);
+    bufs.bound.functions[0].callee_saved_mask = (1u32 << 19u32) | (1u32 << 20u32);
+    bufs.bound.functions[0].callee_saved_count = 2u64;
+    let arm_saved: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_saved.admitted && arm_saved.status == |emitter|::EMIT_OK);
+    require_ok(arm_saved.text_byte_length >= 16u64 && arm_saved.text_byte_length - 16u64 == arm_base.text_byte_length);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
+}

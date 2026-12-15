@@ -411,20 +411,112 @@ machine apply_call_patches(
     }
 }
 
+machine callee_saved_reg_limit(
+    target_arch: u8
+) -> u64
+    ensures result <= 30u64
+{
+    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 16u64,
+        false -> 30u64
+    }
+}
+
+machine count_callee_saved_regs(
+    target_arch: u8,
+    callee_saved_mask: u32
+) -> u64
+    ensures result <= 30u64
+{
+    let limit: u64 = callee_saved_reg_limit(target_arch);
+    count_loop(target_arch, callee_saved_mask, 0u64, limit, 0u64)
+
+    machine count_loop(
+        arch: u8,
+        mask: u32,
+        reg_index: u64,
+        reg_limit: u64,
+        accumulated: u64
+    ) -> u64
+        requires reg_index <= reg_limit && reg_limit <= 30u64 && accumulated <= reg_index
+        ensures result <= reg_limit
+        terminates by reg_limit - reg_index
+    {
+        transition reg_index >= reg_limit {
+            true -> accumulated,
+            false -> {
+                let is_sp: bool = arch == |bound_ir|::BOUND_ARCH_X86_64 && reg_index == 4u64;
+                let bit: u32 = 1u32 << (reg_index as u32);
+                let next_count: u64 = match !is_sp && (mask & bit) != 0u32 {
+                    true -> accumulated + 1u64,
+                    false -> accumulated
+                };
+                count_loop(arch, mask, reg_index + 1u64, reg_limit, next_count)
+            }
+        }
+    }
+}
+
+machine emit_callee_saved_slots(
+    target_arch: u8,
+    callee_saved_mask: u32,
+    is_restore: bool,
+    slot_cursor: u16,
+    reg_index: u64,
+    reg_limit: u64,
+    text_len: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64
+    requires reg_index <= reg_limit && reg_limit <= 30u64
+    terminates by reg_limit - reg_index
+{
+    transition reg_index >= reg_limit || text_len > MAX_TEXT_BYTES {
+        true -> text_len,
+        false -> {
+            let is_sp: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && reg_index == 4u64;
+            let bit: u32 = 1u32 << (reg_index as u32);
+            match !is_sp && (callee_saved_mask & bit) != 0u32 {
+                false -> emit_callee_saved_slots(target_arch, callee_saved_mask, is_restore, slot_cursor, reg_index + 1u64, reg_limit, text_len, workspace),
+                true ->
+                    match slot_cursor == 0u16 {
+                        true -> MAX_TEXT_BYTES + 1u64,
+                        false -> {
+                            let next_len: u64 = match is_restore {
+                                true -> emit_spill_load(target_arch, reg_index as u8, slot_cursor, text_len, workspace),
+                                false -> emit_spill_store(target_arch, reg_index as u8, slot_cursor, text_len, workspace)
+                            };
+                            emit_callee_saved_slots(
+                                target_arch,
+                                callee_saved_mask,
+                                is_restore,
+                                slot_cursor - 1u16,
+                                reg_index + 1u64,
+                                reg_limit,
+                                next_len,
+                                workspace
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine emit_function_prologue(
     target_arch: u8,
     frame_bytes: u64,
     has_calls: bool,
+    callee_saved_mask: u32,
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64 {
     match frame_bytes == 0u64 || text_len > MAX_TEXT_BYTES {
         true -> text_len,
         false ->
-            match frame_bytes > 4080u64 {
+            match frame_bytes > 4080u64 || (frame_bytes & 7u64) != 0u64 {
                 true -> MAX_TEXT_BYTES + 1u64,
-                false ->
-                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                false -> {
+                    let after_sub_and_lr: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                         true -> {
                             // SUB RSP, imm32 (48 81 EC imm32)
                             let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
@@ -446,7 +538,7 @@ machine emit_function_prologue(
                             let after_sub: u64 = append_u32_le_text(sub_word, text_len, @mutable workspace.text_bytes);
                             match has_calls && after_sub <= MAX_TEXT_BYTES {
                                 true ->
-                                    match frame_bytes >= 8u64 && (frame_bytes & 7u64) == 0u64 {
+                                    match frame_bytes >= 8u64 {
                                         false -> MAX_TEXT_BYTES + 1u64,
                                         true -> {
                                             let lr_slot: u32 = ((frame_bytes - 8u64) >> 3u64) as u32;
@@ -457,7 +549,26 @@ machine emit_function_prologue(
                                 false -> after_sub
                             }
                         }
+                    };
+                    match callee_saved_mask == 0u32 || after_sub_and_lr > MAX_TEXT_BYTES {
+                        true -> after_sub_and_lr,
+                        false -> {
+                            let total_slots: u64 = frame_bytes >> 3u64;
+                            let lr_slots: u64 = match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            match total_slots <= lr_slots {
+                                true -> MAX_TEXT_BYTES + 1u64,
+                                false -> {
+                                    let slot_base: u16 = (total_slots - lr_slots) as u16;
+                                    let limit: u64 = callee_saved_reg_limit(target_arch);
+                                    emit_callee_saved_slots(target_arch, callee_saved_mask, false, slot_base, 0u64, limit, after_sub_and_lr, workspace)
+                                }
+                            }
+                        }
                     }
+                }
             }
     }
 }
@@ -466,53 +577,77 @@ machine emit_function_epilogue(
     target_arch: u8,
     frame_bytes: u64,
     has_calls: bool,
+    callee_saved_mask: u32,
     text_len: u64,
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64 {
     match frame_bytes == 0u64 || text_len > MAX_TEXT_BYTES {
         true -> text_len,
         false ->
-            match frame_bytes > 4080u64 {
+            match frame_bytes > 4080u64 || (frame_bytes & 7u64) != 0u64 {
                 true -> MAX_TEXT_BYTES + 1u64,
-                false ->
-                    match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                        true -> {
-                            // ADD RSP, imm32 (48 81 C4 imm32)
-                            let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
-                            let seq: [u8; 7] = [
-                                72u8,
-                                129u8,
-                                196u8,
-                                (imm32 & 255u32) as u8,
-                                ((imm32 >> 8u32) & 255u32) as u8,
-                                ((imm32 >> 16u32) & 255u32) as u8,
-                                ((imm32 >> 24u32) & 255u32) as u8
-                            ];
-                            append_text_slice(@seq[..], 7u64, text_len, @mutable workspace.text_bytes)
-                        },
+                false -> {
+                    let after_restore: u64 = match callee_saved_mask == 0u32 {
+                        true -> text_len,
                         false -> {
-                            // [if has_calls: LDR X30, [SP, #(frame_bytes - 8)]]; ADD SP, SP, #frame_bytes
-                            let after_ldr: u64 = match has_calls {
-                                true ->
-                                    match frame_bytes >= 8u64 && (frame_bytes & 7u64) == 0u64 {
-                                        false -> MAX_TEXT_BYTES + 1u64,
-                                        true -> {
-                                            let lr_slot: u32 = ((frame_bytes - 8u64) >> 3u64) as u32;
-                                            let ldr_lr_word: u32 = ARM64_OPC_LDR_X_OFF | ((lr_slot & 4095u32) << 10u32) | (31u32 << 5u32) | 30u32;
-                                            append_u32_le_text(ldr_lr_word, text_len, @mutable workspace.text_bytes)
-                                        }
-                                    },
-                                false -> text_len
+                            let total_slots: u64 = frame_bytes >> 3u64;
+                            let lr_slots: u64 = match target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls {
+                                true -> 1u64,
+                                false -> 0u64
                             };
-                            match after_ldr > MAX_TEXT_BYTES {
-                                true -> after_ldr,
+                            match total_slots <= lr_slots {
+                                true -> MAX_TEXT_BYTES + 1u64,
                                 false -> {
-                                    let add_word: u32 = ARM64_OPC_ADD_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
-                                    append_u32_le_text(add_word, after_ldr, @mutable workspace.text_bytes)
+                                    let slot_base: u16 = (total_slots - lr_slots) as u16;
+                                    let limit: u64 = callee_saved_reg_limit(target_arch);
+                                    emit_callee_saved_slots(target_arch, callee_saved_mask, true, slot_base, 0u64, limit, text_len, workspace)
                                 }
                             }
                         }
+                    };
+                    match after_restore > MAX_TEXT_BYTES {
+                        true -> after_restore,
+                        false ->
+                            match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                true -> {
+                                    // ADD RSP, imm32 (48 81 C4 imm32)
+                                    let imm32: u32 = (frame_bytes & 4294967295u64) as u32;
+                                    let seq: [u8; 7] = [
+                                        72u8,
+                                        129u8,
+                                        196u8,
+                                        (imm32 & 255u32) as u8,
+                                        ((imm32 >> 8u32) & 255u32) as u8,
+                                        ((imm32 >> 16u32) & 255u32) as u8,
+                                        ((imm32 >> 24u32) & 255u32) as u8
+                                    ];
+                                    append_text_slice(@seq[..], 7u64, after_restore, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    // [if has_calls: LDR X30, [SP, #(frame_bytes - 8)]]; ADD SP, SP, #frame_bytes
+                                    let after_ldr: u64 = match has_calls {
+                                        true ->
+                                            match frame_bytes >= 8u64 {
+                                                false -> MAX_TEXT_BYTES + 1u64,
+                                                true -> {
+                                                    let lr_slot: u32 = ((frame_bytes - 8u64) >> 3u64) as u32;
+                                                    let ldr_lr_word: u32 = ARM64_OPC_LDR_X_OFF | ((lr_slot & 4095u32) << 10u32) | (31u32 << 5u32) | 30u32;
+                                                    append_u32_le_text(ldr_lr_word, after_restore, @mutable workspace.text_bytes)
+                                                }
+                                            },
+                                        false -> after_restore
+                                    };
+                                    match after_ldr > MAX_TEXT_BYTES {
+                                        true -> after_ldr,
+                                        false -> {
+                                            let add_word: u32 = ARM64_OPC_ADD_X_IMM | ((frame_bytes as u32) << 10u32) | (31u32 << 5u32) | 31u32;
+                                            append_u32_le_text(add_word, after_ldr, @mutable workspace.text_bytes)
+                                        }
+                                    }
+                                }
+                            }
                     }
+                }
             }
     }
 }
@@ -1016,14 +1151,44 @@ machine append_x86_saturating_rr64(
         },
         aux == |selected_ir|::SEL_ARITH_SAT_U64 && op == |selected_ir|::SEL_OP_SUB_RR -> {
             // sub r14, r15; sbb r15, r15; not r15; and r14, r15
-            let seq: [u8; 12] = [77u8, 41u8, 254u8, 77u8, 25u8, 255u8, 73u8, 247u8, 215u8, 77u8, 33u8, 254u8];
+            let seq: [u8; 12] = [
+                77u8,
+                41u8,
+                254u8,
+                77u8,
+                25u8,
+                255u8,
+                73u8,
+                247u8,
+                215u8,
+                77u8,
+                33u8,
+                254u8
+            ];
             append_text_slice(@seq[..], 12u64, after_stage, @mutable workspace.text_bytes)
         },
         aux == |selected_ir|::SEL_ARITH_SAT_U64 && op == |selected_ir|::SEL_OP_MUL_RR -> {
             // push rax; push rdx; mov rax, r14; mul r15; sbb rdx, rdx; or rax, rdx; mov r14, rax; pop rdx; pop rax
             let seq: [u8; 19] = [
-                80u8, 82u8, 76u8, 137u8, 240u8, 73u8, 247u8, 231u8, 72u8, 25u8,
-                210u8, 72u8, 9u8, 208u8, 73u8, 137u8, 198u8, 90u8, 88u8
+                80u8,
+                82u8,
+                76u8,
+                137u8,
+                240u8,
+                73u8,
+                247u8,
+                231u8,
+                72u8,
+                25u8,
+                210u8,
+                72u8,
+                9u8,
+                208u8,
+                73u8,
+                137u8,
+                198u8,
+                90u8,
+                88u8
             ];
             append_text_slice(@seq[..], 19u64, after_stage, @mutable workspace.text_bytes)
         },
@@ -1034,18 +1199,68 @@ machine append_x86_saturating_rr64(
                 false -> 41u8
             };
             let seq: [u8; 26] = [
-                65u8, 83u8, 77u8, 137u8, 243u8, 73u8, 193u8, 251u8, 63u8, 73u8,
-                247u8, 211u8, 73u8, 15u8, 186u8, 251u8, 63u8, 77u8, op_byte, 254u8,
-                77u8, 15u8, 64u8, 243u8, 65u8, 91u8
+                65u8,
+                83u8,
+                77u8,
+                137u8,
+                243u8,
+                73u8,
+                193u8,
+                251u8,
+                63u8,
+                73u8,
+                247u8,
+                211u8,
+                73u8,
+                15u8,
+                186u8,
+                251u8,
+                63u8,
+                77u8,
+                op_byte,
+                254u8,
+                77u8,
+                15u8,
+                64u8,
+                243u8,
+                65u8,
+                91u8
             ];
             append_text_slice(@seq[..], 26u64, after_stage, @mutable workspace.text_bytes)
         },
         aux == |selected_ir|::SEL_ARITH_SAT_I64 && op == |selected_ir|::SEL_OP_MUL_RR -> {
             // push r11; mov r11, r14; xor r11, r15; sar r11, 63; not r11; btc r11, 63; imul r14, r15; cmovo r14, r11; pop r11
             let seq: [u8; 30] = [
-                65u8, 83u8, 77u8, 137u8, 243u8, 77u8, 49u8, 251u8, 73u8, 193u8,
-                251u8, 63u8, 73u8, 247u8, 211u8, 73u8, 15u8, 186u8, 251u8, 63u8,
-                77u8, 15u8, 175u8, 247u8, 77u8, 15u8, 64u8, 243u8, 65u8, 91u8
+                65u8,
+                83u8,
+                77u8,
+                137u8,
+                243u8,
+                77u8,
+                49u8,
+                251u8,
+                73u8,
+                193u8,
+                251u8,
+                63u8,
+                73u8,
+                247u8,
+                211u8,
+                73u8,
+                15u8,
+                186u8,
+                251u8,
+                63u8,
+                77u8,
+                15u8,
+                175u8,
+                247u8,
+                77u8,
+                15u8,
+                64u8,
+                243u8,
+                65u8,
+                91u8
             ];
             append_text_slice(@seq[..], 30u64, after_stage, @mutable workspace.text_bytes)
         },
@@ -1216,7 +1431,8 @@ machine encode_x86_64_instruction(
                                 true -> {
                                     let next_len: u64 = append_x86_saturating_rr64(op, inst.auxiliary_kind, dst, lhs, rhs, cursor.text_len, workspace);
                                     match next_len > MAX_TEXT_BYTES {
-                                        true -> EncodeCursor {
+                                        true ->
+                                            EncodeCursor {
                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                 site: site,
                                                 text_len: 0u64,
@@ -1235,9 +1451,21 @@ machine encode_x86_64_instruction(
                             let enc: |x86_selected|::AppendResult = match op {
                                 |selected_ir|::SEL_OP_ADD_RR -> |x86_scalar|::encode_lea_reg(lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
                                 |selected_ir|::SEL_OP_SUB_RR ->
-                                    |x86_scalar|::encode_subtract_i64(select_x86_sub_variant(lhs, rhs, dst), lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                                    |x86_scalar|::encode_subtract_i64(
+                                        select_x86_sub_variant(lhs, rhs, dst),
+                                        lhs,
+                                        rhs,
+                                        dst,
+                                        @mutable workspace.instruction_scratch[..]
+                                    ),
                                 |selected_ir|::SEL_OP_MUL_RR ->
-                                    |x86_scalar|::encode_multiply_i64(select_x86_mul_variant(lhs, rhs, dst), lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                                    |x86_scalar|::encode_multiply_i64(
+                                        select_x86_mul_variant(lhs, rhs, dst),
+                                        lhs,
+                                        rhs,
+                                        dst,
+                                        @mutable workspace.instruction_scratch[..]
+                                    ),
                                 |selected_ir|::SEL_OP_AND_RR ->
                                     |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_AND, lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
                                 |selected_ir|::SEL_OP_OR_RR ->
@@ -1259,7 +1487,8 @@ machine encode_x86_64_instruction(
                                         @mutable workspace.text_bytes
                                     );
                                     match next_len > MAX_TEXT_BYTES {
-                                        true -> EncodeCursor {
+                                        true ->
+                                            EncodeCursor {
                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                 site: site,
                                                 text_len: 0u64,
@@ -1792,50 +2021,50 @@ machine encode_x86_64_instruction(
                                 true -> 11u8,
                                 false -> rhs
                             };
-                    let after_div_save: u64 = append_x86_copy_i64(divisor, rhs, cursor.text_len, workspace);
-                    let after_rax: u64 = append_x86_copy_i64(0u8, lhs, after_div_save, workspace);
-                    let after_div: u64 = match after_rax > MAX_TEXT_BYTES {
-                        true -> after_rax,
-                        false -> {
-                            let rex_div: u8 = 72u8 | (
-                                match divisor >= 8u8 {
-                                    true -> 1u8,
-                                    false -> 0u8
-                                }
-                            );
-                            match inst.auxiliary_kind == 1u8 {
-                                true -> {
-                                    // CQO (48 99); IDIV r/m64 (REX.W F7 /7)
-                                    let signed_seq: [u8; 5] = [72u8, 153u8, rex_div, 247u8, 248u8 | (divisor & 7u8)];
-                                    append_text_slice(@signed_seq[..], 5u64, after_rax, @mutable workspace.text_bytes)
-                                },
+                            let after_div_save: u64 = append_x86_copy_i64(divisor, rhs, cursor.text_len, workspace);
+                            let after_rax: u64 = append_x86_copy_i64(0u8, lhs, after_div_save, workspace);
+                            let after_div: u64 = match after_rax > MAX_TEXT_BYTES {
+                                true -> after_rax,
                                 false -> {
-                                    // XOR RDX, RDX (48 31 D2); DIV r/m64 (REX.W F7 /6)
-                                    let unsigned_seq: [u8; 6] = [72u8, 49u8, 210u8, rex_div, 247u8, 240u8 | (divisor & 7u8)];
-                                    append_text_slice(@unsigned_seq[..], 6u64, after_rax, @mutable workspace.text_bytes)
+                                    let rex_div: u8 = 72u8 | (
+                                        match divisor >= 8u8 {
+                                            true -> 1u8,
+                                            false -> 0u8
+                                        }
+                                    );
+                                    match inst.auxiliary_kind == 1u8 {
+                                        true -> {
+                                            // CQO (48 99); IDIV r/m64 (REX.W F7 /7)
+                                            let signed_seq: [u8; 5] = [72u8, 153u8, rex_div, 247u8, 248u8 | (divisor & 7u8)];
+                                            append_text_slice(@signed_seq[..], 5u64, after_rax, @mutable workspace.text_bytes)
+                                        },
+                                        false -> {
+                                            // XOR RDX, RDX (48 31 D2); DIV r/m64 (REX.W F7 /6)
+                                            let unsigned_seq: [u8; 6] = [72u8, 49u8, 210u8, rex_div, 247u8, 240u8 | (divisor & 7u8)];
+                                            append_text_slice(@unsigned_seq[..], 6u64, after_rax, @mutable workspace.text_bytes)
+                                        }
+                                    }
                                 }
+                            };
+                            let res_reg: u8 = match op == |selected_ir|::SEL_OP_DIV_RR {
+                                true -> 0u8,
+                                false -> 2u8
+                            };
+                            let next_len: u64 = append_x86_copy_i64(dst, res_reg, after_div, workspace);
+                            match next_len > MAX_TEXT_BYTES {
+                                true -> EncodeCursor {
+                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false -> EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: next_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
                             }
-                        }
-                    };
-                    let res_reg: u8 = match op == |selected_ir|::SEL_OP_DIV_RR {
-                        true -> 0u8,
-                        false -> 2u8
-                    };
-                    let next_len: u64 = append_x86_copy_i64(dst, res_reg, after_div, workspace);
-                    match next_len > MAX_TEXT_BYTES {
-                        true -> EncodeCursor {
-                                status: EMIT_REFUSAL_CODE_ENCODING,
-                                site: site,
-                                text_len: 0u64,
-                                encoded_count: cursor.encoded_count
-                            },
-                        false -> EncodeCursor {
-                                status: EMIT_OK,
-                                site: 0u64,
-                                text_len: next_len,
-                                encoded_count: cursor.encoded_count +% 1u64
-                            }
-                    }
                         }
                     }
             }
@@ -2268,7 +2497,8 @@ machine encode_aarch64_instruction(
                                         @mutable workspace.instruction_scratch[..]
                                     );
                                     transition !enc.ok || enc.next_len > 64u64 {
-                                        true -> EncodeCursor {
+                                        true ->
+                                            EncodeCursor {
                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                 site: site,
                                                 text_len: 0u64,
@@ -2289,13 +2519,15 @@ machine encode_aarch64_instruction(
                                                 false -> after_sat
                                             };
                                             match next_len > MAX_TEXT_BYTES {
-                                                true -> EncodeCursor {
+                                                true ->
+                                                    EncodeCursor {
                                                         status: EMIT_REFUSAL_CODE_ENCODING,
                                                         site: site,
                                                         text_len: 0u64,
                                                         encoded_count: cursor.encoded_count
                                                     },
-                                                false -> EncodeCursor {
+                                                false ->
+                                                    EncodeCursor {
                                                         status: EMIT_OK,
                                                         site: 0u64,
                                                         text_len: next_len,
@@ -2949,6 +3181,7 @@ machine encode_terminator(
     is_entry_fn: bool,
     frame_bytes: u64,
     has_calls: bool,
+    callee_saved_mask: u32,
     term: |bound_ir|::BoundTerminatorEntry,
     site: u64,
     cursor: EncodeCursor,
@@ -3154,7 +3387,7 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, after_move, workspace);
+                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, callee_saved_mask, after_move, workspace);
                             // Emit Linux x86-64 `exit_group(eax)` for entry function, or `ret` (0xC3) for helper/Windows/macOS.
                             let final_len: u64 = match after_epi > MAX_TEXT_BYTES {
                                 true -> after_epi,
@@ -3220,7 +3453,7 @@ machine encode_terminator(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, after_move, workspace);
+                            let after_epi: u64 = emit_function_epilogue(target_arch, frame_bytes, has_calls, callee_saved_mask, after_move, workspace);
                             let final_len: u64 = match after_epi > MAX_TEXT_BYTES {
                                 true -> after_epi,
                                 false ->
@@ -3512,17 +3745,25 @@ public machine emit_bound_program_to_image(
                                     encoded_count: cursor.encoded_count
                                 },
                             false -> {
-                                let lr_slots: u64 = match func.has_calls {
+                                let lr_slots: u64 = match prog.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && func.has_calls {
                                     true -> 1u64,
                                     false -> 0u64
                                 };
-                                let min_slots: u64 = spill_slots + lr_slots;
+                                let saved_reg_count: u64 = count_callee_saved_regs(prog.target_arch, func.callee_saved_mask);
+                                let min_slots: u64 = spill_slots + lr_slots + saved_reg_count;
                                 let min_frame_bytes: u64 = ((min_slots + 1u64) >> 1u64) << 4u64;
                                 let frame_bytes: u64 = match func.frame_size_bytes >= min_frame_bytes {
                                     true -> func.frame_size_bytes,
                                     false -> min_frame_bytes
                                 };
-                                let after_pro: u64 = emit_function_prologue(prog.target_arch, frame_bytes, func.has_calls, cursor.text_len, ws);
+                                let after_pro: u64 = emit_function_prologue(
+                                    prog.target_arch,
+                                    frame_bytes,
+                                    func.has_calls,
+                                    func.callee_saved_mask,
+                                    cursor.text_len,
+                                    ws
+                                );
                                 transition after_pro > MAX_TEXT_BYTES {
                                     true ->
                                         EncodeCursor {
@@ -3545,6 +3786,7 @@ public machine emit_bound_program_to_image(
                                             frame_bytes,
                                             spill_slots,
                                             func.has_calls,
+                                            func.callee_saved_mask,
                                             bstart,
                                             0u64,
                                             blen,
@@ -3584,6 +3826,7 @@ public machine emit_bound_program_to_image(
         frame_bytes: u64,
         spill_slot_count: u64,
         has_calls: bool,
+        callee_saved_mask: u32,
         bstart: u64,
         boffset: u64,
         blen: u64,
@@ -3653,6 +3896,7 @@ public machine emit_bound_program_to_image(
                                             is_entry_fn,
                                             frame_bytes,
                                             has_calls,
+                                            callee_saved_mask,
                                             term_entry,
                                             bslot,
                                             term_cursor,
@@ -3665,6 +3909,7 @@ public machine emit_bound_program_to_image(
                                             frame_bytes,
                                             spill_slot_count,
                                             has_calls,
+                                            callee_saved_mask,
                                             bstart,
                                             boffset + 1u64,
                                             blen,
