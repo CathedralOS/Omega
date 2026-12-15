@@ -1,3 +1,9 @@
+use source_to_psi_envelope.omg as pipeline;
+use source-syntax/prepare_source_batch.omg as preparation;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use source-syntax/foundation_import.omg as foundation;
 use {omega_source}/source.omg as src;
 use {bundled_declarations}/bundled_declarations.omg as bundled;
@@ -362,6 +368,27 @@ machine type_foundation(
 ) -> |type_batch|::ModuleResult
     crashes? Trap
 {
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    resolve_foundation(bytes, count, symbols, @mutable pages[..], @mutable bindings[..], @mutable first);
+    match count <= bytes.length {
+        true -> |type_batch|::type_with_entry(@bytes[..count], @pages[0].parsed.roots, @first, bytes, @pages[1..], @bindings[..], symbols, typed, output),
+        false -> |type_batch|::ModuleResult::Capacity
+    }
+}
+
+machine resolve_foundation(
+    bytes: @[u8],
+    count: u64,
+    symbols: @mutable |side|::ResolvedSyntaxSideTable,
+    pages: @mutable [|batch|::ParsedSource],
+    bindings: @mutable [|resolve_batch|::ResolvedPage],
+    first: @mutable |resolve_batch|::ResolvedPage
+)
+    crashes? Trap
+    requires pages.length == 2 && bindings.length == 1
+{
     match count > bytes.length || count > 4294967295u64 {
         true -> {
             crash Trap;
@@ -373,11 +400,8 @@ machine type_foundation(
     files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
     let entry: @[u8] = @bytes[..count];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    mutable pages: [|batch|::ParsedSource; 2];
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, pages) in |batch|::BatchResult::Complete);
     check(|resolve_batch|::resolve_imported_with_entry(
         entry,
         files[0],
@@ -386,12 +410,10 @@ machine type_foundation(
         @pages[1..],
         |sources|::SourceRoots { shared_count: 0, .. },
         @imports[..],
-        @mutable first,
-        @mutable bindings[..],
+        first,
+        bindings,
         symbols
     ) in |resolve_batch|::ModuleResult::Complete);
-
-    |type_batch|::type_with_entry(entry, @pages[0].parsed.roots, @first, bytes, @pages[1..], @bindings[..], symbols, typed, output)
 }
 
 public machine test_identity_keeps_the_written_carrier_and_proof_sort()
@@ -494,5 +516,135 @@ machine identity_case(
         _ -> {
             crash Trap;
         }
+    };
+}
+
+public machine test_identity_requires_equal_arguments_at_the_call()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, y) { }\nmachine main() { check(0u64, 0u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        169,
+        1,
+        false,
+        true
+    );
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, y) { }\nmachine main() { check(0u64, 1u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        169,
+        1,
+        false,
+        false
+    );
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, y) requires x < 3u64 { }\nmachine main() { check(2u64, 2u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        187,
+        1,
+        false,
+        true
+    );
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, y) requires x < 3u64 { }\nmachine main() { check(3u64, 3u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        187,
+        1,
+        false,
+        false
+    );
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64, z: u64) requires |proof|::Identity::<u64>(x, y) requires |proof|::Identity::<u64>(y, z) { }\nmachine main() { check(2u64, 2u64, 1u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        223,
+        2,
+        false,
+        false
+    );
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, y) { }\nmachine forward(x: u64, y: u64) { check(x, y); }\nmachine main() { forward(3u64, 3u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        220,
+        1,
+        false,
+        false
+    );
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, y) requires x < 2u64 || y > 4u64 { }\nmachine main() { check(3u64, 3u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        199,
+        1,
+        true,
+        false
+    );
+    check_call(
+        "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, 1u64) { }\nmachine main() { check(0u64, 0u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        172,
+        0,
+        true,
+        false
+    );
+}
+
+machine check_call(
+    bytes: @[u8],
+    count: u64,
+    identities: u64,
+    residual: bool,
+    accepted: bool
+)
+    crashes? Trap
+{
+    match count > bytes.length {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    };
+    let entry: @[u8] = @bytes[..count];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    resolve_foundation(bytes, count, @mutable symbols, @mutable pages[..], @mutable bindings[..], @mutable first);
+    check(|type_batch|::type_with_entry(
+        entry,
+        @pages[0].parsed.roots,
+        @first,
+        bytes,
+        @pages[1..],
+        @bindings[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    mutable states: [|preparation|::PreparedPage; 2];
+    check(|preparation|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @first,
+        @pages[1..],
+        @bindings[..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable states[..]
+    ) in |preparation|::ModuleResult::Complete);
+    |type_batch|::load_binding(@first, @mutable symbols);
+    |type_batch|::load_page(@output[0], @mutable typed);
+    |preparation|::load_page(@states[0], @mutable prepared);
+    let id: u64 = typed.fact_values[0].arena_index as u64;
+    match id > 0 && id <= prepared.call_spec_ids.length {
+        true -> check(prepared.call_spec_ids[id - 1] == |pside|::SPEC_NONE),
+        false -> {
+            crash Trap;
+        }
+    };
+    mutable lowered: |lpir|::LoweredProgram;
+    |pipeline|::lower_prepared_file(entry, @pages[0].parsed.roots, @symbols, @typed, @prepared, @mutable lowered);
+    check(|lpir|::is_ok(@lowered) && lowered.identity_count == identities && lowered.residual_requires[0] == residual);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |stage06_check|::check_lowered_program(@lowered, @typed, @mutable verdict);
+    match accepted {
+        true -> check(|stage06_check|::is_admitted(@verdict)),
+        false -> check(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)
     };
 }
