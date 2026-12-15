@@ -77,19 +77,20 @@ public machine test_type_nodes_fill_across_declarations()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
+    check(|types|::TYPE_NODE_CAPACITY >= 768);
     // Each alias adds seven slices and one name. The last unit type
     // needs another node but no additional path storage.
-    mutable source: [u8; |types|::TYPE_REFERENCE_CAPACITY * 4];
-    let full: u64 = aliases(@mutable source[..], 0, |types|::TYPE_REFERENCE_CAPACITY / 8);
+    mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 4];
+    let full: u64 = aliases(@mutable source[..], 0, |types|::TYPE_NODE_CAPACITY / 8);
     let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data B = ();");
     check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
     check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == file.roots.tables.type_references.nodes.length);
-    check(file.roots.tables.type_references.used == |types|::TYPE_REFERENCE_CAPACITY / 8);
-    match file.roots.tables.type_references.nodes[|types|::TYPE_REFERENCE_CAPACITY - 1] {
+    check(file.roots.tables.type_references.used == |types|::TYPE_NODE_CAPACITY / 8);
+    match file.roots.tables.type_references.nodes[|types|::TYPE_NODE_CAPACITY - 1] {
         |types|::TypeReferenceNode::Slice { element_type } -> {
-            check((element_type.arena_index as u64) == |types|::TYPE_REFERENCE_CAPACITY - 1);
+            check((element_type.arena_index as u64) == |types|::TYPE_NODE_CAPACITY - 1);
         },
         _ -> check(false)
     }
