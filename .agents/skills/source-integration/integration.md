@@ -18,6 +18,12 @@ Check new negative twins for direct dependency authority too. Reading
 CheckRefusal.kind through a frontend result requires the checked-program
 package in the test root even though the frontend already imports it.
 
+For signed comparisons vary one property at a time. Compare equal positive
+values at different widths, then compare a wrapped negative byte with a
+wider signed zero. Reverse the ordering to require a trap. Repeat without
+mutation to distinguish an operation refusal from a local store failure.
+Count mixed signedness separately because it needs exact mathematical order.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with
