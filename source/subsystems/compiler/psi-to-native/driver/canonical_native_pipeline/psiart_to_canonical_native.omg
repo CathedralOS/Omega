@@ -1,0 +1,329 @@
+// Bridge from canonical sealed `PSIART` v4 (`PSITERM\0`) wire artifacts into
+// the full 5-stage canonical Omega-written `psi-to-native` pipeline:
+//   `PSIART` v4 -> `{psi_artifact_codec}/scalar_inspection`
+//     -> `AdmittedNativeInputProgram`
+//     -> Stage 00 (`admit`) -> Stage 01 (`select`) -> Stage 02 (`rewrite`)
+//     -> Stage 03 (`allocate`) -> Stage 04 (`emit`)
+//     -> ELF64 / PE64 / ad-hoc signed Mach-O executable image.
+
+use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/scalar_inspection.omg;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/semantic_prefix.omg;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use canonical_native_pipeline.omg as driver;
+
+public const BRIDGE_STAGE_DECODE: u8 = 10u8;
+public const BRIDGE_ERR_INVALID_PSIART: u32 = 500u32;
+public const BRIDGE_ERR_MISSING_ENTRY: u32 = 501u32;
+public const BRIDGE_ERR_UNSUPPORTED_SHAPE: u32 = 502u32;
+public const BRIDGE_ERR_UNSUPPORTED_OP: u32 = 503u32;
+public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u32 = 504u32;
+
+public data PsiartCanonicalNativeWorkspace {
+    parameters: [|scalar_body|::ScalarValue; 64];
+    operations: [|scalar_body|::ScalarOperation; 64];
+    arguments: [u64; 64];
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    pipeline_workspace: |driver|::CanonicalNativeWorkspace;
+}
+
+machine failed_bridge(
+    code: u32,
+    site: u64,
+    selected_profile: u8
+) -> |driver|::CanonicalNativeResult {
+    |driver|::CanonicalNativeResult {
+        admitted: false,
+        failed_stage: BRIDGE_STAGE_DECODE,
+        status_code: code,
+        refusal_site: site,
+        abstract_operation_count: 0u64,
+        selected_instruction_count: 0u64,
+        allocated_vreg_count: 0u64,
+        total_frame_bytes: 0u64,
+        encoded_instruction_count: 0u64,
+        target_profile: selected_profile,
+        object_format: 0u8,
+        architecture: 0u8,
+        text_byte_length: 0u64,
+        image_byte_length: 0u64
+    }
+}
+
+machine arch_for_profile(
+    selected_profile: u8
+) -> u8 {
+    match selected_profile {
+        |target_profile_mod|::PROFILE_LINUX_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_MACOS_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_WINDOWS_X64 -> |abstract_ir|::TARGET_ARCH_X86_64,
+        |target_profile_mod|::PROFILE_LINUX_ARM64 -> |abstract_ir|::TARGET_ARCH_AARCH64,
+        |target_profile_mod|::PROFILE_MACOS_ARM64 -> |abstract_ir|::TARGET_ARCH_AARCH64,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64 -> |abstract_ir|::TARGET_ARCH_AARCH64,
+        _ -> 255u8
+    }
+}
+
+machine find_machine_index(
+    summary: @|scalar_inspection|::ScalarProgram,
+    wanted_id: u64
+) -> u64 {
+    let limit: u64 = match summary.count <= 128u64 {
+        true -> summary.count,
+        false -> 128u64
+    };
+    scan(summary, wanted_id, 0u64, limit)
+
+    machine scan(
+        prog: @|scalar_inspection|::ScalarProgram,
+        target_id: u64,
+        idx: u64,
+        limit: u64
+    ) -> u64
+        requires idx <= limit && limit <= 128u64
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true ->
+                match prog.machines[idx].id == target_id {
+                    true -> idx,
+                    false -> scan(prog, target_id, idx + 1u64, limit)
+                },
+            false -> 128u64
+        }
+    }
+}
+
+machine translate_scalar_ops(
+    ops: @[|scalar_body|::ScalarOperation; 64],
+    op_start: u64,
+    offset: u64,
+    count: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> bool
+    requires offset <= count && count <= 64u64 && op_start <= 64u64 && count <= 64u64 - op_start
+    terminates by count - offset
+{
+    transition offset < count {
+        false -> true,
+        true -> {
+            let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
+            let k: u8 = op.kind;
+            let mapped_ok: bool = match {
+                k == |scalar_body|::INTEGER_CONSTANT || k == |scalar_body|::BOOLEAN_CONSTANT -> {
+                    out_input.operations[offset] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                        result_value_id: op.result.id,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        has_immediate: true,
+                        immediate_magnitude: op.constant,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    true
+                },
+                k == |scalar_body|::WRAPPING_INTEGER_ADD || k == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || k == |scalar_body|::WRAPPING_INTEGER_MULTIPLY -> {
+                    let admit_k: u8 = match k {
+                        |scalar_body|::WRAPPING_INTEGER_ADD -> |abstract_ir|::ADMIT_OP_ADD,
+                        |scalar_body|::WRAPPING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
+                        _ -> |abstract_ir|::ADMIT_OP_MUL
+                    };
+                    out_input.operations[offset] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: admit_k,
+                        result_value_id: op.result.id,
+                        left_value_id: op.left,
+                        right_value_id: op.right,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        overflow_policy: 0u8,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    true
+                },
+                k == |scalar_body|::INTEGER_BITWISE_AND || k == |scalar_body|::INTEGER_BITWISE_OR || k == |scalar_body|::INTEGER_BITWISE_XOR -> {
+                    let admit_k: u8 = match k {
+                        |scalar_body|::INTEGER_BITWISE_AND -> |abstract_ir|::ADMIT_OP_BIT_AND,
+                        |scalar_body|::INTEGER_BITWISE_OR -> |abstract_ir|::ADMIT_OP_BIT_OR,
+                        _ -> |abstract_ir|::ADMIT_OP_BIT_XOR
+                    };
+                    out_input.operations[offset] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: admit_k,
+                        result_value_id: op.result.id,
+                        left_value_id: op.left,
+                        right_value_id: op.right,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    true
+                },
+                _ -> false
+            };
+            transition !mapped_ok {
+                true -> false,
+                false -> translate_scalar_ops(ops, op_start, offset + 1u64, count, out_input)
+            }
+        }
+    }
+}
+
+public machine compile_psiart_v4_via_canonical_native_pipeline(
+    artifact_bytes: @[u8],
+    selected_profile: u8,
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |driver|::CanonicalNativeResult {
+    let target_arch: u8 = arch_for_profile(selected_profile);
+    transition target_arch == 255u8 {
+        true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
+        false -> {
+            let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+            match |scalar_inspection|::read_with_arguments(
+                    artifact_bytes,
+                    load_limits,
+                    @mutable workspace.parameters[..],
+                    @mutable workspace.operations[..],
+                    @mutable workspace.arguments[..]
+                ) {
+                |scalar_inspection|::Inspection::Program { summary } ->
+                    match summary.entry {
+                        |semantic_prefix|::CallableEntry::Machine { id } -> {
+                            let m_idx: u64 = find_machine_index(@summary, id);
+                            transition m_idx >= 128u64 {
+                                true -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, id, selected_profile),
+                                false -> {
+                                    let entry_m: |scalar_inspection|::MachineSummary = summary.machines[m_idx];
+                                    transition !entry_m.body.ok || entry_m.body.parameter_count != 0u64 || entry_m.body.block_count != 1u64 || entry_m.body.first_block >= |scalar_body|::MAX_BLOCKS {
+                                        true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, id, selected_profile),
+                                        false -> {
+                                            let blk: |scalar_body|::ScalarBlock = summary.blocks.rows[entry_m.body.first_block];
+                                            let op_start: u64 = blk.first_op;
+                                            let op_count: u64 = blk.op_count;
+                                            transition blk.param_count != 0u64 || op_start > 64u64 || op_count > 64u64 - op_start {
+                                                true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, blk.id, selected_profile),
+                                                false -> {
+                                                    let ops_ok: bool = translate_scalar_ops(
+                                                        @workspace.operations,
+                                                        op_start,
+                                                        0u64,
+                                                        op_count,
+                                                        @mutable workspace.input_program
+                                                    );
+                                                    transition !ops_ok {
+                                                        true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_OP, op_count, selected_profile),
+                                                        false -> {
+                                                            let term_kind: u8 = match blk.exit {
+                                                                |scalar_body|::ScalarExit::Return { .. } -> |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                                                                |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::ADMIT_TERM_RETURN_UNIT,
+                                                                _ -> 0u8
+                                                            };
+                                                            let term_val: u64 = match blk.exit {
+                                                                |scalar_body|::ScalarExit::Return { value,.. } -> value,
+                                                                _ -> 0u64
+                                                            };
+                                                            transition term_kind == 0u8 {
+                                                                true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, blk.id, selected_profile),
+                                                                false -> {
+                                                                    let result_kind: u8 = match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                                                                        true -> 1u8,
+                                                                        false -> 0u8
+                                                                    };
+                                                                    workspace.input_program.target_arch = target_arch;
+                                                                    workspace.input_program.entry_machine_id = id;
+                                                                    workspace.input_program.entry_custody = |abstract_ir|::AdmittedEntryCustodyInput {
+                                                                        custody_kind: 1u32,
+                                                                        custody_package_id: 0u32,
+                                                                        trait_has_package: false,
+                                                                        trait_package_id: 0u32,
+                                                                        slot_has_boundary_schema: true,
+                                                                        slot_boundary_schema_id: 10u32,
+                                                                        trait_name_id: 10u32,
+                                                                        boundary_kind: 2u64,
+                                                                        execution_kind: 1u64,
+                                                                        semantic_declaration_hash: 1001u64,
+                                                                        machine_identity_hash: 2002u64,
+                                                                        callable_identity_hash: 3003u64
+                                                                    };
+                                                                    workspace.input_program.calling_policy = |abstract_ir|::AdmittedCallingPolicyInput {
+                                                                        has_declaration: true,
+                                                                        declaration_identifier: 42u64,
+                                                                        instance_count: 1u64,
+                                                                        declared_default_eligible: true,
+                                                                        abi_identifier: 7u64,
+                                                                        declaring_application_identifier: 100u64,
+                                                                        owner_application_identifier: 100u64,
+                                                                        has_owner_filter: false,
+                                                                        binding_kind: 0u8,
+                                                                        entry_control: 0u8,
+                                                                        syscall_immediate: 0u32,
+                                                                        settled_count: 1u64,
+                                                                        settled_abi_0: 7u64,
+                                                                        settled_target_0: (target_arch as u64) + 1u64,
+                                                                        settled_owner_0: 100u64,
+                                                                        settled_app_0: 700u64,
+                                                                        settled_abi_1: 0u64,
+                                                                        settled_target_1: 0u64,
+                                                                        settled_owner_1: 0u64,
+                                                                        settled_app_1: 0u64,
+                                                                        policy_instance_count: 0u64,
+                                                                        policy_declaring_app_0: 0u64
+                                                                    };
+                                                                    workspace.input_program.function_count = 1u64;
+                                                                    workspace.input_program.block_count = 1u64;
+                                                                    workspace.input_program.operation_count = op_count;
+                                                                    workspace.input_program.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+                                                                        machine_id: id,
+                                                                        entry_block_id: blk.id,
+                                                                        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+                                                                        parameter_count: 0u64,
+                                                                        result_kind: result_kind,
+                                                                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                                        blocks_start: 0u64,
+                                                                        blocks_len: 1u64
+                                                                    };
+                                                                    workspace.input_program.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+                                                                        block_id: blk.id,
+                                                                        scalar_param_count: 0u64,
+                                                                        structural_param_count: 0u64,
+                                                                        operations_start: 0u64,
+                                                                        operations_len: op_count,
+                                                                        terminator_kind: term_kind,
+                                                                        terminator_value_id: term_val,
+                                                                        terminator_return_kind: result_kind,
+                                                                        true_target_block: 0u64,
+                                                                        false_target_block: 0u64,
+                                                                        edge_scalar_arg_count: 0u64,
+                                                                        edge_structural_arg_count: 0u64
+                                                                    };
+                                                                    |driver|::run_canonical_native_pipeline(
+                                                                        @workspace.input_program,
+                                                                        selected_profile,
+                                                                        @mutable workspace.pipeline_workspace,
+                                                                        image_output
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> failed_bridge(BRIDGE_ERR_MISSING_ENTRY, 0u64, selected_profile)
+                    },
+                _ -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0u64, selected_profile)
+            }
+        }
+    }
+}
