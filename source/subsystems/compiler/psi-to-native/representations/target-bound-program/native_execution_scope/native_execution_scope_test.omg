@@ -97,6 +97,16 @@ public machine test_admit_and_cohort_roots()
     extra[0] = 99;
     require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra, 1, @machines, 2).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
 
+    // Duplicate machine_id in module signatures fails closed rather than picking the first row.
+    machines[2] = |nes|::ModuleMachineSig {
+        machine_id: 20,
+        scalar_param_count: 1,
+        structural_param_count: 0,
+        is_unit_result: false
+    };
+    extra[0] = 20;
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra, 1, @machines, 3).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
+
     let src_with_ec: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, true, true, 5);
     extra[0] = 20;
     require_true(|nes|::with_cohort_extra_roots(@src_with_ec, 777, @extra, 1, @machines, 2).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
@@ -247,4 +257,36 @@ public machine test_bind_target_reach_and_queries()
     other_src.root.target_profile = 1;
     other_src.adapters_digest = 601;
     require_true(|nes|::require_source(@scope, @other_src) == |nes|::NES_ERR_SOURCE_CONTEXT_MISMATCH);
+
+    // 6. Unsorted or duplicate tables on caller-constructed scopes fail closed on lookup
+    mutable bad_dir_scope: |nes|::NativeExecutionScope = scope;
+    bad_dir_scope.direct_only[0] = 30;
+    bad_dir_scope.direct_only[1] = 20;
+    bad_dir_scope.direct_only_count = 2;
+    require_true(!|nes|::permits_extended_arguments(@bad_dir_scope, 20));
+    require_true(!|nes|::permits_extended_arguments(@bad_dir_scope, 30));
+
+    mutable bad_worker_scope: |nes|::NativeExecutionScope = scope;
+    bad_worker_scope.workers[0].preparation_boundary = 200;
+    bad_worker_scope.workers[1].preparation_boundary = 100;
+    require_true(!|nes|::lookup_prepared_worker(@bad_worker_scope, 100).found);
+    bad_worker_scope.workers[0].preparation_boundary = 100;
+    bad_worker_scope.workers[1].preparation_boundary = 100;
+    require_true(!|nes|::lookup_prepared_worker(@bad_worker_scope, 100).found);
+
+    mutable bad_ret_scope: |nes|::NativeExecutionScope = scope;
+    bad_ret_scope.asm_returns[0].machine_id = 30;
+    bad_ret_scope.asm_returns[1].machine_id = 10;
+    require_true(!|nes|::lookup_assembly_call_plan(@bad_ret_scope, 10).found);
+    bad_ret_scope.asm_returns[0].machine_id = 10;
+    bad_ret_scope.asm_returns[1].machine_id = 10;
+    require_true(!|nes|::lookup_assembly_call_plan(@bad_ret_scope, 10).found);
+
+    mutable bad_hw_scope: |nes|::NativeExecutionScope = scope;
+    bad_hw_scope.asm_hw_entries[0].machine_id = 20;
+    bad_hw_scope.asm_hw_entries[1].machine_id = 10;
+    require_true(!|nes|::lookup_assembly_hardware_entry(@bad_hw_scope, 10).found);
+    bad_hw_scope.asm_hw_entries[0].machine_id = 10;
+    bad_hw_scope.asm_hw_entries[1].machine_id = 10;
+    require_true(!|nes|::lookup_assembly_hardware_entry(@bad_hw_scope, 10).found);
 }

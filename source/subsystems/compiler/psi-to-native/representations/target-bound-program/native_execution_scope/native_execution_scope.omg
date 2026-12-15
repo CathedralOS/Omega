@@ -508,6 +508,24 @@ machine workers_is_sorted(
     }
 }
 
+machine workers_is_strictly_sorted(
+    arr: @[PreparedWorkerRow; 16],
+    i: u64,
+    n: u64
+) -> bool
+    requires i <= n && n <= 16
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match i > 0 && arr[i].preparation_boundary <= arr[i - 1].preparation_boundary {
+                true -> false,
+                _ -> workers_is_strictly_sorted(arr, i + 1, n)
+            },
+        _ -> true
+    }
+}
+
 machine worker_heap_sift_down(
     arr: @mutable [PreparedWorkerRow; 16],
     root_index: u64,
@@ -839,19 +857,25 @@ machine find_module_machine(
     arr: @[ModuleMachineSig; 32],
     i: u64,
     n: u64,
-    mid: u64
+    mid: u64,
+    found_count: u64,
+    found_idx: u64
 ) -> u64
-    requires i <= n && n <= 32
+    requires i <= n && n <= 32 && found_count <= i && found_idx <= 32
     ensures result <= 32
     terminates by n - i
 {
     transition i < n {
         true ->
             match arr[i].machine_id == mid {
-                true -> i,
-                _ -> find_module_machine(arr, i + 1, n, mid)
+                true -> find_module_machine(arr, i + 1, n, mid, found_count + 1, i),
+                _ -> find_module_machine(arr, i + 1, n, mid, found_count, found_idx)
             },
-        _ -> 32
+        _ ->
+            match found_count == 1 {
+                true -> found_idx,
+                _ -> 32
+            }
     }
 }
 
@@ -867,7 +891,7 @@ machine validate_cohort_roots_loop(
 {
     transition i < n {
         true -> {
-            let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[i]);
+            let m_idx: u64 = find_module_machine(machines, 0, m_n, roots[i], 0, 32);
             match m_idx >= m_n {
                 true -> NES_ERR_COHORT_MACHINE_ABSENT,
                 _ -> {
@@ -1051,19 +1075,15 @@ public machine permits_extended_arguments(
     scope: @NativeExecutionScope,
     machine_id: u64
 ) -> bool {
-    scope.status == NES_OK && scope.program_entry && scope.direct_only_count <= MAX_PLANS && bsearch_u64_16(
-        @scope.direct_only,
-        0,
-        scope.direct_only_count,
-        machine_id
-    )
+    scope.status == NES_OK && scope.program_entry && scope.direct_only_count <= MAX_PLANS && u64_16_is_sorted(@scope.direct_only, 0, scope.direct_only_count)
+        && bsearch_u64_16(@scope.direct_only, 0, scope.direct_only_count, machine_id)
 }
 
 public machine lookup_prepared_worker(
     scope: @NativeExecutionScope,
     boundary_id: u64
 ) -> LookupU64 {
-    match scope.status == NES_OK && scope.worker_count <= MAX_WORKERS {
+    match scope.status == NES_OK && scope.worker_count <= MAX_WORKERS && workers_is_strictly_sorted(@scope.workers, 0, scope.worker_count) {
         false -> LookupU64 { found: false, value: 0 },
         true -> {
             let idx: u64 = bsearch_worker(@scope.workers, 0, scope.worker_count, boundary_id);
@@ -1079,7 +1099,11 @@ public machine lookup_assembly_call_plan(
     scope: @NativeExecutionScope,
     machine_id: u64
 ) -> LookupU64 {
-    match scope.status == NES_OK && scope.asm_return_count <= MAX_PLANS {
+    match scope.status == NES_OK && scope.asm_return_count <= MAX_PLANS && asm_ret_is_sorted(@scope.asm_returns, 0, scope.asm_return_count) && !asm_ret_has_duplicates(
+            @scope.asm_returns,
+            0,
+            scope.asm_return_count
+        ) {
         false -> LookupU64 { found: false, value: 0 },
         true -> {
             let idx: u64 = bsearch_asm_ret(@scope.asm_returns, 0, scope.asm_return_count, machine_id);
@@ -1095,7 +1119,11 @@ public machine lookup_assembly_hardware_entry(
     scope: @NativeExecutionScope,
     machine_id: u64
 ) -> LookupU64 {
-    match scope.status == NES_OK && scope.asm_hw_count <= MAX_PLANS {
+    match scope.status == NES_OK && scope.asm_hw_count <= MAX_PLANS && asm_hw_is_sorted(@scope.asm_hw_entries, 0, scope.asm_hw_count) && !asm_hw_has_duplicates(
+            @scope.asm_hw_entries,
+            0,
+            scope.asm_hw_count
+        ) {
         false -> LookupU64 { found: false, value: 0 },
         true -> {
             let idx: u64 = bsearch_asm_hw(@scope.asm_hw_entries, 0, scope.asm_hw_count, machine_id);
