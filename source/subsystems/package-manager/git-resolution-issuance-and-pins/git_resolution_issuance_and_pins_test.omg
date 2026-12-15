@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -197,4 +196,68 @@ public machine test_git_acquisition_pin_transport_fail_fast()
     // Revision mismatch -> rejected
     let rev_miss: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(1u64, 1u64, true, true, true, false);
     assert_true(!rev_miss.matched);
+}
+
+public machine test_unknown_alg_and_invalid_transport_fail_closed()
+    satisfies GitResolutionIssuanceAndPinsTests::run
+    crashes? Trap
+{
+    // Unknown OID hash algorithm (3) fails closed with CUSTODY_INVALID_OID.
+    let bad_commit_alg: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
+        3u64,
+        3u64,
+        true,
+        3u64,
+        false,
+        false,
+        3u64,
+        true,
+        true,
+        1u64,
+        10u64,
+        10u64,
+        100u64
+    );
+    assert_true(bad_commit_alg.err == |grip|::CUSTODY_INVALID_OID && bad_commit_alg.oid_scans == 1u64);
+
+    let bad_tree_alg: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
+        |grip|::ALG_SHA256,
+        9u64,
+        true,
+        9u64,
+        false,
+        false,
+        |grip|::ALG_SHA256,
+        true,
+        true,
+        1u64,
+        10u64,
+        10u64,
+        100u64
+    );
+    assert_true(bad_tree_alg.err == |grip|::CUSTODY_INVALID_OID && bad_tree_alg.oid_scans == 2u64);
+
+    let bad_mat_alg: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
+        |grip|::ALG_SHA256,
+        |grip|::ALG_SHA256,
+        false,
+        9u64,
+        true,
+        true,
+        |grip|::ALG_SHA256,
+        true,
+        true,
+        1u64,
+        10u64,
+        10u64,
+        100u64
+    );
+    assert_true(bad_mat_alg.err == |grip|::CUSTODY_INVALID_OID && bad_mat_alg.oid_scans == 3u64);
+
+    // Invalid transport profiles (0 or >= 4) fail fast without string compares even when equal.
+    let zero_transport: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(0u64, 0u64, true, true, true, true);
+    assert_true(!zero_transport.matched && zero_transport.string_compares == 0u64);
+
+    let high_transport: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(4u64, 4u64, true, true, true, true);
+    assert_true(!high_transport.matched && high_transport.string_compares == 0u64);
 }

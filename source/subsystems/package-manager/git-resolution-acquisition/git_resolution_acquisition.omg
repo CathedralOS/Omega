@@ -49,15 +49,21 @@ public machine should_fetch_on_inspect(
     selection_kind == SEL_ORDINARY_FLOATING && (!cache_entry_existed || !rev_is_oid)
 }
 
+machine is_valid_selection(
+    selection_kind: u64
+) -> bool {
+    selection_kind <= SEL_EXACT_ALLOW_FETCH
+}
+
 public machine plan_missing_cache_entry(
     selection_kind: u64
 ) -> u64 {
     transition (selection_kind == SEL_ORDINARY_PINNED) {
         true -> MISSING_ERR_PINNED_ABSENT,
         false -> {
-            transition (selection_kind == SEL_EXACT_OFFLINE) {
-                true -> MISSING_ERR_OFFLINE_UNAVAILABLE,
-                false -> MISSING_CREATE_NEW
+            transition (selection_kind == SEL_ORDINARY_FLOATING || selection_kind == SEL_EXACT_ALLOW_FETCH) {
+                true -> MISSING_CREATE_NEW,
+                false -> MISSING_ERR_OFFLINE_UNAVAILABLE
             }
         }
     }
@@ -70,9 +76,9 @@ public machine plan_error_preservation(
     may_preserve: bool,
     repo_still_healthy: bool
 ) -> PreservationPlan {
-    transition (namespace_ok) {
-        false -> PreservationPlan { action: INVALIDATE_CACHE_ENTRY, reopened_repository: false },
-        true -> {
+    transition (!is_valid_selection(selection_kind) || !namespace_ok) {
+        true -> PreservationPlan { action: INVALIDATE_CACHE_ENTRY, reopened_repository: false },
+        false -> {
             let is_exact: bool = selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH;
             transition (is_exact && is_exact_unavailable) {
                 true -> PreservationPlan {
@@ -108,45 +114,54 @@ public machine plan_git_cache_acquisition(
     post_namespace_ok: bool,
     preserve_on_err: bool
 ) -> AcquisitionOutcome {
-    let effective_existed: bool = entry_existed && !(permits_new_acquisition(selection_kind) && incomplete_discarded);
-    transition (effective_existed) {
+    transition (!is_valid_selection(selection_kind)) {
+        true -> AcquisitionOutcome {
+                status: ACQ_ERR_OFFLINE_UNAVAILABLE,
+                pre_inspect_lock_checks: 0u64,
+                invalidated_entry: false
+            },
         false -> {
-            let missing_plan: u64 = plan_missing_cache_entry(selection_kind);
-            transition (missing_plan == MISSING_ERR_PINNED_ABSENT) {
-                true -> AcquisitionOutcome {
-                        status: ACQ_ERR_PINNED_ABSENT,
-                        pre_inspect_lock_checks: 0u64,
-                        invalidated_entry: false
-                    },
+            let effective_existed: bool = entry_existed && !(permits_new_acquisition(selection_kind) && incomplete_discarded);
+            transition (effective_existed) {
                 false -> {
-                    transition (missing_plan == MISSING_ERR_OFFLINE_UNAVAILABLE) {
+                    let missing_plan: u64 = plan_missing_cache_entry(selection_kind);
+                    transition (missing_plan == MISSING_ERR_PINNED_ABSENT) {
                         true -> AcquisitionOutcome {
-                                status: ACQ_ERR_OFFLINE_UNAVAILABLE,
+                                status: ACQ_ERR_PINNED_ABSENT,
                                 pre_inspect_lock_checks: 0u64,
                                 invalidated_entry: false
                             },
                         false -> {
-                            transition (!open_or_create_ok || !lock_verified_ok) {
+                            transition (missing_plan == MISSING_ERR_OFFLINE_UNAVAILABLE) {
                                 true -> AcquisitionOutcome {
-                                        status: ACQ_ERR_NAMESPACE_DRIFT,
-                                        pre_inspect_lock_checks: 1u64,
+                                        status: ACQ_ERR_OFFLINE_UNAVAILABLE,
+                                        pre_inspect_lock_checks: 0u64,
                                         invalidated_entry: false
                                     },
-                                false -> finalize_inspect_outcome(inspect_ok, post_namespace_ok, preserve_on_err)
+                                false -> {
+                                    transition (!open_or_create_ok || !lock_verified_ok) {
+                                        true -> AcquisitionOutcome {
+                                                status: ACQ_ERR_NAMESPACE_DRIFT,
+                                                pre_inspect_lock_checks: 1u64,
+                                                invalidated_entry: false
+                                            },
+                                        false -> finalize_inspect_outcome(inspect_ok, post_namespace_ok, preserve_on_err)
+                                    }
+                                }
                             }
                         }
                     }
+                },
+                true -> {
+                    transition (!open_or_create_ok || !lock_verified_ok) {
+                        true -> AcquisitionOutcome {
+                                status: ACQ_ERR_INVALIDATED,
+                                pre_inspect_lock_checks: 1u64,
+                                invalidated_entry: true
+                            },
+                        false -> finalize_inspect_outcome(inspect_ok, post_namespace_ok, preserve_on_err)
+                    }
                 }
-            }
-        },
-        true -> {
-            transition (!open_or_create_ok || !lock_verified_ok) {
-                true -> AcquisitionOutcome {
-                        status: ACQ_ERR_INVALIDATED,
-                        pre_inspect_lock_checks: 1u64,
-                        invalidated_entry: true
-                    },
-                false -> finalize_inspect_outcome(inspect_ok, post_namespace_ok, preserve_on_err)
             }
         }
     }
