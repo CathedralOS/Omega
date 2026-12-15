@@ -470,12 +470,12 @@ machine select_single_operation(
                                                                     };
                                                                     opcode = match op_kind == |abstract_ir|::ADMIT_OP_BIT_OR {
                                                                         true ->
-                                                                            match use_imm {
+                                                                            match operation.has_immediate {
                                                                                 true -> |selected_ir|::SEL_OP_OR_RI,
                                                                                 false -> |selected_ir|::SEL_OP_OR_RR
                                                                             },
                                                                         false ->
-                                                                            match use_imm {
+                                                                            match operation.has_immediate {
                                                                                 true -> |selected_ir|::SEL_OP_XOR_RI,
                                                                                 false -> |selected_ir|::SEL_OP_XOR_RR
                                                                             }
