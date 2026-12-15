@@ -29,6 +29,7 @@ use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable_contract;
 use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
 use module_inspection.omg as mi;
 use closed_module.omg as closed;
+use envelope.omg;
 use {psi_publication_records}/published_entry.omg as publication;
 
 const SIGN_BIT_U64: u64 = 9223372036854775808u64;
@@ -5906,6 +5907,60 @@ public machine synchronization_free(
             scan_machines_sync(semantic, machines, false, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
             stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && !stats.has_slots
         }
+    }
+}
+
+// Stage 07 publishes a local program without an installer. Reopen the
+// exact output, including dormant machines, before creating local custody.
+// No report, caller-supplied catalog or earlier admission can stand in for it.
+public data LocalPublication {
+    case Refused;
+    case Admitted(module: |closed|::ClosedTerminalModuleMeta);
+}
+
+machine local_declarations(
+    counts: @|catalog|::ModuleSectionCounts
+) -> bool {
+    counts.service_count == 0 && counts.boundary_machine_count == 0 && counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0
+        && counts.boundary_envelope_count == 0 && counts.provider_selection_count == 0 && counts.provider_export_count == 0 && counts.external_provider_count == 0
+        && counts.provider_candidate_count == 0 && counts.provider_instance_requirements_count == 0 && counts.callable_descriptor_count == 0
+}
+
+public machine admit_local_publication(
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64
+) -> LocalPublication {
+    mutable identities: [|prefix|::IdentitySlot; 8192];
+    mutable declarations: [u8; 65536];
+    mutable metadata: |publication|::PublishedEntryMetadata;
+    mutable tables: |catalog|::ModuleCatalogTables;
+    match |mi|::read(bytes, |closed|::default_load_limits(), @mutable identities[..], @mutable declarations[..], @mutable metadata, @mutable tables) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let len: u64 = summary.sections.semantic_len;
+            let selected: u64 = match summary.entry {
+                |prefix|::CallableEntry::Machine { id } -> id,
+                _ -> 0u64
+            };
+            let identity: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
+                vocabulary_marker: summary.identity.vocabulary_marker,
+                program_fingerprint: summary.identity.program_fingerprint
+            };
+            transition {
+                summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> LocalPublication::Refused,
+                start > bytes.length || len == 0 || len > bytes.length - start -> LocalPublication::Refused,
+                entry == 0 || selected != entry || summary.counts.machine_count != machines -> LocalPublication::Refused,
+                !|closed|::psi_identity_eq(@identity, expected) || !local_declarations(@summary.counts) -> LocalPublication::Refused,
+                !synchronization_free(@bytes[start..start + len], @summary, @tables) -> LocalPublication::Refused,
+                _ -> {
+                    let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
+                    LocalPublication::Admitted { module: |closed|::closed_local(identity, scope, start, len) }
+                }
+            }
+        },
+        _ -> LocalPublication::Refused
     }
 }
 

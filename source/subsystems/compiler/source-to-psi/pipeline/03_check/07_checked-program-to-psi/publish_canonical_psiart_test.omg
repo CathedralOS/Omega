@@ -1,5 +1,6 @@
 use publish_canonical_psiart.omg as canonical_stage07;
 use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/module_psi_report.omg as report;
 use {psi_artifact_codec}/scalar_inspection.omg;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/structural_operation_encode.omg as structural;
@@ -113,6 +114,19 @@ machine build_constant_add_program(
     program.machine_count = 1u32;
 }
 
+machine local_admission(
+    bytes: @[u8],
+    expected: @|closed_module|::TerminalPsiIdentity,
+    entry: u64,
+    count: u64
+) -> bool {
+    match |report|::admit_local_publication(bytes, expected, entry, count) {
+        |report|::LocalPublication::Refused -> false,
+        |report|::LocalPublication::Admitted { module } ->
+            |closed_module|::psi_identity_eq(@module.identity, expected) && |closed_module|::closed_is_portable(@module)
+    }
+}
+
 public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     bufs: @mutable CanonicalPsiartTestBufs
 )
@@ -205,6 +219,18 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     require_ok(first_pub.result.entry_machine_id == 1u64 && first_pub.result.machine_count == 1u64);
     require_ok(|closed_module|::closed_is_portable(@first_pub.closed_module));
 
+    // Replay the publication decision on the very same bytes. A previous
+    // success must not cover another root, roster or semantic identity.
+    let identity: |closed_module|::TerminalPsiIdentity = first_pub.closed_module.identity;
+    let n: u64 = first_pub.result.written;
+    require_ok(local_admission(@bufs.out_bytes[..n], @identity, 1, 1));
+    require_ok(!local_admission(@bufs.out_bytes[..n], @identity, 2, 1));
+    require_ok(!local_admission(@bufs.out_bytes[..n], @identity, 1, 2));
+    require_ok(!local_admission(@bufs.out_bytes[..n - 1], @identity, 1, 1));
+    mutable changed: |closed_module|::TerminalPsiIdentity = identity;
+    changed.program_fingerprint[31] = changed.program_fingerprint[31] ^ 1u8;
+    require_ok(!local_admission(@bufs.out_bytes[..n], @changed, 1, 1));
+
     // Determinism check: publishing again yields identical bytes and identical BLAKE3 fingerprint.
     let second_pub: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
         @resolved,
@@ -243,6 +269,7 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     // Negative twin 5: tampering with sealed PSIART bytes fails closed during verification.
     let saved_byte: u8 = bufs.out_bytes[24u64];
     bufs.out_bytes[24u64] = saved_byte ^ 255u8;
+    require_ok(!local_admission(@bufs.out_bytes[..n], @identity, 1, 1));
     let tampered_check: |canonical_stage07|::CanonicalPsiClosedVerification = |canonical_stage07|::verify_canonical_psiart_closed_module(
         @bufs.out_bytes[0u64..first_pub.result.written],
         load_limits,

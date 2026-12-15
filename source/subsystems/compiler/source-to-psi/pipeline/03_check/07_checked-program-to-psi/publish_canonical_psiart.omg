@@ -9,6 +9,7 @@
 use {psi_artifact_codec}/canonical_publish.omg;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/module_psi_report.omg as report;
 use {psi_artifact_codec}/scalar_inspection.omg;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/structural_operation_encode.omg as structural;
@@ -1064,29 +1065,19 @@ public machine publish_for_entry(
                                                     transition !published.ok || published.written == 0u64 || published.written > output.length {
                                                         true -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
                                                         false -> {
-                                                            let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-                                                            let decoded_envelope: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(
-                                                                @output[0u64..published.written],
-                                                                load_limits
-                                                            );
-                                                            transition decoded_envelope.status != |artifact_envelope|::ENV_OK || decoded_envelope.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER
-                                                                    || !decoded_envelope.slices.has_publication {
-                                                                true -> failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
-                                                                false -> {
-                                                                    let semantic_identity: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
-                                                                        vocabulary_marker: VOCABULARY_MARKER_V4,
-                                                                        program_fingerprint: published.fingerprint
-                                                                    };
-                                                                    let portable_scope: |closed_module|::InvocationCodeScope = |closed_module|::InvocationCodeScope {
-                                                                        has_scope: false,
-                                                                        owner_token: 0u64
-                                                                    };
-                                                                    let closed_meta: |closed_module|::ClosedTerminalModuleMeta = |closed_module|::closed_local(
-                                                                        semantic_identity,
-                                                                        portable_scope,
-                                                                        decoded_envelope.slices.semantic_start,
-                                                                        decoded_envelope.slices.semantic_len
-                                                                    );
+                                                            let expected: |closed_module|::TerminalPsiIdentity = |closed_module|::TerminalPsiIdentity {
+                                                                vocabulary_marker: VOCABULARY_MARKER_V4,
+                                                                program_fingerprint: published.fingerprint
+                                                            };
+                                                            match |report|::admit_local_publication(
+                                                                    @output[..published.written],
+                                                                    @expected,
+                                                                    entry_id,
+                                                                    machine_count
+                                                                ) {
+                                                                |report|::LocalPublication::Refused ->
+                                                                    failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, entry_id, machine_count),
+                                                                |report|::LocalPublication::Admitted { module } ->
                                                                     CanonicalPsiCustodyPublishResult {
                                                                         result: CanonicalPsiPublishResult {
                                                                             ok: true,
@@ -1096,9 +1087,8 @@ public machine publish_for_entry(
                                                                             machine_count: machine_count
                                                                         },
                                                                         fingerprint: published.fingerprint,
-                                                                        closed_module: closed_meta
+                                                                        closed_module: module
                                                                     }
-                                                                }
                                                             }
                                                         }
                                                     }
