@@ -1,6 +1,7 @@
 // Checked signatures select the lanes. Never recover argument types from wire widths.
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use field_projection.omg as projection;
 use {psi_artifact_codec}/canonical_publish.omg as codec;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as calling;
@@ -53,7 +54,7 @@ public machine append(
     program: @|ir|::LoweredProgram,
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
-    places: @[u64],
+    places: @[|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput,
     rows: Arguments,
     index: u64
@@ -119,47 +120,27 @@ machine scalar_argument(
     }
 }
 
-// A boundary receives the access granted by the formal, even when the
-// caller holds a stronger loan. Its place keeps the declared storage ID.
-machine parameter_storage(
-    input: @|codec|::CanonicalPublishInput,
-    place: u64,
-    access: u8,
-    count: u64
-) -> u64
-    terminates by count
-{
-    transition {
-        count == 0 || count > input.structural_params.length -> 0,
-        input.structural_params[count - 1].place_id != place -> parameter_storage(input, place, access, count - 1),
-        input.structural_params[count - 1].access == access || input.structural_params[count - 1].access == |tags|::ACCESS_MUTABLE_BORROW ->
-            input.structural_params[count - 1].structural_type,
-        _ -> 0
-    }
-}
-
+// The formal chooses the access granted by this call. A shared
+// reborrow never upgrades the caller's original loan.
 machine borrow(
     typed: @|types|::TypedSyntaxSideTable,
     ty: u32,
-    place: u64,
+    place: |projection|::Place,
     rows: Arguments,
     declare: bool,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
-    let access: u8 = match |types|::type_data_b(@typed.pool, ty) {
-        |types|::REF_ACCESS_SHARED -> |tags|::ACCESS_SHARED_BORROW,
-        |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
-        _ -> 0
-    };
+    let access: u8 = |projection|::borrow_access(|types|::type_data_b(@typed.pool, ty));
     let at: u64 = input.struct_arg_count;
     let param: u64 = input.boundary_struct_param_count;
     let position: u64 = param -| rows.first_param;
     transition {
-        place == 0 || access == 0 || |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_REFERENCE -> false,
+        place.id == 0 || access == 0 || |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_REFERENCE -> false,
+        place.access != access && place.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
         at >= input.struct_args.length || at -| rows.first_struct >= 16 -> false,
         declare && (param >= input.boundary_struct_params.length || position >= |codec|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS) -> false,
         _ -> {
-            let id: u64 = parameter_storage(input, place, access, input.structural_param_count);
+            let id: u64 = place.storage;
             transition id > 0 && id <= input.structural_type_count && id <= input.structural_types.length {
                 false -> false,
                 true -> {
@@ -176,7 +157,12 @@ machine borrow(
                         },
                         false -> {}
                     };
-                    input.struct_args[at] = |codec|::PublishedStructArg { place_id: place, access: access, .. };
+                    input.struct_args[at] = |codec|::PublishedStructArg {
+                        place_id: place.id,
+                        access: access,
+                        first_seg: place.first_seg,
+                        seg_count: place.seg_count
+                    };
                     input.struct_arg_count = at + 1;
                     true
                 }
@@ -261,7 +247,7 @@ public machine direct(
     result: |scalar|::ScalarValue,
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
-    places: @[u64],
+    places: @[|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool
     requires slot < program.insts.length

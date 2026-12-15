@@ -2,6 +2,7 @@
 // records operands in declaration order. Pair that roster with the exact
 // fields emitted by storage_types, including the selected case's slice.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use field_projection.omg as projection;
 use {psi_artifact_codec}/canonical_publish.omg as codec;
 use {psi_artifact_wire}/structural_operation_encode.omg as structural;
 use {psi_declaration_encoding}/tags.omg;
@@ -78,7 +79,7 @@ public machine establish(
     producer: u64,
     slot: u64,
     values: @[u64],
-    places: @[u64],
+    places: @[|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     let at: u64 = storage -| 1;
@@ -105,7 +106,7 @@ machine append_fields(
     program: @|ir|::LoweredProgram,
     slot: u64,
     values: @[u64],
-    places: @[u64],
+    places: @[|projection|::Place],
     fields: Roster,
     input: @mutable |codec|::CanonicalPublishInput,
     first: u64,
@@ -128,7 +129,7 @@ machine append_fields(
             transition {
                 key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
                 ty == |types|::TYPE_NONE || program.insts[id - 1].type_id != ty -> false,
-                !append_value(input, key, values[id - 1], places[id - 1], target) -> false,
+                !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,
                 _ -> append_fields(program, slot, values, places, fields, input, first + 1, i + 1)
             }
         }

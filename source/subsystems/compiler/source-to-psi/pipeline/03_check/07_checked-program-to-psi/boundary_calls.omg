@@ -4,6 +4,7 @@
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use field_projection.omg as projection;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_artifact_codec}/canonical_publish.omg as codec;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
@@ -93,7 +94,7 @@ public machine emit(
     result: |scalar|::ScalarValue,
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
-    places: @[u64],
+    places: @[|projection|::Place],
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool

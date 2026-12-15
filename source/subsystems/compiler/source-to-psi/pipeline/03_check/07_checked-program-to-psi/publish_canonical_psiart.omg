@@ -100,8 +100,8 @@ public data CanonicalPsiPublishWorkspace {
     boundaries: |boundary_calls|::Catalog;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
-    value_places: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
-    local_places: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
+    value_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS];
+    local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
     val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
     val_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS];
     local_val: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
@@ -343,7 +343,7 @@ machine is_local_integer(
 }
 
 machine reset_value_remap(
-    places: @mutable [u64; |lowered_ir|::MAX_LOWERED_INSTS],
+    places: @mutable [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS],
     remap: @mutable [u64; |lowered_ir|::MAX_LOWERED_INSTS],
     value_types: @mutable [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS],
     index: u64
@@ -353,7 +353,7 @@ machine reset_value_remap(
 {
     transition index < |lowered_ir|::MAX_LOWERED_INSTS {
         true -> {
-            places[index] = 0;
+            places[index] = |projection|::Place { .. };
             remap[index] = 0u64;
             value_types[index] = |scalar_body|::unknown_type();
             reset_value_remap(places, remap, value_types, index + 1u64)
@@ -363,7 +363,7 @@ machine reset_value_remap(
 }
 
 machine reset_local_bindings(
-    places: @mutable [u64; |lowered_ir|::MAX_LOWERED_LOCALS],
+    places: @mutable [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS],
     local_values: @mutable [u64; |lowered_ir|::MAX_LOWERED_LOCALS],
     local_types: @mutable [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_LOCALS],
     index: u64
@@ -373,7 +373,7 @@ machine reset_local_bindings(
 {
     transition index < |lowered_ir|::MAX_LOWERED_LOCALS {
         true -> {
-            places[index] = 0;
+            places[index] = |projection|::Place { .. };
             local_values[index] = 0u64;
             local_types[index] = |scalar_body|::unknown_type();
             reset_local_bindings(places, local_values, local_types, index + 1u64)
@@ -706,7 +706,7 @@ machine writable_record_root(
         false -> false,
         true -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[id - 1];
-            local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1] == place
+            local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1].id == place
         }
     }
 }
@@ -735,7 +735,7 @@ machine replacement_place(
                     transition {
                         row.owns_linear_claim || !row.descriptor_cleanup -> 0,
                         row.multiplicity == |declaration|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |declaration|::MULTIPLICITY_AFFINE ->
-                            workspace.value_places[id - 1],
+                            |projection|::whole(workspace.value_places[id - 1]),
                         _ -> 0
                     }
                 }
@@ -762,7 +762,7 @@ machine emit_field(
     transition {
         !valid || path.count == 0 || root >= program.insts.length || root >= workspace.value_places.length -> invalid,
         _ -> {
-            let place: u64 = workspace.value_places[root];
+            let place: u64 = |projection|::whole(workspace.value_places[root]);
             let source: u32 = program.insts[root].type_id;
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
             let stored: u64 = lookup_remapped_value(@workspace.val_remap, inst.arg_b);
@@ -892,6 +892,23 @@ machine emit_place(
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
         inst.op == |lowered_ir|::OP_FIELD_READ || inst.op == |lowered_ir|::OP_FIELD_WRITE -> emit_field(typed, program, slot, state, workspace),
+        inst.op == |lowered_ir|::OP_BORROW -> {
+            let loan: |projection|::Place = |projection|::lend(
+                typed,
+                program,
+                @workspace.storage_types,
+                @workspace.value_places[..],
+                slot,
+                @mutable workspace.input
+            );
+            transition loan.id == 0 {
+                true -> invalid,
+                false -> {
+                    workspace.value_places[slot] = loan;
+                    state
+                }
+            }
+        },
         inst.op == |lowered_ir|::OP_CONST_BYTES -> {
             let end: u64 = a + b;
             let ty: u32 = inst.type_id;
@@ -913,7 +930,7 @@ machine emit_place(
                         false -> block_state_error(CANONICAL_PUB_CAPACITY),
                         true -> {
                             workspace.byte_literal_count = ordinal + 1u32;
-                            workspace.value_places[slot] = place;
+                            workspace.value_places[slot] = |projection|::Place { id: place, .. };
                             block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
                         }
                     }
@@ -951,7 +968,7 @@ machine emit_place(
                             transition place > 0 {
                                 false -> invalid,
                                 true -> {
-                                    workspace.value_places[slot] = place;
+                                    workspace.value_places[slot] = |projection|::Place { id: place, .. };
                                     block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
                                 }
                             }
@@ -974,7 +991,7 @@ machine emit_place(
                     transition place > 0 {
                         false -> block_state_error(CANONICAL_PUB_CAPACITY),
                         true -> {
-                            workspace.value_places[slot] = place;
+                            workspace.value_places[slot] = |projection|::Place { id: place, .. };
                             block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
                         }
                     }
@@ -987,7 +1004,7 @@ machine emit_place(
                 _ -> {
                     let collection: u32 = program.insts[a - 1].type_id;
                     let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
-                    let place: u64 = workspace.value_places[a - 1];
+                    let place: u64 = |projection|::whole(workspace.value_places[a - 1]);
                     let in_bounds: bool = match |typed_table|::array_length(@typed.pool, collection) {
                         |typed_table|::FixedArrayLength::Literal { value } -> index.imm_u64 < value,
                         _ -> false
@@ -1028,7 +1045,7 @@ machine emit_place(
                         b == 0 || b > slot -> invalid,
                         _ -> {
                             let source: u64 = b - 1;
-                            let place: u64 = workspace.value_places[source];
+                            let place: |projection|::Place = workspace.value_places[source];
                             let record: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_DATA;
                             let producer: u8 = program.insts[source].op;
                             let fresh: bool = match {
@@ -1036,7 +1053,7 @@ machine emit_place(
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
-                            transition fresh && program.insts[source].type_id == local.type_id && place != 0 && workspace.local_places[a - 1] == 0 {
+                            transition fresh && program.insts[source].type_id == local.type_id && place.id != 0 && workspace.local_places[a - 1].id == 0 {
                                 false -> invalid,
                                 true -> {
                                     workspace.local_places[a - 1] = place;
@@ -1046,7 +1063,7 @@ machine emit_place(
                         }
                     }
                 },
-                (inst.op == |lowered_ir|::OP_PARAM || inst.op == |lowered_ir|::OP_LOAD_LOCAL) && workspace.local_places[a - 1] != 0 -> {
+                (inst.op == |lowered_ir|::OP_PARAM || inst.op == |lowered_ir|::OP_LOAD_LOCAL) && workspace.local_places[a - 1].id != 0 -> {
                     workspace.value_places[slot] = workspace.local_places[a - 1];
                     state
                 },
@@ -1457,7 +1474,7 @@ public machine publish_for_entry(
         transition {
             offset == count -> CANONICAL_PUB_OK,
             _ -> {
-                let storage: bool = workspace.local_places[base + offset] != 0;
+                let storage: bool = workspace.local_places[base + offset].id != 0;
                 transition |canonical_publish|::push_parameter_order(@mutable workspace.input, storage) {
                     true -> emit_order(base, offset + 1, count, workspace),
                     false -> CANONICAL_PUB_CAPACITY
@@ -1506,7 +1523,7 @@ public machine publish_for_entry(
                     |storage|::Declaration::Full -> CANONICAL_PUB_CAPACITY,
                     |storage|::Declaration::Ready { id } -> {
                         let place: u64 = |canonical_publish|::push_parameter_place(@mutable workspace.input, first, id, access, local.is_mutable);
-                        workspace.local_places[slot] = place;
+                        workspace.local_places[slot] = |projection|::Place { id: place, storage: id, access: access, .. };
                         match place == 0 {
                             true -> CANONICAL_PUB_CAPACITY,
                             false -> CANONICAL_PUB_OK
@@ -1886,7 +1903,7 @@ public machine publish_for_entry(
                     false -> 0u8
                 };
                 match {
-                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_CONST_BYTES || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(resolved, typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true ->
