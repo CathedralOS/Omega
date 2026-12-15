@@ -1748,6 +1748,23 @@ machine take(n: u8, ok: bool) -> u8 { transition ok { true -> n, _ -> 7 } }
 
 def verify_shared_offsets(native: Path, rebuilt: Path) -> None:
     """Use the full register range and larger offsets on both sides of calls."""
+    # Slot zero is already addressed by FP. A forwarded record first
+    # loads the reference, while an owned record still needs its address.
+    for source, load in (
+        (b"machine main() -> u8 { let x: u8 = 42; x }", 0),
+        (b"machine take(head: u8, tail: u8) -> u8 { transition tail == 7 { true -> head, _ -> 0 } } "
+         b"machine main() -> u8 { take(42, 7) }", 0),
+        (b"data Cell { v: u8; } machine get(c: @Cell) -> u8 { c.v } "
+         b"machine main() -> u8 { mutable c: Cell; c.v = 42; get(@c) }", 1),
+    ):
+        data = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=data, capture_output=True, timeout=30)
+            assert result.returncode == 0 and not result.stderr
+            assert bytes((11, 254, 0)) in result.stdout
+            assert bytes((10, load, 254)) in result.stdout
+            assert run_alpha_native(result.stdout) == (42, b"")
+
     def packet(arity: int) -> bytes:
         parameters = ", ".join(f"v{index}: u8" for index in range(arity))
         arguments = ", ".join(str(index + 1) for index in range(arity))

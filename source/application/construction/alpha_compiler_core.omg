@@ -775,6 +775,22 @@ public machine emit_pop(
     emit_rr(st, OP_LOAD, reg, REG_SP);
 }
 
+// Only loads and stores can use FP as their address operand. Code
+// that adds an offset to an address still needs its own scratch copy.
+public machine slot_operand(
+    st: @mutable CompilerState,
+    scratch: u8,
+    off: u64
+) -> u8 {
+    transition off == 0 {
+        true -> REG_FP,
+        _ -> {
+            emit_slot_addr(st, scratch, off);
+            scratch
+        }
+    }
+}
+
 public machine emit_slot_addr(
     st: @mutable CompilerState,
     dst: u8,
@@ -833,8 +849,8 @@ public machine emit_struct_base(
             emit_slot_addr(st, dst, var_off);
         },
         _ -> {
-            emit_slot_addr(st, dst, var_off);
-            emit_rr(st, OP_LOAD, dst, dst);
+            let slot_reg: u8 = slot_operand(st, dst, var_off);
+            emit_rr(st, OP_LOAD, dst, slot_reg);
         }
     };
 }
@@ -849,8 +865,8 @@ machine emit_pop_args(
         true -> {
             let idx: u64 = count - 1;
             emit_pop(st, 0);
-            emit_slot_addr(st, 1, ((idx as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping);
-            emit_rr(st, OP_STORE, 1, 0);
+            let slot_reg: u8 = slot_operand(st, 1, ((idx as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping);
+            emit_rr(st, OP_STORE, slot_reg, 0);
             emit_pop_args(st, idx)
         },
         _ -> {}
