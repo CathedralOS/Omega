@@ -126,6 +126,24 @@ public machine is_reading_borrow(
     access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_MUTABLE_BORROW
 }
 
+public machine is_valid_borrow_access(
+    access: u8
+) -> bool {
+    access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_MUTABLE_BORROW || access == |stc|::ACCESS_WRITE_ONLY_BORROW
+}
+
+public machine is_valid_access(
+    access: u8
+) -> bool {
+    access == |stc|::ACCESS_OWNED || is_valid_borrow_access(access)
+}
+
+public machine is_valid_scalar_code(
+    code: u8
+) -> bool {
+    code >= SCALAR_U8 && code <= SCALAR_BOOL
+}
+
 // Unique lookup by StructuralTypeId: returns found=true iff exactly one declaration matches.
 public machine unique_decl_index(
     decls: @[StructuralTypeDesc],
@@ -252,56 +270,68 @@ machine unique_scalar_loop(
     }
 }
 
-// Find a live (non-erased) field by identity within a field slice.
+// Find the unique live (non-erased) field by identity within a field slice.
 public machine live_field_by_identity(
     fields: @[StructuralFieldDesc],
     identity: u32
 ) -> OptIndex {
-    live_field_loop(fields, identity, 0u64)
+    live_field_loop(fields, identity, 0u64, false, 0u64)
 }
 
 machine live_field_loop(
     fields: @[StructuralFieldDesc],
     identity: u32,
-    i: u64
+    i: u64,
+    seen: bool,
+    found_idx: u64
 ) -> OptIndex
     requires i <= fields.length
     terminates by fields.length - i
 {
     match i < fields.length {
-        false -> OptIndex { found: false, index: 0u64 },
+        false -> OptIndex { found: seen, index: found_idx },
         _ -> {
             let f: StructuralFieldDesc = fields[i];
             match !f.erased && f.identity == identity {
-                true -> OptIndex { found: true, index: i },
-                _ -> live_field_loop(fields, identity, i + 1u64)
+                true ->
+                    match seen {
+                        true -> OptIndex { found: false, index: 0u64 },
+                        _ -> live_field_loop(fields, identity, i + 1u64, true, i)
+                    },
+                _ -> live_field_loop(fields, identity, i + 1u64, seen, found_idx)
             }
         }
     }
 }
 
-// Find a sum case by case_id within a case slice.
+// Find the unique sum case by case_id within a case slice.
 public machine find_case_by_id(
     cases: @[StructuralCaseDesc],
     case_id: u64
 ) -> OptIndex {
-    find_case_loop(cases, case_id, 0u64)
+    find_case_loop(cases, case_id, 0u64, false, 0u64)
 }
 
 machine find_case_loop(
     cases: @[StructuralCaseDesc],
     case_id: u64,
-    i: u64
+    i: u64,
+    seen: bool,
+    found_idx: u64
 ) -> OptIndex
     requires i <= cases.length
     terminates by cases.length - i
 {
     match i < cases.length {
-        false -> OptIndex { found: false, index: 0u64 },
+        false -> OptIndex { found: seen, index: found_idx },
         _ ->
             match cases[i].id == case_id {
-                true -> OptIndex { found: true, index: i },
-                _ -> find_case_loop(cases, case_id, i + 1u64)
+                true ->
+                    match seen {
+                        true -> OptIndex { found: false, index: 0u64 },
+                        _ -> find_case_loop(cases, case_id, i + 1u64, true, i)
+                    },
+                _ -> find_case_loop(cases, case_id, i + 1u64, seen, found_idx)
             }
     }
 }

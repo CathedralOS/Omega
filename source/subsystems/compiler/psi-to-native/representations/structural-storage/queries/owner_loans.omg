@@ -214,11 +214,10 @@ machine dfs_view_carrier(
                                                 1u8 -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64), // FIELD_BYTE_BOUNDED_OWNED
                                                 2u8 -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64), // FIELD_BYTE_BORROWED_VIEW
                                                 3u8 ->
-                                                    match f.access_or_scalar != |sch|::SCALAR_NONE { // FIELD_SCALAR
+                                                    match |sch|::is_valid_scalar_code(f.access_or_scalar) { // FIELD_SCALAR
                                                         true -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64),
                                                         _ -> false
                                                     },
-                                                4u8 -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64), // FIELD_ERASED
                                                 _ -> false
                                             }
                                     }

@@ -77,7 +77,7 @@ machine resolve_step(
             match cur.shape_kind == |sch|::SHAPE_REFERENCE {
                 true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> {
-                    let vidx: |sch|::OptIndex = |sch|::find_decl_index(decls, seg.arg0);
+                    let vidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, seg.arg0);
                     match vidx.found {
                         true -> |sch|::OptTypeId { found: true, type_id: seg.arg0 },
                         _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
@@ -132,7 +132,7 @@ public machine resolve_path(
     root: u64,
     path: @[|sch|::PathSegment]
 ) -> |sch|::OptTypeId {
-    let start: |sch|::OptIndex = |sch|::find_decl_index(decls, root);
+    let start: |sch|::OptIndex = |sch|::unique_decl_index(decls, root);
     match start.found && start.index < decls.length {
         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
         _ -> resolve_path_loop(decls, fields, cases, start.index, false, |sch|::PoolRange { start: 0u64, end: 0u64 }, path, 0u64)
@@ -200,7 +200,7 @@ machine resolve_path_loop(
                                             match i + 1u64 < path.length {
                                                 false -> next,
                                                 _ -> {
-                                                    let nidx: |sch|::OptIndex = |sch|::find_decl_index(decls, next.type_id);
+                                                    let nidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, next.type_id);
                                                     match nidx.found && nidx.index < decls.length {
                                                         true ->
                                                             resolve_path_loop(
@@ -250,7 +250,7 @@ machine resolve_leaf_field(
                     match owner_id.found {
                         false -> proj_none(),
                         _ -> {
-                            let oidx: |sch|::OptIndex = |sch|::find_decl_index(decls, owner_id.type_id);
+                            let oidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, owner_id.type_id);
                             match oidx.found && oidx.index < decls.length {
                                 false -> proj_none(),
                                 _ -> {
@@ -298,7 +298,7 @@ machine resolve_leaf_field(
                                                                 predicates: f.predicates
                                                             },
                                                         _ ->
-                                                            match f.kind == |sch|::FIELD_SCALAR && f.access_or_scalar != |sch|::SCALAR_NONE {
+                                                            match f.kind == |sch|::FIELD_SCALAR && |sch|::is_valid_scalar_code(f.access_or_scalar) {
                                                                 true ->
                                                                     StructuralStorageProjection {
                                                                         kind: PROJ_SCALAR_FIELD,
@@ -340,7 +340,7 @@ public machine structural_storage_projection(
             match backing.found && last.arg0 <= last.arg1 {
                 false -> proj_none(),
                 _ -> {
-                    let bidx: |sch|::OptIndex = |sch|::find_decl_index(decls, backing.type_id);
+                    let bidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, backing.type_id);
                     match bidx.found && bidx.index < decls.length && decls[bidx.index].shape_kind == |sch|::SHAPE_FIXED_ARRAY && last.arg1 <= decls[bidx.index].extent {
                         true ->
                             StructuralStorageProjection {
