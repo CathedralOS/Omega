@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -157,6 +156,13 @@ public machine test_branch_covering_and_composition()
             branch: trunk
         }
     ];
+    scratch[0u64] = 999u64;
     let pres: |sb|::BoundResult = |sb|::compose_claim_bounds(@pool[..], @trunk_overflow_then_unbounded[..], @mutable scratch[..]);
-    require_true(pres.status == |sb|::BOUND_ERR_UNBOUNDED_CLAIM);
+    require_true(pres.status == |sb|::BOUND_ERR_UNBOUNDED_CLAIM && scratch[0u64] == 999u64);
+
+    // Out-of-bounds spans are never mutually exclusive.
+    let oob: |sb|::ActivationClaimBranchSpan = |sb|::ActivationClaimBranchSpan { start: 3u64, len: 1u64 };
+    require_true(!|sb|::branch_mutually_exclusive(@pool[..], oob, right));
+    require_true(!|sb|::branch_mutually_exclusive(@pool[..], left, oob));
+    require_true(!|sb|::branch_mutually_exclusive(@pool[..], oob, oob));
 }
