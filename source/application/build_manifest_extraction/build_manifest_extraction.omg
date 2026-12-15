@@ -1257,12 +1257,8 @@ public machine extract_root_machine_into_manifest(
             let is_main: bool = ident_equals(source_bytes, @tables.expressions.path_text, name_ident, "main");
             match is_build {
                 true -> {
-                    match out_manifest.free_build_machine_count < MAX_COUNTER_CAP {
-                        true -> {
-                            out_manifest.free_build_machine_count = out_manifest.free_build_machine_count + 1u64;
-                        },
-                        false -> {}
-                    };
+                    let name: |reloc|::SyntaxSourceSpan = name_ident.source_span;
+                    |planner|::manifest_record_build(out_manifest, source_bytes, name.source_id, name.span.start, name.span.end);
                     match out_manifest.free_build_machine_count == 1u64 && !declaration.bodyless {
                         true -> {
                             let parameter_slot: u64 = declaration.parameters.start.arena_index as u64;

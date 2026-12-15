@@ -264,13 +264,19 @@ public machine test_ast_extraction_positive_package_and_application_twins()
     |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK);
     require_true(plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE);
+    require_true(
+        match plan.build_entry {
+            |planner|::AuthoredBuildEntry::Selected { selection } -> selection.source_id == 0 && selection.span_start == 0 && selection.span_end == 5,
+            _ -> false
+        }
+    );
     require_true(plan.selected_target_profile == |target_prof|::PROFILE_LINUX_X64);
     require_true(plan.dependency_count == 2u64 && plan.path_dependency_count == 1u64 && plan.bundled_dependency_count == 1u64);
     require_true(plan.has_package_root);
 
     // Negative twin on same extracted manifest: invalid target fails closed.
     |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "unknown_arch", request, @mutable plan);
-    require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET && plan.build_entry in |planner|::AuthoredBuildEntry::Absent);
 
     // Negative twin: path escape above workspace root (`pkg/build.omg` with `../foundation`? Depth 1 allows `..`, so test `build.omg` at depth 0!).
     |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
@@ -296,7 +302,7 @@ public machine test_default_entry_requires_one_free_main()
     |planner|::manifest_init(@mutable manifest);
     |extract|::extract_root_machine_into_manifest(source, "", @tables, @members[..], @parameters, declaration, @mutable context, @mutable manifest);
     |planner|::plan_build_manifest(@manifest, "main.omg", "linux_x86_64", request, @mutable plan);
-    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists);
+    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists && plan.build_entry in |planner|::AuthoredBuildEntry::Absent);
     |extract|::extract_root_machine_into_manifest(source, "", @tables, @members[..], @parameters, declaration, @mutable context, @mutable manifest);
     |planner|::plan_build_manifest(@manifest, "main.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_MAIN && !plan.default_main_slot.exists);
@@ -357,7 +363,7 @@ public machine test_ast_extraction_negative_missing_product_and_duplicate_build_
         @mutable manifest
     );
     |planner|::plan_build_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan);
-    require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
+    require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES && plan.build_entry in |planner|::AuthoredBuildEntry::Absent);
 }
 
 public machine test_binding_operands_before_target_planning()
