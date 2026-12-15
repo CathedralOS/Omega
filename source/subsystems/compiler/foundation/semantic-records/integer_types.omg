@@ -669,6 +669,140 @@ public machine multiply_signed_magnitudes(
     }
 }
 
+machine fits_carrier(
+    carrier: IntegerType,
+    negative: bool,
+    limbs: @[u64]
+) -> bool {
+    compact_from_magnitude(carrier, negative, limbs).some || int_type_admits_wide(carrier, negative, limbs)
+}
+
+machine trimmed(
+    words: @[u64],
+    count: u64,
+    negative: bool
+) -> MagnitudeResult
+    requires count <= words.length
+    terminates by count
+{
+    transition {
+        count == 0u64 -> MagnitudeResult { negative: false, length: 1u64 },
+        words[count - 1u64] != 0u64 -> MagnitudeResult { negative: negative, length: count },
+        _ -> trimmed(words, count - 1u64, negative)
+    }
+}
+
+// The arithmetic scratch holds the exact magnitude, including any high
+// product words. Apply the carrier policy before storing the reduced value.
+public machine apply_magnitude_policy(
+    carrier: IntegerType,
+    policy: u8,
+    result: MagnitudeResult,
+    words: @mutable [u64]
+) -> MagnitudeResult {
+    let width: u64 = carrier.width.bits as u64;
+    let count: u64 = (width + 63u64) / 64u64;
+    let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
+    transition {
+        result.length == 0u64 || result.length > words.length -> unavailable,
+        policy != |arithmetic|::ARITH_WRAPPING && policy != |arithmetic|::ARITH_SATURATING -> unavailable,
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        fits_carrier(carrier, result.negative, @words[0u64..result.length]) -> result,
+        count == 0u64 || count > words.length -> unavailable,
+        _ -> reduce(@mutable words[0u64..count], width, carrier.sign == |ic|::SIGN_SIGNED, result, policy)
+    }
+
+    machine reduce(
+        words: @mutable [u64],
+        width: u64,
+        signed: bool,
+        result: MagnitudeResult,
+        policy: u8
+    ) -> MagnitudeResult
+        requires words.length > 0u64 && width > 0u64
+    {
+        let count: u64 = words.length;
+        let top: u64 = words.length - 1u64;
+        let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
+        let mask: u64 = sign_bit | (sign_bit - 1u64);
+        match policy == |arithmetic|::ARITH_SATURATING {
+            true -> {
+                let lower: u64 = match result.negative {
+                    true -> 0u64,
+                    false -> 0xffffffffffffffffu64
+                };
+                fill(@mutable words[0u64..top], 0u64, lower);
+                words[top] = match signed {
+                    false -> lower & mask,
+                    true ->
+                        match result.negative {
+                            true -> sign_bit,
+                            false -> sign_bit - 1u64
+                        }
+                };
+                trimmed(words, count, result.negative)
+            },
+            false -> {
+                // Convert the low width bits to two's complement, then
+                // decode the carrier's sign back into a magnitude.
+                match result.length < words.length {
+                    true -> fill(words, result.length, 0u64),
+                    false -> {}
+                };
+                match result.negative {
+                    true -> negate_words(words, 0u64, true),
+                    false -> {}
+                };
+                let negative: bool = signed && (words[top] & sign_bit) != 0u64;
+                match negative {
+                    true -> negate_words(words, 0u64, true),
+                    false -> {}
+                };
+                words[top] = words[top] & mask;
+                trimmed(words, count, negative)
+            }
+        }
+    }
+
+    machine fill(
+        words: @mutable [u64],
+        position: u64,
+        value: u64
+    )
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        match position < words.length {
+            true -> {
+                words[position] = value;
+                fill(words, position + 1u64, value)
+            },
+            false -> {}
+        }
+    }
+
+    machine negate_words(
+        words: @mutable [u64],
+        position: u64,
+        carry: bool
+    )
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        match position < words.length {
+            true -> {
+                let word: u64 = words[position];
+                words[position] = match carry {
+                    true -> 0u64 -% word,
+                    false -> ~word
+                };
+                negate_words(words, position + 1u64, carry && word == 0u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 // Binary long division. The other output is scratch, so the caller can
 // consume either a quotient or a remainder without copying the result.
 public machine divide_signed_magnitudes(
@@ -694,14 +828,6 @@ public machine divide_signed_magnitudes(
     machine unavailable(
     ) -> MagnitudeResult {
         MagnitudeResult { negative: false, length: 0u64 }
-    }
-
-    machine fits_carrier(
-        carrier: IntegerType,
-        negative: bool,
-        limbs: @[u64]
-    ) -> bool {
-        compact_from_magnitude(carrier, negative, limbs).some || int_type_admits_wide(carrier, negative, limbs)
     }
 
     machine divide(
@@ -864,21 +990,6 @@ public machine divide_signed_magnitudes(
                 residual[position] = (left -% right) -% incoming;
                 subtract_divisor(residual, divisor, position + 1u64, left < right || (borrow && left == right))
             }
-        }
-    }
-
-    machine trimmed(
-        words: @[u64],
-        count: u64,
-        negative: bool
-    ) -> MagnitudeResult
-        requires count <= words.length
-        terminates by count
-    {
-        transition {
-            count == 0u64 -> MagnitudeResult { negative: false, length: 1u64 },
-            words[count - 1u64] != 0u64 -> MagnitudeResult { negative: negative, length: count },
-            _ -> trimmed(words, count - 1u64, negative)
         }
     }
 }
