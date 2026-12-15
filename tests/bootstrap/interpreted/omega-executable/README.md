@@ -180,7 +180,7 @@ never part of its source manifest.
 | `controls_e.epsilon` | 2,821 | `9a4d7838d911e30847c8cc22af663b3a03cb2482088dc528faee25b9400fa690` |
 | `controls_f.epsilon` | 4,491 | `cf7dd51f28fcd56a3f0e18733bc01990e9a1acc439023fa48e15a651d59cffe7` |
 | `controls_g.epsilon` | 3,201 | `74a92e41fca2c8c7faf5b593752ed276fa25434058fcd4bfcf9f591bf637c97a` |
-| `controls_h.epsilon` | 7,850 | `6dcb5b62b52096646664e1762e23052061c70e63fd4c704a93dc9a69cd636ba9` |
+| `controls_h.epsilon` | 8,390 | `3b751d84fc3c60a1fe10b6c3377ab89f1e1cbdb7338b8e4cced79f6f2f06144d` |
 | `controls_i.epsilon` | 3,780 | `8db11826d19b81e865a0be017c65ab986608152fa3c502ab0bb16147c1238f8a` |
 | `controls_j.epsilon` | 5,607 | `5a003291395b9138a33b0dd491f5fbed88966b9ebdc7aa823a800c5ec5f952f2` |
 

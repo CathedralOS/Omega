@@ -21,7 +21,7 @@ machine Main::main(@mutable self) {
     self.incomplete();
 
     self.compiler.compile("machine answer() -> u8 { transition { _ -> finish(1) } machine finish(x: u8) -> u8 { 1 } }", "answer");
-    self.complete(80);
+    self.complete(54);
 
     self.compiler.compile("machine answer() -> u8 { transition { _ -> first(),_ -> second() } machine first() -> u8 { 1 } machine second() -> u8 { 2 } }", "answer");
     self.complete(42);
@@ -180,6 +180,17 @@ machine Main::thirty_bytes(@mutable self) {
 machine Main::check_instruction_appends(@mutable self) {
     self.compiler.tape.initialize();
     assert self.compiler.tape.emit_imm(255, -1, -1) == 1;
+    self.compiler.tape.initialize();
+    // The narrow immediate must replace the preceding high word too.
+    assert self.compiler.tape.emit_imm(255, 2147483647, 0) == 1;
+    assert self.compiler.tape.bytes[2] == 255;
+    assert self.compiler.tape.bytes[3] == 255;
+    assert self.compiler.tape.bytes[4] == 255;
+    assert self.compiler.tape.bytes[5] == 127;
+    assert self.compiler.tape.bytes[6] == 0;
+    assert self.compiler.tape.bytes[7] == 0;
+    assert self.compiler.tape.bytes[8] == 0;
+    assert self.compiler.tape.bytes[9] == 0;
     self.compiler.tape.initialize();
     assert self.compiler.tape.emit_rx(14, 254, 258) == 1;
     assert self.compiler.tape.length == 10;
