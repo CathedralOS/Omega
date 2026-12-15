@@ -280,7 +280,21 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
         @mutable bufs.workspace,
         @mutable bufs.out_bytes[..]
     );
-    require_ok(!trapping.ok && trapping.written == 0 && trapping.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+    require_ok(trapping.ok && trapping.written > 0 && bufs.workspace.input.struct_op_count == 1);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_TRAPPING_INTEGER && bufs.workspace.input.struct_ops[0].sub_tag == |structural|::TRAPPING_ADD);
+    require_ok(bufs.workspace.input.struct_ops[0].id_a == 1 && bufs.workspace.input.struct_ops[0].id_b == 2);
+    // Only shifts permit a count with an independent integer carrier.
+    program.insts[1].type_id = |typed_table|::TYPE_U8;
+    let mixed: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!mixed.ok && mixed.written == 0 && mixed.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+    program.insts[1].type_id = |typed_table|::TYPE_U64;
 
     // An admitted program cannot turn an exact shift into a wrapping one.
     program.insts[2].op = |lowered_ir|::OP_SHL;

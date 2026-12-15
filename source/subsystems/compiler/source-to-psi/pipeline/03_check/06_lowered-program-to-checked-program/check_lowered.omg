@@ -1874,8 +1874,13 @@ machine check_instruction(
             match |cverdict|::is_ok(verdict) && inst.imm_u64 > 3u64 {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
                 false -> {
-                    match |cverdict|::is_ok(verdict) && inst.imm_u64 == 0u64 && inst.arg_a > 0u32 && inst.arg_b > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
-                            && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                    // A covered Trap site needs no arithmetic proof. Without
+                    // that route, use the exact operation's range proof to
+                    // establish that this instruction cannot trap.
+                    let trapping: bool = inst.imm_u64 == 3u64 && workspace.normal_path && |cverdict|::is_ok(verdict);
+                    let covered: bool = trapping && contract_for(workspace, machine_idx).trap.unconditional;
+                    match |cverdict|::is_ok(verdict) && (inst.imm_u64 == 0u64 || (trapping && !covered)) && inst.arg_a > 0u32 && inst.arg_b > 0u32
+                            && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
                         true -> {
                             let lhs_slot: u64 = (inst.arg_a - 1u32) as u64;
                             let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
@@ -1947,6 +1952,31 @@ machine check_instruction(
                                 }
                             };
                             verdict.exact_arithmetic_proved[inst_slot] = |cverdict|::is_ok(verdict) && (signed.known || verdict.value_has_bounds[inst_slot]);
+                        },
+                        false -> {}
+                    };
+                    match trapping {
+                        true -> {
+                            match {
+                                covered -> record_discharged_obligation(verdict),
+                                verdict.exact_arithmetic_proved[inst_slot] -> {},
+                                verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> {
+                                    verdict.refusal.kind = |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH;
+                                    verdict.refusal.related_id = |lpir|::CRASH_TRAP;
+                                },
+                                _ ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        |lpir|::CRASH_TRAP
+                                    )
+                            };
+                            // Discharging crash coverage never authorizes
+                            // replacing the trapping primitive with a leaf.
+                            verdict.exact_arithmetic_proved[inst_slot] = false;
                         },
                         false -> {}
                     };

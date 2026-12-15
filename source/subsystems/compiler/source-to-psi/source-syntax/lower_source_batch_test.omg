@@ -184,6 +184,64 @@ public machine test_wide_integer_literals_retain_both_words()
     }
 }
 
+public machine test_checked_trapping_arithmetic_application()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    publish("machine main() { let x: u8 = 19u8; let y: u8 = x +! 2u8; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish(
+        "machine main() crashes? Trap { let x: u64 = 18446744073709551615u64; let y: u64 = x +! 1u64; transition y == 0u64 { true -> {}, false -> { crash Trap; } } }",
+        @mutable work,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    uncovered("machine main() { let x: u8 = 255u8; let y: u8 = x +! 2u8; }", @mutable work);
+    publish("machine main() { let x: u8 = 19u8; let y: u8 = x -! 2u8; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish(
+        "machine main() crashes? Trap { let x: u64 = 0u64; let y: u64 = x -! 1u64; transition y == 18446744073709551615u64 { true -> {}, false -> { crash Trap; } } }",
+        @mutable work,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    uncovered("machine main() { let x: u8 = 0u8; let y: u8 = x -! 2u8; }", @mutable work);
+    publish("machine main() { let x: u8 = 19u8; let y: u8 = x *! 2u8; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish(
+        "machine main() crashes? Trap { let x: u64 = 18446744073709551615u64; let y: u64 = x *! 2u64; transition y == 18446744073709551614u64 { true -> {}, false -> { crash Trap; } } }",
+        @mutable work,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    uncovered("machine main() { let x: u8 = 128u8; let y: u8 = x *! 2u8; }", @mutable work);
+    uncovered("machine unknown(n: u8) -> u8 { n +! 1u8 }", @mutable work);
+    uncovered("machine wrong(n: u8) -> u8 crashes? Abort { n *! 2u8 }", @mutable work);
+
+    machine uncovered(
+        source: @[u8],
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+        check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH && work.verdict.refusal.related_id == |ir|::CRASH_TRAP);
+    }
+
+    machine publish(
+        source: @[u8],
+        work: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        output: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, work, publication, output);
+        check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= output.length);
+    }
+}
+
 public machine test_application_publishes_wide_integer_locals()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
