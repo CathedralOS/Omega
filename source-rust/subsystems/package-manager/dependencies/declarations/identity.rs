@@ -56,13 +56,23 @@ impl AliasName {
 pub struct PackageKey {
     name: PackageName,
     source_lineage: SourceLineage,
+    // Both inputs are immutable. Requester and settlement walks can visit
+    // the same key thousands of times before opening a Product.
+    identity: PackageKeyIdentity,
 }
 
 impl PackageKey {
     pub fn new(name: PackageName, source_lineage: SourceLineage) -> Self {
+        let mut hasher = wire::crypto::blake3::Hasher::new();
+        hash_field(&mut hasher, b"omega-package-key-identity-v1");
+        hash_field(&mut hasher, name.as_str().as_bytes());
+        source_lineage.hash_canonical(&mut hasher);
+        let identity = PackageKeyIdentity::from_digest(hasher.finalize().into())
+            .expect("domain-separated BLAKE3 package identity must be nonzero");
         Self {
             name,
             source_lineage,
+            identity,
         }
     }
 
@@ -75,12 +85,7 @@ impl PackageKey {
     }
 
     pub fn identity(&self) -> PackageKeyIdentity {
-        let mut hasher = wire::crypto::blake3::Hasher::new();
-        hash_field(&mut hasher, b"omega-package-key-identity-v1");
-        hash_field(&mut hasher, self.name.as_str().as_bytes());
-        self.source_lineage.hash_canonical(&mut hasher);
-        PackageKeyIdentity::from_digest(hasher.finalize().into())
-            .expect("domain-separated BLAKE3 package identity must be nonzero")
+        self.identity
     }
 }
 

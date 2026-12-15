@@ -129,6 +129,28 @@ impl<'a> PublishedProduct<'a> {
 }
 
 impl PlannedProduct {
+    /// Give the final consumer sole ownership of deferred parse pages. Once
+    /// all targets have been assembled, no catalogue lookup remains. Keep
+    /// admitted files and the package graph for binding and diagnostic sites.
+    pub fn with_final_source<T>(
+        mut self,
+        profile: TargetProfile,
+        consume: impl FnOnce(StageSource<'_>) -> Result<T, Vec<Diagnostic>>,
+    ) -> Result<T, Vec<Diagnostic>> {
+        self.release_catalogue();
+        let syntax = std::mem::take(&mut self.source.parsed.syntax);
+        self.product_stage(&[profile])
+            .and_then(|stage| {
+                let mut source = stage.source();
+                source.parsed.syntax = syntax;
+                consume(source)
+            })
+            .map_err(|mut rows| {
+                self.attribute_diagnostics(&mut rows);
+                rows
+            })
+    }
+
     pub fn product_stage(
         &self,
         deployments: &[TargetProfile],

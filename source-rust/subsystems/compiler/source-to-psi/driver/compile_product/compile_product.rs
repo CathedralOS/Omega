@@ -429,6 +429,11 @@ fn prepare_lower_and_check_with_mode(
         ProductEntry::RegisteredTestCohort { primary, .. } => Some(primary),
         _ => None,
     };
+    // A final Product already owns its typing checkpoint. Drop the process
+    // caches before admission and lowering allocate their temporary tables.
+    if matches!(entry, ProductEntry::BuildBindings) {
+        crate::release_in_process_frontend_caches();
+    }
     let AdmittedProductSource {
         mut typed,
         activation,
@@ -698,7 +703,9 @@ fn prepare_lower_and_check_with_mode(
             drop(provider_defaults);
             drop(cohort_entries);
             drop(cohort_applied_checks);
-            crate::release_in_process_frontend_caches();
+            if !matches!(pass.entry, ProductEntry::BuildBindings) {
+                crate::release_in_process_frontend_caches();
+            }
             let policy =
                 lowered_program_to_checked_program::ProofWorkPolicy::with_index_expansion_terms(
                     pass.inputs.proof_index_expansion_terms,
@@ -720,9 +727,6 @@ fn prepare_lower_and_check_with_mode(
                 advisories,
                 declaration_usage,
             });
-        }
-        if matches!(pass.entry, ProductEntry::BuildBindings) {
-            crate::release_in_process_frontend_caches();
         }
         let publication = Arc::new(
             judge_lowered_source::SourcePublication::judge_lowered_with_policy(

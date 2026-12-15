@@ -412,6 +412,15 @@ impl PlannedProduct {
 pub fn prepare(
     request: PlanningRequest<'_>,
     preparation: SourcePreparation,
+    timings: CompileTimings,
+) -> Result<PreparedPlanningStage, CompileFailure> {
+    prepare_in_project(request, preparation, &mut Default::default(), timings)
+}
+
+pub fn prepare_in_project(
+    request: PlanningRequest<'_>,
+    preparation: SourcePreparation,
+    project_core: &mut package_compilation::source_assembly::ProjectCore,
     mut timings: CompileTimings,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
     use package_compilation::source_assembly::CapturedBuildEntry;
@@ -489,12 +498,14 @@ pub fn prepare(
             .map_err(refusal)?;
     }
     execution.admit_interpreter_providers(inputs, &supplied_libraries)?;
+    let started = timings.is_enabled().then(std::time::Instant::now);
     let assembled = {
         let mut catalogue = preparation.catalogue()?;
-        let checkpoint = ImmutableSourceParseCheckpoint::prepare(
+        let checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
             entry,
             inputs,
             capture,
+            project_core,
             &mut timings,
             &mut catalogue,
         )?;
@@ -516,6 +527,17 @@ pub fn prepare(
             )?
         }
     };
+    if let Some(started) = started {
+        timings.add_completed(
+            artifacts::compile_timings::StageMeta::new(
+                "Build/assemble",
+                "CapturedBuildEntry",
+                "AssembledSyntax",
+            ),
+            started.elapsed().as_micros(),
+        );
+    }
+    let started = timings.is_enabled().then(std::time::Instant::now);
     let interval = resolve(
         &assembled,
         &preparation,
@@ -528,6 +550,16 @@ pub fn prepare(
         },
         &mut timings,
     )?;
+    if let Some(started) = started {
+        timings.add_completed(
+            artifacts::compile_timings::StageMeta::new(
+                "Build/resolve",
+                "AssembledSyntax",
+                "BuildInterval",
+            ),
+            started.elapsed().as_micros(),
+        );
+    }
     // A dependency Build checks only what its entry reaches, so typing its
     // file under a check-only owner would produce a subject nothing judges.
     // Likewise, a root Build with no boundary traits, no implementations, and no
@@ -550,6 +582,7 @@ pub fn prepare(
     } else {
         None
     };
+    let started = timings.is_enabled().then(std::time::Instant::now);
     let evaluation = prepare_build_evaluation(
         BuildEvaluationRequest {
             preceding_entries: preparations.stages[preparations.first_stage_in_package..]
@@ -592,6 +625,16 @@ pub fn prepare(
             None => failure,
         }
     })?;
+    if let Some(started) = started {
+        timings.add_completed(
+            artifacts::compile_timings::StageMeta::new(
+                "Build/prepare evaluation",
+                "BuildInterval",
+                "BuildEvaluation",
+            ),
+            started.elapsed().as_micros(),
+        );
+    }
     let mut file_imports = std::mem::take(&mut preparations.file_imports);
     file_imports.observe_build(&assembled.parsed, &interval.program);
     let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);

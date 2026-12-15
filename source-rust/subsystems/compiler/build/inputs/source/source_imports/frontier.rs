@@ -451,6 +451,7 @@ impl SourceStorage {
         root_path: &Path,
         package_inputs: Option<&crate::PackageCompilationInputs>,
         source_capture: Option<&crate::CapturedLocalSource>,
+        project_core: &mut crate::source_assembly::ProjectCore,
         catalogue: &mut source_compiler::representations::source_inputs::SourceCatalogue,
     ) -> Result<Self, Vec<Diagnostic>> {
         if package_inputs.is_some() && source_capture.is_some() {
@@ -521,7 +522,7 @@ impl SourceStorage {
         // that exact immutable input here for package and anonymous sources.
         let core = match &storage.core_capture {
             Some(capture) => capture.clone(),
-            None => crate::capture_anonymous_compilation_source(&core_root)?,
+            None => project_core.capture(&core_root)?.clone(),
         };
         storage.admit_toolchain_capture(&core)?;
         Ok(storage)

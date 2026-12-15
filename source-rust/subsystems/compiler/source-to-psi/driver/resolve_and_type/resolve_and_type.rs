@@ -214,6 +214,7 @@ impl ResolveAndTypeRequest {
         let has_toolchain = core_store::has_toolchain_sources(&self.sources);
         let should_store_core = retain_frontend && !is_declaration_handoff && has_toolchain;
         let can_use_core_store = (retain_frontend || is_declaration_handoff) && has_toolchain;
+        let lookup = (can_use_core_store && timings.is_enabled()).then(std::time::Instant::now);
         let core_key_and_digest = can_use_core_store
             .then(|| {
                 let selection_digest = core_store::source_selection_digest(
@@ -275,6 +276,18 @@ impl ResolveAndTypeRequest {
                     return Ok(source);
                 }
             }
+        }
+        // Only time the unsuccessful lookup that led to new frontend work.
+        // A finalized hit returns above without publishing any frontend phase.
+        if let Some(started) = lookup {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "prechecked core / missed lookup",
+                    "SourceMap",
+                    "CoreMiss",
+                ),
+                started.elapsed().as_micros(),
+            );
         }
         let mut used_base = false;
         let activation = activation::select_retained_source(&self, &context, timings)?;
@@ -502,6 +515,7 @@ impl ResolveAndTypeRequest {
             context,
             demand_completed,
         });
+        let started = timings.is_enabled().then(std::time::Instant::now);
         if (!used_base || is_declaration_handoff)
             && let Some((key, sources_digest)) = core_key_and_digest
         {
@@ -522,6 +536,16 @@ impl ResolveAndTypeRequest {
                     retain_full_core,
                 );
             }
+        }
+        if let Some(started) = started {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "prechecked core / store",
+                    "TypedTrees",
+                    "PrecheckedCore",
+                ),
+                started.elapsed().as_micros(),
+            );
         }
         if !will_retain && (has_no_pending || is_declaration_handoff) {
             let (typed, pending_pre_checks) = match Arc::try_unwrap(input) {
@@ -1284,6 +1308,7 @@ fn try_prepare_via_prechecked_base(
     if !has_base || !has_user {
         return Ok(None);
     }
+    let started = timings.is_enabled().then(std::time::Instant::now);
     let mut activation_sources = sources.as_ref().clone();
     activation_sources.retain_selected_sources(is_base_file);
     let activation_sources = Arc::new(activation_sources);
@@ -1329,8 +1354,19 @@ fn try_prepare_via_prechecked_base(
         return Ok(None);
     };
 
+    if let Some(started) = started {
+        timings.add_completed(
+            artifacts::compile_timings::StageMeta::new(
+                "prechecked base / key",
+                "SourceMap",
+                "BaseKey",
+            ),
+            started.elapsed().as_micros(),
+        );
+    }
     // Compare the exact base projection on both paths. The active catalogue can
     // have a longer unselected tail. Rebind to it before extending the base.
+    let started = timings.is_enabled().then(std::time::Instant::now);
     let base_sources_arc = Arc::new(base_sources);
     if let Some(loaded) =
         core_store::load_prechecked_base_by_key(base_key, &base_sources_arc, will_retain)
@@ -1357,6 +1393,16 @@ fn try_prepare_via_prechecked_base(
                 source_items,
                 &activation_sources,
             );
+            if let Some(started) = started {
+                timings.add_completed(
+                    artifacts::compile_timings::StageMeta::new(
+                        "prechecked base / restore",
+                        "BaseKey",
+                        "SeededTypingBase",
+                    ),
+                    started.elapsed().as_micros(),
+                );
+            }
             *used_base = true;
             return Ok(Some((typing, pre_checks, remaining_syntax)));
         }

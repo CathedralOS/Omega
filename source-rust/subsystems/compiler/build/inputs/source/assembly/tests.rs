@@ -10,6 +10,33 @@ use std::path::Path;
 use std::sync::Arc;
 
 #[test]
+fn project_members_share_only_the_invocation_core_capture() {
+    let root = fixture_repository::root()
+        .join("tests/fixtures/calls/run/scalar_contract_route_exit/build.omg")
+        .canonicalize()
+        .unwrap();
+    let prepare = |project: &mut super::ProjectCore| {
+        let checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
+            super::CapturedBuildEntry::Initial(&root),
+            None,
+            None,
+            project,
+            &mut CompileTimings::default(),
+            &mut source_compiler::CompilationSources::default(),
+        )
+        .unwrap();
+        Arc::clone(checkpoint.source_storage.core_capture().unwrap().tree())
+    };
+    let mut project = super::ProjectCore::default();
+    let first = prepare(&mut project);
+    let second = prepare(&mut project);
+    assert!(Arc::ptr_eq(&first, &second));
+    let independent = prepare(&mut super::ProjectCore::default());
+    assert!(!Arc::ptr_eq(&first, &independent));
+    assert_eq!(first, independent);
+}
+
+#[test]
 fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
     let root = fixture_repository::root()
         .join("tests/fixtures/calls/run/scalar_contract_route_exit/main.omg")
