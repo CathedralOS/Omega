@@ -1348,7 +1348,12 @@ fn check_loop_entry(elide_jump: bool) {
         family: MachineAlternativeFamily::Jump,
         variant: 0,
     };
-    let jump_enc = isa_x86_64::encode_x86_64_selected_jump_form(physical(), jump_alt, 0).unwrap();
+    // A jump to the adjacent header would itself be elided before layout.
+    // Jump across the six-byte loop to exercise a real encoded predecessor.
+    let jump_target = if elide_jump { b2 } else { b3 };
+    let displacement = if elide_jump { 0 } else { 6 };
+    let jump_enc =
+        isa_x86_64::encode_x86_64_selected_jump_form(physical(), jump_alt, displacement).unwrap();
     let jump_bytes = if elide_jump {
         Vec::new()
     } else {
@@ -1364,9 +1369,9 @@ fn check_loop_entry(elide_jump: bool) {
             machine_code::ResolvedJumpEvidence {
                 source_block: b1,
                 target_edge: Some(EdgeId::new(2).unwrap()),
-                target_block: b2,
-                target_offset: header_offset,
-                byte_displacement: 0,
+                target_block: jump_target,
+                target_offset: header_offset + displacement as u64,
+                byte_displacement: displacement,
                 decoded_effects: jump_enc.footprint().encoded.clone(),
             },
         ))),
@@ -1378,8 +1383,8 @@ fn check_loop_entry(elide_jump: bool) {
             successor: Box::new(machine_code::FunctionFragmentSuccessorProvenance {
                 role: selected_instructions::SelectedSuccessorRole::Semantic,
                 psi_edge: Some(EdgeId::new(2).unwrap()),
-                block: b2,
-                source_target: semantic_vocabulary::BlockId::new(2).unwrap(),
+                block: jump_target,
+                source_target: semantic_vocabulary::BlockId::new(u64::from(jump_target.0)).unwrap(),
                 bindings: vec![],
                 work: vec![],
             }),
@@ -1478,6 +1483,10 @@ fn check_loop_entry(elide_jump: bool) {
     let b2_end = b2_off + fragment.blocks[1].byte_count;
     let b3_off = fragment.blocks[2].offset;
 
+    assert_eq!(
+        fragment.blocks[0].instructions[1].bytes.is_empty(),
+        elide_jump
+    );
     let pad_len = (b2_off - b1_end) as usize;
     if elide_jump && cfg!(feature = "compact-loop-entry") {
         assert_eq!(pad_len, 0);
