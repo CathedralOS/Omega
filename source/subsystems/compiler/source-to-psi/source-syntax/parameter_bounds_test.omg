@@ -1,5 +1,11 @@
 use source_to_psi_envelope.omg as pipeline;
 use {checked_program}/checked_program_verdict.omg as verdict;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/relocation.omg as rel;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 
 public trait ParameterBoundsTests {
     machine run()
@@ -68,6 +74,142 @@ public machine test_discharge_parameter_intervals_at_calls()
     expect(
         "machine f(x: u64) -> u64 requires x < 5u64 || x > 10u64 { x } machine g() -> u64 { f(8u64) }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
+// Exercise the prepared-file boundary directly. A parsed comparison gives
+// us two real parameter references. Install the typed fixed Identity call
+// over those subjects without requiring a source import in this fixture.
+machine identity(
+    workspace: @mutable |pipeline|::Stage06Workspace,
+    fact: u64,
+    authenticated: bool
+)
+    crashes? Trap
+{
+    check(fact < workspace.typed.fact_values.length);
+    let term: |rel|::PageHandle = workspace.typed.fact_values[fact];
+    let index: u64 = term.arena_index as u64;
+    check(index > 0 && index <= workspace.parsed.roots.tables.expressions.nodes.length && index <= workspace.typed.call_targets.length && index <= workspace.resolved.expr_syms.length
+        && index <= workspace.typed.expr_types.length);
+    let slot: u64 = index - 1;
+    let node: |exprs|::ExpressionNode = workspace.parsed.roots.tables.expressions.nodes[slot];
+    transition node {
+        |exprs|::ExpressionNode::Binary { expression } -> {
+            let first: u32 = workspace.parsed.roots.tables.expressions.handle_count;
+            check(first <= 4294967293 && (first as u64) + 2 <= workspace.parsed.roots.tables.expressions.expression_handles.length);
+            let subjects: [|rel|::PageHandle; 2] = [expression.left, expression.right];
+            let arguments: |rel|::PageHandleSpan = |exprs|::insert_expression_handles(
+                @mutable workspace.parsed.roots.tables.expressions.expression_handles[..],
+                first,
+                term.generation,
+                @subjects[..]
+            );
+            workspace.parsed.roots.tables.expressions.handle_count = first + 2;
+            let carrier: |rel|::PageHandle = |exprs|::insert_static_argument(
+                @mutable workspace.parsed.roots.tables.expressions,
+                term.generation,
+                |exprs|::StaticMachineArgument::Name { .. }
+            );
+            let id: u64 = carrier.arena_index as u64;
+            check(id > 0 && id <= workspace.typed.static_types.length);
+            workspace.typed.static_types[id - 1] = |types|::TYPE_U64;
+            let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+                arguments: arguments,
+                machine_arguments: |rel|::PageHandleSpan { start: carrier, count: 1 },
+                ..
+            };
+            workspace.parsed.roots.tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Call { value: call };
+            let core: u32 = workspace.resolved.first_fixed_core;
+            let symbol: u32 = core +| (|builtin|::CORE_IDENTITY as u32);
+            workspace.resolved.expr_syms[slot] = symbol;
+            workspace.typed.call_targets[slot] = match authenticated {
+                true -> symbol,
+                false -> core
+            };
+            workspace.typed.expr_types[slot] = |types|::intern_type(
+                @mutable workspace.typed.pool,
+                |types|::TY_KIND_MATHEMATICAL_SORT,
+                core +| (|builtin|::CORE_TYPE as u32),
+                0,
+                0
+            );
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine identity_case(
+    source: @[u8],
+    count: u64,
+    residual: bool,
+    admit: bool,
+    workspace: @mutable |pipeline|::Stage06Workspace
+)
+    crashes? Trap
+{
+    // The original equality of two names remains an unsupported predicate.
+    expect(source, |verdict|::CHECK_REFUSAL_PRECONDITION, workspace);
+    identity(workspace, 0, count > 0);
+    match count == 2 {
+        true -> identity(workspace, 1, true),
+        false -> {}
+    };
+    |pipeline|::lower_prepared_file(source, @workspace.parsed.roots, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
+    check(|ir|::is_ok(@workspace.lowered) && workspace.lowered.identity_count == count && workspace.lowered.residual_requires[0] == residual);
+    |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    transition admit {
+        true -> check(|checker|::is_admitted(@workspace.verdict)),
+        false -> check(workspace.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION)
+    }
+}
+
+public machine test_discharge_direct_parameter_identities()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    identity_case("machine f(z: u64, x: u64, y: u64) requires x == y { } machine g() { f(9u64, 3u64, 3u64); }", 1, false, true, @mutable workspace);
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 4u64); }", 1, false, false, @mutable workspace);
+    identity_case(
+        "machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, b); }",
+        1,
+        false,
+        false,
+        @mutable workspace
+    );
+    identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 3u64); }", 0, true, false, @mutable workspace);
+    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(2u64, 2u64); }", 1, false, true, @mutable workspace);
+    identity_case("machine f(x: u64, y: u64) requires x == y requires x < 3u64 { } machine g() { f(3u64, 3u64); }", 1, false, false, @mutable workspace);
+    identity_case(
+        "machine f(x: u64, y: u64) requires x == y requires x < 2u64 || y > 4u64 { } machine g() { f(3u64, 3u64); }",
+        1,
+        true,
+        false,
+        @mutable workspace
+    );
+    identity_case(
+        "machine f(x: u64, y: u64, z: u64) requires x == y requires y == z { } machine g() { f(2u64, 2u64, 1u64); }",
+        2,
+        false,
+        false,
         @mutable workspace
     );
 }
