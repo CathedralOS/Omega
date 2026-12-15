@@ -2472,6 +2472,63 @@ machine resolve_namespace_call(
     }
 }
 
+// targets/calls.rs selects the named requirement on a trait receiver.
+// A directly declared family shadows free machines. Its first state owns
+// the overload group until the argument types select a signature.
+machine resolve_requirement_call(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    slot: u64,
+    generation: u32,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> bool
+    requires slot < MAX_EXPR_SYMS
+{
+    let receiver: u64 = call.receiver.arena_index as u64;
+    let callee: u64 = call.callee.arena_index as u64;
+    transition {
+        !call.target_is_static || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 -> false,
+        receiver == 0 || receiver > tables.expressions.count || receiver > tables.expressions.nodes.length || receiver > MAX_EXPR_SYMS -> false,
+        callee == 0 || callee > tables.expressions.count || callee > MAX_EXPR_SYMS || call.callee.generation != generation || call.receiver.generation != generation ->
+            false,
+        _ ->
+            match tables.expressions.nodes[receiver - 1] {
+                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                    let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
+                    let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
+                    let owner: u64 = selected.symbol as u64;
+                    transition {
+                        members.count != 1 || |exprs|::has_application(application) || owner == 0 || owner > MAX_SYMBOLS || owner >(resolved.symbol_count as u64) ->
+                            false,
+                        resolved.symbol_kind[owner - 1] != |rside|::KIND_TRAIT -> false,
+                        _ -> {
+                            let leaf: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
+                            let member: u32 = |rside|::find_child_by_name_and_kind(resolved, selected.symbol, leaf, |rside|::KIND_STATE);
+                            let span: |rel|::SyntaxSpan = call.target.source_span.span;
+                            match member == SYMBOL_NONE {
+                                true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
+                                false -> {
+                                    record_call(resolved, slot, Candidate { symbol: member,.. });
+                                    resolved.expr_syms[receiver - 1] = selected.symbol;
+                                    match |rside|::overloaded(resolved, member) {
+                                        true -> {},
+                                        false -> {
+                                            resolved.expr_syms[callee - 1] = member;
+                                        }
+                                    };
+                                }
+                            };
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
 // Signature-free expressions require a single symbol. A plain call can
 // carry the visible group on the call node until its arguments are typed.
 // The callee name deliberately has no provisional selected symbol.
@@ -3680,6 +3737,7 @@ machine drain_worklist(
                                 match {
                                     resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolve_namespace_call(source, tables, value, slot, resolved) -> {},
+                                    resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, resolved) -> {},
                                     value.receiver.arena_index != 0u32 -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
                                     _ -> {
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
