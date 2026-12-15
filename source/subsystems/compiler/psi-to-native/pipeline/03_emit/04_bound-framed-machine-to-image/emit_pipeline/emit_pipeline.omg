@@ -4205,6 +4205,150 @@ machine encode_aarch64_cmp_rr_word(
     }
 }
 
+machine append_aarch64_shift_input(
+    src: u8,
+    dst: u8,
+    bits: u16,
+    signed: bool,
+    pos: u64,
+    workspace: @mutable EmitPipelineWorkspace
+) -> u64
+    requires src <= 30u8 && dst <= 30u8
+{
+    transition pos > MAX_TEXT_BYTES {
+        true -> MAX_TEXT_BYTES + 1u64,
+        false ->
+            match {
+                bits == 64u16 -> {
+                    let mov_w: u32 = ARM64_OPC_ORR_X | ((src as u32) << 16u32) | (31u32 << 5u32) | (dst as u32);
+                    append_u32_le_text(mov_w, pos, @mutable workspace.text_bytes)
+                },
+                bits == 8u16 && !signed -> {
+                    let w: u32 = ARM64_OPC_UBFM_X | (7u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
+                    append_u32_le_text(w, pos, @mutable workspace.text_bytes)
+                },
+                bits == 16u16 && !signed -> {
+                    let w: u32 = ARM64_OPC_UBFM_X | (15u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
+                    append_u32_le_text(w, pos, @mutable workspace.text_bytes)
+                },
+                bits == 32u16 && !signed -> {
+                    let w: u32 = ARM64_OPC_MOV_W | ((src as u32) << 16u32) | (dst as u32);
+                    append_u32_le_text(w, pos, @mutable workspace.text_bytes)
+                },
+                bits == 8u16 && signed -> {
+                    let w: u32 = ARM64_OPC_SBFM_X | (7u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
+                    append_u32_le_text(w, pos, @mutable workspace.text_bytes)
+                },
+                bits == 16u16 && signed -> {
+                    let w: u32 = ARM64_OPC_SBFM_X | (15u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
+                    append_u32_le_text(w, pos, @mutable workspace.text_bytes)
+                },
+                bits == 32u16 && signed -> {
+                    let w: u32 = ARM64_OPC_SBFM_X | (31u32 << 10u32) | ((src as u32) << 5u32) | (dst as u32);
+                    append_u32_le_text(w, pos, @mutable workspace.text_bytes)
+                },
+                _ -> MAX_TEXT_BYTES + 1u64
+            }
+    }
+}
+
+machine encode_aarch64_trapping_shift(
+    inst: |bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: EncodeCursor,
+    workspace: @mutable EmitPipelineWorkspace
+) -> EncodeCursor {
+    let shape: |bound_ir|::TrappingShift = inst.trapping_shift;
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let rhs: u8 = inst.source_right_preg;
+    let bad_form: EncodeCursor = EncodeCursor {
+        status: EMIT_REFUSAL_UNSUPPORTED_OP,
+        site: site,
+        text_len: 0u64,
+        encoded_count: cursor.encoded_count
+    };
+    let carrier_valid: bool = shape.value_bits == 8u16 || shape.value_bits == 16u16 || shape.value_bits == 32u16 || shape.value_bits == 64u16;
+    let carrier: u8 = match shape.value_bits {
+        8u16 ->
+            match shape.value_signed {
+                true -> |arm64_scalar|::CARRIER_I8,
+                false -> |arm64_scalar|::CARRIER_U8
+            },
+        16u16 ->
+            match shape.value_signed {
+                true -> |arm64_scalar|::CARRIER_I16,
+                false -> |arm64_scalar|::CARRIER_U16
+            },
+        32u16 ->
+            match shape.value_signed {
+                true -> |arm64_scalar|::CARRIER_I32,
+                false -> |arm64_scalar|::CARRIER_U32
+            },
+        _ ->
+            match shape.value_signed {
+                true -> |arm64_scalar|::CARRIER_I64,
+                false -> |arm64_scalar|::CARRIER_U64
+            }
+    };
+    let trap_op: u8 = match shape.left {
+        true -> |arm64_scalar|::TRAP_OP_SHL,
+        false -> |arm64_scalar|::TRAP_OP_SHR
+    };
+    transition {
+        shape.psi_operation == 0u64 || !carrier_valid || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags
+                || inst.reads_flags -> bad_form,
+        lhs > 30u8 || rhs > 30u8 || dst > 30u8 || reserved(lhs) || reserved(rhs) || reserved(dst)
+                || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+            EncodeCursor {
+                status: EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            // Extend value into x14 and count into x15 using each operand's own carrier,
+            // then encode the checked AArch64 trapping shift with x16 as overflow scratch.
+            let first: u64 = append_aarch64_shift_input(lhs, 14u8, shape.value_bits, shape.value_signed, cursor.text_len, workspace);
+            let second: u64 = append_aarch64_shift_input(rhs, 15u8, shape.count_bits, shape.count_signed, first, workspace);
+            let enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_trapping_integer_form(
+                trap_op,
+                carrier,
+                14u8,
+                15u8,
+                dst,
+                16u8,
+                @mutable workspace.instruction_scratch[..]
+            );
+            let end: u64 = match enc.ok && second <= MAX_TEXT_BYTES && enc.next_len <= workspace.instruction_scratch.length {
+                true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, second, @mutable workspace.text_bytes),
+                false -> MAX_TEXT_BYTES + 1u64
+            };
+            transition end <= MAX_TEXT_BYTES {
+                true -> EncodeCursor {
+                        status: EMIT_OK,
+                        site: 0u64,
+                        text_len: end,
+                        encoded_count: cursor.encoded_count +% 1u64
+                    },
+                false -> EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    }
+            }
+        }
+    }
+
+    machine reserved(
+        reg: u8
+    ) -> bool {
+        reg == 14u8 || reg == 15u8 || reg == 16u8
+    }
+}
+
 machine encode_aarch64_instruction(
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
@@ -4216,6 +4360,7 @@ machine encode_aarch64_instruction(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
+        op == |selected_ir|::SEL_OP_TRAPPING_INTEGER -> encode_aarch64_trapping_shift(inst, site, cursor, workspace),
         op == |selected_ir|::SEL_OP_NOP -> {
             let next_len: u64 = append_u32_le_text(ARM64_OPC_NOP, cursor.text_len, @mutable workspace.text_bytes);
             match next_len > MAX_TEXT_BYTES {
