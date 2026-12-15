@@ -1,0 +1,133 @@
+// Stage 06 lowered-form checker verdict representation (`CheckedProgramVerdict`).
+//
+// Shared across Stage 06 (writer) and Stage 07 (immutable reader) via the
+// zero-dependency `checked_program` leaf representation package so numbered
+// pipeline stages never import each other (`check-boundary`).
+
+public const MAX_CHECKED_VALUES: u64 = 2048u64;
+
+// Fail-closed Stage 06 lowered-form checker refusal kinds.
+public const CHECK_REFUSAL_NONE: u8 = 0u8;
+public const CHECK_REFUSAL_MISSING_TERMINATOR: u8 = 1u8;
+public const CHECK_REFUSAL_INVALID_SSA_USE: u8 = 2u8;
+public const CHECK_REFUSAL_UNINITIALIZED_LOCAL: u8 = 3u8;
+public const CHECK_REFUSAL_IMMUTABLE_STORE: u8 = 4u8;
+public const CHECK_REFUSAL_INVALID_CALL_TARGET: u8 = 5u8;
+public const CHECK_REFUSAL_DIV_BY_ZERO: u8 = 6u8;
+public const CHECK_REFUSAL_ARITHMETIC_OVERFLOW: u8 = 7u8;
+public const CHECK_REFUSAL_RETURN_TYPE_MISMATCH: u8 = 8u8;
+public const CHECK_REFUSAL_INVALID_BLOCK_TARGET: u8 = 9u8;
+public const CHECK_REFUSAL_CAPACITY: u8 = 10u8;
+
+public data CheckRefusal [copy] {
+    kind: u8;
+    machine_index: u32;
+    block_index: u32;
+    inst_index: u32;
+    related_id: u32;
+}
+
+public data CheckedProgramVerdict {
+    admitted: bool;
+    checked_machine_count: u32;
+    checked_block_count: u32;
+    checked_inst_count: u32;
+    discharged_obligations: u32;
+    value_min: [u64; MAX_CHECKED_VALUES];
+    value_max: [u64; MAX_CHECKED_VALUES];
+    value_has_bounds: [bool; MAX_CHECKED_VALUES];
+    refusal: CheckRefusal;
+}
+
+public machine is_ok(
+    verdict: @CheckedProgramVerdict
+) -> bool {
+    verdict.refusal.kind == CHECK_REFUSAL_NONE
+}
+
+public machine is_admitted(
+    verdict: @CheckedProgramVerdict
+) -> bool {
+    verdict.admitted && verdict.refusal.kind == CHECK_REFUSAL_NONE
+}
+
+public machine record_refusal(
+    verdict: @mutable CheckedProgramVerdict,
+    kind: u8,
+    machine_index: u32,
+    block_index: u32,
+    inst_index: u32,
+    related_id: u32
+) {
+    verdict.admitted = false;
+    transition verdict.refusal.kind == CHECK_REFUSAL_NONE {
+        true -> {
+            verdict.refusal = CheckRefusal {
+                kind: kind,
+                machine_index: machine_index,
+                block_index: block_index,
+                inst_index: inst_index,
+                related_id: related_id
+            };
+        },
+        false -> {}
+    }
+}
+
+machine clear_bounds(
+    verdict: @mutable CheckedProgramVerdict,
+    index: u64
+)
+    requires index <= MAX_CHECKED_VALUES
+    terminates by MAX_CHECKED_VALUES - index
+{
+    transition index < MAX_CHECKED_VALUES {
+        true -> {
+            verdict.value_min[index] = 0u64;
+            verdict.value_max[index] = 0u64;
+            verdict.value_has_bounds[index] = false;
+            clear_bounds(verdict, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine init_checked_verdict(
+    verdict: @mutable CheckedProgramVerdict
+) {
+    verdict.admitted = false;
+    verdict.checked_machine_count = 0u32;
+    verdict.checked_block_count = 0u32;
+    verdict.checked_inst_count = 0u32;
+    verdict.discharged_obligations = 0u32;
+    clear_bounds(verdict, 0u64);
+    verdict.refusal = CheckRefusal {
+        kind: CHECK_REFUSAL_NONE,
+        machine_index: 0u32,
+        block_index: 0u32,
+        inst_index: 0u32,
+        related_id: 0u32
+    };
+}
+
+public machine set_value_bounds(
+    verdict: @mutable CheckedProgramVerdict,
+    value_id: u32,
+    min_val: u64,
+    max_val: u64
+) {
+    transition value_id == 0u32 {
+        true -> {},
+        false -> {
+            let slot: u64 = (value_id - 1u32) as u64;
+            transition slot < MAX_CHECKED_VALUES {
+                true -> {
+                    verdict.value_min[slot] = min_val;
+                    verdict.value_max[slot] = max_val;
+                    verdict.value_has_bounds[slot] = true;
+                },
+                false -> {}
+            }
+        }
+    }
+}
