@@ -157,6 +157,9 @@ impl Audit {
                 let input = Input::new(serial, 0, &frame.sites, &operands);
                 input.check_scalar_inputs(&scalars);
                 if TARGETS[stage.target] == "X86_64" {
+                    if let Some(arguments) = &plan(plans, stage.owner).arguments {
+                        arguments.published(machine, &input, &operands);
+                    }
                     self.incoming
                         .check(stage.owner, machine, &input, &operands, Some(tail));
                     frame.calls.match_incoming(stage.owner, &mut self.incoming);

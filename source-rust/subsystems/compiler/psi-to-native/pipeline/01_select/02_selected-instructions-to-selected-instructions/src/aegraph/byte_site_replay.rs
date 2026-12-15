@@ -560,10 +560,12 @@ impl Coverage {
                 .iter_mut()
                 .find(|plan| plan.serial == serial && plan.owner == serial)
                 .expect("missing argument owner");
+            let mut arguments = bindings::arguments::Arguments::parse(table);
+            if self.audit_entries && self.outputs.is_some() && TARGETS[plan.target] == "X86_64" {
+                arguments.bind_groups(serial, &self.source, &self.sealed);
+            }
             assert!(
-                plan.arguments
-                    .replace(bindings::arguments::Arguments::parse(table))
-                    .is_none(),
+                plan.arguments.replace(arguments).is_none(),
                 "duplicate argument census"
             );
         } else if let Some(row) = line.strip_prefix("DAGFUNC1 ") {
@@ -715,6 +717,13 @@ impl Coverage {
             let output = &pair[1];
             assert_eq!(input.serial, input.owner);
             if let Some(arguments) = &input.arguments {
+                arguments.check_groups(|machine| {
+                    self.functions
+                        .binary_search_by_key(&(output.serial, machine), |row| {
+                            (row.serial, row.machine)
+                        })
+                        .is_ok()
+                });
                 arguments.report(input.serial);
             } else {
                 assert!(

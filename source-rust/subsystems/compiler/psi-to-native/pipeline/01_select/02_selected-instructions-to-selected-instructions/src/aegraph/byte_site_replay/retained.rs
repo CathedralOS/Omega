@@ -13,7 +13,7 @@ use super::{
 };
 pub(super) use borrows::whole_place;
 pub(super) use entries::Entries;
-pub(super) use source::{Source, check_site};
+pub(super) use source::{Source, check_site, definition};
 use terminal_psi::execution::callable_reach::{CallableInvocationTarget, ReachedCallableTarget};
 
 #[derive(Default)]

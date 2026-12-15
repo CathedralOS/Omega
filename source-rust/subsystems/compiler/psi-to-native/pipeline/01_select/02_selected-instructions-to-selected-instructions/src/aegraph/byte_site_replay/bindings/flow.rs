@@ -121,6 +121,18 @@ fn flag_unit(flags: &str) -> Option<u32> {
 }
 
 impl Flow {
+    pub(super) fn unsigned_entry_test(&self, block: usize, source: usize, threshold: u16) -> bool {
+        self.tests.get(block).is_some_and(|test| {
+            test.is_some_and(|test| {
+                test.source == source
+                    && test.limit == i128::from(threshold)
+                    && test.unsigned
+                    && !test.taken_less
+                    && test.flags == 96
+                    && self.successors[block][0] != self.successors[block][1]
+            })
+        })
+    }
     pub(super) fn entry_block(&self) -> usize {
         assert!(!self.successors.is_empty(), "missing incoming control flow");
         self.entry
