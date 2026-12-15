@@ -1,5 +1,9 @@
 # Lowering prepared typed trees
 
+## Terminal guards
+
+[Match rows](match_rows.omg) keep each written guard for execution. For a subjectless transition, [coverage subjects](coverage_subjects.omg) identifies Boolean tests and complementary comparisons by their operands. The [finite matrix](finite_coverage.omg) can then cover both outcomes of the same read. A field uses its selected declaration and receiver. An indexed read also needs the same index. An opaque guard can change storage, so later reads use fresh axes.
+
 ## Fixed array values
 
 The [signature reader](../../00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. Streamed signatures keep builtin element IDs directly. Record elements use a name in the declaring package and file. The loader resolves that name in the receiving arena for both parameters and results.

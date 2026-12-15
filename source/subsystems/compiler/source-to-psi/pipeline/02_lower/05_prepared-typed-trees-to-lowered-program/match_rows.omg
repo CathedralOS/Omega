@@ -8,6 +8,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use finite_coverage.omg as coverage;
+use coverage_subjects.omg as guards;
 
 // Match expressions join their values. Terminal transitions return
 // directly. Their syntax pages store different kinds of subject handles.
@@ -32,6 +33,7 @@ public data Row {
     value: |rel|::PageHandle;
     refusal: u8;
     finite: bool;
+    guard: |guards|::Test;
 }
 
 machine valid(
@@ -164,7 +166,7 @@ machine append(
             row.count = at + 1;
             match selector {
                 Selector::Predicate { .. } -> {
-                    row.finite = false;
+                    row.finite = row.guard.expected != 0;
                 },
                 Selector::Compare { .. } -> {
                     row.finite = false;
@@ -401,6 +403,7 @@ public machine read(
     let generation: u32 = dispatch.arms.start.generation;
     row.refusal = 0;
     row.finite = true;
+    row.guard = |guards|::Test { .. };
     row.count = 0;
     row.value = arm.value;
     match {
@@ -419,7 +422,15 @@ public machine read(
                     row,
                     row.count
                 ) {
-                true -> append(row, Selector::Predicate { condition: arm.guard }),
+                true -> {
+                    match dispatch.terminal && dispatch.subjects.count == 0 && row.count == 0 {
+                        true -> {
+                            row.guard = |guards|::classify(@tables.expressions, resolved, typed, arm.guard);
+                        },
+                        false -> {}
+                    };
+                    append(row, Selector::Predicate { condition: arm.guard });
+                },
                 false -> {}
             };
         }
@@ -529,12 +540,51 @@ machine collect(
         true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64),
         false -> {
             read(tables, resolved, typed, dispatch, remaining - 1, row);
+            // A guard outside the stable subset may change storage. Keep
+            // existing rows, but give subsequent reads fresh axes.
+            match !row.finite && dispatch.subjects.count == 0 {
+                true -> {
+                    matrix.first_stable = matrix.axes;
+                },
+                false -> {}
+            };
             let literal: u8 = closed_subject(tables, dispatch, remaining - 1, row);
+            let first_stable: u64 = matrix.first_stable;
             transition {
-                row.refusal != 0 -> false,
+                row.refusal != 0 || first_stable > |exprs|::SUBJECT_CAPTURE_CAPACITY -> false,
                 literal != 0 && literal == first_boolean(row) -> true,
-                literal == 0 && row.finite && !bind(typed, row, row.count, matrix) -> false,
+                row.guard.expected != 0 && !bind_guard(@tables.expressions, resolved, typed, row.guard, matrix, first_stable) -> false,
+                row.guard.expected == 0 && literal == 0 && row.finite && !bind(typed, row, row.count, matrix) -> false,
                 _ -> collect(tables, resolved, typed, dispatch, remaining - 1, row, matrix)
+            }
+        }
+    }
+}
+
+// Keep the original predicate for execution. Only the coverage matrix
+// identifies equal reads across arms of a subjectless transition.
+machine bind_guard(
+    table: @|exprs|::ExpressionTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    test: |guards|::Test,
+    matrix: @mutable |coverage|::Matrix,
+    axis: u64
+) -> bool
+    requires axis <= |exprs|::SUBJECT_CAPTURE_CAPACITY
+    terminates by |exprs|::SUBJECT_CAPTURE_CAPACITY - axis
+{
+    transition {
+        axis >= |exprs|::SUBJECT_CAPTURE_CAPACITY -> false,
+        axis < matrix.axes && !|guards|::same(table, resolved, typed, test, matrix.guards[axis]) -> bind_guard(table, resolved, typed, test, matrix, axis + 1),
+        _ -> {
+            matrix.guards[axis] = test;
+            transition |coverage|::constrain(matrix, axis as u32, 0, test.expected) {
+                true -> {
+                    |coverage|::end_row(matrix);
+                    true
+                },
+                false -> false
             }
         }
     }

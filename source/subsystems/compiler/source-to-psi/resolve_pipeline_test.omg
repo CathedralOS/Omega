@@ -2727,6 +2727,37 @@ public machine test_transition_capture_binding_and_coverage()
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
 
+public machine test_complementary_guards_keep_subject_identity()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let flags: @[u8] = "machine choose(x: bool) -> u64 { transition { x == true -> 1u64, false == x -> 2u64 } }";
+    require_ok(|envelope|::parse_through_check_text(flags, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.block_count == 3 && workspace.lowered.blocks[0].term_target_false == 3);
+    let pair: @[u8] = "machine choose(x: u64, y: u64) -> u64 { transition { x != y -> 1u64, x == y -> 2u64 } }";
+    require_ok(|envelope|::parse_through_check_text(pair, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let literal: @[u8] = "machine choose(x: u64) -> u64 { transition { x == 5u64 -> 1u64, x != 5u64 -> 2u64 } }";
+    require_ok(|envelope|::parse_through_check_text(literal, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let indexed: @[u8] = "data Row { flag: bool; } machine choose(items: @[Row; 2], index: u64) requires index < 2 { transition { items[index].flag == true -> {}, items[index].flag == false -> {} } }";
+    require_ok(|envelope|::parse_through_check_text(indexed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_different_guard_reads_do_not_cover_each_other()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let other: @[u8] = "machine choose(x: bool, y: bool) { transition { x == true -> {}, y == false -> {} } }";
+    require_ok(|envelope|::parse_through_check_text(other, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    let literal: @[u8] = "machine choose(x: u64) { transition { x == 5u64 -> {}, x != 4u64 -> {} } }";
+    require_ok(|envelope|::parse_through_check_text(literal, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    let indexed: @[u8] = "data Row { flag: bool; } machine choose(items: @[Row; 2]) { transition { items[0u64].flag == true -> {}, items[1u64].flag == false -> {} } }";
+    require_ok(|envelope|::parse_through_check_text(indexed, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    let calls: @[u8] = "machine read(x: bool) -> bool { x } machine choose(x: bool) { transition { read(x) == true -> {}, read(x) == false -> {} } }";
+    require_ok(|envelope|::parse_through_check_text(calls, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+}
+
 public machine test_ordered_transition_guards_and_fallback()
     satisfies ResolvePipelineTests::run
     crashes? Trap
