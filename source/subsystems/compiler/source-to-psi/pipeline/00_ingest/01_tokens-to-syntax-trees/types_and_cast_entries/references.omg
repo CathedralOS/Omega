@@ -61,6 +61,7 @@ public data TypeResult [copy] {
 data Embedded [copy] {
     case Length(element: |spans|::PageHandle);
     case Argument(required: bool, first: u64);
+    case CallValue;
 }
 
 data Probe [copy] {
@@ -78,11 +79,18 @@ data Probe [copy] {
     lists: |expressions|::ExpressionLists;
 }
 
+// Only a leading bracket can be both a type and an array value.
+// Retain the checkpoint until the type reaches the list delimiter.
+data CallFallback [copy] {
+    case None;
+    case Bracket(probe: Probe, first: u64);
+}
+
 data TypeFrame [copy] {
     case Constant(probe: Probe);
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
-    case StaticType(base: u64, call: |expressions|::StaticTypeCall);
+    case StaticType(base: u64, call: |expressions|::StaticTypeCall, fallback: CallFallback);
     case ZeroValue(base: u64, level: u64);
     case AppliedRequirement(base: u64, level: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
@@ -662,7 +670,7 @@ machine unwind(
                     }
             }
         },
-        TypeFrame::StaticType { base, call } -> {
+        TypeFrame::StaticType { base, call,.. } -> {
             expressions.base = base;
             Step::Expression {
                 next: |expressions|::resume_static_type(source, stream, @mutable tables.expressions, expressions, call, current, cursor)
@@ -984,6 +992,47 @@ machine parse(
     result
 }
 
+machine begin_probe(
+    stack: @Stack,
+    tables: @|trees|::SyntaxTreeTables,
+    request: Embedded,
+    cursor: |input|::ParserCursor
+) -> Probe {
+    Probe {
+        request: request,
+        constraints: stack.pending.constraint_count,
+        cursor: cursor,
+        types_before: |types|::checkpoint(@tables.type_references),
+        values_before: |values|::checkpoint(@tables.expressions),
+        base: stack.expressions.base,
+        goal: stack.expressions.goal,
+        fields: stack.expressions.field_lists,
+        matches: stack.expressions.matches.used,
+        match_fields: stack.expressions.match_fields.used,
+        bound: stack.expressions.matches.bound,
+        lists: stack.expressions.lists
+    }
+}
+
+machine rewind_probe(
+    stack: @mutable Stack,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    probe: Probe,
+    first: u64
+) {
+    stack.expressions.base = probe.base;
+    stack.expressions.goal = probe.goal;
+    |values|::rewind(@mutable tables.expressions, probe.values_before);
+    |types|::rewind(@mutable tables.type_references, probe.types_before);
+    stack.pending.handles.argument_count = first;
+    stack.pending.constraint_count = probe.constraints;
+    stack.expressions.field_lists = probe.fields;
+    stack.expressions.matches.used = probe.matches;
+    stack.expressions.match_fields.used = probe.match_fields;
+    stack.expressions.matches.bound = probe.bound;
+    stack.expressions.lists = probe.lists;
+}
+
 machine evaluate(
     stack: @mutable Stack,
     tables: @|trees|::SyntaxTreeTables,
@@ -994,23 +1043,11 @@ machine evaluate(
     transition slot < stack.frames.length && stack.expressions.base < stack.expressions.starts.length {
         false -> Step::Stop { result: TypeResult::Incomplete },
         true -> {
-            let probe: Probe = Probe {
-                request: request,
-                constraints: stack.pending.constraint_count,
-                cursor: cursor,
-                types_before: |types|::checkpoint(@tables.type_references),
-                values_before: |values|::checkpoint(@tables.expressions),
-                base: stack.expressions.base,
-                goal: stack.expressions.goal,
-                fields: stack.expressions.field_lists,
-                matches: stack.expressions.matches.used,
-                match_fields: stack.expressions.match_fields.used,
-                bound: stack.expressions.matches.bound,
-                lists: stack.expressions.lists
-            };
+            let probe: Probe = begin_probe(stack, tables, request, cursor);
             stack.frames[slot] = TypeFrame::Constant { probe: probe };
             stack.depth = slot + 1;
             stack.expressions.goal = match request {
+                Embedded::CallValue -> |expressions|::Goal::ConstInteger,
                 Embedded::Argument { .. } -> |expressions|::Goal::ConstInteger,
                 Embedded::Length { .. } -> |expressions|::Goal::Expression
             };
@@ -1052,6 +1089,13 @@ machine finish_expression(
                     stack.expressions.base = probe.base;
                     transition probe.request {
                         Embedded::Length { element } -> fixed_array(stream, probe.cursor, tables, element, result),
+                        Embedded::CallValue -> {
+                            transition {
+                                result in |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+                                committed_argument(stream, @tables.expressions, result) -> static_argument_expression(probe.cursor, result),
+                                _ -> expected(probe.cursor, GREATER)
+                            }
+                        },
                         Embedded::Argument { required, first } -> {
                             transition result {
                                 |expressions|::ExpressionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
@@ -1059,15 +1103,7 @@ machine finish_expression(
                                     transition committed_argument(stream, @tables.expressions, result) {
                                         true -> static_argument_expression(probe.cursor, result),
                                         false -> {
-                                            |values|::rewind(@mutable tables.expressions, probe.values_before);
-                                            |types|::rewind(@mutable tables.type_references, probe.types_before);
-                                            stack.pending.handles.argument_count = first;
-                                            stack.pending.constraint_count = probe.constraints;
-                                            stack.expressions.field_lists = probe.fields;
-                                            stack.expressions.matches.used = probe.matches;
-                                            stack.expressions.match_fields.used = probe.match_fields;
-                                            stack.expressions.matches.bound = probe.bound;
-                                            stack.expressions.lists = probe.lists;
+                                            rewind_probe(stack, tables, probe, first);
                                             argument_fallback(source, stream, probe.cursor, generation, first, required, tables)
                                         }
                                     }
@@ -1234,8 +1270,16 @@ machine advance_type(
                         false -> Step::Stop { result: TypeResult::Incomplete },
                         true -> {
                             stack.expressions.base = call.depth + 1;
+                            let fallback: CallFallback = match |input|::cursor_code(stream, call.operand.cursor) == |input|::PUNCT_LEFT_BRACKET {
+                                true ->
+                                    CallFallback::Bracket {
+                                        probe: begin_probe(stack, tables, Embedded::CallValue, call.operand.cursor),
+                                        first: stack.pending.handles.argument_count
+                                    },
+                                false -> CallFallback::None
+                            };
                             Step::Enter {
-                                frame: TypeFrame::StaticType { base: base, call: call },
+                                frame: TypeFrame::StaticType { base: base, call: call, fallback: fallback },
                                 rest: call.operand.cursor
                             }
                         }
@@ -1385,8 +1429,15 @@ machine advance_type(
                         depth == 0 -> Step::Stop { result: TypeResult::Parsed { handle: current, rest: rest } },
                         depth > 0 && depth <= stack.frames.length -> {
                             let frame: TypeFrame = stack.frames[depth - 1];
-                            stack.depth = depth - 1;
-                            unwind(source, tables, stream, rest, frame, @mutable stack.pending, current, @mutable stack.expressions)
+                            let next: u8 = |input|::cursor_code(stream, rest);
+                            // [x][0] is a value even though [x] alone parses as a type.
+                            transition (frame in TypeFrame::StaticType) && next != GREATER && next != |input|::PUNCT_COMMA {
+                                true -> expected(rest, GREATER),
+                                false -> {
+                                    stack.depth = depth - 1;
+                                    unwind(source, tables, stream, rest, frame, @mutable stack.pending, current, @mutable stack.expressions)
+                                }
+                            }
                         },
                         _ -> Step::Stop { result: TypeResult::Incomplete }
                     }
@@ -1423,16 +1474,29 @@ machine run(
                 true -> {
                     let pending: TypeFrame = stack.frames[depth - 1];
                     let next: Step = match pending {
-                        TypeFrame::StaticType { base, call } -> {
-                            // The explicit list is a probe. Report a rejected operand
-                            // at the original separator, as for an invalid name list.
-                            let separator: |input|::ParserCursor = call.separator;
-                            stack.depth = depth - 1;
-                            stack.expressions.base = base;
-                            Step::Stop {
-                                result: TypeResult::Refused {
-                                    error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
-                                    site: separator
+                        TypeFrame::StaticType { base, call, fallback } -> {
+                            match fallback {
+                                CallFallback::Bracket { probe, first } -> {
+                                    // Retry once. Keep the enclosing call beneath the
+                                    // expression probe so a value resumes the same list.
+                                    let parent: TypeFrame = TypeFrame::StaticType { base: base, call: call, fallback: CallFallback::None };
+                                    let start: |input|::ParserCursor = probe.cursor;
+                                    rewind_probe(stack, tables, probe, first);
+                                    stack.frames[depth - 1] = parent;
+                                    Step::Evaluate { request: Embedded::CallValue, cursor: start }
+                                },
+                                CallFallback::None -> {
+                                    // The explicit list is a probe. Report a rejected operand
+                                    // at the original separator, as for an invalid name list.
+                                    let separator: |input|::ParserCursor = call.separator;
+                                    stack.depth = depth - 1;
+                                    stack.expressions.base = base;
+                                    Step::Stop {
+                                        result: TypeResult::Refused {
+                                            error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
+                                            site: separator
+                                        }
+                                    }
                                 }
                             }
                         },

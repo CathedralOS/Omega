@@ -598,7 +598,10 @@ machine chain_operand(
                 || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW) || fact_colon;
             // The statement parser diagnoses a missing semicolon at the
             // next name or consumes a nested declaration after a result.
-            let adjacent: bool = (stack.goal in Goal::Expression) && |tokens|::compact_is_identifier_for_parser(code) && next.infix.precedence == 0;
+            // A static argument probe also needs the next word intact
+            // so it can reject a missing comma at the original separator.
+            let adjacent: bool = ((stack.goal in Goal::Expression) || (stack.goal in Goal::ConstInteger)) && |tokens|::compact_is_identifier_for_parser(code)
+                && next.infix.precedence == 0;
             transition depth == stack.base && (adjacent || stop || end_clause || delimiter(rest, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL
                     || extra_member) {
                 true -> Step::Stop {
@@ -638,9 +641,9 @@ machine begin_array(
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     let base: u64 = stack.lists.pending_count;
     transition {
-        // A top-level semicolon belongs to a type expression. Preserve the
-        // opening cursor until the type parser can resume this frame.
-        opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], opening.pos) ->
+        // A static value probe cannot start a type expression. Let its
+        // array parser reject a semicolon so the enclosing list can rewind.
+        !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= stream.kinds.length && |lookahead|::starts_fixed_array_type(@stream.kinds[..opening.end], opening.pos) ->
             Step::Stop { result: ExpressionResult::Incomplete },
         |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACKET ->
             finish_array(stream, generation, table, stack, depth, span.start as u64, base, after),

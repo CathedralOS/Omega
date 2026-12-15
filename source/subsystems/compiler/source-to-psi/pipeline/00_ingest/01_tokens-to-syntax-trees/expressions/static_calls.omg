@@ -368,7 +368,7 @@ machine argument_list(
             ),
         _ -> false
     };
-    let needs_type: bool = invoked && (borrow || domain);
+    let needs_type: bool = invoked && (borrow || domain || head == |input|::PUNCT_LEFT_BRACKET);
     let stored: bool = match taken {
         Taken::Value { item,.. } -> |values|::insert_static_argument(table, generation, item).arena_index != 0,
         _ -> true
