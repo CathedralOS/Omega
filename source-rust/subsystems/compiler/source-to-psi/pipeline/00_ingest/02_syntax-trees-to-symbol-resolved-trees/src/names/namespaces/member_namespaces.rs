@@ -8,10 +8,9 @@
     its same-named domain, so `domain Signal::Ready;` beside `case Ready;`
     names one member twice, and so does a second `case Ready;`.
 
-    The check reads the resolved declarations once: every case of a selected
-    data declaration and every selected domain attached to one, sorted by
-    owner and name, then compared with its neighbour. Fields are not members
-    of this namespace. A nested data declaration joins as its owner's member.
+    Collect the selected declarations once and compare neighbours sorted by
+    owner, namespace and spelling. A nested data declaration belongs to its
+    owner. Fields have a separate namespace per record or case payload.
 */
 
 use diagnostics::Diagnostic;
@@ -24,6 +23,7 @@ use crate::source_resolved::types::TypeReference;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MemberKind {
+    Field,
     Case,
     NestedData,
     Domain,
@@ -32,6 +32,7 @@ enum MemberKind {
 impl MemberKind {
     const fn named(self) -> &'static str {
         match self {
+            Self::Field => "field",
             Self::Case => "case",
             Self::NestedData => "nested data declaration",
             Self::Domain => "attached domain",
@@ -44,6 +45,21 @@ struct Member<'program> {
     name: &'program str,
     kind: MemberKind,
     span: SourceSpan,
+}
+
+impl<'a> Member<'a> {
+    fn field(owner: SymbolHandle, field: &'a crate::source_resolved::data::DataField) -> Self {
+        Self {
+            owner,
+            name: field.name.as_str(),
+            kind: MemberKind::Field,
+            span: field.name.source_span(),
+        }
+    }
+
+    fn namespace_name(&self) -> (bool, &'a str) {
+        (matches!(self.kind, MemberKind::Field), self.name)
+    }
 }
 
 /// The data declaration a domain attaches to, when its carrier names one.
@@ -68,13 +84,22 @@ pub(crate) fn reject_member_collisions(
         .filter(|definition| selected(definition.symbol))
     {
         for member in program.data_members(definition.members) {
-            if let DataMember::Variant(variant) = member {
-                members.push(Member {
-                    owner: definition.symbol,
-                    name: variant.name.as_str(),
-                    kind: MemberKind::Case,
-                    span: variant.name.source_span(),
-                });
+            match member {
+                DataMember::Field(field) => members.push(Member::field(definition.symbol, field)),
+                DataMember::Variant(variant) => {
+                    members.push(Member {
+                        owner: definition.symbol,
+                        name: variant.name.as_str(),
+                        kind: MemberKind::Case,
+                        span: variant.name.source_span(),
+                    });
+                    members.extend(
+                        program
+                            .data_payload_fields(variant.payload)
+                            .iter()
+                            .map(|field| Member::field(variant.symbol, field)),
+                    );
+                }
             }
         }
         // The parser names a nested declaration `Owner::Name` beside its owner
@@ -134,33 +159,33 @@ pub(crate) fn reject_member_collisions(
         }
     }
     // Source order within one name keeps the earlier declaration first.
-    if members.len() > 1
-        && !members.is_sorted_by(|left, right| {
-            (left.owner.arena_index(), left.name, left.span.span.start)
-                <= (right.owner.arena_index(), right.name, right.span.span.start)
-        })
-    {
-        members.sort_by(|left, right| {
-            (left.owner.arena_index(), left.name, left.span.span.start).cmp(&(
-                right.owner.arena_index(),
-                right.name,
-                right.span.span.start,
-            ))
-        });
-    }
+    members.sort_by_key(|member| {
+        (
+            member.owner.arena_index(),
+            member.namespace_name(),
+            member.span.span.start,
+        )
+    });
     let diagnostics = members
         .windows(2)
-        .filter(|pair| pair[0].owner == pair[1].owner && pair[0].name == pair[1].name)
+        .filter(|pair| pair[0].owner == pair[1].owner && pair[0].namespace_name() == pair[1].namespace_name())
         .map(|pair| {
             let (first, second) = (&pair[0], &pair[1]);
-            Diagnostic::error(format!(
-                "`{}::{}` is declared twice: this {} and an earlier {} share the data \
-                 declaration's one member namespace, and a collision rejects",
-                program.symbols.display_path(second.owner, "::"),
-                second.name,
-                second.kind.named(),
-                first.kind.named(),
-            ))
+            let owner = program.symbols.display_path(second.owner, "::");
+            let message = match second.kind {
+                MemberKind::Field => format!(
+                    "field `{}` is declared twice in `{owner}`: each field in a record or case payload needs a distinct name",
+                    second.name,
+                ),
+                _ => format!(
+                    "`{owner}::{}` is declared twice: this {} and an earlier {} share the data \
+                     declaration's one member namespace, and a collision rejects",
+                    second.name,
+                    second.kind.named(),
+                    first.kind.named(),
+                ),
+            };
+            Diagnostic::error(message)
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::DuplicateMemberDeclaration)
             .with_source_span(second.span)
         })

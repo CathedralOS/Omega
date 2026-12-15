@@ -280,3 +280,30 @@ public machine test_primitive_proposition_refuses_invalid_signatures()
     |resolve_batch|::resolve_parsed_file(missing_const, @file.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
 }
+
+public machine test_field_names_belong_to_their_record_or_case_payload()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let accepted: @[u8] = "data Point { coord: u64; other: bool; } data Event { case Move(coord: u64, other: bool); case Resize(coord: u8); } domain Point::coord;";
+    check(|envelope|::parse_and_resolve_text(accepted, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    duplicate("data Point { coord: u64; other: bool; coord: u8; } machine read(point: Point) -> u64 { point.coord }", 38, @mutable workspace);
+    duplicate("data Event { case Move(coord: u64, other: bool, coord: u8); }", 48, @mutable workspace);
+
+    machine duplicate(
+        source: @[u8],
+        at: u64,
+        workspace: @mutable |envelope|::Stage02Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_and_resolve_text(source, workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+        let refusal: |side|::ResolveRefusal = workspace.resolved.refusal;
+        check(refusal.kind == |side|::REFUSAL_DUPLICATE_MEMBER);
+        check(refusal.span_start == at && refusal.span_end >= at && refusal.span_end - at == 5);
+        let prior: u32 = refusal.existing_symbol;
+        check(prior > 0 && (prior as u64) <= |side|::MAX_SYMBOLS);
+        check(workspace.resolved.symbol_kind[(prior - 1) as u64] == |side|::KIND_FIELD);
+    }
+}
