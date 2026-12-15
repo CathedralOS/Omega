@@ -12503,7 +12503,10 @@ public machine publish_source_psiart_v4(
                         true
                     }
                 };
-                ok && bind_fields(segments, count, fields, field_count, names, name_count, index + 1)
+                transition ok {
+                    false -> false,
+                    true -> bind_fields(segments, count, fields, field_count, names, name_count, index + 1)
+                }
             }
         }
     }
