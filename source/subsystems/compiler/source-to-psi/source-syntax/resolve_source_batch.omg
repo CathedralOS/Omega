@@ -113,6 +113,9 @@ machine index_roots(
                     };
                     match {
                         !resolved.symbol_is_public[slot] || resolved.symbol_parent[slot] != |rside|::ROOT_SYMBOL || name == 0 -> {},
+                        resolved.symbol_kind[slot] == |rside|::KIND_DATA && |rside|::name_equals(@resolved.names, name, "BuildPlan") -> {
+                            resolved.build_plan = sym;
+                        },
                         boundary && name == |rside|::lookup_name_id(@resolved.names, |ops|::selection_protocol_name()) -> {
                             resolved.selection_protocol = sym;
                         },

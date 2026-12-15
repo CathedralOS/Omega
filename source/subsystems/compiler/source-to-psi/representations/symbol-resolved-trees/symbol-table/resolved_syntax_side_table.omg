@@ -176,6 +176,7 @@ public data ResolvedSyntaxSideTable {
     // prelude modules inherit these symbols, never entry-local definitions.
     entry_end: u32;
     shared_end: u32;
+    build_plan: u32;
     selection_protocol: u32;
     selection_receiver: u32;
     selection_module: u32;
@@ -814,6 +815,7 @@ public machine init_side_table(
     resolved.has_file_selection = false;
     resolved.entry_end = 0;
     resolved.shared_end = 0;
+    resolved.build_plan = SYMBOL_NONE;
     resolved.selection_protocol = SYMBOL_NONE;
     resolved.selection_receiver = SYMBOL_NONE;
     resolved.selection_module = SYMBOL_NONE;

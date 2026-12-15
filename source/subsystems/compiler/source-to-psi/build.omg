@@ -11,6 +11,7 @@ use source-syntax/parameter_bounds_test.omg;
 use source-syntax/root_bindings_test.omg;
 use source-syntax/type_source_batch_test.omg;
 use source-syntax/prepare_source_batch_test.omg;
+use source-syntax/build_receiver_test.omg;
 use source-syntax/lower_source_batch_test.omg;
 use source-syntax/foundation_import_test.omg;
 use source-syntax/imported_types_test.omg;
@@ -150,6 +151,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi/build_custody" }));
     let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/bignum" }));
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 3] = [
@@ -195,6 +197,7 @@ machine build(
     _ = builder.tests.group::<|root_bindings_test|::RootBindingTests::run>();
     _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
+    _ = builder.tests.group::<|build_receiver_test|::BuildReceiverTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();

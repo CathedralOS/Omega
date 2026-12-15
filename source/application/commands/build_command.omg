@@ -1,3 +1,4 @@
+use {compiler_source_to_psi}/source-syntax/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_source_to_psi}/source-syntax/lower_source_batch.omg as lowering;
@@ -297,7 +298,8 @@ public data BuildInputResult [copy] {
     case Lowering(result: |lowering|::ModuleResult);
     case MissingBody;
     case Verification(location: BuildLocation);
-    case Checked(machine_id: u32);
+    case ReceiverRefused(status: u64);
+    case Checked(machine_id: u32, build_plan_symbol: u64);
 }
 
 public machine prepare_build(
@@ -381,7 +383,7 @@ machine prepare_selected(
                         @mutable frontend_workspace.lowered
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
-                        true -> check_selected(entry.symbol_id, frontend_workspace),
+                        true -> check_selected(entry.symbol_id, @inputs.entry_binding, frontend_workspace),
                         false -> BuildInputResult::Lowering { result: lowered }
                     }
                 },
@@ -393,6 +395,7 @@ machine prepare_selected(
 
 machine check_selected(
     symbol: u64,
+    entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> BuildInputResult {
     transition symbol > 0 && symbol <= (workspace.resolved.symbol_count as u64) {
@@ -403,7 +406,19 @@ machine check_selected(
             transition {
                 id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildInputResult::MissingBody,
                 (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildInputResult::MissingBody,
-                |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> BuildInputResult::Checked { machine_id: id },
+                |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
+                    let admission: |receiver|::Admission = |receiver|::admit(
+                        @workspace.parsed.roots,
+                        entry,
+                        @workspace.resolved,
+                        @workspace.typed,
+                        symbol as u32
+                    );
+                    transition admission {
+                        |receiver|::Admission::Admitted { build_symbol } -> BuildInputResult::Checked { machine_id: id, build_plan_symbol: build_symbol },
+                        |receiver|::Admission::Refused { status } -> BuildInputResult::ReceiverRefused { status: status }
+                    }
+                },
                 _ -> BuildInputResult::Verification { location: failure_location(workspace) }
             }
         }
@@ -487,7 +502,11 @@ public machine report_build_input_error(
 {
     let reason: @[u8] = build_input_error(outcome);
     transition build_location(outcome) {
-        BuildLocation::Unknown -> source_error(command, "", path, "", ": ", reason),
+        BuildLocation::Unknown ->
+            match outcome {
+                BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
+                _ -> source_error(command, "", path, "", ": ", reason)
+            },
         BuildLocation::File { source_id, start } -> {
             transition {
                 source_id == 0 && start <= inputs.source_length && inputs.source_length <= inputs.pool.length ->
@@ -585,6 +604,7 @@ machine build_input_error(
             },
         BuildInputResult::MissingBody -> "the selected Build machine has no lowered body",
         BuildInputResult::Verification { .. } -> "could not verify the selected Build program",
+        BuildInputResult::ReceiverRefused { status } -> |receiver|::refusal_message(status),
         BuildInputResult::Checked { .. } -> "execution of the selected Build machine is unavailable"
     }
 }

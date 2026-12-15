@@ -1,0 +1,164 @@
+// The checked entry selects a declaration on the authored page. Project its
+// original parameter into Stage 07's source receiver check before publication.
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use source-syntax/resolve_source_batch.omg as resolve;
+use {stage07_build_custody}/receiver.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+
+public data Admission [copy] {
+    case Admitted(build_symbol: u64);
+    case Refused(status: u64);
+}
+
+public machine admit(
+    roots: @|parser|::ParsedRootItems,
+    page: @|resolve|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    info: @|typed|::TypedSyntaxSideTable,
+    selected: u32
+) -> Admission {
+    let outcome: |receiver|::SourceReceiverOutcome = inspect(roots, page, resolved, info, selected);
+    transition outcome.status == |receiver|::RECEIVER_OK {
+        true -> Admission::Admitted { build_symbol: outcome.build_symbol },
+        false -> Admission::Refused { status: outcome.status }
+    }
+}
+
+machine inspect(
+    roots: @|parser|::ParsedRootItems,
+    page: @|resolve|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    info: @|typed|::TypedSyntaxSideTable,
+    selected: u32
+) -> |receiver|::SourceReceiverOutcome {
+    let absent: |receiver|::SourceReceiverOutcome = |receiver|::SourceReceiverOutcome { status: |receiver|::RECEIVER_ERR_MISSING_SOURCE_MACHINE, .. };
+    transition {
+        !|symbols|::is_ok(resolved) || !|typed|::is_ok(info) || selected == 0 || selected > resolved.symbol_count || (selected as u64) > |symbols|::MAX_SYMBOLS ->
+            absent,
+        page.generation == 0 || roots.tables.text.count != 1 || page.generation != roots.tables.text.sources[0].generation -> absent,
+        _ -> {
+            let slot: u64 = (selected - 1) as u64;
+            let index: u64 = resolved.symbol_decl_index[slot] as u64;
+            transition {
+                resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || index >= roots.count || index >= roots.items.length || index >= page.root_syms.length ->
+                    absent,
+                page.root_syms[index] != selected || resolved.machine_name_spans[slot].source_id != page.source_id -> absent,
+                _ ->
+                    match roots.items[index] {
+                        |parser|::Root::Machine { declaration } -> admit_machine(roots, page, resolved, info, selected, declaration),
+                        _ -> absent
+                    }
+            }
+        }
+    }
+}
+
+machine parent_kind(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    parent: u64
+) -> u64 {
+    transition parent > 0 && parent <= resolved.symbol_kind.length && parent <= (resolved.symbol_count as u64) {
+        true -> {
+            let kind: u8 = resolved.symbol_kind[parent - 1];
+            transition {
+                kind == |symbols|::KIND_ROOT -> |receiver|::SYMBOL_KIND_ROOT,
+                kind == |symbols|::KIND_MODULE -> |receiver|::SYMBOL_KIND_MODULE,
+                _ -> |receiver|::SYMBOL_KIND_OTHER
+            }
+        },
+        false -> |receiver|::SYMBOL_KIND_OTHER
+    }
+}
+
+machine admit_machine(
+    roots: @|parser|::ParsedRootItems,
+    page: @|resolve|::ResolvedPage,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    info: @|typed|::TypedSyntaxSideTable,
+    symbol: u32,
+    declaration: |machines|::Machine
+) -> |receiver|::SourceReceiverOutcome
+    requires symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS
+{
+    let slot: u64 = (symbol - 1) as u64;
+    let parent: u32 = resolved.symbol_parent[slot];
+    let kind: u64 = parent_kind(resolved, parent as u64);
+    mutable entry: |receiver|::SourceMachineEntry = |receiver|::SourceMachineEntry {
+        symbol_id: symbol as u64,
+        parent_valid: parent == page.module_scope && kind != |receiver|::SYMBOL_KIND_OTHER,
+        parent_kind: kind,
+        has_attached_data: resolved.machine_attached_data[slot] != 0,
+        has_entry_state: !declaration.bodyless,
+        entry_param_count: declaration.parameters.count as u64,
+        ..
+    };
+    let first: u64 = declaration.parameters.start.arena_index as u64;
+    let empty: [|receiver|::TypeRefEntry; 0] = [];
+    transition entry.entry_param_count == 1 && first > 0 && first <= (roots.parameters.used as u64) && first <= roots.parameters.items.length
+            && declaration.parameters.start.generation == page.generation {
+        false -> |receiver|::source_receiver(entry, @empty[..]),
+        true -> {
+            let parameter: |machines|::StateParameterNode = roots.parameters.items[first - 1];
+            entry.param_is_const = parameter.is_const;
+            entry.param_is_erased = parameter.is_erased;
+            let signature: u32 = info.sym_types[slot];
+            let index: u64 = |typed|::type_data_a(@info.pool, signature) as u64;
+            transition |typed|::type_kind(@info.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@info.pool, signature) == 1
+                    && index < info.pool.args.length && index < (info.pool.args_count as u64) {
+                true -> validate_parameter(entry, @info.pool, info.pool.args[index], resolved.build_plan),
+                false -> |receiver|::source_receiver(entry, @empty[..])
+            }
+        }
+    }
+}
+
+// Stage 03 resolves aliases before the receiver check. A genuine alias
+// retains the installed declaration's symbol. A same-shaped record does not.
+machine validate_parameter(
+    entry: |receiver|::SourceMachineEntry,
+    pool: @|typed|::TypePool,
+    ty: u32,
+    plan: u32
+) -> |receiver|::SourceReceiverOutcome {
+    let mutable_borrow: bool = |typed|::type_kind(pool, ty) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, ty) == |typed|::REF_ACCESS_MUTABLE;
+    let referee: u32 = |typed|::type_data_a(pool, ty);
+    let kind: u8 = |typed|::type_kind(pool, referee);
+    let named: bool = kind == |typed|::TY_KIND_DATA || kind == |typed|::TY_KIND_GENERIC_INSTANCE;
+    let symbol: u32 = |typed|::type_data_a(pool, referee);
+    let refs: [|receiver|::TypeRefEntry; 2] = [
+        |receiver|::TypeRefEntry {
+            kind: match mutable_borrow {
+                true -> |receiver|::TYPE_REF_REFERENCE,
+                false -> |receiver|::TYPE_REF_OTHER
+            },
+            referee_idx: 1,
+            ref_access: |receiver|::REF_ACCESS_MUTABLE,
+            ..
+        },
+        |receiver|::TypeRefEntry {
+            kind: match named {
+                true -> |receiver|::TYPE_REF_NAMED,
+                false -> |receiver|::TYPE_REF_OTHER
+            },
+            named_symbol: symbol as u64,
+            is_exact_build_plan: plan != 0 && symbol == plan,
+            ..
+        }
+    ];
+    |receiver|::source_receiver(entry, @refs[..])
+}
+
+public machine refusal_message(
+    status: u64
+) -> @[u8] {
+    transition {
+        status == |receiver|::RECEIVER_ERR_NOT_FREE_MACHINE -> "Build entry must be a free machine in the selected Build source",
+        status == |receiver|::RECEIVER_ERR_NO_ENTRY_STATE -> "Build entry has no source entry state",
+        status == |receiver|::RECEIVER_ERR_WRONG_PARAM_COUNT -> "Build activation requires its one original BuildPlan parameter",
+        status == |receiver|::RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW -> "Build entry requires an executable mutable borrow of BuildPlan",
+        status == |receiver|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN -> "Build entry receiver must name the exact toolchain BuildPlan type",
+        _ -> "prepared Build program lost its selected entry"
+    }
+}
