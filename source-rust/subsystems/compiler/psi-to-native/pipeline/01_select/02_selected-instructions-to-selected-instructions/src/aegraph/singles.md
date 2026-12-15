@@ -147,3 +147,27 @@ command where applicable.
   `--strict --check-only`. The baseline includes two failing boundaries
   with 21983 unexplained losses and 13 silent substitutions in total.
   Strict rejection is expected.
+
+## Measuring equal-size alternatives
+
+Equal text and file lengths can hide changes in executed instructions.
+Use the ordinary and alternative whole-image BLAKE3 digests from a
+`singles` trace to request a specific pair. Run the same build in a fresh
+directory with the following environment setting.
+
+```sh
+export OMEGA_GRAPH_FRONTIER="tie:$ordinary_digest:$alternative_digest"
+```
+
+The driver repeats discovery and the single-site probes. It requires
+ordinary selection to win the size comparison, the ordinary digest to
+match and a distinct alternative to match both sizes and the requested
+digest. The first matching mask in ascending order supplies the veto.
+Publication repeats that decision and verifies the image as in singles.
+A stale pair, an empty shortlist or a better size winner fails the request.
+A site key alone cannot establish that an intervention happened.
+
+This mode lets an experiment measure a tie on the target host. It does
+not run programs during compilation or infer speed from a hash. Check
+the published digest and program outputs before comparing profiles.
+Keep input sets, executable hashes and target details with the results.
