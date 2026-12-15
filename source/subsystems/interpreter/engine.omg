@@ -4743,9 +4743,16 @@ machine exec_struct_leaf_copy(
         true -> {
             let copy_view: bool = pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME;
             transition {
-                // A projected element has no physical subtree at the target
-                // path. Copying backing cells would silently fabricate fields.
-                !copy_view && pl.binding.layout.projected_size != 0u64 -> yield_op(RunEvent::Unavailable),
+                !copy_view && pl.binding.layout.projected_size != 0u64 -> {
+                    let target: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, pres_ty, pres_ty, 1u64, |st|::MAX_PATH_DEPTH);
+                    let stride: |representation|::CheckedMulRep = representation_stride(target);
+                    transition {
+                        pres_ty != pl.binding.type_id || !stride.ok || stride.value != pl.binding.layout.projected_size ->
+                            yield_op(RunEvent::Malformed { code: 147u8 }),
+                        |st|::copy_projected_element(semantic, vm, pl.binding, pr.path, target, pres_id) -> cont_op(),
+                        _ -> yield_op(RunEvent::Malformed { code: 148u8 })
+                    }
+                },
                 copy_view -> {
                     mutable vb: |st|::PlaceBinding = pl.binding;
                     match vb.layout.projected_size == 0u64 {

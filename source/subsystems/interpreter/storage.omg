@@ -1239,40 +1239,57 @@ machine read_field_byte(
     }
 }
 
+// Locate the physical leaf and the byte within it. Backing reads and
+// copies into a fresh target must agree on array indices and field identities.
+data LayoutLeaf [copy] {
+    path: PathKey;
+    layout: ScalarViewLayout;
+    lane: u64;
+}
+
+machine no_leaf(
+) -> LayoutLeaf {
+    LayoutLeaf { path: empty_path(), layout: plain_layout(), lane: 0u64 }
+}
+
 // Each step consumes a field declaration, either passing a sibling or
 // descending into a child. A resolved layout has no cycles.
-machine read_record_byte(
+machine record_leaf_at(
     vm: @InterpreterState,
-    root: u64,
     record: PathKey,
     idx: u64,
     offset: u64,
     remaining: u64
-) -> ScalarLookupResult
+) -> LayoutLeaf
     terminates by remaining
 {
-    let missing: ScalarLookupResult = ScalarLookupResult { found: false, val: |vals|::zero_val() };
     transition {
-        remaining == 0u64 || idx >= vm.field_map_count || idx >= MAX_FIELD_MAP || record.len == 0u8 || record.len as u64 >= MAX_PATH_DEPTH -> missing,
+        remaining == 0u64 || idx >= vm.field_map_count || idx >= MAX_FIELD_MAP || record.len as u64 >= MAX_PATH_DEPTH -> no_leaf(),
         _ -> {
             let width: u64 = vm.field_widths[idx];
             transition {
-                width == 0u64 -> missing,
-                offset >= width -> read_record_byte(vm, root, record, idx + 1u64, offset - width, remaining - 1u64),
+                width == 0u64 -> no_leaf(),
+                offset >= width -> record_leaf_at(vm, record, idx + 1u64, offset - width, remaining - 1u64),
                 _ -> {
                     let path: PathKey = path_append(record, SEG_KIND_FIELD, vm.field_identities[idx] as u64);
                     let child: ScalarViewLayout = vm.field_layouts[idx];
                     transition {
-                        vm.field_target_types[idx] == 0u64 -> read_field_byte(vm, root, path, width, offset),
                         child.record_bytes != 0u64 -> {
                             let item: PathKey = field_element_path(vm, path, child, offset / child.record_bytes);
-                            read_record_byte(vm, root, item, child.record_start, offset % child.record_bytes, remaining - 1u64)
+                            transition item.len == 0u8 {
+                                true -> no_leaf(),
+                                false -> record_leaf_at(vm, item, child.record_start, offset % child.record_bytes, remaining - 1u64)
+                            }
                         },
                         _ -> {
                             let stride: u64 = child.element_bytes as u64;
                             transition stride == 0u64 {
-                                true -> missing,
-                                false -> read_field_byte(vm, root, field_element_path(vm, path, child, offset / stride), stride, offset % stride)
+                                true -> no_leaf(),
+                                false -> LayoutLeaf {
+                                        path: field_element_path(vm, path, child, offset / stride),
+                                        layout: child,
+                                        lane: offset % stride
+                                    }
                             }
                         }
                     }
@@ -1324,7 +1341,13 @@ public machine read_place_byte_at(
                                 position / layout.record_bytes,
                                 MAX_PATH_DEPTH
                             );
-                            read_record_byte(vm, binding.root_id, path, layout.record_start, position % layout.record_bytes, MAX_FIELD_MAP)
+                            transition path.len == 0u8 {
+                                true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                                false -> {
+                                    let leaf: LayoutLeaf = record_leaf_at(vm, path, layout.record_start, position % layout.record_bytes, MAX_FIELD_MAP);
+                                    read_field_byte(vm, binding.root_id, leaf.path, leaf.layout.element_bytes as u64, leaf.lane)
+                                }
+                            }
                         }
                     }
                 },
@@ -1906,6 +1929,109 @@ public machine read_projected_scalar(
             transition bytes.len <= 8u64 {
                 true -> read_le_bytes_loop(semantic, vm, bytes, 0u64, expected, bytes.len, 0u64),
                 false -> missing
+            }
+        }
+    }
+}
+
+machine target_leaf_at(
+    vm: @InterpreterState,
+    target: ScalarViewLayout,
+    offset: u64
+) -> LayoutLeaf {
+    let stride: u64 = match target.record_bytes != 0u64 {
+        true -> target.record_bytes,
+        false -> target.element_bytes as u64
+    };
+    transition stride == 0u64 {
+        true -> no_leaf(),
+        false -> {
+            let path: PathKey = field_element_path(vm, empty_path(), target, offset / stride);
+            transition {
+                target.array_type != 0u64 && path.len == 0u8 -> no_leaf(),
+                target.record_bytes != 0u64 -> record_leaf_at(vm, path, target.record_start, offset % stride, MAX_FIELD_MAP),
+                _ -> LayoutLeaf { path: path, layout: target, lane: offset % stride }
+            }
+        }
+    }
+}
+
+machine copy_projected_leaves(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    source: PlaceBinding,
+    position: u64,
+    target: ScalarViewLayout,
+    root: u64,
+    offset: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> {
+            let leaf: LayoutLeaf = target_leaf_at(vm, target, offset);
+            let width: u64 = leaf.layout.element_bytes as u64;
+            transition {
+                leaf.path.len == 0u8 || leaf.lane != 0u64 || width == 0u64 || width > 8u64 || width > remaining || offset > |bs_store|::U64_MAX_VALUE - width ->
+                    false,
+                _ -> {
+                    let expected: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                        tag: leaf.layout.tag,
+                        sub_tag: leaf.layout.sub_tag,
+                        width_bits: (width * 8u64) as u16,
+                        contract_id: 0u64
+                    };
+                    let scalar: ScalarLookupResult = read_projected_scalar(semantic, vm, source, position, target, leaf.path, expected);
+                    transition scalar.found && cell_set(vm, root, leaf.path, scalar.val) {
+                        false -> false,
+                        true -> copy_projected_leaves(semantic, vm, source, position, target, root, offset + width, remaining - width)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copy_projected_element(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    source: PlaceBinding,
+    path: PathKey,
+    target: ScalarViewLayout,
+    destination: u64
+) -> bool {
+    let index: u64 = path.ids[0u64];
+    transition {
+        source.kind != PLACE_ELEM_VIEW || path.len != 1u8 || path_tag(path.tags, 0u64) != SEG_KIND_INDEX -> false,
+        index >= source.len || source.offset > |bs_store|::U64_MAX_VALUE - index || vm.next_root_id == |bs_store|::U64_MAX_VALUE -> false,
+        _ -> {
+            // Cells on a fresh root only append. Keep them private until
+            // the entire element has decoded and its place can be bound.
+            let start: u64 = vm.cell_count;
+            let root: u64 = vm.next_root_id + 1u64;
+            let extent: u64 = lookup_array_extent(vm, source.type_id);
+            let home: PlaceBinding = PlaceBinding {
+                kind: PLACE_HOME,
+                layout: plain_layout(),
+                root_id: root,
+                type_id: source.type_id,
+                offset: 0u64,
+                len: extent,
+                cap: extent,
+                path: empty_path()
+            };
+            let copied: bool = copy_projected_leaves(semantic, vm, source, source.offset + index, target, root, 0u64, source.layout.projected_size);
+            transition copied && frame_set_place(vm, destination, home) {
+                true -> {
+                    vm.next_root_id = root;
+                    true
+                },
+                false -> {
+                    vm.cell_count = start;
+                    false
+                }
             }
         }
     }
