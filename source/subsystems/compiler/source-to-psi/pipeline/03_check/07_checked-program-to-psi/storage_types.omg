@@ -127,6 +127,20 @@ data Frame [copy] {
     next: u64;
 }
 
+// Arrays of nominal values depend on the element's complete declaration.
+// The same dependency walk handles a parameter and a nested field.
+machine needs_layout(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let element: u32 = match |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_ARRAY {
+        true -> |typed_table|::type_data_a(@typed.pool, ty),
+        false -> ty
+    };
+    |views|::is_record(resolved, typed, element)
+}
+
 // Scalar values are inline. Borrows need a storage declaration even for a
 // scalar. Arrays and records use the same declarations for both access modes.
 public machine declare(
@@ -139,12 +153,12 @@ public machine declare(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
     transition {
-        !|views|::is_record(resolved, typed, ty) -> leaf(typed, ty, reference, input),
+        !needs_layout(resolved, typed, ty) -> leaf(typed, ty, reference, input),
         _ -> {
             mutable pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
             pending[0] = Frame { ty: ty, next: 0 };
-            // One step per record, plus a visit and a possible descent per field.
-            let budget: u64 = input.structural_types.length +| (input.structural_fields.length *| 2);
+            // One completion and at most one descent per type, plus its fields.
+            let budget: u64 = (input.structural_types.length *| 2) +| input.structural_fields.length;
             visit(resolved, typed, program, map, input, @mutable pending[..], 1, budget)
         }
     }
@@ -240,13 +254,49 @@ machine visit(
         _ -> {
             let frame: Frame = pending[depth - 1];
             let ty: u64 = frame.ty as u64;
+            let array: bool = |typed_table|::type_kind(@typed.pool, frame.ty) == |typed_table|::TY_KIND_ARRAY;
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, frame.ty);
             let index: u64 = (owner as u64) -| 1;
-            let row: Layout = layout(program, owner);
+            let row: Layout = match array {
+                true -> Layout { .. },
+                false -> layout(program, owner)
+            };
             let i: u64 = row.start +| frame.next;
             transition {
                 ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
                 map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
+                array -> {
+                    // For an array, the first type operand names an element type, not a symbol.
+                    let length: u64 = match |typed_table|::array_length(@typed.pool, frame.ty) {
+                        |typed_table|::FixedArrayLength::Literal { value } -> value,
+                        _ -> 0
+                    };
+                    transition {
+                        length == 0 || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
+                        map.ids[index] == 0 -> {
+                            transition depth < pending.length {
+                                false -> Declaration::Full,
+                                true -> {
+                                    pending[depth] = Frame { ty: owner, next: 0 };
+                                    visit(resolved, typed, program, map, input, pending, depth + 1, fuel - 1)
+                                }
+                            }
+                        },
+                        _ -> {
+                            let id: u64 = |canonical_publish|::nominal_array_type(input, map.ids[index], length);
+                            transition id == 0 {
+                                true -> Declaration::Full,
+                                false -> {
+                                    map.ids[ty - 1] = id;
+                                    transition depth == 1 {
+                                        true -> Declaration::Ready { id: id },
+                                        false -> visit(resolved, typed, program, map, input, pending, depth - 1, fuel - 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
                 owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
                 resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
                     Declaration::Unsupported,
@@ -261,7 +311,7 @@ machine visit(
                             pending[depth - 1].next = frame.next +| 1;
                             visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
                         },
-                        |views|::is_record(resolved, typed, child) -> {
+                        needs_layout(resolved, typed, child) -> {
                             transition depth < pending.length {
                                 false -> Declaration::Full,
                                 true -> {

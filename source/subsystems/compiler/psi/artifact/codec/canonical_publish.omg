@@ -2445,6 +2445,63 @@ machine scalar_spelling(
     }
 }
 
+// Build the array coordinate only after its nominal element has a declaration.
+// The element supplies cleanup and multiplicity. An array issues no new claim.
+public machine nominal_array_type(
+    input: @mutable CanonicalPublishInput,
+    element: u64,
+    length: u64
+) -> u64 {
+    let slot: u64 = input.structural_type_count;
+    transition {
+        element == 0 || length == 0 || element > slot || slot >= input.structural_types.length -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[element - 1];
+            let start: u64 = row.name_start;
+            let size: u64 = row.name_len;
+            transition {
+                row.id != element || (row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM) -> 0,
+                size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
+                _ -> {
+                    mutable text: [u8; CANONICAL_MAX_NAMES];
+                    mutable writer: |identity|::Writer = |identity|::start();
+                    |identity|::append(@mutable text[..], @mutable writer, "array(named(name(");
+                    |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
+                    |identity|::append(@mutable text[..], @mutable writer, ")),literal(");
+                    |identity|::decimal(@mutable text[..], @mutable writer, length);
+                    |identity|::append(@mutable text[..], @mutable writer, "))");
+                    let used: u64 = writer.length;
+                    transition writer.ok && used <= text.length {
+                        false -> 0,
+                        true -> {
+                            let name: u64 = push_name_bytes(input, @text[..used]);
+                            transition name < CANONICAL_MAX_NAMES {
+                                false -> 0,
+                                true -> {
+                                    input.structural_types[slot] = PublishedStructuralTypeSpec {
+                                        id: slot + 1,
+                                        name_start: name,
+                                        name_len: used,
+                                        multiplicity: row.multiplicity,
+                                        no_code_affine_cleanup: row.no_code_affine_cleanup,
+                                        descriptor_cleanup: row.descriptor_cleanup,
+                                        shape_tag: |stype|::TAG_FIXED_ARRAY,
+                                        target_type: element,
+                                        array_length: length,
+                                        ..
+                                    };
+                                    input.structural_type_count = slot + 1;
+                                    slot + 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Storage identities retain the source carrier, including the fixed extent.
 // Reuse only plain unrestricted declarations with the same shape.
 machine fixed_array_type(

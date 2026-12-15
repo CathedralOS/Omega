@@ -1449,6 +1449,67 @@ public machine test_publish_trapping_shift_sites(
     }
 }
 
+public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let setting: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Setting");
+    let unset: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, setting, "Unset");
+    let policies: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Policies");
+    let first: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, policies, "first");
+    let second: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, policies, "second");
+    require_ok(setting > 0 && (setting as u64) <= program.records.length && policies > 0 && (policies as u64) <= program.records.length);
+    require_ok(unset > 0 && (unset as u64) <= typed.variant_owner.length);
+    require_ok(first > 0 && (first as u64) <= typed.sym_types.length && second > 0 && (second as u64) <= typed.sym_types.length);
+    let element: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, setting, 0, 0);
+    let short: u32 = |typed_table|::intern_array(@mutable typed.pool, element, |typed_table|::FixedArrayLength::Literal { value: 5 });
+    let long: u32 = |typed_table|::intern_array(@mutable typed.pool, element, |typed_table|::FixedArrayLength::Literal { value: 19 });
+    let record: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, policies, 0, 0);
+    typed.variant_owner[(unset - 1) as u64] = setting;
+    typed.sym_types[(unset - 1) as u64] = element;
+    typed.sym_types[(first - 1) as u64] = short;
+    typed.sym_types[(second - 1) as u64] = long;
+    program.records[(setting - 1) as u64] = |lowered_ir|::SourceRecord::Cases { first: 0, count: 1 };
+    program.cases[0] = |lowered_ir|::SourceCase { symbol: unset, .. };
+    program.case_count = 1;
+    program.records[(policies - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 2 };
+    program.fields[0] = |lowered_ir|::SourceField { symbol: first, type_id: short, .. };
+    program.fields[1] = |lowered_ir|::SourceField { symbol: second, type_id: long, .. };
+    program.field_count = 2;
+    _ = |lowered_ir|::append_local(@mutable program, 100, record, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 4 && bufs.workspace.input.structural_types[0].shape_tag == |type_wire|::TAG_SUM);
+    let small: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[1];
+    let large: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[2];
+    require_ok(small.shape_tag == |type_wire|::TAG_FIXED_ARRAY && small.target_type == 1 && small.array_length == 5);
+    require_ok(large.shape_tag == |type_wire|::TAG_FIXED_ARRAY && large.target_type == 1 && large.array_length == 19);
+    require_ok(small.multiplicity == bufs.workspace.input.structural_types[0].multiplicity && small.no_code_affine_cleanup && !small.owns_linear_claim);
+    require_ok(large.name_start <= bufs.workspace.input.name_pool.length && large.name_len <= bufs.workspace.input.name_pool.length - large.name_start);
+    require_ok(slices_equal(
+        @bufs.workspace.input.name_pool[large.name_start..large.name_start + large.name_len],
+        "array(named(name(root::Setting)),literal(19))"
+    ));
+    program.fields[1].type_id = short;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    typed.sym_types[(second - 1) as u64] = short;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 3);
+    program.records[(setting - 1) as u64] = |lowered_ir|::SourceRecord::Absent;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_publish_shared_byte_fields_in_lifetime_record(
     bufs: @mutable CanonicalPsiartTestBufs
 )
