@@ -204,7 +204,7 @@ public machine floating_control_slots(
             let w1: u32 = |cb|::u32_from_le_bytes(restore[t0 + 4u64], restore[t0 + 5u64], restore[t0 + 6u64], restore[t0 + 7u64]);
             let w2: u32 = |cb|::u32_from_le_bytes(restore[t0 + 8u64], restore[t0 + 9u64], restore[t0 + 10u64], restore[t0 + 11u64]);
             let w3: u32 = |cb|::u32_from_le_bytes(restore[t0 + 12u64], restore[t0 + 13u64], restore[t0 + 14u64], restore[t0 + 15u64]);
-            let head_ok: bool = mrs == 3577431049u32 && w0 == 3577431056u32 && w1 == 3389620752u32 && w2 == 3019898960u32 && w3 == 3575333897u32;
+            let head_ok: bool = mrs == 3577431049u32 && w0 == 3577431056u32 && w1 == 3389587984u32 && w2 == 3019898960u32 && w3 == 3575333897u32;
             transition !head_ok {
                 true -> FloatingControlSlots { some: false, save_slot: 0u32, restore_slot: 0u32 },
                 _ -> {

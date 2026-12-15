@@ -108,7 +108,7 @@ machine test_offsets_fpcr_and_hosted_sequences(
     // FPCR save/restore: direct displacement (24), page-stepped (65544), max (u32::MAX - 7), unaligned rejection.
     let s24: |io|::AppendBytesResult = |fc|::encode_save_fpcr_to_sp_displacement(24u32, @mutable bufs.buf_a[..]);
     let r24: |io|::AppendBytesResult = |fc|::encode_restore_fpcr_from_sp_displacement(24u32, @mutable bufs.buf_b[..]);
-    assert_true(s24.ok && s24.next_len == 8u64 && r24.ok && r24.next_len == 20u64);
+    assert_true(s24.ok && s24.next_len == 8u64 && r24.ok && r24.next_len == 20u64 && word_at(@bufs.buf_b[0u64..20u64], 8u64) == 3389587984u32);
     let slots24: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@bufs.buf_a[0u64..s24.next_len], @bufs.buf_b[0u64..r24.next_len]);
     assert_true(slots24.some && slots24.save_slot == 24u32 && slots24.restore_slot == 24u32);
 
