@@ -53,18 +53,6 @@ public data ReadAccountingState [copy] {
     total_bytes: u64;
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64
-    ensures result <= a && result <= b
-{
-    transition (a <= b) {
-        true -> a,
-        false -> b
-    }
-}
-
 machine dec_u64(
     v: u64
 ) -> u64
@@ -116,6 +104,26 @@ machine check_mount_exact_loop(
     }
 }
 
+machine all_mounts_nonzero_root(
+    mounts: @[MountedCapture; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64
+    requires idx <= count
+    terminates by 8u64 - idx
+{
+    transition (idx >= count || idx >= 8u64) {
+        true -> true,
+        false -> {
+            transition (mounts[idx].root_id == 0u64) {
+                true -> false,
+                false -> all_mounts_nonzero_root(mounts, count, idx + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `filesystem.rs::SourceFileSystem::mount_exact_capture`.
 public machine check_mount_exact_capture(
     mounts: @[MountedCapture; 8],
@@ -128,9 +136,14 @@ public machine check_mount_exact_capture(
     transition (root_status != STATUS_OK) {
         true -> root_status,
         false -> {
-            transition (count > 8u64) {
+            transition (candidate_root_id == 0u64 || count > 8u64) {
                 true -> ERR_INVALID_ROOT,
-                false -> check_mount_exact_loop(mounts, count, 0u64, candidate_root_id, candidate_tree_hash)
+                false -> {
+                    transition (!all_mounts_nonzero_root(mounts, count, 0u64)) {
+                        true -> ERR_INVALID_ROOT,
+                        false -> check_mount_exact_loop(mounts, count, 0u64, candidate_root_id, candidate_tree_hash)
+                    }
+                }
             }
         }
     }
@@ -146,11 +159,11 @@ machine find_mount_at_node_loop(
     requires idx <= count
     terminates by count - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (node_id == 0u64 || idx >= count || idx >= 8u64) {
         true -> 0u64,
         false -> {
             let m: MountedCapture = mounts[idx];
-            transition (m.root_id == node_id) {
+            transition (m.root_id != 0u64 && m.root_id == node_id) {
                 true -> m.root_id,
                 false -> find_mount_at_node_loop(mounts, count, idx + 1u64, node_id)
             }
@@ -272,12 +285,12 @@ public machine route_capture_path(
                         final_depth: 0u64
                     },
                 false -> {
-                    transition (mount_count == 0u64) {
+                    transition (!all_mounts_nonzero_root(mounts, mount_count, 0u64)) {
                         true -> RouteOutcome {
-                                status: STATUS_OK,
+                                status: ERR_INVALID_ROOT,
                                 route_kind: ROUTE_PHYSICAL,
                                 matched_root_id: 0u64,
-                                final_depth: step_count
+                                final_depth: 0u64
                             },
                         false -> route_steps_loop(mounts, mount_count, steps, step_count, 0u64, 0u64, 0u64, 0u64)
                     }
@@ -469,6 +482,32 @@ machine merge_sorted_captures_loop(
     }
 }
 
+machine captures_strictly_sorted_nonzero(
+    entries: @[SortedCaptureEntry; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64
+    requires idx <= count
+    terminates by 8u64 - idx
+{
+    transition (idx >= count || idx >= 8u64) {
+        true -> true,
+        false -> {
+            let cur: u64 = entries[idx].root_id;
+            transition (cur == 0u64) {
+                true -> false,
+                false -> {
+                    transition (idx > 0u64 && entries[idx - 1u64].root_id >= cur) {
+                        true -> false,
+                        false -> captures_strictly_sorted_nonzero(entries, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `filesystem.rs::SourceFileSystem::join_captures`: O(N + M) sorted two-pointer
 // conflict check followed by an atomic sorted merge that leaves `merged` untouched on conflict.
 public machine join_sorted_captures(
@@ -481,12 +520,17 @@ public machine join_sorted_captures(
     transition (existing_count > 8u64 || supplied_count > 8u64) {
         true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
         false -> {
-            let conflict_status: u64 = check_sorted_capture_conflicts_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64);
-            transition (conflict_status != STATUS_OK) {
-                true -> JoinCapturesOutcome { status: conflict_status, merged_count: 0u64 },
+            transition (!captures_strictly_sorted_nonzero(existing, existing_count, 0u64) || !captures_strictly_sorted_nonzero(supplied, supplied_count, 0u64)) {
+                true -> JoinCapturesOutcome { status: ERR_INVALID_ROOT, merged_count: 0u64 },
                 false -> {
-                    let count: u64 = merge_sorted_captures_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64, merged, 0u64);
-                    JoinCapturesOutcome { status: STATUS_OK, merged_count: count }
+                    let conflict_status: u64 = check_sorted_capture_conflicts_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64);
+                    transition (conflict_status != STATUS_OK) {
+                        true -> JoinCapturesOutcome { status: conflict_status, merged_count: 0u64 },
+                        false -> {
+                            let count: u64 = merge_sorted_captures_loop(existing, existing_count, 0u64, supplied, supplied_count, 0u64, merged, 0u64);
+                            JoinCapturesOutcome { status: STATUS_OK, merged_count: count }
+                        }
+                    }
                 }
             }
         }

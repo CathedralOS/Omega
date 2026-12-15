@@ -181,6 +181,26 @@ public machine build_sorted_requirement_table(
     }
 }
 
+machine is_non_decreasing_u64(
+    xs: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    reaches none
+    requires len <= xs.length
+    requires idx >= 1u64 && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match xs[idx - 1u64] <= xs[idx] {
+                true -> is_non_decreasing_u64(xs, len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
 /// O(log N) binary-search membership test against a sorted requirement table.
 public machine contains_requirement_id(
     sorted_reqs: @[u64],
@@ -192,37 +212,41 @@ public machine contains_requirement_id(
 {
     match len == 0u64 {
         true -> false,
-        false -> {
-            let first: u64 = sorted_reqs[0u64];
-            match first == target {
-                true -> true,
-                false ->
-                    match first > target {
-                        true -> false,
-                        false -> {
-                            let last_idx: u64 = len - 1u64;
-                            match last_idx == 0u64 {
+        false ->
+            match len > 1u64 && !is_non_decreasing_u64(sorted_reqs, len, 1u64) {
+                true -> false,
+                false -> {
+                    let first: u64 = sorted_reqs[0u64];
+                    match first == target {
+                        true -> true,
+                        false ->
+                            match first > target {
                                 true -> false,
                                 false -> {
-                                    let last: u64 = sorted_reqs[last_idx];
-                                    match last == target {
-                                        true -> true,
-                                        false ->
-                                            match last < target {
-                                                true -> false,
+                                    let last_idx: u64 = len - 1u64;
+                                    match last_idx == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let last: u64 = sorted_reqs[last_idx];
+                                            match last == target {
+                                                true -> true,
                                                 false ->
-                                                    match last_idx > 1u64 {
-                                                        true -> search(sorted_reqs, target, 1u64, last_idx - 1u64),
-                                                        false -> false
+                                                    match last < target {
+                                                        true -> false,
+                                                        false ->
+                                                            match last_idx > 1u64 {
+                                                                true -> search(sorted_reqs, target, 1u64, last_idx - 1u64),
+                                                                false -> false
+                                                            }
                                                     }
                                             }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 
     machine search(
@@ -271,7 +295,10 @@ public machine verify_evidence_requirements_present(
     reaches none
     requires decl_len <= sorted_decl_reqs.length
 {
-    check_loop(evidence_reqs, sorted_decl_reqs, decl_len, 0u64)
+    match decl_len > 1u64 && !is_non_decreasing_u64(sorted_decl_reqs, decl_len, 1u64) {
+        true -> DECL_ERR_MISSING,
+        false -> check_loop(evidence_reqs, sorted_decl_reqs, decl_len, 0u64)
+    }
 
     machine check_loop(
         ev: @[u64],

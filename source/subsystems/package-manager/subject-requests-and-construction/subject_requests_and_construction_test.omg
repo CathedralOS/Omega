@@ -530,4 +530,104 @@ public machine test_recovery_budget_and_single_pass_subject_construction()
     assert_true(single_summary.package_sort_runs == 0u64);
     assert_true(single_summary.dep_sort_runs == 0u64);
     assert_true(single_summary.encode_count == 1u64);
+
+    // Negative twins: unknown nav_kind, unknown dep purpose, duplicate package, and byte-limit error
+    // fail closed without mutating pkgs, deps, navs, or projs.
+    mutable atomic_pkgs: [|scb|::ResolvedPackageEntry; 16] = [
+        |scb|::ResolvedPackageEntry {
+            package_key_id: 30u64,
+            nav_kind: |req|::NAV_ROOT,
+            dep_projection_count: 1u64,
+            custody_tag: 1u64
+        },
+        |scb|::ResolvedPackageEntry {
+            package_key_id: 10u64,
+            nav_kind: 99u64,
+            dep_projection_count: 2u64,
+            custody_tag: 2u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    mutable atomic_deps: [|scb|::ResolvedDepRequestEntry; 16] = [
+        |scb|::ResolvedDepRequestEntry {
+            requester_key_id: 30u64,
+            purpose: 0u64,
+            dependency_index: 0u64,
+            selected_key_id: 10u64
+        },
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+    navs[0] = 777u64;
+    projs[0] = 888u64;
+    let bad_nav_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
+        @mutable atomic_pkgs,
+        2u64,
+        @mutable atomic_deps,
+        1u64,
+        @mutable navs,
+        @mutable projs,
+        0u64,
+        0u64,
+        bounded
+    );
+    assert_true(bad_nav_res.status == |req|::ERR_UNKNOWN_KIND);
+    assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
+
+    atomic_pkgs[1].nav_kind = |req|::NAV_ROOT;
+    atomic_deps[0].purpose = 9u64;
+    let bad_purp_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
+        @mutable atomic_pkgs,
+        2u64,
+        @mutable atomic_deps,
+        1u64,
+        @mutable navs,
+        @mutable projs,
+        0u64,
+        0u64,
+        bounded
+    );
+    assert_true(bad_purp_res.status == |req|::ERR_UNKNOWN_KIND);
+    assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
+
+    atomic_deps[0].purpose = 0u64;
+    let tight_res: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
+        @mutable atomic_pkgs,
+        2u64,
+        @mutable atomic_deps,
+        1u64,
+        @mutable navs,
+        @mutable projs,
+        0u64,
+        0u64,
+        tight
+    );
+    assert_true(tight_res.status == |scb|::ERR_RECORD_BYTES_LIMIT);
+    assert_true(atomic_pkgs[0].package_key_id == 30u64 && navs[0] == 777u64 && projs[0] == 888u64);
 }
