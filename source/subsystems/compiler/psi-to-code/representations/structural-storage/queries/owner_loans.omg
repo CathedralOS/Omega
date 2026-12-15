@@ -63,12 +63,12 @@ data CarrierFrame [copy] {
 }
 
 machine stack_contains_id(
-    stack: @[CarrierFrame; 16],
+    stack: @[CarrierFrame],
     depth: u64,
     id: u64,
     i: u64
 ) -> bool
-    requires depth <= MAX_ACTIVE_DEPTH && i <= depth
+    requires depth <= stack.length && i <= depth
     terminates by depth - i
 {
     match i < depth {
@@ -115,7 +115,7 @@ public machine is_shared_view_carrier_loan(
                                 true -> (decls.length + 1u64) * (fields.length + 1u64),
                                 _ -> 1000000000u64
                             };
-                            dfs_view_carrier(decls, fields, @mutable stack, 1u64, 0u64, step_budget)
+                            dfs_view_carrier(decls, fields, @mutable stack[..], 1u64, 0u64, step_budget)
                         }
                     }
                 }
@@ -128,12 +128,12 @@ public machine is_shared_view_carrier_loan(
 machine dfs_view_carrier(
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc],
-    stack: @mutable [CarrierFrame; 16],
+    stack: @mutable [CarrierFrame],
     depth: u64,
     validated_mask: u64,
     remaining: u64
 ) -> bool
-    requires depth <= MAX_ACTIVE_DEPTH
+    requires depth <= stack.length
     terminates by remaining
 {
     match depth == 0u64 {
@@ -177,7 +177,7 @@ machine dfs_view_carrier(
                                                         false -> false,
                                                         _ -> {
                                                             let child: |sch|::StructuralTypeDesc = decls[cidx.index];
-                                                            match stack_contains_id(stack, depth, child.id, 0u64) {
+                                                            match stack_contains_id(@stack[..], depth, child.id, 0u64) {
                                                                 true -> false,
                                                                 _ ->
                                                                     match (cidx.index < 64u64 && ((validated_mask >> cidx.index) & 1u64) != 0u64)
@@ -186,7 +186,7 @@ machine dfs_view_carrier(
                                                                         _ -> {
                                                                             let cr: |sch|::PoolRange = child.members_range;
                                                                             match (child.shape_kind == |sch|::SHAPE_RECORD || child.shape_kind == |sch|::SHAPE_MIXED)
-                                                                                    && cr.start <= cr.end && cr.end <= fields.length && depth < MAX_ACTIVE_DEPTH {
+                                                                                    && cr.start <= cr.end && cr.end <= fields.length && depth < stack.length {
                                                                                 false -> false,
                                                                                 _ -> {
                                                                                     stack[depth] = CarrierFrame {

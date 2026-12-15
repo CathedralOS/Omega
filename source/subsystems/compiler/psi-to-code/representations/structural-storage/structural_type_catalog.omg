@@ -203,11 +203,11 @@ public machine catalog_push_owned_sequence_bound(
 }
 
 machine witnesses_strictly_ascending_step(
-    arr: @[u64; 64],
+    arr: @[u64],
     n: u64,
     i: u64
 ) -> bool
-    requires 1u64 <= i && i <= n && n <= CATALOG_MAX_WITNESSES
+    requires 1u64 <= i && i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -221,10 +221,10 @@ machine witnesses_strictly_ascending_step(
 }
 
 machine witnesses_strictly_ascending(
-    arr: @[u64; 64],
+    arr: @[u64],
     n: u64
 ) -> bool
-    requires n <= CATALOG_MAX_WITNESSES
+    requires n <= arr.length
 {
     match n <= 1u64 {
         true -> true,
@@ -240,10 +240,10 @@ public machine catalog_insert_package_witness(
     let n: u64 = c.layout_facts.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
         true ->
-            match witnesses_strictly_ascending(@c.layout_facts.package_witnesses, n) {
+            match witnesses_strictly_ascending(@c.layout_facts.package_witnesses[..], n) {
                 false -> false,
                 true -> {
-                    let pos: u64 = lower_bound(@c.layout_facts.package_witnesses, n, witness_id);
+                    let pos: u64 = lower_bound(@c.layout_facts.package_witnesses[..], n, witness_id);
                     match pos < n && c.layout_facts.package_witnesses[pos] == witness_id {
                         true -> true,
                         _ ->
@@ -376,24 +376,24 @@ public machine catalog_set_access_lifecycles_canonical(
 }
 
 machine lower_bound(
-    arr: @[u64; 64],
+    arr: @[u64],
     n: u64,
     target: u64
 ) -> u64
-    requires n <= CATALOG_MAX_WITNESSES
+    requires n <= arr.length
     ensures result <= n
 {
     search(arr, 0u64, n, n, target, n)
 
     machine search(
-        arr: @[u64; 64],
+        arr: @[u64],
         lo: u64,
         hi: u64,
         n: u64,
         target: u64,
         remaining: u64
     ) -> u64
-        requires lo <= hi && hi <= n && n <= CATALOG_MAX_WITNESSES
+        requires lo <= hi && hi <= n && n <= arr.length
         ensures result <= n
         terminates by remaining
     {
@@ -417,10 +417,10 @@ public machine is_package_witness(
     let n: u64 = lf.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
         true ->
-            match witnesses_strictly_ascending(@lf.package_witnesses, n) {
+            match witnesses_strictly_ascending(@lf.package_witnesses[..], n) {
                 false -> false,
                 true -> {
-                    let pos: u64 = lower_bound(@lf.package_witnesses, n, id);
+                    let pos: u64 = lower_bound(@lf.package_witnesses[..], n, id);
                     pos < n && lf.package_witnesses[pos] == id
                 }
             },

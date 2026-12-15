@@ -80,12 +80,12 @@ machine span_in_pool(
 }
 
 machine cmp_text(
-    pool: @[u8; 2048],
+    pool: @[u8],
     pool_len: u64,
     a: TextSpan,
     b: TextSpan
 ) -> i8
-    requires pool_len <= OPAQUE_MAX_POOL
+    requires pool_len <= pool.length
 {
     let sa: u64 = a.start as u64;
     let la: u64 = a.len as u64;
@@ -97,7 +97,7 @@ machine cmp_text(
     }
 
     machine scan(
-        pool: @[u8; 2048],
+        pool: @[u8],
         pool_len: u64,
         sa: u64,
         la: u64,
@@ -105,7 +105,7 @@ machine cmp_text(
         lb: u64,
         i: u64
     ) -> i8
-        requires pool_len <= OPAQUE_MAX_POOL && i <= la && i <= lb && sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb
+        requires pool_len <= pool.length && i <= la && i <= lb && sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb
         terminates by la - i
     {
         transition i < la && i < lb {
@@ -164,12 +164,12 @@ machine cmp_digest32(
 }
 
 machine cmp_abi(
-    pool: @[u8; 2048],
+    pool: @[u8],
     pool_len: u64,
     a: BoundaryOpaqueRepresentationApplication,
     b: BoundaryOpaqueRepresentationApplication
 ) -> i8
-    requires pool_len <= OPAQUE_MAX_POOL
+    requires pool_len <= pool.length
 {
     let c0: i8 = cmp_text(pool, pool_len, a.abi_requirement, b.abi_requirement);
     match c0 != 0i8 {
@@ -179,12 +179,12 @@ machine cmp_abi(
 }
 
 machine cmp_row(
-    pool: @[u8; 2048],
+    pool: @[u8],
     pool_len: u64,
     a: BoundaryOpaqueRepresentationApplication,
     b: BoundaryOpaqueRepresentationApplication
 ) -> i8
-    requires pool_len <= OPAQUE_MAX_POOL
+    requires pool_len <= pool.length
 {
     let ca: i8 = cmp_abi(pool, pool_len, a, b);
     match ca != 0i8 {
@@ -323,7 +323,7 @@ public machine opaque_apps_canonicalize(
         requires j < OPAQUE_MAX_ROWS && pool_len <= OPAQUE_MAX_POOL
         terminates by j
     {
-        transition j > 0u64 && cmp_row(@a.pool, pool_len, a.rows[j - 1u64], key) > 0i8 {
+        transition j > 0u64 && cmp_row(@a.pool[..], pool_len, a.rows[j - 1u64], key) > 0i8 {
             true -> {
                 a.rows[j] = a.rows[j - 1u64];
                 ins_row(a, pool_len, j - 1u64, key)
@@ -347,7 +347,7 @@ public machine opaque_apps_canonicalize(
         transition i < n {
             true -> {
                 let cur: BoundaryOpaqueRepresentationApplication = a.rows[i];
-                match cmp_row(@a.pool, pool_len, a.rows[w - 1u64], cur) != 0i8 {
+                match cmp_row(@a.pool[..], pool_len, a.rows[w - 1u64], cur) != 0i8 {
                     true -> {
                         a.rows[w] = cur;
                         dedup_rows(a, pool_len, n, i + 1u64, w + 1u64)
@@ -390,7 +390,7 @@ public machine opaque_apps_canonicalize(
     {
         transition j < n {
             true ->
-                match cmp_abi(@a.pool, pool_len, a.rows[i], a.rows[j]) == 0i8 {
+                match cmp_abi(@a.pool[..], pool_len, a.rows[i], a.rows[j]) == 0i8 {
                     true ->
                         match a.rows[i].shape_root == a.rows[j].shape_root {
                             true -> true,
