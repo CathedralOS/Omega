@@ -4,7 +4,10 @@
 // `prepared_source` leaf representation package so numbered pipeline stages
 // never import each other (`check-boundary`).
 
-public const MAX_PREPARED_SYMS: u64 = 512u64;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+// Symbol IDs are the same one-based coordinates through resolution, typing and preparation.
+public const MAX_PREPARED_SYMS: u64 = |symbols|::MAX_SYMBOLS;
 public const MAX_PREPARED_EXPRS: u64 = 2048u64;
 public const MAX_SPECS: u64 = 256u64;
 public const MAX_SPEC_ARGS: u64 = 512u64;
@@ -171,151 +174,25 @@ public machine record_refusal(
     }
 }
 
-machine zero_consts_512(
-    table: @mutable [ConstValue; 512],
-    index: u64
-)
-    requires index <= 512u64
-    terminates by 512u64 - index
-{
-    transition index < 512u64 {
-        true -> {
-            table[index] = const_none();
-            zero_consts_512(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_consts_2048(
-    table: @mutable [ConstValue; 2048],
-    index: u64
-)
-    requires index <= 2048u64
-    terminates by 2048u64 - index
-{
-    transition index < 2048u64 {
-        true -> {
-            table[index] = const_none();
-            zero_consts_2048(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_u32_512(
-    table: @mutable [u32; 512],
-    index: u64
-)
-    requires index <= 512u64
-    terminates by 512u64 - index
-{
-    transition index < 512u64 {
-        true -> {
-            table[index] = 0u32;
-            zero_u32_512(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_u32_2048(
-    table: @mutable [u32; 2048],
-    index: u64
-)
-    requires index <= 2048u64
-    terminates by 2048u64 - index
-{
-    transition index < 2048u64 {
-        true -> {
-            table[index] = SPEC_NONE;
-            zero_u32_2048(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_u8_512(
-    table: @mutable [u8; 512],
-    index: u64
-)
-    requires index <= 512u64
-    terminates by 512u64 - index
-{
-    transition index < 512u64 {
-        true -> {
-            table[index] = 0u8;
-            zero_u8_512(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_u8_2048(
-    table: @mutable [u8; 2048],
-    index: u64
-)
-    requires index <= 2048u64
-    terminates by 2048u64 - index
-{
-    transition index < 2048u64 {
-        true -> {
-            table[index] = 0u8;
-            zero_u8_2048(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_u64_256(
-    table: @mutable [u64; 256],
-    index: u64
-)
-    requires index <= 256u64
-    terminates by 256u64 - index
-{
-    transition index < 256u64 {
-        true -> {
-            table[index] = 0u64;
-            zero_u64_256(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
 public machine init_prepared_side_table(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
-    zero_consts_512(@mutable prepared.sym_const, 0u64);
-    zero_consts_2048(@mutable prepared.expr_const, 0u64);
-    zero_u32_512(@mutable prepared.sym_field_offset, 0u64);
-    zero_u32_512(@mutable prepared.sym_field_count, 0u64);
-    zero_u32_2048(@mutable prepared.call_spec_ids, 0u64);
-    zero_u8_512(@mutable prepared.const_eval_state, 0u64);
-    zero_u32_512(@mutable prepared.sym_param_count, 0u64);
-    zero_u32_512(@mutable prepared.sym_generic_param_count, 0u64);
-    zero_u32_512(@mutable prepared.sym_lifetime_param_count, 0u64);
-    zero_u8_512(@mutable prepared.sym_flags, 0u64);
-    zero_u64_256(@mutable prepared.spec_hashes, 0u64);
-    zero_u8_2048(@mutable prepared.call_route_kinds, 0u64);
-    prepared.specs.count = 0u32;
-    prepared.specs.type_args_count = 0u32;
-    prepared.refusal = PrepareRefusal {
-        kind: PREP_REFUSAL_NONE,
-        span_start: 0u64,
-        span_end: 0u64,
-        related_symbol: 0u32
-    };
-    prepared.metrics = PreparedMetrics {
-        const_folded_count: 0u32,
-        projection_folded_count: 0u32,
-        call_sites_bound_count: 0u32,
-        generic_specs_count: 0u32,
-        conformance_checks_count: 0u32,
-        domain_checks_count: 0u32,
-        binder_checks_count: 0u32,
-        template_checks_count: 0u32
-    };
+    prepared.sym_const = zero_value::<[ConstValue; MAX_PREPARED_SYMS]>();
+    prepared.expr_const = zero_value::<[ConstValue; MAX_PREPARED_EXPRS]>();
+    prepared.sym_field_offset = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.sym_field_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.call_spec_ids = zero_value::<[u32; MAX_PREPARED_EXPRS]>();
+    prepared.const_eval_state = zero_value::<[u8; MAX_PREPARED_SYMS]>();
+    prepared.sym_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.sym_generic_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.sym_lifetime_param_count = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+    prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
+    prepared.spec_hashes = zero_value::<[u64; MAX_SPECS]>();
+    prepared.call_route_kinds = zero_value::<[u8; MAX_PREPARED_EXPRS]>();
+    prepared.specs.count = 0;
+    prepared.specs.type_args_count = 0;
+    prepared.refusal = PrepareRefusal { .. };
+    prepared.metrics = PreparedMetrics { .. };
 }
 
 public machine find_monomorphic_spec(

@@ -430,11 +430,11 @@ public machine prepare_data_layout(
                                 true -> {
                                     let field_count: u32 = assign_fields(tables, resolved, data_sym, base_slot, 0u64, member_count, 0u32, prepared);
                                     let data_slot: u64 = (data_sym - 1u32) as u64;
-                                    match data_slot < |pside|::MAX_PREPARED_SYMS {
+                                    match data_slot < prepared.sym_field_count.length {
                                         true -> {
                                             prepared.sym_field_count[data_slot] = field_count;
                                         },
-                                        false -> {}
+                                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, data_sym)
                                     };
                                 },
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, data_sym)
@@ -470,11 +470,11 @@ public machine prepare_data_layout(
                         match field_sym != |rside|::SYMBOL_NONE {
                             true -> {
                                 let field_slot: u64 = (field_sym - 1u32) as u64;
-                                match field_slot < |pside|::MAX_PREPARED_SYMS {
+                                match field_slot < prepared.sym_field_offset.length {
                                     true -> {
                                         prepared.sym_field_offset[field_slot] = next_field_idx;
                                     },
-                                    false -> {}
+                                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, field_sym)
                                 };
                             },
                             false -> {}
