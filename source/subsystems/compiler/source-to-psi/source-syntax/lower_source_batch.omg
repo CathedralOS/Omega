@@ -27,7 +27,8 @@ machine emit(
     transition index < roots.count && |lpir|::is_ok(program) {
         false -> {},
         true -> {
-            match roots.items[index] {
+            let root: |parser|::Root = roots.items[index];
+            match root {
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match symbol == |rside|::SYMBOL_NONE {
@@ -182,13 +183,14 @@ public machine lower_with_entry(
                 let id: u64 = additional[index].file.source_id.index;
                 let start: u64 = additional[index].file.source.start;
                 let len: u64 = additional[index].file.source.len;
+                let end: u64 = start +| len;
                 transition {
-                    id != bindings[index].source_id || id <= pages[index].source_id || bindings[index].generation <= pages[index].generation || start > bytes.length || len > bytes.length - start ->
+                    id != bindings[index].source_id || id <= pages[index].source_id || bindings[index].generation <= pages[index].generation || start > end || end > bytes.length || len != end - start ->
                         ModuleResult::InvalidPage { source_id: id },
                     _ -> {
                         let next: u64 = index + 1;
                         let result: ModuleResult = visit(
-                            @bytes[start..start + len],
+                            @bytes[start..end],
                             @additional[index].parsed.roots,
                             @bindings[index],
                             @pages[next],
