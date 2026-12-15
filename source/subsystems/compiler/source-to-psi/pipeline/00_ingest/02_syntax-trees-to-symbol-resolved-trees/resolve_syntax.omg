@@ -2070,7 +2070,13 @@ machine drain_worklist(
                             |types|::TypeReferenceNode::ConstExpression { expression } -> {
                                 push_work(stack, WORK_EXPR, expression, scope_symbol, resolved);
                             },
-                            |types|::TypeReferenceNode::StaticSelection { selection } -> {}
+                            |types|::TypeReferenceNode::StaticSelection { .. } -> {},
+                            |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
+                                match |exprs|::has_static_name(@tables.expressions, selection, handle.generation) {
+                                    true -> {},
+                                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                                };
+                            }
                         };
                     }
                 }
@@ -2148,28 +2154,27 @@ machine drain_worklist(
                                 enqueue_struct_fields(tables, value.fields, scope_symbol, stack, resolved);
                                 match value.application_type.arena_index != 0u32 {
                                     true -> push_work(stack, WORK_TYPE, value.application_type, scope_symbol, resolved),
-                                    false -> {
-                                        let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, value.constructor_name, resolved);
-                                        match name_id != 0u32 && is_ok(resolved) {
-                                            true -> {
-                                                let found: u32 = resolve_constructor(resolved, scope_symbol, name_id);
-                                                match found == SYMBOL_NONE {
-                                                    true ->
-                                                        record_refusal(
-                                                            resolved,
-                                                            REFUSAL_UNDECLARED_TYPE,
-                                                            value.constructor_name.source_span.span.start,
-                                                            value.constructor_name.source_span.span.end,
-                                                            0u32,
-                                                            0u32
-                                                        ),
-                                                    false -> {}
-                                                };
-                                                resolved.expr_syms[slot] = found;
-                                            },
+                                    false -> {}
+                                };
+                                let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, value.constructor_name, resolved);
+                                match name_id != 0u32 && is_ok(resolved) {
+                                    true -> {
+                                        let found: u32 = resolve_constructor(resolved, scope_symbol, name_id);
+                                        match found == SYMBOL_NONE {
+                                            true ->
+                                                record_refusal(
+                                                    resolved,
+                                                    REFUSAL_UNDECLARED_TYPE,
+                                                    value.constructor_name.source_span.span.start,
+                                                    value.constructor_name.source_span.span.end,
+                                                    0u32,
+                                                    0u32
+                                                ),
                                             false -> {}
                                         };
-                                    }
+                                        resolved.expr_syms[slot] = found;
+                                    },
+                                    false -> {}
                                 };
                             },
                             |exprs|::ExpressionNode::Block { value } -> {

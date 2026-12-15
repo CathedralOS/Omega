@@ -592,11 +592,9 @@ public machine selected_name(
                                 transition |identifiers|::write_path_fragment(source, arena, fragment, "::", cursor) {
                                     |identifiers|::PathWrite::Invalid -> |identifiers|::ident_missing(),
                                     |identifiers|::PathWrite::Written { written } -> {
-                                        transition {
-                                            next > 0 && next <= members.length && remaining > 0 ->
-                                                select_path(source, arena, members[next - 1], paths, members, written, span, remaining - 1),
-                                            next == 0 -> |identifiers|::finish_path(arena, span, fragment, written),
-                                            _ -> |identifiers|::ident_missing()
+                                        transition next == 0 {
+                                            true -> |identifiers|::finish_path(arena, span, fragment, written),
+                                            false -> select_path(source, arena, members[next - 1], paths, members, written, span, remaining - 1)
                                         }
                                     }
                                 }
@@ -608,6 +606,15 @@ public machine selected_name(
             _ -> |identifiers|::ident_missing()
         }
     }
+}
+
+public machine has_static_name(
+    table: @ExpressionTable,
+    selection: |rel|::PageHandle,
+    generation: u32
+) -> bool {
+    let index: u64 = selection.arena_index as u64;
+    selection.generation == generation && index > 0 && index <= (table.static_count as u64) && index <= table.static_arguments.length && table.static_arguments[index - 1] in StaticMachineArgument::Name
 }
 
 public machine insert_static_argument(

@@ -4,6 +4,8 @@ use {stage01_statements_and_transitions}/sequence.omg;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/relocation.omg as spans;
 use {psi_tokens}/keywords.omg;
 
 public trait ConstructorTests {
@@ -202,9 +204,66 @@ public machine test_applied_constructor_keeps_each_owner()
             check(|keywords|::lexeme_equals(@table.path_text.owned_bytes[0..21], "Envelope::Body::Value"));
             check(value.application_type.generation == 1 && value.application_type.arena_index != 0);
             check(value.fields.count == 1 && table.fields[0].value.arena_index == 1);
+            let carrier: u64 = value.application_type.arena_index as u64;
+            transition carrier > 0 && carrier <= file.roots.tables.type_references.nodes.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> {
+                    match file.roots.tables.type_references.nodes[carrier - 1] {
+                        |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
+                            let envelope: |values|::StaticSymbolApplication = segment(table, selection, 13);
+                            let body: |values|::StaticSymbolApplication = segment(table, envelope.member, 30);
+                            let selected: |values|::StaticSymbolApplication = segment(table, body.member, 44);
+                            check(envelope.arguments.count == 1 && body.arguments.count == 1);
+                            let outer: |values|::StaticSymbolApplication = segment(table, envelope.arguments.start, 24);
+                            let inner: |values|::StaticSymbolApplication = segment(table, body.arguments.start, 37);
+                            check(!|values|::has_application(outer) && !|values|::has_application(inner));
+                            check(!|values|::has_application(selected) && selected.member.arena_index == 0);
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
+                }
+            }
         },
         _ -> {
             crash Trap;
         }
     };
+}
+
+machine segment(
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle,
+    start: u64
+) -> |values|::StaticSymbolApplication
+    crashes? Trap
+{
+    let index: u64 = handle.arena_index as u64;
+    transition handle.generation == 1 && index > 0 && index <= (table.static_count as u64) && index <= table.static_arguments.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            transition table.static_arguments[index - 1] {
+                |values|::StaticMachineArgument::Name { path, application } -> {
+                    let member: u64 = path.start.arena_index as u64;
+                    transition member > 0 && member <= table.path_members.length {
+                        false -> {
+                            crash Trap;
+                        },
+                        true -> {
+                            check(path.count == 1 && table.path_members[member - 1].source_span.span.start == start);
+                            application
+                        }
+                    }
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
