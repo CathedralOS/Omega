@@ -1299,7 +1299,7 @@ public machine validate_private_transport(
                                                                                 true -> {
                                                                                     let addr_pos: u64 = find_inst_position_by_id_loop(
                                                                                         block_insts,
-                                                                                        position,
+                                                                                        block_len,
                                                                                         addr_val.origin_inst_id,
                                                                                         0u64
                                                                                     );
@@ -1333,24 +1333,30 @@ public machine validate_private_transport(
     }
 }
 
-machine find_save_ctrl_position_loop(
+machine scan_unique_save_ctrl_position_loop(
     block_insts: @[TransportBlockInst],
+    block_len: u64,
     operation: u64,
-    limit: u64,
-    remaining: u64
-) -> u64
-    requires limit <= block_insts.length && remaining <= limit
-    ensures result <= limit
-    terminates by remaining
+    idx: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueSlotHit
+    requires block_len <= block_insts.length && idx <= block_len
+    requires found_count == 0u64 || found_index < block_len
+    ensures result.found_count != 1u64 || result.index < block_len
+    terminates by block_len - idx
 {
-    match remaining > 0u64 {
-        false -> limit,
+    match idx < block_len {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
         true -> {
-            let idx: u64 = remaining - 1u64;
             let inst: TransportBlockInst = block_insts[idx];
             match inst.kind == RT_KIND_SAVE_FLOAT_CTRL && inst.slot_boundary_operation == operation {
-                true -> idx,
-                false -> find_save_ctrl_position_loop(block_insts, operation, limit, idx)
+                true ->
+                    match found_count == 0u64 {
+                        true -> scan_unique_save_ctrl_position_loop(block_insts, block_len, operation, idx + 1u64, 1u64, idx),
+                        false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> scan_unique_save_ctrl_position_loop(block_insts, block_len, operation, idx + 1u64, found_count, found_index)
             }
         }
     }
@@ -1403,11 +1409,15 @@ public machine validate_save_position(
     match call_position < block_len {
         false -> SavePositionResult { found: false, position: 0u64 },
         true -> {
-            let save_pos: u64 = find_save_ctrl_position_loop(block_insts, operation, call_position, call_position);
-            match save_pos < call_position {
+            let save_hit: UniqueSlotHit = scan_unique_save_ctrl_position_loop(block_insts, block_len, operation, 0u64, 0u64, 0u64);
+            match save_hit.found_count == 1u64 && save_hit.index < call_position {
                 false -> SavePositionResult { found: false, position: 0u64 },
-                true ->
-                    match check_save_envelope_loop(
+                true -> {
+                    let save_pos: u64 = save_hit.index;
+                    let save_inst: TransportBlockInst = block_insts[save_pos];
+                    let save_prov_ok: bool = save_inst.prov_op_count == 1u64 && save_inst.prov_first_op == operation && save_inst.prov_edges_empty
+                        && save_inst.prov_values_empty && save_inst.prov_obligations_empty && save_inst.prov_work_empty;
+                    match save_prov_ok && check_save_envelope_loop(
                             vregs,
                             vreg_count,
                             slots,
@@ -1422,6 +1432,7 @@ public machine validate_save_position(
                         true -> SavePositionResult { found: true, position: save_pos },
                         false -> SavePositionResult { found: false, position: 0u64 }
                     }
+                }
             }
         }
     }
@@ -1543,7 +1554,9 @@ public machine derive_scalar_argument_span_with_reloads(
                                         true -> {
                                             let addr_inst: ArgBlockInst = block_insts[addr_idx];
                                             let next_inst: ArgBlockInst = block_insts[next_idx];
-                                            let reloaded_here: bool = source_is_home && reloads_stack_argument(
+                                            let next_tinst: TransportBlockInst = transport_insts[next_idx];
+                                            let reloaded_here: bool = source_is_home && next_tinst.id == next_inst.id && next_tinst.op0.virtual_register == next_inst.op0_vreg
+                                                && reloads_stack_argument(
                                                 transport_vregs,
                                                 transport_vreg_count,
                                                 spill_slots,
