@@ -280,5 +280,58 @@ public machine test_assigning_product_target_preserves_grants_and_profile(
     require_true(udp_req.operation.kind == |req|::OP_RECEIVE_DATAGRAM);
     let dp: |req|::OptNetworkPeer = |req|::operation_datagram_peer(@udp_req.operation);
     require_true(dp.some && |req|::peer_eq(@dp.peer, @p.peer));
+
+    // Unknown UDP access tag must not silently downgrade to OP_RECEIVE_DATAGRAM.
+    let bad_udp: |req|::RestrictedBuildRequest = |req|::request_for_udp(
+        99u8,
+        p.peer,
+        |req|::TextRange { start: 0u64, end: 4u64 },
+        base_bounds,
+        true,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(bad_udp.operation.kind == 255u8);
+    require_true(!|req|::operation_datagram_peer(@bad_udp.operation).some);
+
+    // Invalid peer inside a datagram operation must fail closed in operation_datagram_peer and write_network_peer.
+    mutable forged_peer: |req|::BuildNetworkPeer = p.peer;
+    forged_peer.port = 0u16;
+    let forged_udp: |req|::RestrictedBuildRequest = |req|::request_for_udp(
+        |req|::DATAGRAM_SEND,
+        forged_peer,
+        |req|::TextRange { start: 0u64, end: 4u64 },
+        base_bounds,
+        true,
+        |tp|::PROFILE_LINUX_X64
+    );
+    require_true(!|req|::operation_datagram_peer(@forged_udp.operation).some);
+
+    |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
+    bufs.writer.pos = 4u64;
+    let bad_write: |req|::PeerCodecStatus = |req|::write_network_peer(@forged_peer, @mutable bufs.writer, @mutable bufs.wire_buf[..]);
+    require_true(bad_write.code == |req|::PEER_CODEC_ERR_INVALID_PEER);
+    require_true(bufs.writer.pos == 4u64);
+
+    // Short output buffer rolls back writer.pos on record write failure.
+    let short_write: |req|::PeerCodecStatus = |req|::write_network_peer(@p.peer, @mutable bufs.writer, @mutable bufs.wire_buf[0u64..8u64]);
+    require_true(short_write.code == |req|::PEER_CODEC_ERR_RECORD);
+    require_true(bufs.writer.pos == 4u64);
+
+    // Read error rolls back reader.position.
+    bufs.wire_buf[0] = 0u8;
+    bufs.wire_buf[1] = 4u8;
+    bufs.wire_buf[2] = 0u8;
+    bufs.wire_buf[3] = 0u8;
+    bufs.wire_buf[4] = 0u8;
+    bufs.wire_buf[5] = 0u8;
+    bufs.wire_buf[6] = 0x90u8;
+    bufs.wire_buf[7] = 0x1fu8;
+    bufs.wire_buf[8] = 0u8;
+    bufs.wire_buf[9] = 2u8;
+    _ = |rr|::rr_init(@mutable bufs.reader, 10u64, |lim|::record_limits_default());
+    let bad_read: |req|::PeerCodecStatus = |req|::read_network_peer(@mutable bufs.reader, @bufs.wire_buf[0u64..10u64], @mutable bufs.decoded);
+    require_true(bad_read.code == |req|::PEER_CODEC_ERR_INVALID_PEER);
+    require_true(bufs.reader.position == 0u64);
+
     bufs.wire_buf[0] = 0u8;
 }
