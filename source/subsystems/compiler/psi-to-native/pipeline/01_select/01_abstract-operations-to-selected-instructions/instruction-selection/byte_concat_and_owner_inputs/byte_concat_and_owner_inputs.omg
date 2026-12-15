@@ -178,7 +178,10 @@ machine validate_concat_operand(
         true -> false,
         false ->
             match op.kind == OPERAND_WHOLE {
-                true -> op.access != ACCESS_WRITE_ONLY_BORROW && op.readable && op.is_byte_sequence,
+                true -> {
+                    let readable_access: bool = op.access == ACCESS_OWNED || op.access == ACCESS_SHARED_BORROW || op.access == ACCESS_MUTABLE_BORROW;
+                    readable_access && op.readable && op.is_byte_sequence
+                },
                 false ->
                     match op.kind == OPERAND_FIELD {
                         true -> op.access == ACCESS_SHARED_BORROW && op.field_offset_valid,
