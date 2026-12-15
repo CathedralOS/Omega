@@ -212,17 +212,25 @@ public machine checked_register_identity(
                 subcode: 0u8,
                 builtin_ordinal: 0u32
             },
-        19u8 -> CheckedRegisterIdentity {
-                found: true,
-                tag: TAG_SEGMENT_RELOAD,
-                subcode: sub,
-                builtin_ordinal: 0u32
+        19u8 ->
+            match sub <= 1u8 {
+                true -> CheckedRegisterIdentity {
+                        found: true,
+                        tag: TAG_SEGMENT_RELOAD,
+                        subcode: sub,
+                        builtin_ordinal: 0u32
+                    },
+                false -> reg_none()
             },
-        20u8 -> CheckedRegisterIdentity {
-                found: true,
-                tag: TAG_SEGMENT_READ,
-                subcode: sub,
-                builtin_ordinal: 0u32
+        20u8 ->
+            match sub <= 5u8 {
+                true -> CheckedRegisterIdentity {
+                        found: true,
+                        tag: TAG_SEGMENT_READ,
+                        subcode: sub,
+                        builtin_ordinal: 0u32
+                    },
+                false -> reg_none()
             },
         21u8 ->
             match sub {
@@ -241,9 +249,10 @@ public machine checked_register_identity(
         23u8 -> reg_builtin(|bf|::BF_ASM_SOFTWARE_INTERRUPT),
         24u8 -> reg_builtin(|bf|::BF_CPU_PAUSE),
         25u8 ->
-            match sub == 0u8 {
-                true -> reg_builtin(|bf|::BF_PREFETCH_READ_T0),
-                _ -> reg_builtin(|bf|::BF_PREFETCH_READ_NTA)
+            match sub {
+                0u8 -> reg_builtin(|bf|::BF_PREFETCH_READ_T0),
+                1u8 -> reg_builtin(|bf|::BF_PREFETCH_READ_NTA),
+                _ -> reg_none()
             },
         _ -> reg_none()
     }
@@ -326,13 +335,46 @@ public machine compiler_accessor_scalar_contract_identity(
     |blake3|::hash(@input[..]).bytes
 }
 
+// Whitelists only unit variants (subcode == 0) and 1-byte subcode variants whose
+// subcode lies in the published Rust enum range. Complex multi-byte tags (1, 2,
+// 4, 7, 8), retired tags (6, 16), and unknown tags (> 27) are rejected.
+machine is_valid_simple_identity(
+    tag: u8,
+    subcode: u8
+) -> bool {
+    match tag {
+        0u8 -> subcode == 0u8,
+        3u8 -> subcode <= |ni|::FLOAT_FORMAT_F64,
+        5u8 -> subcode == 0u8,
+        9u8 -> subcode == 0u8,
+        10u8 -> subcode == 0u8,
+        11u8 -> subcode <= ACCESS_LIFECYCLE_RELOCATE,
+        12u8 -> subcode == 0u8,
+        13u8 -> subcode == 0u8,
+        14u8 -> subcode <= 1u8,
+        15u8 -> subcode <= 5u8,
+        17u8 -> subcode <= 4u8,
+        18u8 -> subcode == 0u8,
+        19u8 -> subcode <= ACTIVATION_STEP_SPLIT_PROGRESS,
+        20u8 -> subcode <= RUN_PARTITION_MERGE,
+        21u8 -> subcode <= RUN_SLICE_MUTABLE,
+        22u8 -> subcode <= BYTE_RUN_RETIRE_PLAIN,
+        23u8 -> subcode == 0u8,
+        24u8 -> subcode == 0u8,
+        25u8 -> subcode == 0u8,
+        26u8 -> subcode == 0u8,
+        27u8 -> subcode == 0u8,
+        _ -> false
+    }
+}
+
 // Encodes fixed 8-byte execution identities (unit variants and 1-byte subcode variants).
 public machine encode_simple_identity(
     tag: u8,
     subcode: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 8u64 || tag == TAG_RETIRED_6 || tag == TAG_RETIRED_16 {
+    match out.length < 8u64 || !is_valid_simple_identity(tag, subcode) {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
             zero_8(out);
@@ -363,7 +405,7 @@ public machine encode_primitive_float_binary_identity(
     format_tag: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 8u64 {
+    match out.length < 8u64 || operation_tag >= |ni|::PFLOAT_COUNT || format_tag > |ni|::FLOAT_FORMAT_F64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
             zero_8(out);
@@ -387,7 +429,7 @@ public machine encode_primitive_int_cmp_identity(
     integer_type: |ni|::NumericType,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 18u64 {
+    match out.length < 18u64 || operation_tag >= |ni|::PINT_CMP_COUNT || integer_type.kind != |ni|::NUMERIC_TYPE_INTEGER {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
             zero_8(out);
@@ -406,7 +448,7 @@ public machine encode_named_float_conversion_identity(
     domain_tag: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 28u64 {
+    match out.length < 28u64 || domain_tag > ARITH_DOMAIN_TRAPPING || source.kind > |ni|::NUMERIC_TYPE_F64 || target.kind > |ni|::NUMERIC_TYPE_F64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
             zero_8(out);
@@ -428,7 +470,7 @@ public machine encode_accessor_scalar_access_identity(
     operation: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 76u64 {
+    match out.length < 76u64 || operation > ACCESSOR_OP_SWAP {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
             zero_8(out);

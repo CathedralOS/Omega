@@ -117,6 +117,29 @@ public machine test_retired_tag_and_identity_encodings(
     require_true(r_acc.ok && r_acc.len == 76u64 && out[0u64] == 8u8 && out[75u64] == 3u8);
     require_true(|ti|::is_numeric_tag(|ti|::TAG_NAMED_FLOAT_CONVERSION, false));
     require_true(!|ti|::is_numeric_tag(|ti|::TAG_EMPTY_RUN_RELEASE, false));
+
+    // Simple identity encoding rejects unknown tags, complex multi-byte tags, non-zero unit subcodes,
+    // and out-of-range subcode enums.
+    require_true(!|ti|::encode_simple_identity(28u8, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_BUILTIN_FUNCTION, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_ACCESSOR_SCALAR_ACCESS, 0u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_EMPTY_RUN_RELEASE, 1u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_STATIC_INTERRUPT, 5u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_RELOAD, 2u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_SEGMENT_READ, 6u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_simple_identity(|ti|::TAG_FIXED_ACTIVATION, 13u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_named_float_negation_identity(2u8, @mutable out[..]).ok);
+
+    // Typed encoders reject out-of-range operation, format, domain, and numeric-type discriminants.
+    require_true(|ti|::encode_primitive_float_binary_identity(|ni|::PFLOAT_ADD, |ni|::FLOAT_FORMAT_F64, @mutable out[..]).ok);
+    require_true(!|ti|::encode_primitive_float_binary_identity(|ni|::PFLOAT_COUNT, |ni|::FLOAT_FORMAT_F32, @mutable out[..]).ok);
+    require_true(!|ti|::encode_primitive_float_binary_identity(|ni|::PFLOAT_ADD, 2u8, @mutable out[..]).ok);
+    require_true(!|ti|::encode_primitive_int_cmp_identity(|ni|::PINT_CMP_COUNT, u32_ty, @mutable out[..]).ok);
+    require_true(!|ti|::encode_primitive_int_cmp_identity(|ni|::PINT_CMP_LESS, f64_ty, @mutable out[..]).ok);
+    require_true(!|ti|::encode_named_float_conversion_identity(u32_ty, f64_ty, 4u8, @mutable out[..]).ok);
+    let bad_ty: |ni|::NumericType = |ni|::NumericType { kind: 9u8, carrier: u32_ty.carrier };
+    require_true(!|ti|::encode_named_float_conversion_identity(bad_ty, f64_ty, |ti|::ARITH_DOMAIN_EXACT, @mutable out[..]).ok);
+    require_true(!|ti|::encode_accessor_scalar_access_identity(c_read, placement, 3u32, 4u8, @mutable out[..]).ok);
 }
 
 public machine test_checked_register_identity_and_encoding(
@@ -129,19 +152,23 @@ public machine test_checked_register_identity_and_encoding(
     let r_pause: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_CPU_PAUSE, 0u8);
     let r_t0: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_PREFETCH_READ, 0u8);
     let r_nta: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_PREFETCH_READ, 1u8);
+    let r_prefetch_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_PREFETCH_READ, 2u8);
     let r_probe: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ti|::REGOP_CPU_FEATURE_PROBE, 0u8);
     require_true(r_pause.found && r_pause.tag == |ti|::TAG_BUILTIN_FUNCTION && r_pause.builtin_ordinal == |bf|::BF_CPU_PAUSE as u32 && r_t0.found
         && r_t0.builtin_ordinal == |bf|::BF_PREFETCH_READ_T0 as u32 && r_nta.found && r_nta.builtin_ordinal == |bf|::BF_PREFETCH_READ_NTA as u32
-        && !r_probe.found);
+        && !r_prefetch_bad.found && !r_probe.found);
 
-    // Task and segment register ops retain dedicated non-builtin identity tags and subcodes.
+    // Task and segment register ops retain dedicated non-builtin identity tags and subcodes;
+    // out-of-range segment subcodes fail closed.
     let r_tr_act: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_TASK_REG_ACTIVATE, 0u8);
     let r_tr_rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_TASK_REG_READ, 0u8);
     let r_seg_rel: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_RELOAD, 1u8);
+    let r_seg_rel_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_RELOAD, 2u8);
     let r_seg_rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_READ, 5u8);
+    let r_seg_rd_bad: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SEGMENT_READ, 6u8);
     require_true(r_tr_act.found && r_tr_act.tag == |ti|::TAG_TASK_REGISTER_ACTIVATE && r_tr_rd.found && r_tr_rd.tag == |ti|::TAG_TASK_REGISTER_READ
-        && r_seg_rel.found && r_seg_rel.tag == |ti|::TAG_SEGMENT_RELOAD && r_seg_rel.subcode == 1u8 && r_seg_rd.found && r_seg_rd.tag == |ti|::TAG_SEGMENT_READ
-        && r_seg_rd.subcode == 5u8);
+        && r_seg_rel.found && r_seg_rel.tag == |ti|::TAG_SEGMENT_RELOAD && r_seg_rel.subcode == 1u8 && !r_seg_rel_bad.found && r_seg_rd.found
+        && r_seg_rd.tag == |ti|::TAG_SEGMENT_READ && r_seg_rd.subcode == 5u8 && !r_seg_rd_bad.found);
 
     // Hardware control/fence/privilege/port/MSR/TSC ops resolve to their exact builtin ordinals.
     let r_hlt: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_PROCESSOR_HALT, 0u8);

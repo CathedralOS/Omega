@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -132,4 +131,11 @@ public machine test_aarch64_canonical_and_widened_control_forms()
         widened_row,
         widened_decoded
     ) == |ce|::ERR_ARTIFACT_MISMATCH);
+
+    // Unsupported architectures and architecture-incompatible control kinds fail closed.
+    assert_true(!|ce|::check_alternative_presence(|ce|::ARCH_WASM32, |ce|::KIND_JUMP, false, false));
+    assert_true(!|ce|::check_alternative_presence(99u64, |ce|::KIND_JUMP, false, false));
+    assert_true(!|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_BRANCH_IF_NONZERO_I64, false, true));
+    assert_true(!|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_BRANCH_IF_ZERO_I64, false, true));
+    assert_true(!|ce|::check_alternative_presence(|ce|::ARCH_AARCH64, 99u64, true, false));
 }
