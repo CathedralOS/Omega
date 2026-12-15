@@ -56,6 +56,15 @@ Keep `source/application/commands/build_command.omg` as implementation source.
 The [shared planner preflight](https://github.com/CathedralOS/Omega/pull/16958)
 caught its former name `build.omg` being replaced by a filename-only filter.
 
+Check implementation imports even when every manifest in a package is
+unchanged. Compare `git diff -U0 <last-scoped-revision> HEAD -- source`
+for added `use {package}/...` lines. Match each reachable import against
+the consumer's staged direct dependencies. Restore all missing edges from
+the current checkout together. In [the hosted entry check](https://github.com/CathedralOS/Omega/pull/17024),
+lowering started importing `stage05_typing_types` and checking imported
+`stage06_effects`. Both were already declared in the full manifests and
+absent from the previous scope.
+
 ## Find the first broken handoff
 
 1. Start new work at the verified `origin/main` revision per AGENTS.md.
