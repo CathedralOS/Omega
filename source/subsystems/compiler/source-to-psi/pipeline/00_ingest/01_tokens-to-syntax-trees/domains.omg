@@ -12,6 +12,7 @@ use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_domain_propositions_and_namespaces}/domain_propositions_and_namespaces.omg as domains;
@@ -44,30 +45,34 @@ public machine parse_domain_definition(
                     Result::Refused {
                         error: |expected|::domain_error(stream, after_header, |expected|::DomainError::Lifetimes)
                     },
-                code == |input|::PUNCT_LEFT_BRACKET -> Result::Incomplete,
                 _ -> {
                     let slot: u64 = tables.type_references.used;
-                    transition |refs|::parse_type_reference_handle(source, stream, after_header, generation, |refs|::TypePosition::DomainTarget, tables) {
+                    let bracket: bool = code == |input|::PUNCT_LEFT_BRACKET;
+                    let position: |refs|::TypePosition = match bracket {
+                        true -> |refs|::TypePosition::Ordinary,
+                        false -> |refs|::TypePosition::DomainTarget
+                    };
+                    transition |refs|::parse_type_reference_handle(source, stream, after_header, generation, position, tables) {
                         |refs|::TypeResult::Incomplete -> Result::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest } -> {
                             transition {
-                                slot >= tables.type_references.used || slot >= tables.type_references.names.length -> Result::Incomplete,
                                 |input|::cursor_code(stream, rest) != |input|::PUNCT_COLON_COLON ->
                                     Result::Refused {
                                         error: |expected|::token(stream, rest, |input|::PUNCT_COLON_COLON)
                                     },
+                                !bracket && (slot >= tables.type_references.used || slot >= tables.type_references.names.length) -> Result::Incomplete,
                                 _ -> {
-                                    let target: |ids|::Identifier = tables.type_references.names[slot];
-                                    let parameters: |spans|::PageHandleSpan = binders.type_parameters;
-                                    let generic: bool = type_parameter(source, target.source_span.span, @tables.generics, parameters, 0u32);
-                                    let fixed: bool = |domains|::should_include_domain_target_label(
-                                        parameters.count as u64,
-                                        code == |input|::PUNCT_PIPE,
-                                        generic
-                                    );
-                                    let carrier: |ids|::Identifier = match fixed {
-                                        true -> target,
+                                    let carrier: |ids|::Identifier = match !bracket && slot < tables.type_references.names.length {
+                                        true -> {
+                                            let target: |ids|::Identifier = tables.type_references.names[slot];
+                                            let parameters: |spans|::PageHandleSpan = binders.type_parameters;
+                                            let generic: bool = type_parameter(source, target.source_span.span, @tables.generics, parameters, 0u32);
+                                            match |domains|::should_include_domain_target_label(parameters.count as u64, code == |input|::PUNCT_PIPE, generic) {
+                                                true -> target,
+                                                false -> |ids|::ident_missing()
+                                            }
+                                        },
                                         false -> |ids|::ident_missing()
                                     };
                                     let declaration: |decl|::DomainDefinition = |decl|::DomainDefinition {
@@ -133,7 +138,7 @@ machine segment(
                 |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
                     mutable complete: |decl|::DomainDefinition = declaration;
                     complete.index_arguments = arguments;
-                    complete.name = exposed_name(source, declaration.carrier, member, @mutable tables.type_references.generated_names);
+                    complete.name = exposed_name(source, declaration, member, @mutable tables.type_references);
                     transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
                         true -> Result::Incomplete,
                         false -> predicate(source, stream, tail, generation, complete, clauses, tables)
@@ -146,25 +151,167 @@ machine segment(
 
 machine exposed_name(
     source: @[u8],
-    carrier: |ids|::Identifier,
+    declaration: |decl|::DomainDefinition,
     member: |ids|::Identifier,
-    arena: @mutable |ids|::IdentifierTextArena
+    table: @mutable |types|::TypeReferenceTable
 ) -> |ids|::Identifier
     crashes? Trap
 {
-    let left: |spans|::SyntaxSpan = carrier.source_span.span;
-    let right: |spans|::SyntaxSpan = member.source_span.span;
+    let carrier: |ids|::Identifier = declaration.carrier;
     transition {
-        carrier.kind == |ids|::IDENT_KIND_MISSING -> member,
-        left.start > left.end || left.end > source.length || right.start > right.end || right.end > source.length -> |ids|::ident_missing(),
+        carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32 -> member,
         _ -> {
             mutable bytes: [u8; |ids|::IDENT_TEXT_CAP];
-            let prefix: u64 = |src|::append_bytes(@mutable bytes[..], 0, @source[left.start..left.end]);
-            let after: u64 = |src|::append_bytes(@mutable bytes[..], prefix, "::");
-            let end: u64 = |src|::append_bytes(@mutable bytes[..], after, @source[right.start..right.end]);
-            transition prefix == left.end - left.start && after == prefix + 2 && end >= after && end - after == right.end - right.start && end <= bytes.length {
-                true -> |ids|::ident_new_owned(arena, @bytes[..end], member.source_span),
-                false -> |ids|::ident_missing()
+            let prefix: u64 = match carrier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> {
+                    mutable fixed: [bool; |types|::TYPE_NODE_CAPACITY];
+                    bracket_label(source, table, declaration.target_type, @mutable fixed[..], 0, @mutable bytes[..])
+                },
+                false -> append_name(source, carrier, @mutable bytes[..], 0)
+            };
+            transition prefix > 0 && prefix <= bytes.length {
+                false -> |ids|::ident_missing(),
+                true -> {
+                    let after: u64 = |src|::append_bytes(@mutable bytes[..], prefix, "::");
+                    let end: u64 = append_name(source, member, @mutable bytes[..], after);
+                    transition after == prefix + 2 && end > after && end <= bytes.length {
+                        true -> |ids|::ident_new_owned(@mutable table.generated_names, @bytes[..end], member.source_span),
+                        false -> |ids|::ident_missing()
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_name(
+    source: @[u8],
+    name: |ids|::Identifier,
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64 {
+    let span: |spans|::SyntaxSpan = name.source_span.span;
+    transition offset <= bytes.length && span.start < span.end && span.end <= source.length && span.end - span.start <= bytes.length - offset {
+        true -> |src|::append_bytes(bytes, offset, @source[span.start..span.end]),
+        false -> 0u64
+    }
+}
+
+// domains.rs::type_reference_target_label. Only the exposed name
+// normalizes fixed lengths to N. The original type keeps every bound.
+machine bracket_label(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    handle: |spans|::PageHandle,
+    fixed: @mutable [bool],
+    depth: u64,
+    bytes: @mutable [u8]
+) -> u64
+    requires depth <= fixed.length
+    terminates by fixed.length - depth
+{
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        index == 0 || index > table.count || index > table.nodes.length || depth >= bytes.length -> 0u64,
+        _ -> {
+            let node: |types|::TypeReferenceNode = table.nodes[index - 1];
+            let child: |spans|::PageHandle = match node {
+                |types|::TypeReferenceNode::Slice { element_type } -> element_type,
+                |types|::TypeReferenceNode::FixedArray { element_type,.. } -> element_type,
+                _ -> |spans|::PageHandle { .. }
+            };
+            transition {
+                child.arena_index != 0u32 && depth < fixed.length -> {
+                    fixed[depth] = node in |types|::TypeReferenceNode::FixedArray;
+                    bytes[depth] = 91u8;
+                    bracket_label(source, table, child, fixed, depth + 1, bytes)
+                },
+                _ -> {
+                    let end: u64 = match node {
+                        |types|::TypeReferenceNode::Named { name } -> named_label(source, table, name, bytes, depth),
+                        _ -> |src|::append_bytes(bytes, depth, "?")
+                    };
+                    close_brackets(fixed, depth, bytes, end)
+                }
+            }
+        }
+    }
+}
+
+machine close_brackets(
+    fixed: @[bool],
+    depth: u64,
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64
+    requires depth <= fixed.length
+    terminates by depth
+{
+    transition {
+        offset == 0 || offset > bytes.length -> 0u64,
+        depth == 0 -> offset,
+        _ -> {
+            let suffix: @[u8] = match fixed[depth - 1] {
+                true -> "; N]",
+                false -> "]"
+            };
+            transition suffix.length <= bytes.length - offset {
+                false -> 0u64,
+                true -> {
+                    let end: u64 = |src|::append_bytes(bytes, offset, suffix);
+                    close_brackets(fixed, depth - 1, bytes, end)
+                }
+            }
+        }
+    }
+}
+
+machine named_label(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    name: |types|::StaticName,
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64 {
+    let start: u64 = name.path.start.arena_index as u64;
+    transition {
+        start == 0 || start > table.used || start > table.names.length || name.path.count == 0u32 || offset >= bytes.length -> 0u64,
+        name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> members(source, table, start - 1, name.path.count, bytes, offset),
+        _ -> {
+            bytes[offset] = 124u8;
+            let end: u64 = append_name(source, name.qualifier, bytes, offset + 1);
+            transition end > 0 && end <= bytes.length && 3 <= bytes.length - end {
+                false -> 0u64,
+                true -> {
+                    let head: u64 = |src|::append_bytes(bytes, end, "|::");
+                    members(source, table, start - 1, name.path.count, bytes, head)
+                }
+            }
+        }
+    }
+
+    machine members(
+        source: @[u8],
+        table: @|types|::TypeReferenceTable,
+        index: u64,
+        count: u32,
+        bytes: @mutable [u8],
+        offset: u64
+    ) -> u64
+        terminates by count
+    {
+        transition {
+            index >= table.used || index >= table.names.length -> 0u64,
+            _ -> {
+                let end: u64 = append_name(source, table.names[index], bytes, offset);
+                transition {
+                    count <= 1u32 -> end,
+                    end == 0 || end > bytes.length || bytes.length - end < 2 -> 0u64,
+                    _ -> {
+                        let next: u64 = |src|::append_bytes(bytes, end, "::");
+                        members(source, table, index + 1, count - 1u32, bytes, next)
+                    }
+                }
             }
         }
     }
