@@ -157,48 +157,47 @@ public machine infer_array_literal_carrier(
     }
 }
 
-machine scan_call_result_params(
-    params: @[CallResultParamRow],
-    cursor: u64
+machine scan_call_result_parameters(
+    parameters: @[CallResultParamRow],
+    parameter_index: u64
 ) -> bool
-    requires cursor <= params.length
-    terminates by params.length - cursor
+    requires parameter_index <= parameters.length
+    terminates by parameters.length - parameter_index
 {
-    transition cursor == params.length {
+    transition parameter_index == parameters.length {
         true -> true,
         false -> {
-            let row: CallResultParamRow = params[cursor];
-            let kind_ok: bool = (row.kind == PARAM_KIND_TYPE) || (row.kind == PARAM_KIND_CONST) || (row.kind == PARAM_KIND_VALUE);
-            let is_const_or_val: bool = (row.kind == PARAM_KIND_CONST) || (row.kind == PARAM_KIND_VALUE);
-            let literal_ok: bool = !is_const_or_val || row.const_literal_valid;
-            let row_ok: bool = kind_ok && row.operand_type_valid && literal_ok;
-            transition row_ok {
+            let parameter: CallResultParamRow = parameters[parameter_index];
+            let requires_literal: bool = (parameter.kind == PARAM_KIND_CONST) || (parameter.kind == PARAM_KIND_VALUE);
+            let accepts_argument: bool = (parameter.kind == PARAM_KIND_TYPE) || (requires_literal && parameter.const_literal_valid);
+            transition parameter.operand_type_valid && accepts_argument {
                 false -> false,
-                true -> scan_call_result_params(params, cursor + 1u64)
+                true -> scan_call_result_parameters(parameters, parameter_index + 1u64)
             }
         }
     }
 }
 
-// Mirrors `call_result`: checks return validity, monomorphic fast path, parameter/argument
-// arity agreement, parameter kind admission, and const/value integer literal validity.
+// Mirrors `call_result`: a monomorphic result needs no argument substitution.
+// Only const and value binders require a representable integer literal.
 public machine check_call_result_substitution(
     return_type: u32,
-    params: @[CallResultParamRow],
+    parameters: @[CallResultParamRow],
     argument_count: u64
 ) -> CallResultDecision {
+    let unavailable: CallResultDecision = CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT };
     transition return_type == CTOR_INFER_ABSENT {
-        true -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT },
+        true -> unavailable,
         false -> {
-            transition params.length == 0u64 {
+            transition parameters.length == 0u64 {
                 true -> CallResultDecision { status: CALL_RESULT_MONOMORPHIC, return_type: return_type },
                 false -> {
-                    transition params.length != argument_count {
-                        true -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT },
+                    transition parameters.length != argument_count {
+                        true -> unavailable,
                         false -> {
-                            transition scan_call_result_params(params, 0u64) {
+                            transition scan_call_result_parameters(parameters, 0u64) {
                                 true -> CallResultDecision { status: CALL_RESULT_INSTANTIATE, return_type: return_type },
-                                false -> CallResultDecision { status: CALL_RESULT_NONE, return_type: CTOR_INFER_ABSENT }
+                                false -> unavailable
                             }
                         }
                     }
