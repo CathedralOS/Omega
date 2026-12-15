@@ -15,18 +15,18 @@ A release or bootstrap input set can omit the Rust compiler when its dependency 
 | [Source to Psi](subsystems/compiler/source-to-psi/README.md) | Run the numbered source stages from lexing to checked Psi publication. |
 | [Psi program](subsystems/compiler/psi/README.md) | Define the machine bodies, declarations and evidence shared by source publication, interpretation and native lowering. |
 | [Psi artifacts](subsystems/compiler/psi/artifact/README.md) | Encode a published program as a portable `.psi` file and reopen it for a receiving host. |
-| [Psi to native](subsystems/compiler/psi-to-native/README.md) | Admit the program and its providers, then run the numbered native stages for the receiving target. |
+| [Psi to native](subsystems/compiler/psi-to-code/README.md) | Admit the program and its providers, then run the numbered native stages for the receiving target. |
 | [Interpreter](subsystems/interpreter/README.md) | Execute admitted Psi using the services supplied by its host. |
 | [Package manager](subsystems/package-manager/README.md) | Prepare projects and their dependencies for Build, and maintain package review and publication records. |
 
 The normal source-to-native route passes checked Psi in memory. Saving `.psi` and
 reopening it are explicit file operations. A requested native stage validator
 checks the original inputs retained for that emission before releasing the image.
-[Compiler requests](subsystems/compiler/README.md) · [Object verification](subsystems/compiler/psi-to-native/verification/published-objects/)
+[Compiler requests](subsystems/compiler/README.md) · [Object verification](subsystems/compiler/psi-to-code/verification/published-objects/)
 
 ## Where code belongs
 
-The [source driver](subsystems/compiler/source-to-psi/driver/driver.rs) and [native driver](subsystems/compiler/psi-to-native/driver/driver.rs) coordinate their numbered transformations in `pipeline/`. Put the data passed between its stages in the corresponding [source representations](subsystems/compiler/source-to-psi/representations) or [native representations](subsystems/compiler/psi-to-native/representations).
+The [source driver](subsystems/compiler/source-to-psi/driver/driver.rs) and [native driver](subsystems/compiler/psi-to-code/driver/driver.rs) coordinate their numbered transformations in `pipeline/`. Put the data passed between its stages in the corresponding [source representations](subsystems/compiler/source-to-psi/representations) or [native representations](subsystems/compiler/psi-to-code/representations).
 
 The [Build scalar evaluator](subsystems/compiler/build/build-time/scalars/) runs the calculations requested by a published Psi program. [Psi's execution inputs](subsystems/compiler/psi/execution-inputs/) check the supplied scalar results against the program, its providers and its target layout. The interpreter and native compiler both use those checks.
 

@@ -1,0 +1,119 @@
+// Validate and seal target-owned ELF interpreter plans (`PT_INTERP` pathnames)
+// for Linux deployment profiles without probing the build host.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target/src/elf_loader.rs` 1:1.
+
+use target_profile.omg as tp;
+
+public const ELF_LOADER_OK: u8 = 0u8;
+public const ELF_LOADER_ERR_UNSUPPORTED_TARGET: u8 = 1u8;
+public const ELF_LOADER_ERR_EMPTY_PATH: u8 = 2u8;
+public const ELF_LOADER_ERR_RELATIVE_PATH: u8 = 3u8;
+public const ELF_LOADER_ERR_FORBIDDEN_NUL: u8 = 4u8;
+
+public data NormalizedElfInterpreterPlan [copy] {
+    error: u8;
+    nul_offset: u64;
+    target: u8;
+    path_len: u64;
+}
+
+public machine target_supports_elf_interpreter(
+    target: u8
+) -> bool {
+    target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_LINUX_X64
+}
+
+public machine declared_elf_interpreter_default_path(
+    target: u8
+) -> @[u8] {
+    match target {
+        2u8 -> "/lib64/ld-linux-x86-64.so.2",
+        1u8 -> "/lib/ld-linux-aarch64.so.1",
+        _ -> ""
+    }
+}
+
+machine find_nul_byte(
+    bytes: @[u8],
+    byte_index: u64
+) -> u64
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
+{
+    transition byte_index < bytes.length {
+        true -> {
+            transition bytes[byte_index] == 0u8 {
+                true -> byte_index,
+                _ -> find_nul_byte(bytes, byte_index + 1u64)
+            }
+        },
+        _ -> bytes.length
+    }
+}
+
+public machine normalize_elf_interpreter_plan(
+    path: @[u8],
+    target: u8
+) -> NormalizedElfInterpreterPlan {
+    transition !target_supports_elf_interpreter(target) {
+        true -> NormalizedElfInterpreterPlan {
+                error: ELF_LOADER_ERR_UNSUPPORTED_TARGET,
+                nul_offset: 0u64,
+                target: target,
+                path_len: 0u64
+            },
+        _ -> {
+            transition path.length == 0u64 {
+                true -> NormalizedElfInterpreterPlan {
+                        error: ELF_LOADER_ERR_EMPTY_PATH,
+                        nul_offset: 0u64,
+                        target: target,
+                        path_len: 0u64
+                    },
+                _ -> {
+                    transition path[0u64] != 47u8 {
+                        true -> NormalizedElfInterpreterPlan {
+                                error: ELF_LOADER_ERR_RELATIVE_PATH,
+                                nul_offset: 0u64,
+                                target: target,
+                                path_len: path.length
+                            },
+                        _ -> {
+                            let nul_pos: u64 = find_nul_byte(path, 0u64);
+                            transition nul_pos < path.length {
+                                true ->
+                                    NormalizedElfInterpreterPlan {
+                                        error: ELF_LOADER_ERR_FORBIDDEN_NUL,
+                                        nul_offset: nul_pos,
+                                        target: target,
+                                        path_len: path.length
+                                    },
+                                _ -> NormalizedElfInterpreterPlan {
+                                        error: ELF_LOADER_OK,
+                                        nul_offset: 0u64,
+                                        target: target,
+                                        path_len: path.length
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine declared_elf_interpreter_default(
+    target: u8
+) -> NormalizedElfInterpreterPlan {
+    let default_path: @[u8] = declared_elf_interpreter_default_path(target);
+    transition default_path.length == 0u64 {
+        true -> NormalizedElfInterpreterPlan {
+                error: ELF_LOADER_ERR_UNSUPPORTED_TARGET,
+                nul_offset: 0u64,
+                target: target,
+                path_len: 0u64
+            },
+        _ -> normalize_elf_interpreter_plan(default_path, target)
+    }
+}

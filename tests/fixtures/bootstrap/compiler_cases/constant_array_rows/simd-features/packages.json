@@ -2,7 +2,7 @@
   { "name": "app", "uses": ["backend_target"], "files": ["main.omg"] },
   {
     "name": "backend_target",
-    "root": "source/subsystems/compiler/psi-to-native/targets/target",
+    "root": "source/subsystems/compiler/psi-to-code/targets/target",
     "uses": ["wire"],
     "files": ["simd_features.omg", "aarch64_features.omg", "x86_features.omg", "target_profile.omg"]
   },

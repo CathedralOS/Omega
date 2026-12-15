@@ -6,7 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_build_manifest_planner" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build-time" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../inputs/anonymous-owner" }));

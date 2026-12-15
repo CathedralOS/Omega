@@ -42,7 +42,7 @@ Mnemonics are classified whole, so spellings with register-only forms (`movzx`, 
 
 Each build output needs a target supporting its instructions and a selected provider permitted to touch that hardware. A build targeting both firmware and a hosted process checks those permissions independently (see [Build permissions](../../../../../wiki/spec/build/permissions.md#where-the-operation-can-run)).
 
-The [implicit freestanding entry plan](../../psi-to-native/targets/calling-conventions/src/plans/plans.rs) adds instruction-pointer, stack-pointer, and control-state use to its volatile-state limit for the compiler-selected boot root only; it never widens an explicit source-selected boundary StatePlan and grants no missing permissions.
+The [implicit freestanding entry plan](../../psi-to-code/targets/calling-conventions/src/plans/plans.rs) adds instruction-pointer, stack-pointer, and control-state use to its volatile-state limit for the compiler-selected boot root only; it never widens an explicit source-selected boundary StatePlan and grants no missing permissions.
 
 Adding atomics, cache/TLB operations, or mode transitions must extend this same contract and replay model rather than inventing a separate instruction language. Final lowering joins [machine-state footprint replay](../../../../../wiki/spec/build/machine_state_evidence.md).
 

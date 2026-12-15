@@ -1,0 +1,549 @@
+// Place a private callback address into one field of an outgoing foreign call on x86-64.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/calls/normalized_foreign_call/callback_field.rs` 1:1.
+
+use {wire}/codec_bytes.omg as codec;
+use {compiler_foundation}/language-core/native_arch.omg;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg;
+use {backend_calling_conventions}/vocabulary.omg as calling_vocabulary;
+use selected_form_encoding.omg as selected_form;
+
+machine append_byte(
+    output: @mutable [u8],
+    position: u64,
+    value: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match position < output.length {
+        true -> {
+            output[position] = value;
+            |selected_form|::AppendResult { ok: true, next_len: position + 1u64 }
+        },
+        _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+machine append_u32_le(
+    output: @mutable [u8],
+    position: u64,
+    value: u32
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match output.length >= 4u64 && position <= output.length - 4u64 {
+        true -> {
+            let encoded: [u8; 4] = |codec|::u32_to_le_bytes(value);
+            output[position] = encoded[0u64];
+            output[position + 1u64] = encoded[1u64];
+            output[position + 2u64] = encoded[2u64];
+            output[position + 3u64] = encoded[3u64];
+            |selected_form|::AppendResult { ok: true, next_len: position + 4u64 }
+        },
+        _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+machine append_shift(
+    output: @mutable [u8],
+    position: u64,
+    register_code: u8,
+    operation: u8,
+    amount: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && register_code < 16u8 && operation < 8u8
+    ensures result.next_len <= output.length
+{
+    match amount == 0u8 {
+        true -> |selected_form|::AppendResult { ok: true, next_len: position },
+        _ -> {
+            match output.length >= 4u64 && position <= output.length - 4u64 {
+                true -> {
+                    let ext_bit: u8 = match register_code >= 8u8 {
+                        true -> 1u8,
+                        _ -> 0u8
+                    };
+                    output[position] = 0x48u8 | ext_bit;
+                    output[position + 1u64] = 0xc1u8;
+                    output[position + 2u64] = 0xc0u8 | (operation << 3u8) | (register_code & 7u8);
+                    output[position + 3u64] = amount;
+                    |selected_form|::AppendResult { ok: true, next_len: position + 4u64 }
+                },
+                _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+            }
+        }
+    }
+}
+
+machine append_register_binary(
+    output: @mutable [u8],
+    position: u64,
+    opcode: u8,
+    source_code: u8,
+    destination_code: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && source_code < 16u8 && destination_code < 16u8
+    ensures result.next_len <= output.length
+{
+    match output.length >= 3u64 && position <= output.length - 3u64 {
+        true -> {
+            let source_ext: u8 = match source_code >= 8u8 {
+                true -> 4u8,
+                _ -> 0u8
+            };
+            let destination_ext: u8 = match destination_code >= 8u8 {
+                true -> 1u8,
+                _ -> 0u8
+            };
+            output[position] = 0x48u8 | source_ext | destination_ext;
+            output[position + 1u64] = opcode;
+            output[position + 2u64] = 0xc0u8 | ((source_code & 7u8) << 3u8) | (destination_code & 7u8);
+            |selected_form|::AppendResult { ok: true, next_len: position + 3u64 }
+        },
+        _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+machine append_memory_op(
+    output: @mutable [u8],
+    position: u64,
+    has_two_byte_opcode: bool,
+    first_opcode: u8,
+    second_opcode: u8,
+    is_wide: bool,
+    register_code: u8,
+    root_code: u8,
+    byte_offset: u32
+) -> |selected_form|::AppendResult
+    requires position <= output.length && register_code < 16u8 && root_code < 16u8
+    ensures result.next_len <= output.length
+{
+    let wide_bit: u8 = match is_wide {
+        true -> 8u8,
+        _ -> 0u8
+    };
+    let reg_ext: u8 = match register_code >= 8u8 {
+        true -> 4u8,
+        _ -> 0u8
+    };
+    let root_ext: u8 = match root_code >= 8u8 {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    let step_rex: |selected_form|::AppendResult = append_byte(output, position, 0x40u8 | wide_bit | reg_ext | root_ext);
+    transition !step_rex.ok {
+        true -> step_rex,
+        _ -> {
+            let step_op1: |selected_form|::AppendResult = append_byte(output, step_rex.next_len, first_opcode);
+            transition !step_op1.ok {
+                true -> step_op1,
+                _ -> {
+                    let step_op2: |selected_form|::AppendResult = match has_two_byte_opcode {
+                        true -> append_byte(output, step_op1.next_len, second_opcode),
+                        _ -> step_op1
+                    };
+                    transition !step_op2.ok {
+                        true -> step_op2,
+                        _ -> {
+                            let modrm_byte: u8 = 0x80u8 | ((register_code & 7u8) << 3u8) | (root_code & 7u8);
+                            let step_modrm: |selected_form|::AppendResult = append_byte(output, step_op2.next_len, modrm_byte);
+                            transition !step_modrm.ok {
+                                true -> step_modrm,
+                                _ -> {
+                                    let step_sib: |selected_form|::AppendResult = match (root_code & 7u8) == 4u8 {
+                                        true -> append_byte(output, step_modrm.next_len, 0x24u8),
+                                        _ -> step_modrm
+                                    };
+                                    transition !step_sib.ok {
+                                        true -> step_sib,
+                                        _ -> append_u32_le(output, step_sib.next_len, byte_offset)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine load_container_bytes_reverse(
+    output: @mutable [u8],
+    position: u64,
+    result_code: u8,
+    temporary_code: u8,
+    root_code: u8,
+    base_offset: u32,
+    remaining_count: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && result_code < 16u8 && temporary_code < 16u8 && root_code < 16u8
+    requires remaining_count <= 8u8
+    ensures result.next_len <= output.length
+    terminates by remaining_count
+{
+    transition remaining_count > 0u8 {
+        true -> {
+            let byte_index: u32 = (remaining_count - 1u8) as u32;
+            transition base_offset > 4294967295u32 - byte_index {
+                true -> |selected_form|::AppendResult { ok: false, next_len: position },
+                _ -> {
+                    let step_shift: |selected_form|::AppendResult = append_shift(output, position, result_code, 4u8, 8u8);
+                    transition !step_shift.ok {
+                        true -> step_shift,
+                        _ -> {
+                            let step_load: |selected_form|::AppendResult = append_memory_op(
+                                output,
+                                step_shift.next_len,
+                                true,
+                                0x0fu8,
+                                0xb6u8,
+                                true,
+                                temporary_code,
+                                root_code,
+                                base_offset + byte_index
+                            );
+                            transition !step_load.ok {
+                                true -> step_load,
+                                _ -> {
+                                    let step_or: |selected_form|::AppendResult = append_register_binary(
+                                        output,
+                                        step_load.next_len,
+                                        0x09u8,
+                                        temporary_code,
+                                        result_code
+                                    );
+                                    transition !step_or.ok {
+                                        true -> step_or,
+                                        _ ->
+                                            load_container_bytes_reverse(
+                                                output,
+                                                step_or.next_len,
+                                                result_code,
+                                                temporary_code,
+                                                root_code,
+                                                base_offset,
+                                                remaining_count - 1u8
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |selected_form|::AppendResult { ok: true, next_len: position }
+    }
+}
+
+machine load_container(
+    output: @mutable [u8],
+    position: u64,
+    result_code: u8,
+    temporary_code: u8,
+    root_code: u8,
+    base_offset: u32,
+    byte_count: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && result_code < 16u8 && temporary_code < 16u8 && root_code < 16u8
+    requires byte_count >= 1u8 && byte_count <= 8u8
+    ensures result.next_len <= output.length
+{
+    match byte_count {
+        1u8 -> append_memory_op(output, position, true, 0x0fu8, 0xb6u8, true, result_code, root_code, base_offset),
+        2u8 -> append_memory_op(output, position, true, 0x0fu8, 0xb7u8, true, result_code, root_code, base_offset),
+        4u8 -> append_memory_op(output, position, false, 0x8bu8, 0u8, false, result_code, root_code, base_offset),
+        8u8 -> append_memory_op(output, position, false, 0x8bu8, 0u8, true, result_code, root_code, base_offset),
+        _ -> {
+            let step_clear: |selected_form|::AppendResult = append_register_binary(output, position, 0x31u8, result_code, result_code);
+            transition !step_clear.ok {
+                true -> step_clear,
+                _ -> load_container_bytes_reverse(output, step_clear.next_len, result_code, temporary_code, root_code, base_offset, byte_count)
+            }
+        }
+    }
+}
+
+machine store_container_bytes_forward(
+    output: @mutable [u8],
+    position: u64,
+    source_code: u8,
+    root_code: u8,
+    base_offset: u32,
+    byte_count: u8,
+    byte_index: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && source_code < 16u8 && root_code < 16u8
+    requires byte_count <= 8u8 && byte_index <= byte_count
+    ensures result.next_len <= output.length
+    terminates by byte_count - byte_index
+{
+    transition byte_index < byte_count {
+        true -> {
+            let offset_delta: u32 = byte_index as u32;
+            transition base_offset > 4294967295u32 - offset_delta {
+                true -> |selected_form|::AppendResult { ok: false, next_len: position },
+                _ -> {
+                    let step_store: |selected_form|::AppendResult = append_memory_op(
+                        output,
+                        position,
+                        false,
+                        0x88u8,
+                        0u8,
+                        false,
+                        source_code,
+                        root_code,
+                        base_offset + offset_delta
+                    );
+                    transition !step_store.ok {
+                        true -> step_store,
+                        _ -> {
+                            let step_shift: |selected_form|::AppendResult = match byte_index + 1u8 < byte_count {
+                                true -> append_shift(output, step_store.next_len, source_code, 5u8, 8u8),
+                                _ -> step_store
+                            };
+                            transition !step_shift.ok {
+                                true -> step_shift,
+                                _ ->
+                                    store_container_bytes_forward(
+                                        output,
+                                        step_shift.next_len,
+                                        source_code,
+                                        root_code,
+                                        base_offset,
+                                        byte_count,
+                                        byte_index + 1u8
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |selected_form|::AppendResult { ok: true, next_len: position }
+    }
+}
+
+machine store_container(
+    output: @mutable [u8],
+    position: u64,
+    source_code: u8,
+    root_code: u8,
+    base_offset: u32,
+    byte_count: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && source_code < 16u8 && root_code < 16u8
+    requires byte_count >= 1u8 && byte_count <= 8u8
+    ensures result.next_len <= output.length
+{
+    match byte_count {
+        1u8 -> append_memory_op(output, position, false, 0x88u8, 0u8, false, source_code, root_code, base_offset),
+        2u8 -> {
+            let step_prefix: |selected_form|::AppendResult = append_byte(output, position, 0x66u8);
+            transition !step_prefix.ok {
+                true -> step_prefix,
+                _ -> append_memory_op(output, step_prefix.next_len, false, 0x89u8, 0u8, false, source_code, root_code, base_offset)
+            }
+        },
+        4u8 -> append_memory_op(output, position, false, 0x89u8, 0u8, false, source_code, root_code, base_offset),
+        8u8 -> append_memory_op(output, position, false, 0x89u8, 0u8, true, source_code, root_code, base_offset),
+        _ -> store_container_bytes_forward(output, position, source_code, root_code, base_offset, byte_count, 0u8)
+    }
+}
+
+machine emit_load_and_clear_window(
+    output: @mutable [u8],
+    position: u64,
+    container_code: u8,
+    fragment_code: u8,
+    root_code: u8,
+    byte_offset: u32,
+    container_bytes: u8,
+    destination_lsb: u8,
+    bit_width: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && container_code < 16u8 && fragment_code < 16u8 && root_code < 16u8
+    requires container_bytes >= 1u8 && container_bytes <= 8u8
+    ensures result.next_len <= output.length
+{
+    let step_load: |selected_form|::AppendResult = load_container(output, position, container_code, fragment_code, root_code, byte_offset, container_bytes);
+    transition !step_load.ok {
+        true -> step_load,
+        _ -> {
+            let step_ror: |selected_form|::AppendResult = append_shift(output, step_load.next_len, container_code, 1u8, destination_lsb);
+            transition !step_ror.ok {
+                true -> step_ror,
+                _ -> {
+                    let step_shr: |selected_form|::AppendResult = append_shift(output, step_ror.next_len, container_code, 5u8, bit_width);
+                    transition !step_shr.ok {
+                        true -> step_shr,
+                        _ -> {
+                            let step_shl: |selected_form|::AppendResult = append_shift(output, step_shr.next_len, container_code, 4u8, bit_width);
+                            transition !step_shl.ok {
+                                true -> step_shl,
+                                _ -> append_shift(output, step_shl.next_len, container_code, 0u8, destination_lsb)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_extract_and_store_fragment(
+    output: @mutable [u8],
+    position: u64,
+    source_code: u8,
+    root_code: u8,
+    fragment_code: u8,
+    container_code: u8,
+    byte_offset: u32,
+    container_bytes: u8,
+    destination_lsb: u8,
+    source_lsb: u8,
+    bit_width: u8,
+    is_whole: bool
+) -> |selected_form|::AppendResult
+    requires position <= output.length && source_code < 16u8 && root_code < 16u8 && fragment_code < 16u8 && container_code < 16u8
+    requires container_bytes >= 1u8 && container_bytes <= 8u8 && bit_width >= 1u8 && bit_width <= 64u8
+    ensures result.next_len <= output.length
+{
+    let step_copy: |selected_form|::AppendResult = append_register_binary(output, position, 0x89u8, source_code, fragment_code);
+    transition !step_copy.ok {
+        true -> step_copy,
+        _ -> {
+            let step_src_shift: |selected_form|::AppendResult = append_shift(output, step_copy.next_len, fragment_code, 5u8, source_lsb);
+            transition !step_src_shift.ok {
+                true -> step_src_shift,
+                _ -> {
+                    let step_mask: |selected_form|::AppendResult = match bit_width < 64u8 {
+                        true -> {
+                            let trim_bits: u8 = 64u8 - bit_width;
+                            let step_trim_left: |selected_form|::AppendResult = append_shift(output, step_src_shift.next_len, fragment_code, 4u8, trim_bits);
+                            match !step_trim_left.ok {
+                                true -> step_trim_left,
+                                _ -> append_shift(output, step_trim_left.next_len, fragment_code, 5u8, trim_bits)
+                            }
+                        },
+                        _ -> step_src_shift
+                    };
+                    transition !step_mask.ok {
+                        true -> step_mask,
+                        _ -> {
+                            let step_dest_shift: |selected_form|::AppendResult = append_shift(output, step_mask.next_len, fragment_code, 4u8, destination_lsb);
+                            transition !step_dest_shift.ok {
+                                true -> step_dest_shift,
+                                _ -> {
+                                    transition is_whole {
+                                        true -> store_container(output, step_dest_shift.next_len, fragment_code, root_code, byte_offset, container_bytes),
+                                        _ -> {
+                                            let step_merge: |selected_form|::AppendResult = append_register_binary(
+                                                output,
+                                                step_dest_shift.next_len,
+                                                0x09u8,
+                                                fragment_code,
+                                                container_code
+                                            );
+                                            transition !step_merge.ok {
+                                                true -> step_merge,
+                                                _ -> store_container(output, step_merge.next_len, container_code, root_code, byte_offset, container_bytes)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine append_x86_64_callback_field_fragment(
+    output: @mutable [u8],
+    position: u64,
+    source: |native_arch|::MachineRegister,
+    root: |native_arch|::MachineRegister,
+    fragment: |native_arch|::MachineRegister,
+    container: |native_arch|::MachineRegister,
+    placement: |scalar_fragments|::LayoutPlacementReport
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    let source_gpr: |calling_vocabulary|::OptU8 = |calling_vocabulary|::gpr_code(source);
+    let root_gpr: |calling_vocabulary|::OptU8 = |calling_vocabulary|::gpr_code(root);
+    let fragment_gpr: |calling_vocabulary|::OptU8 = |calling_vocabulary|::gpr_code(fragment);
+    let container_gpr: |calling_vocabulary|::OptU8 = |calling_vocabulary|::gpr_code(container);
+    let valid_registers: bool = source_gpr.some && root_gpr.some && fragment_gpr.some && container_gpr.some && source_gpr.value < 16u8 && root_gpr.value < 16u8
+        && fragment_gpr.value < 16u8 && container_gpr.value < 16u8 && source_gpr.value != root_gpr.value && source_gpr.value != fragment_gpr.value
+        && source_gpr.value != container_gpr.value && root_gpr.value != fragment_gpr.value && root_gpr.value != container_gpr.value && fragment_gpr.value != container_gpr.value;
+    transition !valid_registers {
+        true -> |selected_form|::AppendResult { ok: false, next_len: position },
+        _ -> {
+            let source_code: u8 = source_gpr.value;
+            let root_code: u8 = root_gpr.value;
+            let fragment_code: u8 = fragment_gpr.value;
+            let container_code: u8 = container_gpr.value;
+            let resolved: |scalar_fragments|::PrivateAddressResult = |scalar_fragments|::private_address_fragment(placement, 2147483647u64);
+            transition !resolved.ok {
+                true -> |selected_form|::AppendResult { ok: false, next_len: position },
+                _ -> {
+                    let scalar: |scalar_fragments|::ScalarFragment = resolved.fragment;
+                    let valid_geometry: bool = scalar.container_byte_offset <= 2147483647u64 && scalar.container_width_bits >= 8u16 && scalar.container_width_bits <= 64u16
+                        && (scalar.container_width_bits % 8u16) == 0u16 && scalar.width >= 1u16 && scalar.width <= scalar.container_width_bits
+                        && scalar.destination_lsb <= scalar.container_width_bits - scalar.width && scalar.source_lsb <= 64u16 - scalar.width;
+                    transition !valid_geometry {
+                        true -> |selected_form|::AppendResult { ok: false, next_len: position },
+                        _ -> {
+                            let byte_offset: u32 = scalar.container_byte_offset as u32;
+                            let container_bytes: u8 = (scalar.container_width_bits / 8u16) as u8;
+                            let destination_lsb: u8 = scalar.destination_lsb as u8;
+                            let source_lsb: u8 = scalar.source_lsb as u8;
+                            let bit_width: u8 = scalar.width as u8;
+                            let is_whole: bool = scalar.destination_lsb == 0u16 && scalar.width == scalar.container_width_bits;
+
+                            let after_clear_field: |selected_form|::AppendResult = match !is_whole {
+                                true ->
+                                    emit_load_and_clear_window(
+                                        output,
+                                        position,
+                                        container_code,
+                                        fragment_code,
+                                        root_code,
+                                        byte_offset,
+                                        container_bytes,
+                                        destination_lsb,
+                                        bit_width
+                                    ),
+                                _ -> |selected_form|::AppendResult { ok: true, next_len: position }
+                            };
+                            transition !after_clear_field.ok {
+                                true -> after_clear_field,
+                                _ ->
+                                    emit_extract_and_store_fragment(
+                                        output,
+                                        after_clear_field.next_len,
+                                        source_code,
+                                        root_code,
+                                        fragment_code,
+                                        container_code,
+                                        byte_offset,
+                                        container_bytes,
+                                        destination_lsb,
+                                        source_lsb,
+                                        bit_width,
+                                        is_whole
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

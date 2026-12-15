@@ -13,7 +13,7 @@ use {inspection_and_diagnostics}/inspection_and_diagnostics.omg as app_sub_09;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as app_sub_10;
 use {run_and_saved_program}/run_and_saved_program.omg as app_sub_11;
 use {execution_policy}/execution_policy.omg as app_sub_12;
-use {compiler_psi_to_native}/psi_to_native_envelope.omg as app_ptn;
+use {compiler_psi_to_code}/psi_to_code_envelope.omg as app_ptn;
 
 public const APP_SUB_ENVELOPE_OK: u64 = 0u64;
 

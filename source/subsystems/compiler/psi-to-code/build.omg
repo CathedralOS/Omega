@@ -1,0 +1,81 @@
+use {omega}/build/dependency.omg;
+use driver/psi_to_native_test.omg as ptn_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_psi_to_code" };
+    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/selected-instructions/operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-code/encoding-admission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-code/encoding-admission/jump_threading" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/machine-code/frame-admission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_select/01_abstract-operations-to-selected-instructions/slp_vectorize" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_select/02_selected-instructions-to-selected-instructions" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-dp-extract" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/back_half_pipeline" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/front_half_pipeline" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/full_native_pipeline" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/image/callback_thunks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/compile_body_and_observations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/image/component_settlement" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/inputs/component_suppliers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/runtime/driver_dispatch_and_runtime" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/image/handler_order" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/image/image_and_callables" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/inputs/inputs_and_suppliers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/inputs/installation_inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/psi_to_native_facade" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/canonical_native_pipeline" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-pe" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-elf" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "verification" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/wasm" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/target-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/isa-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/layout" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/register-environment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/runtime-abi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "targets/x86_64-encoding" }));
+    _ = builder.tests.group::<|ptn_test|::PsiToNativeTests::run>();
+    _ = builder.tests.group::<|ptn_test|::PsiToNativeSavedPsiTests::run, |ptn_test|::with_saved_psi_driver_bufs>();
+}

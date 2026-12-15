@@ -127,8 +127,8 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
 ## The Psi/Omega firewall
 
 - [source-to-psi](source-rust/subsystems/compiler/source-to-psi/) owns target-neutral source semantics through checked Psi publication; [psi](source-rust/subsystems/compiler/psi/) owns portable IR and encoding; [interpreter](source-rust/subsystems/interpreter/) executes admitted Psi.
-- [psi-to-native](source-rust/subsystems/compiler/psi-to-native/) consumes published Psi and owns target lowering, ABIs, objects, and images; [build](source-rust/subsystems/compiler/build/) runs build planning; [package-manager](source-rust/subsystems/package-manager/) manages packages; [CLI](source-rust/application/) dispatches commands.
-- Follow driver stage ordering in [source driver](source-rust/subsystems/compiler/source-to-psi/driver/driver.rs) and [native driver](source-rust/subsystems/compiler/psi-to-native/driver/driver.rs). ([Source map](source-rust/subsystems/compiler/source-to-psi/README.md) · [Native map](source-rust/subsystems/compiler/psi-to-native/README.md))
+- [psi-to-code](source-rust/subsystems/compiler/psi-to-code/) consumes published Psi and owns target lowering, ABIs, objects, and images; [build](source-rust/subsystems/compiler/build/) runs build planning; [package-manager](source-rust/subsystems/package-manager/) manages packages; [CLI](source-rust/application/) dispatches commands.
+- Follow driver stage ordering in [source driver](source-rust/subsystems/compiler/source-to-psi/driver/driver.rs) and [native driver](source-rust/subsystems/compiler/psi-to-code/driver/driver.rs). ([Source map](source-rust/subsystems/compiler/source-to-psi/README.md) · [Native map](source-rust/subsystems/compiler/psi-to-code/README.md))
 
 ## Conventions and workflow
 
@@ -167,8 +167,8 @@ Use `lane: statement` (lowercase, declarative, max 85 chars, no trailing period,
 | `bootstrap-omega` | The Epsilon-written first Omega compiler D in `bootstrap/omega/compiler/` and its tests. Never shorten to `omega`. |
 | `bootstrap` | Cross-rung reconstruction, trust-chain edges, artifact provenance, `tests/bootstrap/`, and `tools/bootstrap/`. |
 | `psi` | Target-neutral source semantics and Psi publication in `source-rust/subsystems/compiler/source-to-psi/`, portable Psi in its sibling `psi/`, and Omega-written `source/subsystems/compiler/source_to_psi/`. |
-| `omega` | Native planning, representations and verification in `source-rust/subsystems/compiler/psi-to-native/`, or Omega-written `source/subsystems/compiler/alpha/`. |
-| `backend` | Native targets and ABIs under `psi-to-native/targets/`, and encoding, layout, objects and images in native stages 11–16. |
+| `omega` | Native planning, representations and verification in `source-rust/subsystems/compiler/psi-to-code/`, or Omega-written `source/subsystems/compiler/alpha/`. |
+| `backend` | Native targets and ABIs under `psi-to-code/targets/`, and encoding, layout, objects and images in native stages 11–16. |
 | `compiler` | The public compiler entry in `source-rust/subsystems/compiler/compiler.rs` and contracts spanning the two pipelines. |
 | `build` | Project planning, Build execution and settings in `source-rust/subsystems/compiler/build/`, and authored `build.omg` declarations. |
 | `packages` | Package acquisition, graphs, review and update in `source-rust/subsystems/package-manager/`. |

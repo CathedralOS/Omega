@@ -1,6 +1,6 @@
 // End-to-end positive and negative twin tests compiling real Omega source text
 // through Stage 00-07 (`source-to-psi` canonical sealed `PSIART` v4) and
-// `psi-to-native/driver/canonical_native_pipeline` (Stages 00-04) into native
+// `psi-to-code/driver/canonical_native_pipeline` (Stages 00-04) into native
 // executable images.
 
 use {backend_target}/target_profile.omg as target_profile_mod;

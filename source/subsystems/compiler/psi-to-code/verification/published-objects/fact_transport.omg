@@ -1,0 +1,2278 @@
+// Independent stage-boundary fact-transport verifier core.
+// Mirrors the pure data-level verification algorithms of
+// `source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/fact_transport.rs`:
+// - Honest-denominator `FactTransportAuditReport` conservation & strict cleanliness
+// - Range & ordering preservation / widening / over-narrowing / strengthening classification
+// - Exact arithmetic operand matching (exact, commutative swap, mismatch)
+// - Stage 04 -> Stage 06 exact token reconciliation (O(N log N) heapsort + O(log N) binary search)
+// - Selected instruction provenance obligation auditing (O(N log N) heapsort + dedup + binary search)
+// - Stage 00 -> Stage 02 -> Stage 04 -> Stage 06 `SealedIndexOrder` 1-to-1 correspondence
+
+public const EXACT_ADD: u8 = 0u8;
+public const EXACT_SUBTRACT: u8 = 1u8;
+public const EXACT_MULTIPLY: u8 = 2u8;
+public const EXACT_DIVIDE: u8 = 3u8;
+public const EXACT_REMAINDER: u8 = 4u8;
+public const EXACT_SHIFT_LEFT: u8 = 5u8;
+public const EXACT_SHIFT_RIGHT: u8 = 6u8;
+
+public const VIOLATION_UNEXPLAINED_LOSS: u8 = 0u8;
+public const VIOLATION_SILENT_SUBSTITUTION: u8 = 1u8;
+public const VIOLATION_INVALID_SCOPE_WIDENING: u8 = 2u8;
+
+public const BOUNDARY_STAGE00_TO_STAGE02: u8 = 0u8;
+public const BOUNDARY_STAGE02_TO_STAGE04: u8 = 1u8;
+public const BOUNDARY_STAGE04_TO_STAGE06: u8 = 2u8;
+public const BOUNDARY_STAGE04_TO_STAGE06_PROVENANCE: u8 = 3u8;
+
+public const OPERAND_EXACT: u8 = 0u8;
+public const OPERAND_COMMUTED: u8 = 1u8;
+public const OPERAND_MISMATCH: u8 = 2u8;
+
+public const RANGE_PRESERVED: u8 = 0u8;
+public const RANGE_LOST: u8 = 1u8;
+public const RANGE_WIDENED: u8 = 2u8;
+public const RANGE_OVER_NARROWED: u8 = 3u8;
+
+public const ORDER_PRESERVED: u8 = 0u8;
+public const ORDER_LOST: u8 = 1u8;
+public const ORDER_WIDENED: u8 = 2u8;
+public const ORDER_STRENGTHENED: u8 = 3u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data SignedRange128 [copy] {
+    min_hi: i64;
+    min_lo: u64;
+    max_hi: i64;
+    max_lo: u64;
+}
+
+public data FactTransportViolationRecord [copy] {
+    violation_kind: u8;
+    stage_boundary: u8;
+    machine_id: u64;
+    subject_id: u64;
+}
+
+public data FactTransportAuditReport [copy] {
+    machines_checked: u64;
+    entry_ranges_in: u64;
+    entry_ranges_preserved: u64;
+    entry_ranges_lost: u64;
+    entry_ranges_widened: u64;
+    entry_ranges_substituted: u64;
+    parameter_orders_in: u64;
+    parameter_orders_preserved: u64;
+    parameter_orders_lost: u64;
+    parameter_orders_widened: u64;
+    parameter_orders_substituted: u64;
+    sealed_index_orders_in: u64;
+    sealed_index_orders_preserved: u64;
+    sealed_index_orders_lost: u64;
+    sealed_index_orders_substituted: u64;
+    exact_tokens_in: u64;
+    exact_tokens_retained: u64;
+    exact_tokens_commuted: u64;
+    exact_tokens_absent: u64;
+    exact_tokens_substituted: u64;
+    provenance_obligations_in: u64;
+    provenance_obligations_retained: u64;
+    provenance_obligations_absent: u64;
+    provenance_obligations_substituted: u64;
+    unsupported_facts: u64;
+    inapplicable_facts: u64;
+    invalidated_facts: u64;
+    discharged_facts: u64;
+    avoidable_rediscovery: u64;
+    invalidated_reused: u64;
+    unexplained_loss_violations: u64;
+    silent_substitution_violations: u64;
+    invalid_scope_widening_violations: u64;
+}
+
+public data ExactOperationTokenRecord [copy] {
+    machine_id: u64;
+    operator_kind: u8;
+    obligation_id: u64;
+    accepted_fact: [u8; 32];
+    has_left_value: bool;
+    left_value_id: u64;
+    has_right_value: bool;
+    right_value_id: u64;
+}
+
+public data ObligationProvenanceKey [copy] {
+    machine_id: u64;
+    obligation_id: u64;
+}
+
+public data ExpectedStage00IndexSeal [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    obligation_id: u64;
+    index_value_id: u64;
+    length_value_id: u64;
+}
+
+public data SealedIndexOrderRecord [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    obligation_id: u64;
+    index_value_id: u64;
+    length_value_id: u64;
+    accepted_fact: [u8; 32];
+}
+
+machine sat_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match right <= U64_MAX - left {
+        true -> left + right,
+        _ -> U64_MAX
+    }
+}
+
+machine sat_inc_u64(
+    value: u64
+) -> u64 {
+    sat_add_u64(value, 1u64)
+}
+
+public machine exact_arithmetic_is_commutative(
+    operator_kind: u8
+) -> bool {
+    operator_kind == EXACT_ADD || operator_kind == EXACT_MULTIPLY
+}
+
+public machine empty_fact_transport_audit_report(
+) -> FactTransportAuditReport {
+    FactTransportAuditReport {
+        machines_checked: 0u64,
+        entry_ranges_in: 0u64,
+        entry_ranges_preserved: 0u64,
+        entry_ranges_lost: 0u64,
+        entry_ranges_widened: 0u64,
+        entry_ranges_substituted: 0u64,
+        parameter_orders_in: 0u64,
+        parameter_orders_preserved: 0u64,
+        parameter_orders_lost: 0u64,
+        parameter_orders_widened: 0u64,
+        parameter_orders_substituted: 0u64,
+        sealed_index_orders_in: 0u64,
+        sealed_index_orders_preserved: 0u64,
+        sealed_index_orders_lost: 0u64,
+        sealed_index_orders_substituted: 0u64,
+        exact_tokens_in: 0u64,
+        exact_tokens_retained: 0u64,
+        exact_tokens_commuted: 0u64,
+        exact_tokens_absent: 0u64,
+        exact_tokens_substituted: 0u64,
+        provenance_obligations_in: 0u64,
+        provenance_obligations_retained: 0u64,
+        provenance_obligations_absent: 0u64,
+        provenance_obligations_substituted: 0u64,
+        unsupported_facts: 0u64,
+        inapplicable_facts: 0u64,
+        invalidated_facts: 0u64,
+        discharged_facts: 0u64,
+        avoidable_rediscovery: 0u64,
+        invalidated_reused: 0u64,
+        unexplained_loss_violations: 0u64,
+        silent_substitution_violations: 0u64,
+        invalid_scope_widening_violations: 0u64
+    }
+}
+
+public machine merge_fact_transport_reports(
+    target: @mutable FactTransportAuditReport,
+    other: @FactTransportAuditReport
+) {
+    target.machines_checked = sat_add_u64(target.machines_checked, other.machines_checked);
+    target.entry_ranges_in = sat_add_u64(target.entry_ranges_in, other.entry_ranges_in);
+    target.entry_ranges_preserved = sat_add_u64(target.entry_ranges_preserved, other.entry_ranges_preserved);
+    target.entry_ranges_lost = sat_add_u64(target.entry_ranges_lost, other.entry_ranges_lost);
+    target.entry_ranges_widened = sat_add_u64(target.entry_ranges_widened, other.entry_ranges_widened);
+    target.entry_ranges_substituted = sat_add_u64(target.entry_ranges_substituted, other.entry_ranges_substituted);
+    target.parameter_orders_in = sat_add_u64(target.parameter_orders_in, other.parameter_orders_in);
+    target.parameter_orders_preserved = sat_add_u64(target.parameter_orders_preserved, other.parameter_orders_preserved);
+    target.parameter_orders_lost = sat_add_u64(target.parameter_orders_lost, other.parameter_orders_lost);
+    target.parameter_orders_widened = sat_add_u64(target.parameter_orders_widened, other.parameter_orders_widened);
+    target.parameter_orders_substituted = sat_add_u64(target.parameter_orders_substituted, other.parameter_orders_substituted);
+    target.sealed_index_orders_in = sat_add_u64(target.sealed_index_orders_in, other.sealed_index_orders_in);
+    target.sealed_index_orders_preserved = sat_add_u64(target.sealed_index_orders_preserved, other.sealed_index_orders_preserved);
+    target.sealed_index_orders_lost = sat_add_u64(target.sealed_index_orders_lost, other.sealed_index_orders_lost);
+    target.sealed_index_orders_substituted = sat_add_u64(target.sealed_index_orders_substituted, other.sealed_index_orders_substituted);
+    target.exact_tokens_in = sat_add_u64(target.exact_tokens_in, other.exact_tokens_in);
+    target.exact_tokens_retained = sat_add_u64(target.exact_tokens_retained, other.exact_tokens_retained);
+    target.exact_tokens_commuted = sat_add_u64(target.exact_tokens_commuted, other.exact_tokens_commuted);
+    target.exact_tokens_absent = sat_add_u64(target.exact_tokens_absent, other.exact_tokens_absent);
+    target.exact_tokens_substituted = sat_add_u64(target.exact_tokens_substituted, other.exact_tokens_substituted);
+    target.provenance_obligations_in = sat_add_u64(target.provenance_obligations_in, other.provenance_obligations_in);
+    target.provenance_obligations_retained = sat_add_u64(target.provenance_obligations_retained, other.provenance_obligations_retained);
+    target.provenance_obligations_absent = sat_add_u64(target.provenance_obligations_absent, other.provenance_obligations_absent);
+    target.provenance_obligations_substituted = sat_add_u64(target.provenance_obligations_substituted, other.provenance_obligations_substituted);
+    target.unsupported_facts = sat_add_u64(target.unsupported_facts, other.unsupported_facts);
+    target.inapplicable_facts = sat_add_u64(target.inapplicable_facts, other.inapplicable_facts);
+    target.invalidated_facts = sat_add_u64(target.invalidated_facts, other.invalidated_facts);
+    target.discharged_facts = sat_add_u64(target.discharged_facts, other.discharged_facts);
+    target.avoidable_rediscovery = sat_add_u64(target.avoidable_rediscovery, other.avoidable_rediscovery);
+    target.invalidated_reused = sat_add_u64(target.invalidated_reused, other.invalidated_reused);
+    target.unexplained_loss_violations = sat_add_u64(target.unexplained_loss_violations, other.unexplained_loss_violations);
+    target.silent_substitution_violations = sat_add_u64(target.silent_substitution_violations, other.silent_substitution_violations);
+    target.invalid_scope_widening_violations = sat_add_u64(target.invalid_scope_widening_violations, other.invalid_scope_widening_violations);
+}
+
+public machine report_total_violations(
+    report: @FactTransportAuditReport
+) -> u64 {
+    sat_add_u64(sat_add_u64(report.unexplained_loss_violations, report.silent_substitution_violations), report.invalid_scope_widening_violations)
+}
+
+public machine report_total_facts_in(
+    report: @FactTransportAuditReport
+) -> u64 {
+    let s1: u64 = sat_add_u64(report.entry_ranges_in, report.parameter_orders_in);
+    let s2: u64 = sat_add_u64(s1, report.sealed_index_orders_in);
+    let s3: u64 = sat_add_u64(s2, report.exact_tokens_in);
+    let s4: u64 = sat_add_u64(s3, report.provenance_obligations_in);
+    let s5: u64 = sat_add_u64(s4, report.unsupported_facts);
+    sat_add_u64(s5, report.inapplicable_facts)
+}
+
+public machine report_preserved_count(
+    report: @FactTransportAuditReport
+) -> u64 {
+    let non_commuted_exact: u64 = match report.exact_tokens_retained >= report.exact_tokens_commuted {
+        true -> report.exact_tokens_retained - report.exact_tokens_commuted,
+        _ -> 0u64
+    };
+    let s1: u64 = sat_add_u64(report.entry_ranges_preserved, report.parameter_orders_preserved);
+    let s2: u64 = sat_add_u64(s1, report.sealed_index_orders_preserved);
+    sat_add_u64(s2, non_commuted_exact)
+}
+
+public machine report_unresolved_count(
+    report: @FactTransportAuditReport
+) -> u64 {
+    let s1: u64 = sat_add_u64(report.entry_ranges_lost, report.entry_ranges_widened);
+    let s2: u64 = sat_add_u64(s1, report.entry_ranges_substituted);
+    let s3: u64 = sat_add_u64(s2, report.parameter_orders_lost);
+    let s4: u64 = sat_add_u64(s3, report.parameter_orders_widened);
+    let s5: u64 = sat_add_u64(s4, report.parameter_orders_substituted);
+    let s6: u64 = sat_add_u64(s5, report.sealed_index_orders_lost);
+    let s7: u64 = sat_add_u64(s6, report.sealed_index_orders_substituted);
+    let s8: u64 = sat_add_u64(s7, report.exact_tokens_absent);
+    let s9: u64 = sat_add_u64(s8, report.exact_tokens_substituted);
+    let s10: u64 = sat_add_u64(s9, report.provenance_obligations_absent);
+    sat_add_u64(s10, report.provenance_obligations_substituted)
+}
+
+public machine report_supported_count(
+    report: @FactTransportAuditReport
+) -> u64 {
+    let s1: u64 = sat_add_u64(report_preserved_count(report), report.exact_tokens_commuted);
+    let s2: u64 = sat_add_u64(s1, report.provenance_obligations_retained);
+    let s3: u64 = sat_add_u64(s2, report.invalidated_facts);
+    sat_add_u64(s3, report.discharged_facts)
+}
+
+public machine report_denominators_conserved(
+    report: @FactTransportAuditReport
+) -> bool {
+    let s1: u64 = sat_add_u64(report_supported_count(report), report.unsupported_facts);
+    let s2: u64 = sat_add_u64(s1, report_unresolved_count(report));
+    let total_categorized: u64 = sat_add_u64(s2, report.inapplicable_facts);
+    total_categorized == report_total_facts_in(report)
+}
+
+public machine report_is_clean(
+    report: @FactTransportAuditReport,
+    strict: bool
+) -> bool {
+    match report_total_violations(report) > 0u64 {
+        true -> false,
+        _ ->
+            match strict && (report.exact_tokens_absent > 0u64 || report.provenance_obligations_absent > 0u64) {
+                true -> false,
+                _ -> true
+            }
+    }
+}
+
+machine signed_128_less(
+    left_hi: i64,
+    left_lo: u64,
+    right_hi: i64,
+    right_lo: u64
+) -> bool {
+    left_hi < right_hi || (left_hi == right_hi && left_lo < right_lo)
+}
+
+machine signed_range_equal(
+    left: SignedRange128,
+    right: SignedRange128
+) -> bool {
+    left.min_hi == right.min_hi && left.min_lo == right.min_lo && left.max_hi == right.max_hi && left.max_lo == right.max_lo
+}
+
+// Mirrors `fact_transport.rs::classify_range`.
+public machine classify_range(
+    expected: SignedRange128,
+    has_actual: bool,
+    actual: SignedRange128
+) -> u8 {
+    match !has_actual {
+        true -> RANGE_LOST,
+        _ ->
+            match signed_range_equal(expected, actual) {
+                true -> RANGE_PRESERVED,
+                _ ->
+                    match signed_128_less(actual.min_hi, actual.min_lo, expected.min_hi, expected.min_lo) || signed_128_less(
+                            expected.max_hi,
+                            expected.max_lo,
+                            actual.max_hi,
+                            actual.max_lo
+                        ) {
+                        true -> RANGE_WIDENED,
+                        _ -> RANGE_OVER_NARROWED
+                    }
+            }
+    }
+}
+
+// Mirrors `fact_transport.rs::classify_order` over `ValueOrder` bitmasks (`<` = 1, `==` = 2, `>` = 4).
+public machine classify_order(
+    expected_mask: u8,
+    has_actual: bool,
+    actual_mask: u8
+) -> u8 {
+    match !has_actual {
+        true -> ORDER_LOST,
+        _ ->
+            match actual_mask == expected_mask {
+                true -> ORDER_PRESERVED,
+                _ ->
+                    match (actual_mask & expected_mask) != actual_mask {
+                        true -> ORDER_WIDENED,
+                        _ -> ORDER_STRENGTHENED
+                    }
+            }
+    }
+}
+
+// Mirrors `fact_transport.rs::check_exact_operands`.
+public machine check_exact_operands(
+    operator_kind: u8,
+    has_upstream_left: bool,
+    upstream_left: u64,
+    has_upstream_right: bool,
+    upstream_right: u64,
+    has_downstream_left: bool,
+    downstream_left: u64,
+    has_downstream_right: bool,
+    downstream_right: u64
+) -> u8 {
+    match !has_downstream_left && !has_downstream_right {
+        true -> OPERAND_EXACT,
+        _ ->
+            match !has_upstream_left && !has_upstream_right {
+                true -> OPERAND_EXACT,
+                _ ->
+                    match has_upstream_left && has_upstream_right && has_downstream_left && has_downstream_right {
+                        true ->
+                            match downstream_left == upstream_left && downstream_right == upstream_right {
+                                true -> OPERAND_EXACT,
+                                _ ->
+                                    match upstream_left != upstream_right && downstream_left == upstream_right && downstream_right == upstream_left {
+                                        true ->
+                                            match exact_arithmetic_is_commutative(operator_kind) {
+                                                true -> OPERAND_COMMUTED,
+                                                _ -> OPERAND_MISMATCH
+                                            },
+                                        _ -> OPERAND_MISMATCH
+                                    }
+                            },
+                        _ ->
+                            match has_upstream_left && !has_upstream_right && has_downstream_left && !has_downstream_right {
+                                true ->
+                                    match downstream_left == upstream_left {
+                                        true -> OPERAND_EXACT,
+                                        _ -> OPERAND_MISMATCH
+                                    },
+                                _ ->
+                                    match has_upstream_left && has_upstream_right && has_downstream_left && !has_downstream_right {
+                                        true ->
+                                            match downstream_left == upstream_left {
+                                                true -> OPERAND_EXACT,
+                                                _ ->
+                                                    match exact_arithmetic_is_commutative(operator_kind) && downstream_left == upstream_right {
+                                                        true -> OPERAND_COMMUTED,
+                                                        _ -> OPERAND_MISMATCH
+                                                    }
+                                            },
+                                        _ ->
+                                            match has_upstream_left && has_upstream_right && !has_downstream_left && has_downstream_right {
+                                                true ->
+                                                    match downstream_right == upstream_right {
+                                                        true -> OPERAND_EXACT,
+                                                        _ ->
+                                                            match exact_arithmetic_is_commutative(operator_kind) && downstream_right == upstream_left {
+                                                                true -> OPERAND_COMMUTED,
+                                                                _ -> OPERAND_MISMATCH
+                                                            }
+                                                    },
+                                                _ -> OPERAND_MISMATCH
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine digest32_is_zero(
+    digest: @[u8; 32]
+) -> bool {
+    walk(digest, 0u64)
+
+    machine walk(
+        digest: @[u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true ->
+                match digest[byte_index] == 0u8 {
+                    true -> walk(digest, byte_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine digest32_cmp(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> i8 {
+    walk(left, right, 0u64)
+
+    machine walk(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
+    ) -> i8
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        transition byte_index < 32u64 {
+            true ->
+                match left[byte_index] < right[byte_index] {
+                    true -> -1i8,
+                    _ ->
+                        match left[byte_index] > right[byte_index] {
+                            true -> 1i8,
+                            _ -> walk(left, right, byte_index + 1u64)
+                        }
+                },
+            _ -> 0i8
+        }
+    }
+}
+
+machine digest32_eq(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    digest32_cmp(left, right) == 0i8
+}
+
+machine token_key_lt(
+    left: @ExactOperationTokenRecord,
+    right: @ExactOperationTokenRecord
+) -> bool {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.obligation_id < right.obligation_id || (left.obligation_id == right.obligation_id
+        && digest32_cmp(@left.accepted_fact, @right.accepted_fact) < 0i8)))
+}
+
+machine token_key_eq(
+    left: @ExactOperationTokenRecord,
+    right: @ExactOperationTokenRecord
+) -> bool {
+    left.machine_id == right.machine_id && left.obligation_id == right.obligation_id && digest32_eq(@left.accepted_fact, @right.accepted_fact)
+}
+
+machine sort_tokens_heapsort(
+    tokens: @mutable [ExactOperationTokenRecord],
+    token_count: u64
+)
+    requires token_count <= tokens.length
+{
+    match token_count <= 1u64 {
+        true -> {},
+        _ -> {
+            build_heap(tokens, token_count, token_count / 2u64);
+            drain_heap(tokens, token_count);
+        }
+    }
+
+    machine sift_down(
+        tokens: @mutable [ExactOperationTokenRecord],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= tokens.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < tokens.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < tokens.length {
+                            true ->
+                                match token_key_lt(@tokens[left_child], @tokens[right_child]) {
+                                    true -> right_child,
+                                    _ -> left_child
+                                },
+                            _ -> left_child
+                        };
+                        match best_child < heap_count && best_child < tokens.length && token_key_lt(@tokens[root_index], @tokens[best_child]) {
+                            true -> {
+                                let saved: ExactOperationTokenRecord = tokens[root_index];
+                                tokens[root_index] = tokens[best_child];
+                                tokens[best_child] = saved;
+                                sift_down(tokens, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine build_heap(
+        tokens: @mutable [ExactOperationTokenRecord],
+        heap_count: u64,
+        next_parent: u64
+    )
+        requires heap_count <= tokens.length
+        terminates by next_parent
+    {
+        transition next_parent > 0u64 {
+            true -> {
+                let parent_index: u64 = next_parent - 1u64;
+                sift_down(tokens, heap_count, parent_index, 64u64);
+                build_heap(tokens, heap_count, parent_index)
+            },
+            _ -> {}
+        }
+    }
+
+    machine drain_heap(
+        tokens: @mutable [ExactOperationTokenRecord],
+        remaining: u64
+    )
+        requires remaining <= tokens.length
+        terminates by remaining
+    {
+        transition remaining > 1u64 {
+            true -> {
+                let last_index: u64 = remaining - 1u64;
+                let top: ExactOperationTokenRecord = tokens[0u64];
+                tokens[0u64] = tokens[last_index];
+                tokens[last_index] = top;
+                sift_down(tokens, last_index, 0u64, 64u64);
+                drain_heap(tokens, last_index)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine token_lower_bound(
+    sorted_tokens: @[ExactOperationTokenRecord],
+    token_count: u64,
+    target: @ExactOperationTokenRecord
+) -> u64
+    requires token_count <= sorted_tokens.length
+    ensures result <= token_count
+{
+    search(sorted_tokens, token_count, target, 0u64, token_count, 64u64)
+
+    machine search(
+        sorted_tokens: @[ExactOperationTokenRecord],
+        token_count: u64,
+        target: @ExactOperationTokenRecord,
+        low: u64,
+        high: u64,
+        steps_remaining: u64
+    ) -> u64
+        requires token_count <= sorted_tokens.length
+        requires low <= high && high <= token_count
+        ensures result <= token_count
+        terminates by steps_remaining
+    {
+        transition low < high && steps_remaining > 0u64 {
+            true -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                match token_key_lt(@sorted_tokens[mid], target) {
+                    true -> search(sorted_tokens, token_count, target, mid + 1u64, high, steps_remaining - 1u64),
+                    _ -> search(sorted_tokens, token_count, target, low, mid, steps_remaining - 1u64)
+                }
+            },
+            _ -> low
+        }
+    }
+}
+
+data TokenMatchOutcome [copy] {
+    matched: bool;
+    matched_index: u64;
+    commuted: bool;
+}
+
+// Mirrors `fact_transport.rs::audit_exact_token_records` in O((U + D) log U) time.
+// Sorts `upstream_tokens[0..upstream_count]` in-place by `(machine_id, obligation_id, accepted_fact)`
+// and uses caller-provided scratch flags `retained_flags` and `upstream_invalid` (length >= upstream_count).
+public machine audit_exact_token_records(
+    upstream_tokens: @mutable [ExactOperationTokenRecord],
+    upstream_count: u64,
+    downstream_tokens: @[ExactOperationTokenRecord],
+    downstream_count: u64,
+    retained_flags: @mutable [bool],
+    upstream_invalid: @mutable [bool],
+    strict: bool
+) -> FactTransportAuditReport
+    requires upstream_count <= upstream_tokens.length
+    requires downstream_count <= downstream_tokens.length
+    requires upstream_count <= retained_flags.length
+    requires upstream_count <= upstream_invalid.length
+{
+    mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
+    match upstream_count == 0u64 && downstream_count == 0u64 {
+        true -> report,
+        _ -> {
+            sort_tokens_heapsort(upstream_tokens, upstream_count);
+            clear_flags(retained_flags, upstream_count, 0u64);
+            clear_flags(upstream_invalid, upstream_count, 0u64);
+            mutable upstream_zero_count: u64 = 0u64;
+            mark_zero_upstream(upstream_tokens, upstream_count, upstream_invalid, @mutable report, @mutable upstream_zero_count, 0u64);
+            mutable downstream_substituted: u64 = 0u64;
+            walk_downstream(
+                upstream_tokens,
+                upstream_count,
+                downstream_tokens,
+                downstream_count,
+                retained_flags,
+                upstream_invalid,
+                @mutable report,
+                @mutable downstream_substituted,
+                0u64
+            );
+            let retained_count: u64 = count_true_flags(retained_flags, upstream_count, 0u64, 0u64);
+            report.exact_tokens_retained = retained_count;
+            let valid_upstream_count: u64 = match upstream_count >= upstream_zero_count {
+                true -> upstream_count - upstream_zero_count,
+                _ -> 0u64
+            };
+            let absent_count: u64 = match valid_upstream_count >= retained_count {
+                true -> valid_upstream_count - retained_count,
+                _ -> 0u64
+            };
+            report.exact_tokens_absent = absent_count;
+            report.exact_tokens_in = sat_add_u64(upstream_count, downstream_substituted);
+            match strict && absent_count > 0u64 {
+                true -> {
+                    report.unexplained_loss_violations = sat_add_u64(report.unexplained_loss_violations, absent_count);
+                },
+                _ -> {}
+            };
+            report
+        }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool],
+        flag_count: u64,
+        flag_index: u64
+    )
+        requires flag_count <= flags.length && flag_index <= flag_count
+        terminates by flag_count - flag_index
+    {
+        transition flag_index < flag_count {
+            true -> {
+                flags[flag_index] = false;
+                clear_flags(flags, flag_count, flag_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine mark_zero_upstream(
+        tokens: @[ExactOperationTokenRecord],
+        token_count: u64,
+        invalid_flags: @mutable [bool],
+        report: @mutable FactTransportAuditReport,
+        zero_count: @mutable u64,
+        token_index: u64
+    )
+        requires token_count <= tokens.length
+        requires token_count <= invalid_flags.length
+        requires token_index <= token_count
+        terminates by token_count - token_index
+    {
+        transition token_index < token_count {
+            true -> {
+                match digest32_is_zero(@tokens[token_index].accepted_fact) {
+                    true -> {
+                        invalid_flags[token_index] = true;
+                        $zero_count = sat_inc_u64($zero_count);
+                        report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
+                        report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                    },
+                    _ -> {}
+                };
+                mark_zero_upstream(tokens, token_count, invalid_flags, report, zero_count, token_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine match_candidate_run(
+        sorted_upstream: @[ExactOperationTokenRecord],
+        upstream_count: u64,
+        downstream: @ExactOperationTokenRecord,
+        retained_flags: @[bool],
+        upstream_invalid: @[bool],
+        cursor: u64,
+        found_any: bool,
+        best_index: u64,
+        best_commuted: bool
+    ) -> TokenMatchOutcome
+        requires upstream_count <= sorted_upstream.length
+        requires upstream_count <= retained_flags.length
+        requires upstream_count <= upstream_invalid.length
+        requires cursor <= upstream_count
+        requires !found_any || best_index < upstream_count
+        ensures !result.matched || result.matched_index < upstream_count
+        terminates by upstream_count - cursor
+    {
+        transition cursor < upstream_count {
+            true ->
+                match token_key_eq(@sorted_upstream[cursor], downstream) {
+                    false -> TokenMatchOutcome {
+                            matched: found_any,
+                            matched_index: best_index,
+                            commuted: best_commuted
+                        },
+                    _ ->
+                        match upstream_invalid[cursor] || sorted_upstream[cursor].operator_kind != downstream.operator_kind {
+                            true ->
+                                match_candidate_run(
+                                    sorted_upstream,
+                                    upstream_count,
+                                    downstream,
+                                    retained_flags,
+                                    upstream_invalid,
+                                    cursor + 1u64,
+                                    found_any,
+                                    best_index,
+                                    best_commuted
+                                ),
+                            _ -> {
+                                let candidate: ExactOperationTokenRecord = sorted_upstream[cursor];
+                                let operand_outcome: u8 = check_exact_operands(
+                                    candidate.operator_kind,
+                                    candidate.has_left_value,
+                                    candidate.left_value_id,
+                                    candidate.has_right_value,
+                                    candidate.right_value_id,
+                                    downstream.has_left_value,
+                                    downstream.left_value_id,
+                                    downstream.has_right_value,
+                                    downstream.right_value_id
+                                );
+                                match operand_outcome == OPERAND_MISMATCH {
+                                    true ->
+                                        match_candidate_run(
+                                            sorted_upstream,
+                                            upstream_count,
+                                            downstream,
+                                            retained_flags,
+                                            upstream_invalid,
+                                            cursor + 1u64,
+                                            found_any,
+                                            best_index,
+                                            best_commuted
+                                        ),
+                                    _ -> {
+                                        let is_commuted: bool = operand_outcome == OPERAND_COMMUTED;
+                                        match !retained_flags[cursor] {
+                                            true -> TokenMatchOutcome { matched: true, matched_index: cursor, commuted: is_commuted },
+                                            _ ->
+                                                match !found_any {
+                                                    true ->
+                                                        match_candidate_run(
+                                                            sorted_upstream,
+                                                            upstream_count,
+                                                            downstream,
+                                                            retained_flags,
+                                                            upstream_invalid,
+                                                            cursor + 1u64,
+                                                            true,
+                                                            cursor,
+                                                            is_commuted
+                                                        ),
+                                                    _ ->
+                                                        match_candidate_run(
+                                                            sorted_upstream,
+                                                            upstream_count,
+                                                            downstream,
+                                                            retained_flags,
+                                                            upstream_invalid,
+                                                            cursor + 1u64,
+                                                            found_any,
+                                                            best_index,
+                                                            best_commuted
+                                                        )
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                },
+            _ -> TokenMatchOutcome {
+                    matched: found_any,
+                    matched_index: best_index,
+                    commuted: best_commuted
+                }
+        }
+    }
+
+    machine walk_downstream(
+        sorted_upstream: @[ExactOperationTokenRecord],
+        upstream_count: u64,
+        downstream_tokens: @[ExactOperationTokenRecord],
+        downstream_count: u64,
+        retained_flags: @mutable [bool],
+        upstream_invalid: @[bool],
+        report: @mutable FactTransportAuditReport,
+        downstream_substituted: @mutable u64,
+        downstream_index: u64
+    )
+        requires upstream_count <= sorted_upstream.length
+        requires downstream_count <= downstream_tokens.length
+        requires upstream_count <= retained_flags.length
+        requires upstream_count <= upstream_invalid.length
+        requires downstream_index <= downstream_count
+        terminates by downstream_count - downstream_index
+    {
+        transition downstream_index < downstream_count {
+            true -> {
+                match digest32_is_zero(@downstream_tokens[downstream_index].accepted_fact) {
+                    true -> {
+                        $downstream_substituted = sat_inc_u64($downstream_substituted);
+                        report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
+                        report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                    },
+                    _ -> {
+                        let start: u64 = token_lower_bound(sorted_upstream, upstream_count, @downstream_tokens[downstream_index]);
+                        let outcome: TokenMatchOutcome = match_candidate_run(
+                            sorted_upstream,
+                            upstream_count,
+                            @downstream_tokens[downstream_index],
+                            retained_flags,
+                            upstream_invalid,
+                            start,
+                            false,
+                            0u64,
+                            false
+                        );
+                        match outcome.matched {
+                            true ->
+                                match !retained_flags[outcome.matched_index] {
+                                    true -> {
+                                        retained_flags[outcome.matched_index] = true;
+                                        match outcome.commuted {
+                                            true -> {
+                                                report.exact_tokens_commuted = sat_inc_u64(report.exact_tokens_commuted);
+                                            },
+                                            _ -> {}
+                                        }
+                                    },
+                                    _ -> {}
+                                },
+                            _ -> {
+                                $downstream_substituted = sat_inc_u64($downstream_substituted);
+                                report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
+                                report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                            }
+                        }
+                    }
+                };
+                walk_downstream(
+                    sorted_upstream,
+                    upstream_count,
+                    downstream_tokens,
+                    downstream_count,
+                    retained_flags,
+                    upstream_invalid,
+                    report,
+                    downstream_substituted,
+                    downstream_index + 1u64
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    machine count_true_flags(
+        flags: @[bool],
+        flag_count: u64,
+        flag_index: u64,
+        total: u64
+    ) -> u64
+        requires flag_count <= flags.length && flag_index <= flag_count
+        terminates by flag_count - flag_index
+    {
+        transition flag_index < flag_count {
+            true -> {
+                let next_total: u64 = match flags[flag_index] {
+                    true -> sat_inc_u64(total),
+                    _ -> total
+                };
+                count_true_flags(flags, flag_count, flag_index + 1u64, next_total)
+            },
+            _ -> total
+        }
+    }
+}
+
+machine provenance_key_lt(
+    left: ObligationProvenanceKey,
+    right: ObligationProvenanceKey
+) -> bool {
+    left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.obligation_id < right.obligation_id)
+}
+
+machine provenance_key_eq(
+    left: ObligationProvenanceKey,
+    right: ObligationProvenanceKey
+) -> bool {
+    left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
+}
+
+machine sort_and_dedup_provenance_keys(
+    keys: @mutable [ObligationProvenanceKey],
+    key_count: u64
+) -> u64
+    requires key_count <= keys.length
+    ensures result <= key_count
+{
+    match key_count <= 1u64 {
+        true -> key_count,
+        _ -> {
+            build_heap(keys, key_count, key_count / 2u64);
+            drain_heap(keys, key_count);
+            dedup_sorted(keys, key_count, 1u64, 0u64)
+        }
+    }
+
+    machine sift_down(
+        keys: @mutable [ObligationProvenanceKey],
+        heap_count: u64,
+        root_index: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= keys.length
+        terminates by steps_remaining
+    {
+        transition steps_remaining > 0u64 && root_index < heap_count && root_index < 1073741824u64 {
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < keys.length {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < keys.length {
+                            true ->
+                                match provenance_key_lt(keys[left_child], keys[right_child]) {
+                                    true -> right_child,
+                                    _ -> left_child
+                                },
+                            _ -> left_child
+                        };
+                        match best_child < heap_count && best_child < keys.length && provenance_key_lt(keys[root_index], keys[best_child]) {
+                            true -> {
+                                let saved: ObligationProvenanceKey = keys[root_index];
+                                keys[root_index] = keys[best_child];
+                                keys[best_child] = saved;
+                                sift_down(keys, heap_count, best_child, steps_remaining - 1u64)
+                            },
+                            _ -> {}
+                        }
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine build_heap(
+        keys: @mutable [ObligationProvenanceKey],
+        heap_count: u64,
+        next_parent: u64
+    )
+        requires heap_count <= keys.length
+        terminates by next_parent
+    {
+        transition next_parent > 0u64 {
+            true -> {
+                let parent_index: u64 = next_parent - 1u64;
+                sift_down(keys, heap_count, parent_index, 64u64);
+                build_heap(keys, heap_count, parent_index)
+            },
+            _ -> {}
+        }
+    }
+
+    machine drain_heap(
+        keys: @mutable [ObligationProvenanceKey],
+        remaining: u64
+    )
+        requires remaining <= keys.length
+        terminates by remaining
+    {
+        transition remaining > 1u64 {
+            true -> {
+                let last_index: u64 = remaining - 1u64;
+                let top: ObligationProvenanceKey = keys[0u64];
+                keys[0u64] = keys[last_index];
+                keys[last_index] = top;
+                sift_down(keys, last_index, 0u64, 64u64);
+                drain_heap(keys, last_index)
+            },
+            _ -> {}
+        }
+    }
+
+    machine dedup_sorted(
+        keys: @mutable [ObligationProvenanceKey],
+        limit: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        requires limit <= keys.length && write_index < read_index && read_index <= limit
+        ensures result <= limit
+        terminates by limit - read_index
+    {
+        transition read_index < limit {
+            true ->
+                match provenance_key_eq(keys[write_index], keys[read_index]) {
+                    true -> dedup_sorted(keys, limit, read_index + 1u64, write_index),
+                    _ -> {
+                        let next_write: u64 = write_index + 1u64;
+                        keys[next_write] = keys[read_index];
+                        dedup_sorted(keys, limit, read_index + 1u64, next_write)
+                    }
+                },
+            _ -> {
+                write_index + 1u64
+            }
+        }
+    }
+}
+
+data ProvenanceLookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine find_provenance_key(
+    sorted_keys: @[ObligationProvenanceKey],
+    key_count: u64,
+    target: ObligationProvenanceKey
+) -> ProvenanceLookup
+    requires key_count <= sorted_keys.length
+    ensures !result.found || result.position < key_count
+{
+    search(sorted_keys, key_count, target, 0u64, key_count, 64u64)
+
+    machine search(
+        sorted_keys: @[ObligationProvenanceKey],
+        key_count: u64,
+        target: ObligationProvenanceKey,
+        low: u64,
+        high: u64,
+        steps_remaining: u64
+    ) -> ProvenanceLookup
+        requires key_count <= sorted_keys.length
+        requires low <= high && high <= key_count
+        ensures !result.found || result.position < key_count
+        terminates by steps_remaining
+    {
+        transition low < high && steps_remaining > 0u64 {
+            true -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let current: ObligationProvenanceKey = sorted_keys[mid];
+                match provenance_key_eq(current, target) {
+                    true -> ProvenanceLookup { found: true, position: mid },
+                    _ ->
+                        match provenance_key_lt(current, target) {
+                            true -> search(sorted_keys, key_count, target, mid + 1u64, high, steps_remaining - 1u64),
+                            _ -> search(sorted_keys, key_count, target, low, mid, steps_remaining - 1u64)
+                        }
+                }
+            },
+            _ -> ProvenanceLookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::audit_selected_provenance_obligations`.
+// Sorts & deduplicates `upstream_obligations` and `downstream_provenance` in-place in O((U + D) log(U + D)).
+public machine audit_selected_provenance_obligations(
+    upstream_obligations: @mutable [ObligationProvenanceKey],
+    upstream_count: u64,
+    downstream_provenance: @mutable [ObligationProvenanceKey],
+    downstream_count: u64,
+    observed_flags: @mutable [bool],
+    require_all_present: bool
+) -> FactTransportAuditReport
+    requires upstream_count <= upstream_obligations.length
+    requires downstream_count <= downstream_provenance.length
+    requires upstream_count <= observed_flags.length
+{
+    mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
+    match upstream_count == 0u64 && downstream_count == 0u64 {
+        true -> report,
+        _ -> {
+            let unique_upstream: u64 = sort_and_dedup_provenance_keys(upstream_obligations, upstream_count);
+            let unique_downstream: u64 = sort_and_dedup_provenance_keys(downstream_provenance, downstream_count);
+            clear_observed(observed_flags, unique_upstream, 0u64);
+            walk_downstream_provenance(upstream_obligations, unique_upstream, downstream_provenance, unique_downstream, observed_flags, @mutable report, 0u64);
+            let retained: u64 = count_observed(observed_flags, unique_upstream, 0u64, 0u64);
+            let absent: u64 = match unique_upstream >= retained {
+                true -> unique_upstream - retained,
+                _ -> 0u64
+            };
+            report.provenance_obligations_retained = retained;
+            report.provenance_obligations_absent = absent;
+            report.provenance_obligations_in = sat_add_u64(unique_upstream, report.provenance_obligations_substituted);
+            match require_all_present && absent > 0u64 {
+                true -> {
+                    report.unexplained_loss_violations = sat_add_u64(report.unexplained_loss_violations, absent);
+                },
+                _ -> {}
+            };
+            report
+        }
+    }
+
+    machine clear_observed(
+        flags: @mutable [bool],
+        flag_count: u64,
+        flag_index: u64
+    )
+        requires flag_count <= flags.length && flag_index <= flag_count
+        terminates by flag_count - flag_index
+    {
+        transition flag_index < flag_count {
+            true -> {
+                flags[flag_index] = false;
+                clear_observed(flags, flag_count, flag_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine walk_downstream_provenance(
+        sorted_upstream: @[ObligationProvenanceKey],
+        upstream_len: u64,
+        sorted_downstream: @[ObligationProvenanceKey],
+        downstream_len: u64,
+        observed_flags: @mutable [bool],
+        report: @mutable FactTransportAuditReport,
+        downstream_index: u64
+    )
+        requires upstream_len <= sorted_upstream.length
+        requires upstream_len <= observed_flags.length
+        requires downstream_len <= sorted_downstream.length
+        requires downstream_index <= downstream_len
+        terminates by downstream_len - downstream_index
+    {
+        transition downstream_index < downstream_len {
+            true -> {
+                let lookup: ProvenanceLookup = find_provenance_key(sorted_upstream, upstream_len, sorted_downstream[downstream_index]);
+                match lookup.found {
+                    true -> {
+                        observed_flags[lookup.position] = true;
+                    },
+                    _ -> {
+                        report.provenance_obligations_substituted = sat_inc_u64(report.provenance_obligations_substituted);
+                        report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                    }
+                };
+                walk_downstream_provenance(sorted_upstream, upstream_len, sorted_downstream, downstream_len, observed_flags, report, downstream_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine count_observed(
+        flags: @[bool],
+        flag_count: u64,
+        flag_index: u64,
+        total: u64
+    ) -> u64
+        requires flag_count <= flags.length && flag_index <= flag_count
+        terminates by flag_count - flag_index
+    {
+        transition flag_index < flag_count {
+            true -> {
+                let next_total: u64 = match flags[flag_index] {
+                    true -> sat_inc_u64(total),
+                    _ -> total
+                };
+                count_observed(flags, flag_count, flag_index + 1u64, next_total)
+            },
+            _ -> total
+        }
+    }
+}
+
+machine seal_exact_eq(
+    left: @SealedIndexOrderRecord,
+    right: @SealedIndexOrderRecord
+) -> bool {
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.obligation_id == right.obligation_id && left.index_value_id == right.index_value_id
+        && left.length_value_id == right.length_value_id && digest32_eq(@left.accepted_fact, @right.accepted_fact)
+}
+
+machine seal_same_site(
+    left: @SealedIndexOrderRecord,
+    right: @SealedIndexOrderRecord
+) -> bool {
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.obligation_id == right.obligation_id
+}
+
+data SealMatch [copy] {
+    found: bool;
+    position: u64;
+}
+
+// Mirrors `fact_transport.rs::check_sealed_index_orders_across_stages` 1:1.
+// Verifies optional Stage 00 -> Stage 02 completeness and Stage 02 -> Stage 04 -> Stage 06
+// 1-to-1 preservation, zero-digest rejection, duplicate-site rejection, alteration, and forgery.
+public machine audit_sealed_index_orders_across_stages(
+    has_stage00_expected: bool,
+    stage00_expected: @[ExpectedStage00IndexSeal],
+    stage00_count: u64,
+    abstract_seals: @[SealedIndexOrderRecord],
+    abstract_count: u64,
+    legalized_seals: @[SealedIndexOrderRecord],
+    legalized_count: u64,
+    selected_seals: @[SealedIndexOrderRecord],
+    selected_count: u64,
+    abstract_matched_by_stage00: @mutable [bool],
+    abstract_flagged_stage00: @mutable [bool],
+    legalized_matched: @mutable [bool],
+    selected_matched: @mutable [bool]
+) -> FactTransportAuditReport
+    requires stage00_count <= stage00_expected.length
+    requires abstract_count <= abstract_seals.length
+    requires legalized_count <= legalized_seals.length
+    requires selected_count <= selected_seals.length
+    requires abstract_count <= abstract_matched_by_stage00.length
+    requires abstract_count <= abstract_flagged_stage00.length
+    requires legalized_count <= legalized_matched.length
+    requires selected_count <= selected_matched.length
+{
+    mutable report: FactTransportAuditReport = empty_fact_transport_audit_report();
+    clear_bools(abstract_matched_by_stage00, abstract_count, 0u64);
+    clear_bools(abstract_flagged_stage00, abstract_count, 0u64);
+    clear_bools(legalized_matched, legalized_count, 0u64);
+    clear_bools(selected_matched, selected_count, 0u64);
+
+    match has_stage00_expected {
+        true -> {
+            walk_stage00_expected(
+                stage00_expected,
+                stage00_count,
+                abstract_seals,
+                abstract_count,
+                legalized_seals,
+                legalized_count,
+                selected_seals,
+                selected_count,
+                abstract_matched_by_stage00,
+                abstract_flagged_stage00,
+                legalized_matched,
+                selected_matched,
+                @mutable report,
+                0u64
+            );
+            flag_forged_stage02(
+                abstract_seals,
+                abstract_count,
+                legalized_seals,
+                legalized_count,
+                selected_seals,
+                selected_count,
+                abstract_matched_by_stage00,
+                abstract_flagged_stage00,
+                legalized_matched,
+                selected_matched,
+                @mutable report,
+                0u64
+            );
+        },
+        _ -> {}
+    };
+
+    walk_abstract_seals(
+        abstract_seals,
+        abstract_count,
+        legalized_seals,
+        legalized_count,
+        selected_seals,
+        selected_count,
+        abstract_flagged_stage00,
+        legalized_matched,
+        selected_matched,
+        @mutable report,
+        0u64
+    );
+    flag_unmatched_legalized(legalized_seals, legalized_count, selected_seals, selected_count, legalized_matched, selected_matched, @mutable report, 0u64);
+    flag_unmatched_selected(selected_count, selected_matched, @mutable report, 0u64);
+    report
+
+    machine clear_bools(
+        flags: @mutable [bool],
+        flag_count: u64,
+        flag_index: u64
+    )
+        requires flag_count <= flags.length && flag_index <= flag_count
+        terminates by flag_count - flag_index
+    {
+        transition flag_index < flag_count {
+            true -> {
+                flags[flag_index] = false;
+                clear_bools(flags, flag_count, flag_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine find_unmatched_exact(
+        target: @SealedIndexOrderRecord,
+        seals: @[SealedIndexOrderRecord],
+        seal_count: u64,
+        matched: @[bool],
+        seal_index: u64
+    ) -> SealMatch
+        requires seal_count <= seals.length && seal_count <= matched.length && seal_index <= seal_count
+        ensures !result.found || result.position < seal_count
+        terminates by seal_count - seal_index
+    {
+        transition seal_index < seal_count {
+            true ->
+                match !matched[seal_index] && seal_exact_eq(@seals[seal_index], target) {
+                    true -> SealMatch { found: true, position: seal_index },
+                    _ -> find_unmatched_exact(target, seals, seal_count, matched, seal_index + 1u64)
+                },
+            _ -> SealMatch { found: false, position: 0u64 }
+        }
+    }
+
+    machine find_unmatched_same_site(
+        target: @SealedIndexOrderRecord,
+        seals: @[SealedIndexOrderRecord],
+        seal_count: u64,
+        matched: @[bool],
+        seal_index: u64
+    ) -> SealMatch
+        requires seal_count <= seals.length && seal_count <= matched.length && seal_index <= seal_count
+        ensures !result.found || result.position < seal_count
+        terminates by seal_count - seal_index
+    {
+        transition seal_index < seal_count {
+            true ->
+                match !matched[seal_index] && seal_same_site(@seals[seal_index], target) {
+                    true -> SealMatch { found: true, position: seal_index },
+                    _ -> find_unmatched_same_site(target, seals, seal_count, matched, seal_index + 1u64)
+                },
+            _ -> SealMatch { found: false, position: 0u64 }
+        }
+    }
+
+    machine consume_exact_copy(
+        target: @SealedIndexOrderRecord,
+        seals: @[SealedIndexOrderRecord],
+        seal_count: u64,
+        matched: @mutable [bool]
+    )
+        requires seal_count <= seals.length && seal_count <= matched.length
+    {
+        let found: SealMatch = find_unmatched_exact(target, seals, seal_count, matched, 0u64);
+        match found.found {
+            true -> {
+                matched[found.position] = true;
+            },
+            _ -> {}
+        }
+    }
+
+    machine find_stage00_exact_match(
+        expected: @ExpectedStage00IndexSeal,
+        abstract_seals: @[SealedIndexOrderRecord],
+        abstract_count: u64,
+        matched: @[bool],
+        seal_index: u64
+    ) -> SealMatch
+        requires abstract_count <= abstract_seals.length && abstract_count <= matched.length && seal_index <= abstract_count
+        ensures !result.found || result.position < abstract_count
+        terminates by abstract_count - seal_index
+    {
+        transition seal_index < abstract_count {
+            true -> {
+                let candidate: SealedIndexOrderRecord = abstract_seals[seal_index];
+                match !matched[seal_index] && candidate.machine_id == expected.machine_id && candidate.operation_id == expected.operation_id && candidate.obligation_id == expected.obligation_id
+                        && candidate.index_value_id == expected.index_value_id && candidate.length_value_id == expected.length_value_id && !digest32_is_zero(@abstract_seals[seal_index].accepted_fact) {
+                    true -> SealMatch { found: true, position: seal_index },
+                    _ -> find_stage00_exact_match(expected, abstract_seals, abstract_count, matched, seal_index + 1u64)
+                }
+            },
+            _ -> SealMatch { found: false, position: 0u64 }
+        }
+    }
+
+    machine find_stage00_site_match(
+        expected: @ExpectedStage00IndexSeal,
+        abstract_seals: @[SealedIndexOrderRecord],
+        abstract_count: u64,
+        matched: @[bool],
+        seal_index: u64
+    ) -> SealMatch
+        requires abstract_count <= abstract_seals.length && abstract_count <= matched.length && seal_index <= abstract_count
+        ensures !result.found || result.position < abstract_count
+        terminates by abstract_count - seal_index
+    {
+        transition seal_index < abstract_count {
+            true -> {
+                let candidate: SealedIndexOrderRecord = abstract_seals[seal_index];
+                match !matched[seal_index] && candidate.machine_id == expected.machine_id && candidate.operation_id == expected.operation_id && candidate.obligation_id == expected.obligation_id {
+                    true -> SealMatch { found: true, position: seal_index },
+                    _ -> find_stage00_site_match(expected, abstract_seals, abstract_count, matched, seal_index + 1u64)
+                }
+            },
+            _ -> SealMatch { found: false, position: 0u64 }
+        }
+    }
+
+    machine walk_stage00_expected(
+        stage00_expected: @[ExpectedStage00IndexSeal],
+        stage00_count: u64,
+        abstract_seals: @[SealedIndexOrderRecord],
+        abstract_count: u64,
+        legalized_seals: @[SealedIndexOrderRecord],
+        legalized_count: u64,
+        selected_seals: @[SealedIndexOrderRecord],
+        selected_count: u64,
+        abstract_matched: @mutable [bool],
+        abstract_flagged: @mutable [bool],
+        legalized_matched: @mutable [bool],
+        selected_matched: @mutable [bool],
+        report: @mutable FactTransportAuditReport,
+        expected_index: u64
+    )
+        requires stage00_count <= stage00_expected.length
+        requires abstract_count <= abstract_seals.length
+        requires legalized_count <= legalized_seals.length
+        requires selected_count <= selected_seals.length
+        requires abstract_count <= abstract_matched.length
+        requires abstract_count <= abstract_flagged.length
+        requires legalized_count <= legalized_matched.length
+        requires selected_count <= selected_matched.length
+        requires expected_index <= stage00_count
+        terminates by stage00_count - expected_index
+    {
+        transition expected_index < stage00_count {
+            true -> {
+                let exact: SealMatch = find_stage00_exact_match(@stage00_expected[expected_index], abstract_seals, abstract_count, abstract_matched, 0u64);
+                match exact.found {
+                    true -> {
+                        abstract_matched[exact.position] = true;
+                    },
+                    _ -> {
+                        let altered: SealMatch = find_stage00_site_match(
+                            @stage00_expected[expected_index],
+                            abstract_seals,
+                            abstract_count,
+                            abstract_matched,
+                            0u64
+                        );
+                        match altered.found {
+                            true -> {
+                                abstract_matched[altered.position] = true;
+                                abstract_flagged[altered.position] = true;
+                                report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
+                                report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
+                                report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                                consume_exact_copy(@abstract_seals[altered.position], legalized_seals, legalized_count, legalized_matched);
+                                consume_exact_copy(@abstract_seals[altered.position], selected_seals, selected_count, selected_matched);
+                            },
+                            _ -> {
+                                report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
+                                report.sealed_index_orders_lost = sat_inc_u64(report.sealed_index_orders_lost);
+                                report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
+                            }
+                        }
+                    }
+                };
+                walk_stage00_expected(
+                    stage00_expected,
+                    stage00_count,
+                    abstract_seals,
+                    abstract_count,
+                    legalized_seals,
+                    legalized_count,
+                    selected_seals,
+                    selected_count,
+                    abstract_matched,
+                    abstract_flagged,
+                    legalized_matched,
+                    selected_matched,
+                    report,
+                    expected_index + 1u64
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    machine flag_forged_stage02(
+        abstract_seals: @[SealedIndexOrderRecord],
+        abstract_count: u64,
+        legalized_seals: @[SealedIndexOrderRecord],
+        legalized_count: u64,
+        selected_seals: @[SealedIndexOrderRecord],
+        selected_count: u64,
+        abstract_matched: @[bool],
+        abstract_flagged: @mutable [bool],
+        legalized_matched: @mutable [bool],
+        selected_matched: @mutable [bool],
+        report: @mutable FactTransportAuditReport,
+        seal_index: u64
+    )
+        requires abstract_count <= abstract_seals.length
+        requires legalized_count <= legalized_seals.length
+        requires selected_count <= selected_seals.length
+        requires abstract_count <= abstract_matched.length
+        requires abstract_count <= abstract_flagged.length
+        requires legalized_count <= legalized_matched.length
+        requires selected_count <= selected_matched.length
+        requires seal_index <= abstract_count
+        terminates by abstract_count - seal_index
+    {
+        transition seal_index < abstract_count {
+            true -> {
+                match !abstract_matched[seal_index] {
+                    true -> {
+                        abstract_flagged[seal_index] = true;
+                        report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
+                        report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
+                        report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                        consume_exact_copy(@abstract_seals[seal_index], legalized_seals, legalized_count, legalized_matched);
+                        consume_exact_copy(@abstract_seals[seal_index], selected_seals, selected_count, selected_matched);
+                    },
+                    _ -> {}
+                };
+                flag_forged_stage02(
+                    abstract_seals,
+                    abstract_count,
+                    legalized_seals,
+                    legalized_count,
+                    selected_seals,
+                    selected_count,
+                    abstract_matched,
+                    abstract_flagged,
+                    legalized_matched,
+                    selected_matched,
+                    report,
+                    seal_index + 1u64
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    machine has_prior_same_site(
+        abstract_seals: @[SealedIndexOrderRecord],
+        limit_index: u64,
+        target: @SealedIndexOrderRecord,
+        prior_index: u64
+    ) -> bool
+        requires limit_index <= abstract_seals.length && prior_index <= limit_index
+        terminates by limit_index - prior_index
+    {
+        transition prior_index < limit_index {
+            true ->
+                match seal_same_site(@abstract_seals[prior_index], target) {
+                    true -> true,
+                    _ -> has_prior_same_site(abstract_seals, limit_index, target, prior_index + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine walk_abstract_seals(
+        abstract_seals: @[SealedIndexOrderRecord],
+        abstract_count: u64,
+        legalized_seals: @[SealedIndexOrderRecord],
+        legalized_count: u64,
+        selected_seals: @[SealedIndexOrderRecord],
+        selected_count: u64,
+        abstract_flagged: @[bool],
+        legalized_matched: @mutable [bool],
+        selected_matched: @mutable [bool],
+        report: @mutable FactTransportAuditReport,
+        upstream_index: u64
+    )
+        requires abstract_count <= abstract_seals.length
+        requires legalized_count <= legalized_seals.length
+        requires selected_count <= selected_seals.length
+        requires abstract_count <= abstract_flagged.length
+        requires legalized_count <= legalized_matched.length
+        requires selected_count <= selected_matched.length
+        requires upstream_index <= abstract_count
+        terminates by abstract_count - upstream_index
+    {
+        transition upstream_index < abstract_count {
+            true -> {
+                match abstract_flagged[upstream_index] {
+                    true -> {},
+                    _ -> {
+                        report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
+                        match digest32_is_zero(@abstract_seals[upstream_index].accepted_fact) || has_prior_same_site(
+                                abstract_seals,
+                                upstream_index,
+                                @abstract_seals[upstream_index],
+                                0u64
+                            ) {
+                            true -> {
+                                report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
+                                report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                                consume_exact_copy(@abstract_seals[upstream_index], legalized_seals, legalized_count, legalized_matched);
+                                consume_exact_copy(@abstract_seals[upstream_index], selected_seals, selected_count, selected_matched);
+                            },
+                            _ -> {
+                                let leg_exact: SealMatch = find_unmatched_exact(
+                                    @abstract_seals[upstream_index],
+                                    legalized_seals,
+                                    legalized_count,
+                                    legalized_matched,
+                                    0u64
+                                );
+                                match leg_exact.found {
+                                    true -> {
+                                        legalized_matched[leg_exact.position] = true;
+                                        let sel_exact: SealMatch = find_unmatched_exact(
+                                            @abstract_seals[upstream_index],
+                                            selected_seals,
+                                            selected_count,
+                                            selected_matched,
+                                            0u64
+                                        );
+                                        match sel_exact.found {
+                                            true -> {
+                                                selected_matched[sel_exact.position] = true;
+                                                report.sealed_index_orders_preserved = sat_inc_u64(report.sealed_index_orders_preserved);
+                                            },
+                                            _ -> {
+                                                let sel_altered: SealMatch = find_unmatched_same_site(
+                                                    @abstract_seals[upstream_index],
+                                                    selected_seals,
+                                                    selected_count,
+                                                    selected_matched,
+                                                    0u64
+                                                );
+                                                match sel_altered.found {
+                                                    true -> {
+                                                        selected_matched[sel_altered.position] = true;
+                                                        report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
+                                                        report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                                                    },
+                                                    _ -> {
+                                                        report.sealed_index_orders_lost = sat_inc_u64(report.sealed_index_orders_lost);
+                                                        report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let leg_altered: SealMatch = find_unmatched_same_site(
+                                            @abstract_seals[upstream_index],
+                                            legalized_seals,
+                                            legalized_count,
+                                            legalized_matched,
+                                            0u64
+                                        );
+                                        match leg_altered.found {
+                                            true -> {
+                                                legalized_matched[leg_altered.position] = true;
+                                                report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
+                                                report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                                                consume_exact_copy(@legalized_seals[leg_altered.position], selected_seals, selected_count, selected_matched);
+                                            },
+                                            _ -> {
+                                                report.sealed_index_orders_lost = sat_inc_u64(report.sealed_index_orders_lost);
+                                                report.unexplained_loss_violations = sat_inc_u64(report.unexplained_loss_violations);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                };
+                walk_abstract_seals(
+                    abstract_seals,
+                    abstract_count,
+                    legalized_seals,
+                    legalized_count,
+                    selected_seals,
+                    selected_count,
+                    abstract_flagged,
+                    legalized_matched,
+                    selected_matched,
+                    report,
+                    upstream_index + 1u64
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    machine flag_unmatched_legalized(
+        legalized_seals: @[SealedIndexOrderRecord],
+        legalized_count: u64,
+        selected_seals: @[SealedIndexOrderRecord],
+        selected_count: u64,
+        legalized_matched: @[bool],
+        selected_matched: @mutable [bool],
+        report: @mutable FactTransportAuditReport,
+        seal_index: u64
+    )
+        requires legalized_count <= legalized_seals.length
+        requires selected_count <= selected_seals.length
+        requires legalized_count <= legalized_matched.length
+        requires selected_count <= selected_matched.length
+        requires seal_index <= legalized_count
+        terminates by legalized_count - seal_index
+    {
+        transition seal_index < legalized_count {
+            true -> {
+                match !legalized_matched[seal_index] {
+                    true -> {
+                        report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
+                        report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
+                        report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                        consume_exact_copy(@legalized_seals[seal_index], selected_seals, selected_count, selected_matched);
+                    },
+                    _ -> {}
+                };
+                flag_unmatched_legalized(
+                    legalized_seals,
+                    legalized_count,
+                    selected_seals,
+                    selected_count,
+                    legalized_matched,
+                    selected_matched,
+                    report,
+                    seal_index + 1u64
+                )
+            },
+            _ -> {}
+        }
+    }
+
+    machine flag_unmatched_selected(
+        selected_count: u64,
+        selected_matched: @[bool],
+        report: @mutable FactTransportAuditReport,
+        seal_index: u64
+    )
+        requires selected_count <= selected_matched.length && seal_index <= selected_count
+        terminates by selected_count - seal_index
+    {
+        transition seal_index < selected_count {
+            true -> {
+                match !selected_matched[seal_index] {
+                    true -> {
+                        report.sealed_index_orders_in = sat_inc_u64(report.sealed_index_orders_in);
+                        report.sealed_index_orders_substituted = sat_inc_u64(report.sealed_index_orders_substituted);
+                        report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+                    },
+                    _ -> {}
+                };
+                flag_unmatched_selected(selected_count, selected_matched, report, seal_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// =========================================================================
+// Reused direct field reads (`#18192`) and repeated whole-view byte lengths
+// across direct reads or verified eliminated loop parameters (`#18192`, `#18084`).
+// Mirrors `fact_transport.rs::{collect_field_reads, whole_byte_length,
+// record_parameter_lengths}` and `fact_transport/lengths.rs`.
+// =========================================================================
+
+public data ForwardedValuePair [copy] {
+    machine_id: u64;
+    reused_value_id: u64;
+    original_value_id: u64;
+}
+
+public data FieldReadInstruction [copy] {
+    is_primitive_scalar_read: bool;
+    has_ownership_events: bool;
+    source_place_id: u64;
+    path_len: u8;
+    path_all_fields: bool;
+    path_digest: u64;
+    indices_empty: bool;
+    has_result: bool;
+    result_value_id: u64;
+    result_scalar_type: u32;
+    storage_scalar_type: u32;
+}
+
+public data EntryParameterLength [copy] {
+    place_id: u64;
+    value_id: u64;
+}
+
+public data ByteLengthInstruction [copy] {
+    is_byte_sequence_length: bool;
+    source_place_id: u64;
+    source_path_empty: bool;
+    indices_empty: bool;
+    source_is_shared_borrow: bool;
+    length_byte_offset: u64;
+    has_ownership_events: bool;
+    has_result: bool;
+    result_value_id: u64;
+    result_is_u64: bool;
+    original_op_is_byte_length: bool;
+    original_source_place_id: u64;
+    original_source_path_empty: bool;
+    original_source_is_shared_borrow: bool;
+    original_result_matches: bool;
+}
+
+public data EliminatedDescriptorBlock [copy] {
+    block_id: u64;
+    lowered_params_empty: bool;
+    lowered_params_equal_original: bool;
+    ops_output_tracks_descriptor: bool;
+    ops_have_unsupported_descriptor_use: bool;
+    orig_incoming_to_header: bool;
+    lowered_incoming_to_header: bool;
+    non_incoming_term_uses_descriptor: bool;
+    orig_is_jump: bool;
+    lowered_is_jump: bool;
+    orig_cleanup_empty: bool;
+    lowered_cleanup_empty: bool;
+    edges_match: bool;
+    lowered_structural_bindings_empty: bool;
+    orig_structural_arg_count: u8;
+    orig_arg_place_id: u64;
+    orig_arg_path_empty: bool;
+    orig_arg_access: u8;
+}
+
+machine is_direct_field_read(
+    row: FieldReadInstruction
+) -> bool {
+    row.is_primitive_scalar_read && !row.has_ownership_events && row.indices_empty && row.path_len > 0u8 && row.path_all_fields && row.has_result
+        && row.result_scalar_type == row.storage_scalar_type
+}
+
+data ValueMatch [copy] {
+    found: bool;
+    value_id: u64;
+    scalar_type: u32;
+}
+
+machine find_earliest_matching_field_read(
+    rows: @[FieldReadInstruction],
+    run_start: u64,
+    current_idx: u64,
+    probe: u64,
+    target_place: u64,
+    target_path_len: u8,
+    target_path_digest: u64
+) -> ValueMatch
+    requires run_start <= probe && probe <= current_idx && current_idx < rows.length
+    terminates by current_idx - probe
+{
+    transition probe < current_idx {
+        false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
+        true -> {
+            let prior: FieldReadInstruction = rows[probe];
+            let matches: bool = is_direct_field_read(prior) && prior.source_place_id == target_place && prior.path_len == target_path_len && prior.path_digest == target_path_digest;
+            match matches {
+                true -> ValueMatch {
+                        found: true,
+                        value_id: prior.result_value_id,
+                        scalar_type: prior.result_scalar_type
+                    },
+                false -> find_earliest_matching_field_read(rows, run_start, current_idx, probe + 1u64, target_place, target_path_len, target_path_digest)
+            }
+        }
+    }
+}
+
+machine collect_field_reads_loop(
+    machine_id: u64,
+    rows: @[FieldReadInstruction],
+    row_count: u64,
+    idx: u64,
+    run_start: u64,
+    out_forwarded: @mutable [ForwardedValuePair],
+    written: u64
+) -> u64
+    requires row_count <= rows.length
+    requires run_start <= idx && idx <= row_count
+    requires written <= out_forwarded.length
+    ensures result <= out_forwarded.length
+    terminates by row_count - idx
+{
+    transition idx < row_count {
+        false -> written,
+        true -> {
+            let row: FieldReadInstruction = rows[idx];
+            match row.has_ownership_events || !row.is_primitive_scalar_read {
+                true -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, idx + 1u64, out_forwarded, written),
+                false ->
+                    match is_direct_field_read(row) {
+                        false -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written),
+                        true -> {
+                            let earlier: ValueMatch = find_earliest_matching_field_read(
+                                rows,
+                                run_start,
+                                idx,
+                                run_start,
+                                row.source_place_id,
+                                row.path_len,
+                                row.path_digest
+                            );
+                            match earlier.found && earlier.scalar_type == row.result_scalar_type {
+                                false -> collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written),
+                                true -> {
+                                    transition written < out_forwarded.length {
+                                        false -> written,
+                                        true -> {
+                                            out_forwarded[written] = ForwardedValuePair {
+                                                machine_id: machine_id,
+                                                reused_value_id: row.result_value_id,
+                                                original_value_id: earlier.value_id
+                                            };
+                                            collect_field_reads_loop(machine_id, rows, row_count, idx + 1u64, run_start, out_forwarded, written + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport.rs::collect_field_reads` (`#18192`).
+public machine collect_repeated_field_reads(
+    machine_id: u64,
+    rows: @[FieldReadInstruction],
+    row_count: u64,
+    out_forwarded: @mutable [ForwardedValuePair]
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= out_forwarded.length
+{
+    collect_field_reads_loop(machine_id, rows, row_count, 0u64, 0u64, out_forwarded, 0u64)
+}
+
+// Mirrors `fact_transport.rs::whole_byte_length` (`#18192`).
+public machine is_qualified_whole_byte_length(
+    row: ByteLengthInstruction
+) -> bool {
+    row.is_byte_sequence_length && row.length_byte_offset == 8u64 && row.source_path_empty && row.indices_empty && row.source_is_shared_borrow
+        && !row.has_ownership_events && row.has_result && row.result_is_u64
+}
+
+// Mirrors `fact_transport/lengths.rs::read` (`#18084`).
+public machine is_verified_original_byte_length(
+    row: ByteLengthInstruction
+) -> bool {
+    is_qualified_whole_byte_length(row) && row.original_op_is_byte_length && row.original_source_path_empty && row.original_source_is_shared_borrow
+        && row.original_result_matches
+}
+
+machine verify_eliminated_blocks_loop(
+    entry_block_id: u64,
+    header_block_id: u64,
+    root_place_id: u64,
+    param_place_id: u64,
+    param_access: u8,
+    blocks: @[EliminatedDescriptorBlock],
+    block_count: u64,
+    idx: u64,
+    established: bool
+) -> bool
+    requires block_count <=
+    blocks.length
+    requires idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx < block_count {
+        false -> established,
+        true -> {
+            let blk: EliminatedDescriptorBlock = blocks[idx];
+            let params_ok: bool = match blk.block_id == header_block_id {
+                true -> blk.lowered_params_empty,
+                false -> blk.lowered_params_equal_original
+            };
+            let ops_ok: bool = !blk.ops_output_tracks_descriptor && !blk.ops_have_unsupported_descriptor_use;
+            let incoming_match: bool = blk.orig_incoming_to_header == blk.lowered_incoming_to_header;
+            match params_ok && ops_ok && incoming_match {
+                false -> false,
+                true ->
+                    match blk.orig_incoming_to_header {
+                        false ->
+                            match blk.non_incoming_term_uses_descriptor {
+                                true -> false,
+                                false ->
+                                    verify_eliminated_blocks_loop(
+                                        entry_block_id,
+                                        header_block_id,
+                                        root_place_id,
+                                        param_place_id,
+                                        param_access,
+                                        blocks,
+                                        block_count,
+                                        idx + 1u64,
+                                        established
+                                    )
+                            },
+                        true -> {
+                            let is_entry: bool = blk.block_id == entry_block_id;
+                            let expected_place: u64 = match is_entry {
+                                true -> root_place_id,
+                                false -> param_place_id
+                            };
+                            let edge_ok: bool = blk.orig_is_jump && blk.lowered_is_jump && blk.orig_cleanup_empty && blk.lowered_cleanup_empty
+                                && blk.edges_match && blk.lowered_structural_bindings_empty && blk.orig_structural_arg_count == 1u8 && blk.orig_arg_path_empty
+                                && blk.orig_arg_access == param_access && blk.orig_arg_place_id == expected_place;
+                            match edge_ok {
+                                false -> false,
+                                true ->
+                                    verify_eliminated_blocks_loop(
+                                        entry_block_id,
+                                        header_block_id,
+                                        root_place_id,
+                                        param_place_id,
+                                        param_access,
+                                        blocks,
+                                        block_count,
+                                        idx + 1u64,
+                                        established || is_entry
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport/lengths.rs::{eliminated, Descriptor::preserved}` (`#18084`).
+public machine verify_eliminated_slice_parameter(
+    entry_block_id: u64,
+    header_block_id: u64,
+    root_place_id: u64,
+    param_place_id: u64,
+    root_contract_matches_param: bool,
+    param_access: u8,
+    block_counts_match: bool,
+    blocks: @[EliminatedDescriptorBlock],
+    block_count: u64
+) -> bool
+    requires block_count <=
+    blocks.length
+{
+    match block_counts_match && header_block_id != entry_block_id && root_place_id != param_place_id && root_contract_matches_param {
+        false -> false,
+        true -> verify_eliminated_blocks_loop(entry_block_id, header_block_id, root_place_id, param_place_id, param_access, blocks, block_count, 0u64, false)
+    }
+}
+
+machine find_entry_length_loop(
+    entry_lengths: @[EntryParameterLength],
+    entry_count: u64,
+    place_id: u64,
+    idx: u64
+) -> ValueMatch
+    requires entry_count <= entry_lengths.length && idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx < entry_count {
+        false -> ValueMatch { found: false, value_id: 0u64, scalar_type: 0u32 },
+        true ->
+            match entry_lengths[idx].place_id == place_id {
+                true -> ValueMatch {
+                        found: true,
+                        value_id: entry_lengths[idx].value_id,
+                        scalar_type: 0u32
+                    },
+                false -> find_entry_length_loop(entry_lengths, entry_count, place_id, idx + 1u64)
+            }
+    }
+}
+
+machine collect_reused_lengths_loop(
+    machine_id: u64,
+    entry_lengths: @[EntryParameterLength],
+    entry_count: u64,
+    block_reads: @[ByteLengthInstruction],
+    read_count: u64,
+    has_eliminated_descriptor: bool,
+    elim_root_place: u64,
+    elim_param_place: u64,
+    idx: u64,
+    out_forwarded: @mutable [ForwardedValuePair],
+    written: u64
+) -> u64
+    requires entry_count <= entry_lengths.length
+    requires read_count <= block_reads.length
+    requires idx <= read_count
+    requires written <= out_forwarded.length
+    ensures result <= out_forwarded.length
+    terminates by read_count - idx
+{
+    transition idx < read_count {
+        false -> written,
+        true -> {
+            let row: ByteLengthInstruction = block_reads[idx];
+            let verified: bool = is_verified_original_byte_length(row);
+            let identity_ok: bool = verified && (row.source_place_id == row.original_source_place_id || (has_eliminated_descriptor && row.source_place_id == elim_root_place
+                && row.original_source_place_id == elim_param_place));
+            match identity_ok {
+                false ->
+                    collect_reused_lengths_loop(
+                        machine_id,
+                        entry_lengths,
+                        entry_count,
+                        block_reads,
+                        read_count,
+                        has_eliminated_descriptor,
+                        elim_root_place,
+                        elim_param_place,
+                        idx + 1u64,
+                        out_forwarded,
+                        written
+                    ),
+                true -> {
+                    let entry_hit: ValueMatch = find_entry_length_loop(entry_lengths, entry_count, row.source_place_id, 0u64);
+                    match entry_hit.found {
+                        false ->
+                            collect_reused_lengths_loop(
+                                machine_id,
+                                entry_lengths,
+                                entry_count,
+                                block_reads,
+                                read_count,
+                                has_eliminated_descriptor,
+                                elim_root_place,
+                                elim_param_place,
+                                idx + 1u64,
+                                out_forwarded,
+                                written
+                            ),
+                        true -> {
+                            transition written < out_forwarded.length {
+                                false -> written,
+                                true -> {
+                                    out_forwarded[written] = ForwardedValuePair {
+                                        machine_id: machine_id,
+                                        reused_value_id: row.result_value_id,
+                                        original_value_id: entry_hit.value_id
+                                    };
+                                    collect_reused_lengths_loop(
+                                        machine_id,
+                                        entry_lengths,
+                                        entry_count,
+                                        block_reads,
+                                        read_count,
+                                        has_eliminated_descriptor,
+                                        elim_root_place,
+                                        elim_param_place,
+                                        idx + 1u64,
+                                        out_forwarded,
+                                        written + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `fact_transport/lengths.rs::collect` + `record_parameter_lengths` (`#18192`, `#18084`).
+public machine collect_reused_parameter_lengths(
+    machine_id: u64,
+    entry_lengths: @[EntryParameterLength],
+    entry_count: u64,
+    block_reads: @[ByteLengthInstruction],
+    read_count: u64,
+    has_eliminated_descriptor: bool,
+    elim_root_place: u64,
+    elim_param_place: u64,
+    out_forwarded: @mutable [ForwardedValuePair]
+) -> u64
+    requires entry_count <= entry_lengths.length
+    requires read_count <= block_reads.length
+    ensures result <= out_forwarded.length
+{
+    collect_reused_lengths_loop(
+        machine_id,
+        entry_lengths,
+        entry_count,
+        block_reads,
+        read_count,
+        has_eliminated_descriptor,
+        elim_root_place,
+        elim_param_place,
+        0u64,
+        out_forwarded,
+        0u64
+    )
+}

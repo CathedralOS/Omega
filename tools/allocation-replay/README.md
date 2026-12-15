@@ -9,7 +9,7 @@ Run from the repository root with Bash and an installed Omega compiler.
 
 ```bash
 timeout 130 omega build --target linux_x86_64 tools/allocation-replay/build.omg </dev/null
-gaps=source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_research/positive/structure/gaps.csv
+gaps=source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_research/positive/structure/gaps.csv
 tail -n +2 "$gaps" | cut -d, -f5-10 | timeout 45 tools/allocation-replay/build/omega-program > /tmp/placements.csv
 diff -u <(tail -n +2 "$gaps" | cut -d, -f11,12) <(cut -d, -f1,2 /tmp/placements.csv)
 ```

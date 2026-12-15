@@ -85,7 +85,7 @@ evaluated `build.omg`, and selected `product.omg` as its interpreted
 successor. Replaying that Build on the 655 verified files alone stopped at
 `admit.omg:13`: an explicit import of
 `representations/operation-evidence/value_ranges.omg` crosses a nested
-standalone Build boundary within the psi-to-native package. The compiler
+standalone Build boundary within the psi-to-code package. The compiler
 excludes the nested package from its initial subject inventory and admits
 this file on demand. The standalone capture now reads explicit additional
 Product imports from [the pinned source list](hosted-imports.sources).
@@ -625,7 +625,7 @@ separate invocation bytes before reading its Build or Product.
 The hosted CLI binds six hosted entries. Its Build has no Alpha entry.
 Give the embedding a concrete target to replay the Builds independently
 of Product compilation. Keep the complete inventory. For example, at
-`cffe9d4be687` the [backend target Build](../../../source/subsystems/compiler/psi-to-native/targets/target/build.omg)
+`cffe9d4be687` the [backend target Build](../../../source/subsystems/compiler/psi-to-code/targets/target/build.omg)
 imports `target_test.omg` for a test registration. The final Product
 selection omits that file. The 939-file input includes it and all 36
 Build files remain in their separate scope.

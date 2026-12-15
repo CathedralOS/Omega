@@ -1,0 +1,360 @@
+// Canonical Stage 04 `encoding-and-layout` root orchestration mirroring
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs`.
+// Composes bound-form encoding, ordinary/PGO/peephole layout, exit-contract
+// verification, fragment emission, frame application, text placement, and
+// body/entry object publication across the modular Stage 04 sub-packages.
+
+use {body_encoding}/body_encoding.omg as body_enc;
+use {encoding_and_layout_body_object_pools}/body_object_pools.omg as body_pools;
+use {encoding_and_layout_code_and_entry_layout}/code_and_entry_layout.omg as code_entry;
+use {encoding_and_layout_entry_encoders}/entry_encoders.omg as entry_enc;
+use {exit_contract}/exit_contract.omg as exit_ctr;
+use {fixed_activation_entries}/fixed_activation_entries.omg as fa_entries;
+use {encoding_and_layout_fixed_activations}/fixed_activations.omg as fixed_act;
+use {fragment_emission}/fragment_emission.omg as frag_emit;
+use {frame_application}/frame_application.omg as frame_app;
+use {encoding_and_layout_import_and_internet_entries}/import_and_internet_entries.omg as import_entries;
+use {ordinary_layout_and_fallthrough}/ordinary_fixups_and_fallthrough.omg as ordinary_fix;
+use {pgo_layout}/branch_flip.omg as pgo_flip;
+use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
+use {encoding_and_layout_text_section_and_imports}/text_section_and_imports.omg as text_sec;
+use {encoding_and_layout_x86_peephole}/x86_peephole.omg as peephole;
+
+public const STAGE04_OK: u64 = 0u64;
+public const STAGE04_ERR_UNSEALED_BOUND_FORM: u64 = 1u64;
+public const STAGE04_ERR_UNSEALED_ENCODED_FORM: u64 = 2u64;
+public const STAGE04_ERR_BASELINE_HEADER: u64 = 3u64;
+public const STAGE04_ERR_EXIT_CONTRACT: u64 = 4u64;
+public const STAGE04_ERR_ROSTER_ALIGNMENT: u64 = 5u64;
+public const STAGE04_ERR_PROTOCOL_LOOKUP: u64 = 6u64;
+public const STAGE04_ERR_RESIDENCE_PROFILE: u64 = 7u64;
+public const STAGE04_ERR_BODY_PUBLISH: u64 = 8u64;
+public const STAGE04_ERR_ENTRY_FIXUPS: u64 = 9u64;
+public const STAGE04_ERR_FIXED_ACTIVATION_FIELD: u64 = 10u64;
+public const STAGE04_ERR_IMPORT_TEMPLATE: u64 = 11u64;
+
+public data BodyPublicationPipelineResult [copy] {
+    status: u64;
+    published_kind: u64;
+    body_stage: u64;
+    protocol_index: u64;
+    row_route: u8;
+    fragment_call_state: u8;
+    helper_branch_opcode: u8;
+    inverted_pgo_predicate: u8;
+    zero_reg_len: u64;
+}
+
+public data EntryPublicationPipelineResult [copy] {
+    status: u64;
+    published_kind: u64;
+    prologue_next_pos: u64;
+    lease_tag: u64;
+    import_has_body: bool;
+}
+
+public machine admit_sealed_bound_form(
+    form_kind: u64,
+    sealed_by_binder: bool
+) -> |resolve_views|::SealedRouteResult {
+    |resolve_views|::route_bound_form(form_kind, sealed_by_binder)
+}
+
+public machine admit_sealed_bound_form_accepted(
+    form_kind: u64,
+    sealed_by_binder: bool
+) -> bool {
+    |resolve_views|::route_bound_form(form_kind, sealed_by_binder).accepted
+}
+
+public machine admit_sealed_encoded_form(
+    encoded_kind: u64,
+    sealed_by_encoder: bool
+) -> |resolve_views|::SealedRouteResult {
+    |resolve_views|::route_encoded_form(encoded_kind, sealed_by_encoder)
+}
+
+public machine publish_function_body_pipeline(
+    form_kind: u64,
+    sealed_by_binder: bool,
+    sealed_by_encoder: bool,
+    header: |resolve_views|::BaselineHeaderInput,
+    per_function_rows: @[u64],
+    publish_request: |resolve_views|::BodyPublishRequest,
+    row_kind: u8,
+    image_fixup_row_len: u64,
+    image_fixup: |ordinary_fix|::ImageFixupCheck,
+    pgo_predicate: u8,
+    zero_reg: u8,
+    arch_u8: u8,
+    return_row: |exit_ctr|::ExitInstRow,
+    call_state: u8,
+    selected_roster: @[u64],
+    layout_roster: @[u64],
+    protocol_roster: @[u64],
+    protocol_entries: @[|frame_app|::MachineProtocolEntry],
+    protocol_count: u64,
+    target_machine_id: u32,
+    helper_branch_cond: u64,
+    has_residence_observation: bool,
+    residence_profile: u64,
+    object_target: u64
+) -> BodyPublicationPipelineResult
+    requires selected_roster.length == layout_roster.length && selected_roster.length == protocol_roster.length
+{
+    let bound_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_bound_form(form_kind, sealed_by_binder);
+    match bound_route.accepted && bound_route.output_kind == |resolve_views|::ENCODED_BODY {
+        false ->
+            BodyPublicationPipelineResult {
+                status: STAGE04_ERR_UNSEALED_BOUND_FORM,
+                published_kind: |resolve_views|::PUBLISHED_NONE,
+                body_stage: |resolve_views|::BODY_STAGE_LAYOUT,
+                protocol_index: |frame_app|::PROTOCOL_LOOKUP_MISSING,
+                row_route: 0u8,
+                fragment_call_state: 0u8,
+                helper_branch_opcode: 0u8,
+                inverted_pgo_predicate: 0u8,
+                zero_reg_len: 0u64
+            },
+        true -> {
+            let encoded_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_encoded_form(bound_route.output_kind, sealed_by_encoder);
+            match encoded_route.accepted && encoded_route.output_kind == |resolve_views|::PUBLISHED_FUNCTION_OBJECT {
+                false ->
+                    BodyPublicationPipelineResult {
+                        status: STAGE04_ERR_UNSEALED_ENCODED_FORM,
+                        published_kind: |resolve_views|::PUBLISHED_NONE,
+                        body_stage: |resolve_views|::BODY_STAGE_LAYOUT,
+                        protocol_index: |frame_app|::PROTOCOL_LOOKUP_MISSING,
+                        row_route: 0u8,
+                        fragment_call_state: 0u8,
+                        helper_branch_opcode: 0u8,
+                        inverted_pgo_predicate: 0u8,
+                        zero_reg_len: 0u64
+                    },
+                true -> {
+                    let header_err: u64 = |resolve_views|::validate_compute_header(header, per_function_rows);
+                    let fixup_status: u8 = |ordinary_fix|::validate_image_address_fixup(image_fixup_row_len, image_fixup);
+                    match header_err == |resolve_views|::LAYOUT_ERR_NONE && fixup_status == |ordinary_fix|::OL_OK {
+                        false ->
+                            BodyPublicationPipelineResult {
+                                status: STAGE04_ERR_BASELINE_HEADER,
+                                published_kind: |resolve_views|::PUBLISHED_NONE,
+                                body_stage: |resolve_views|::BODY_STAGE_LAYOUT,
+                                protocol_index: |frame_app|::PROTOCOL_LOOKUP_MISSING,
+                                row_route: 0u8,
+                                fragment_call_state: 0u8,
+                                helper_branch_opcode: 0u8,
+                                inverted_pgo_predicate: 0u8,
+                                zero_reg_len: 0u64
+                            },
+                        true -> {
+                            let exit_status: u32 = |exit_ctr|::validate_return_row(arch_u8, return_row);
+                            match exit_status == |exit_ctr|::EXIT_OK {
+                                false ->
+                                    BodyPublicationPipelineResult {
+                                        status: STAGE04_ERR_EXIT_CONTRACT,
+                                        published_kind: |resolve_views|::PUBLISHED_NONE,
+                                        body_stage: |resolve_views|::BODY_STAGE_REALIZATION,
+                                        protocol_index: |frame_app|::PROTOCOL_LOOKUP_MISSING,
+                                        row_route: 0u8,
+                                        fragment_call_state: 0u8,
+                                        helper_branch_opcode: 0u8,
+                                        inverted_pgo_predicate: 0u8,
+                                        zero_reg_len: 0u64
+                                    },
+                                true -> {
+                                    let rosters_ok: bool = |frag_emit|::rosters_are_aligned_strict(selected_roster, layout_roster, protocol_roster);
+                                    match rosters_ok {
+                                        false ->
+                                            BodyPublicationPipelineResult {
+                                                status: STAGE04_ERR_ROSTER_ALIGNMENT,
+                                                published_kind: |resolve_views|::PUBLISHED_NONE,
+                                                body_stage: |resolve_views|::BODY_STAGE_FRAGMENT,
+                                                protocol_index: |frame_app|::PROTOCOL_LOOKUP_MISSING,
+                                                row_route: 0u8,
+                                                fragment_call_state: 0u8,
+                                                helper_branch_opcode: 0u8,
+                                                inverted_pgo_predicate: 0u8,
+                                                zero_reg_len: 0u64
+                                            },
+                                        true -> {
+                                            let protocol_index: u64 = |frame_app|::lookup_unique_protocol_sorted(
+                                                protocol_entries,
+                                                protocol_count,
+                                                target_machine_id
+                                            );
+                                            match protocol_index == |frame_app|::PROTOCOL_LOOKUP_MISSING || protocol_index == |frame_app|::PROTOCOL_LOOKUP_DUPLICATE {
+                                                true ->
+                                                    BodyPublicationPipelineResult {
+                                                        status: STAGE04_ERR_PROTOCOL_LOOKUP,
+                                                        published_kind: |resolve_views|::PUBLISHED_NONE,
+                                                        body_stage: |resolve_views|::BODY_STAGE_FRAME,
+                                                        protocol_index: protocol_index,
+                                                        row_route: 0u8,
+                                                        fragment_call_state: 0u8,
+                                                        helper_branch_opcode: 0u8,
+                                                        inverted_pgo_predicate: 0u8,
+                                                        zero_reg_len: 0u64
+                                                    },
+                                                false -> {
+                                                    let residence_ok: bool = |body_pools|::validate_image_residence_profile(
+                                                        has_residence_observation,
+                                                        residence_profile,
+                                                        object_target
+                                                    );
+                                                    match residence_ok {
+                                                        false ->
+                                                            BodyPublicationPipelineResult {
+                                                                status: STAGE04_ERR_RESIDENCE_PROFILE,
+                                                                published_kind: |resolve_views|::PUBLISHED_NONE,
+                                                                body_stage: |resolve_views|::BODY_STAGE_OBJECT,
+                                                                protocol_index: protocol_index,
+                                                                row_route: 0u8,
+                                                                fragment_call_state: 0u8,
+                                                                helper_branch_opcode: 0u8,
+                                                                inverted_pgo_predicate: 0u8,
+                                                                zero_reg_len: 0u64
+                                                            },
+                                                        true -> {
+                                                            let outcome: |resolve_views|::BodyPublishOutcome = |resolve_views|::evaluate_publish_function_body(publish_request);
+                                                            let route_info: |body_enc|::RowRouteInfo = |body_enc|::route_of_kind(row_kind);
+                                                            let frag_state: u8 = |frag_emit|::fragment_call_state(call_state);
+                                                            let branch_op: u8 = |text_sec|::helper_branch_opcode(helper_branch_cond);
+                                                            let inv_pred: u8 = |pgo_flip|::invert_predicate(pgo_predicate);
+                                                            let xor_self: |peephole|::EncodedXorSelf = |peephole|::encode_xor_r32_self(zero_reg);
+                                                            let final_status: u64 = match outcome.stage == |resolve_views|::BODY_STAGE_OK {
+                                                                true -> STAGE04_OK,
+                                                                false -> STAGE04_ERR_BODY_PUBLISH
+                                                            };
+                                                            BodyPublicationPipelineResult {
+                                                                status: final_status,
+                                                                published_kind: encoded_route.output_kind,
+                                                                body_stage: outcome.stage,
+                                                                protocol_index: protocol_index,
+                                                                row_route: route_info.route,
+                                                                fragment_call_state: frag_state,
+                                                                helper_branch_opcode: branch_op,
+                                                                inverted_pgo_predicate: inv_pred,
+                                                                zero_reg_len: xor_self.len
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publish_entry_pipeline(
+    form_kind: u64,
+    sealed_by_binder: bool,
+    sealed_by_encoder: bool,
+    arch: u64,
+    hosted_bytes: @[u8],
+    hosted_fixups: @[|code_entry|::HostedFixup],
+    import_count: u64,
+    import_recipe: u8,
+    prologue_reg: u8,
+    prologue_buf: @mutable [u8],
+    lease_mode: u32,
+    lease_payload_type: u32,
+    fa_opcode_off: u64,
+    fa_field_off: u64,
+    fa_next_off: u64,
+    fa_text_len: u64
+) -> EntryPublicationPipelineResult {
+    let bound_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_bound_form(form_kind, sealed_by_binder);
+    match bound_route.accepted && bound_route.output_kind == |resolve_views|::ENCODED_ENTRY {
+        false ->
+            EntryPublicationPipelineResult {
+                status: STAGE04_ERR_UNSEALED_BOUND_FORM,
+                published_kind: |resolve_views|::PUBLISHED_NONE,
+                prologue_next_pos: 0u64,
+                lease_tag: 0u64,
+                import_has_body: false
+            },
+        true -> {
+            let encoded_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_encoded_form(bound_route.output_kind, sealed_by_encoder);
+            match encoded_route.accepted && encoded_route.output_kind == |resolve_views|::PUBLISHED_ENTRY_OBJECT {
+                false ->
+                    EntryPublicationPipelineResult {
+                        status: STAGE04_ERR_UNSEALED_ENCODED_FORM,
+                        published_kind: |resolve_views|::PUBLISHED_NONE,
+                        prologue_next_pos: 0u64,
+                        lease_tag: 0u64,
+                        import_has_body: false
+                    },
+                true -> {
+                    let fixups_ok: bool = |code_entry|::validate_hosted_entry_fixups(arch, hosted_bytes, hosted_fixups, import_count);
+                    match fixups_ok {
+                        false ->
+                            EntryPublicationPipelineResult {
+                                status: STAGE04_ERR_ENTRY_FIXUPS,
+                                published_kind: |resolve_views|::PUBLISHED_NONE,
+                                prologue_next_pos: 0u64,
+                                lease_tag: 0u64,
+                                import_has_body: false
+                            },
+                        true -> {
+                            let fa_ok: bool = |fixed_act|::validate_fixed_activation_field_layout(
+                                arch,
+                                fa_opcode_off,
+                                fa_field_off,
+                                fa_next_off,
+                                4u64,
+                                0i64,
+                                fa_text_len
+                            );
+                            match fa_ok {
+                                false ->
+                                    EntryPublicationPipelineResult {
+                                        status: STAGE04_ERR_FIXED_ACTIVATION_FIELD,
+                                        published_kind: |resolve_views|::PUBLISHED_NONE,
+                                        prologue_next_pos: 0u64,
+                                        lease_tag: 0u64,
+                                        import_has_body: false
+                                    },
+                                true -> {
+                                    let template: |import_entries|::EncodedImportTemplate = |import_entries|::encode_import_template(import_recipe);
+                                    match template.status == |import_entries|::STATUS_OK {
+                                        false ->
+                                            EntryPublicationPipelineResult {
+                                                status: STAGE04_ERR_IMPORT_TEMPLATE,
+                                                published_kind: |resolve_views|::PUBLISHED_NONE,
+                                                prologue_next_pos: 0u64,
+                                                lease_tag: 0u64,
+                                                import_has_body: false
+                                            },
+                                        true -> {
+                                            let enc_res: |entry_enc|::EncodeResult = |entry_enc|::encode_x86_push_pop(prologue_reg, false, prologue_buf, 0u64);
+                                            let lease_tag: u64 = |fa_entries|::pack_lease_tag(lease_mode, lease_payload_type);
+                                            let final_status: u64 = match enc_res.ok {
+                                                true -> STAGE04_OK,
+                                                false -> STAGE04_ERR_ENTRY_FIXUPS
+                                            };
+                                            EntryPublicationPipelineResult {
+                                                status: final_status,
+                                                published_kind: encoded_route.output_kind,
+                                                prologue_next_pos: enc_res.next_pos,
+                                                lease_tag: lease_tag,
+                                                import_has_body: template.has_body
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

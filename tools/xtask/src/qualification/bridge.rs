@@ -20,7 +20,7 @@ const SUITES: &[&Suite] = &[&BRIDGE, &SELECTED_INSTRUCTIONS, &SELECTOR, &SHIFT_I
 
 const SELECTED_INSTRUCTIONS: Suite = Suite {
     label: "optimizer-selected-instructions",
-    build: "source/subsystems/compiler/psi-to-native/representations/selected-instructions/build.omg",
+    build: "source/subsystems/compiler/psi-to-code/representations/selected-instructions/build.omg",
     group: "SelectedInstructionsTests::run",
     required: &[
         "test_effect_catalog_roster_validation",
@@ -33,7 +33,7 @@ const SELECTED_INSTRUCTIONS: Suite = Suite {
 
 const SELECTOR: Suite = Suite {
     label: "optimizer-selector",
-    build: "source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/build.omg",
+    build: "source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/select_pipeline/build.omg",
     group: "SelectPipelineTests::run",
     required: &[
         "test_branch_keeps_cross_block_boolean",
@@ -50,7 +50,7 @@ const SELECTOR: Suite = Suite {
 
 const SHIFT_IMAGES: Suite = Suite {
     label: "optimizer-shift-images",
-    build: "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline/build.omg",
+    build: "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/emit_pipeline/build.omg",
     group: "ShiftImageTests::run",
     required: &["test_aarch64_shifted_alu_image_words"],
     filter_group: true,
@@ -61,7 +61,7 @@ const BRIDGE: Suite = Suite {
     group: "AegraphBridgeTests::run",
     filter_group: false,
     required: BRIDGE_TESTS,
-    build: "source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-bridge/build.omg",
+    build: "source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/aegraph-bridge/build.omg",
 };
 const BRIDGE_TESTS: &[&str] = &[
     "test_algebra_values_polynomials_bounds_and_rewrites",

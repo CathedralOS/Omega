@@ -1,0 +1,544 @@
+// Canonical native trust-boundary and stage-validator driver.
+//
+// Composes all 12 canonical ported verification subpackages under
+// `source/subsystems/compiler/psi-to-code/verification/` into real,
+// fail-closed verification entrypoints:
+//   1. Published container & object custody (`published-objects`, `isa-conformance`, `runtime-publication`)
+//   2. Installation, provider, correspondence, binding & target-provider admission
+//      (`installation-admission`, `provider-admission`, `provider-correspondence`,
+//       `native-bindings`, `target-providers`)
+//   3. Stage validators, numeric intrinsics, component descriptions & behavior exclusions
+//      (`stage-validators`, `numeric-intrinsics`, `component-description`, `behavior-exclusions`)
+
+use published_object_and_isa_verifier.omg as published_verifier;
+use provider_and_installation_verifier.omg as admission_verifier;
+use stage_and_policy_verifier.omg as policy_verifier;
+use {published_object_verification}/verify_published_objects.omg as published_objects;
+use {published_object_verification}/backing_geometry.omg;
+use {published_object_verification}/fact_transport.omg;
+use {psi_to_native_isa_conformance}/system_call.omg;
+use {runtime_publication}/publication.omg as runtime_pub;
+use {runtime_publication}/runtime_provisions.omg;
+use {installation_admission}/admit_installation_guards.omg as inst_guards;
+use {installation_admission}/ram.omg as inst_ram;
+use {installation_admission}/arrival.omg as inst_arrival;
+use {installation_admission}/cpu.omg as inst_cpu;
+use {native_provider_admission}/admission_and_handles.omg as prov_admission;
+use {native_provider_admission}/installation_and_bindings.omg as prov_install;
+use {provider_correspondence}/boundary.omg as prov_boundary;
+use {provider_correspondence}/callbacks.omg as prov_callbacks;
+use {provider_correspondence}/external_providers.omg as prov_external;
+use {provider_correspondence}/bodies.omg as prov_bodies;
+use {native_binding_admission}/bindings.omg as native_bindings;
+use {backend_target_providers}/target_providers.omg;
+use {backend_target_providers}/synchronous_invocations.omg as sync_invocations;
+use {backend_target_providers}/selections.omg as provider_selections;
+use {backend_target_providers}/composition.omg as provider_composition;
+use {psi_to_native_stage_validators}/stage_validators.omg;
+use {backend_numeric_intrinsics}/admission.omg as numeric_admission;
+use {backend_numeric_intrinsics}/selection.omg as numeric_selection;
+use {backend_numeric_intrinsics}/signature.omg as numeric_signature;
+use {component_description}/records.omg as comp_records;
+use {backend_behavior_exclusions}/exclusions.omg as behavior_exclusions;
+use {backend_behavior_exclusions}/closure.omg as behavior_closure;
+
+// Top-level verification status codes (VER_OK preserved for compiler_psi_to_code).
+public const VER_OK: u64 = 0u64;
+public const VER_ERR_CONTAINER_INVALID: u64 = 1u64;
+public const VER_ERR_PUBLISHED_OBJECT_INVALID: u64 = 2u64;
+public const VER_ERR_ISA_CONFORMANCE_FAILED: u64 = 3u64;
+public const VER_ERR_RUNTIME_PUBLICATION_INVALID: u64 = 4u64;
+public const VER_ERR_INSTALLATION_ADMISSION_FAILED: u64 = 5u64;
+public const VER_ERR_PROVIDER_ADMISSION_FAILED: u64 = 6u64;
+public const VER_ERR_PROVIDER_CORRESPONDENCE_FAILED: u64 = 7u64;
+public const VER_ERR_NATIVE_BINDING_INVALID: u64 = 8u64;
+public const VER_ERR_TARGET_PROVIDER_ADMISSION_FAILED: u64 = 9u64;
+public const VER_ERR_STAGE_VALIDATOR_FAILED: u64 = 10u64;
+public const VER_ERR_NUMERIC_INTRINSIC_INVALID: u64 = 11u64;
+public const VER_ERR_COMPONENT_DESCRIPTION_INVALID: u64 = 12u64;
+public const VER_ERR_BEHAVIOR_EXCLUSION_VIOLATED: u64 = 13u64;
+
+// Responsible verification domain discriminants.
+public const DOMAIN_NONE: u8 = 0u8;
+public const DOMAIN_CONTAINER: u8 = 1u8;
+public const DOMAIN_PUBLISHED_OBJECTS: u8 = 2u8;
+public const DOMAIN_ISA_CONFORMANCE: u8 = 3u8;
+public const DOMAIN_RUNTIME_PUBLICATION: u8 = 4u8;
+public const DOMAIN_INSTALLATION_ADMISSION: u8 = 5u8;
+public const DOMAIN_PROVIDER_ADMISSION: u8 = 6u8;
+public const DOMAIN_PROVIDER_CORRESPONDENCE: u8 = 7u8;
+public const DOMAIN_NATIVE_BINDINGS: u8 = 8u8;
+public const DOMAIN_TARGET_PROVIDERS: u8 = 9u8;
+public const DOMAIN_STAGE_VALIDATORS: u8 = 10u8;
+public const DOMAIN_NUMERIC_INTRINSICS: u8 = 11u8;
+public const DOMAIN_COMPONENT_DESCRIPTION: u8 = 12u8;
+public const DOMAIN_BEHAVIOR_EXCLUSIONS: u8 = 13u8;
+
+public data NativeVerificationVerdict [copy] {
+    admitted: bool;
+    status: u64;
+    failed_domain: u8;
+    detail_code: u32;
+    subpackages_verified: u64;
+}
+
+machine verdict_refused(
+    status: u64,
+    failed_domain: u8,
+    detail_code: u32,
+    subpackages_verified: u64
+) -> NativeVerificationVerdict {
+    NativeVerificationVerdict {
+        admitted: false,
+        status: status,
+        failed_domain: failed_domain,
+        detail_code: detail_code,
+        subpackages_verified: subpackages_verified
+    }
+}
+
+machine verdict_admitted(
+    subpackages_verified: u64
+) -> NativeVerificationVerdict {
+    NativeVerificationVerdict {
+        admitted: true,
+        status: VER_OK,
+        failed_domain: DOMAIN_NONE,
+        detail_code: 0u32,
+        subpackages_verified: subpackages_verified
+    }
+}
+
+// Boundary 1: Verify published ELF64/PE32+/Mach-O64 container headers &
+// alignments, published-object custody (`published-objects`), ISA conformance
+// (`isa-conformance`), and runtime publication custody (`runtime-publication`).
+public machine verify_published_object_and_runtime_boundary(
+    container_descriptor: |published_verifier|::PublishedContainerDescriptor,
+    container_header_bytes: @[u8],
+    object_input: |published_verifier|::PublishedObjectCustodyInput,
+    emitted_abis: @[|published_objects|::EmittedFunctionAbi],
+    lowered_abis: @[|published_objects|::LoweredFunctionAbi],
+    resident_plans: @[|backing_geometry|::ResidentPlanRow],
+    local_slots: @[|backing_geometry|::LocalAllocationSlot],
+    origin_edges: @[|backing_geometry|::IncomingOriginEdge],
+    upstream_tokens: @mutable [|fact_transport|::ExactOperationTokenRecord],
+    upstream_count: u64,
+    downstream_tokens: @[|fact_transport|::ExactOperationTokenRecord],
+    downstream_count: u64,
+    retained_flags: @mutable [bool],
+    upstream_invalid: @mutable [bool],
+    isa_input: |published_verifier|::IsaConformanceInput,
+    syscall_accesses: @[u8],
+    effect_catalog: @|system_call|::MachineEffectCatalog,
+    runtime_input: |published_verifier|::RuntimePublicationCustodyInput,
+    root_calls: @[|runtime_pub|::ComponentCallProvision],
+    components: @[|runtime_pub|::RuntimeComponentView],
+    component_calls: @[|runtime_pub|::ComponentCallProvision],
+    visit_states: @mutable [u8],
+    dfs_stack_indices: @mutable [u64],
+    dfs_stack_returns: @mutable [bool],
+    children_scratch: @mutable [u64],
+    sorted_boundary_ids: @[u64],
+    host_provision: @mutable |runtime_provisions|::HostProvisionInput,
+    sorted_host_requirements: @[|runtime_provisions|::HostRequirementRow]
+) -> NativeVerificationVerdict
+    requires upstream_count <= upstream_tokens.length
+    requires downstream_count <= downstream_tokens.length
+    requires upstream_count <= retained_flags.length
+    requires upstream_count <= upstream_invalid.length
+    requires components.length <= visit_states.length
+    requires dfs_stack_indices.length == dfs_stack_returns.length
+{
+    let container_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_artifact_container(
+        container_descriptor,
+        container_header_bytes
+    );
+    transition !container_result.passed {
+        true -> verdict_refused(VER_ERR_CONTAINER_INVALID, DOMAIN_CONTAINER, container_result.status_code, 0u64),
+        false -> {
+            let object_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_published_object_custody(
+                object_input,
+                emitted_abis,
+                lowered_abis,
+                resident_plans,
+                local_slots,
+                origin_edges,
+                upstream_tokens,
+                upstream_count,
+                downstream_tokens,
+                downstream_count,
+                retained_flags,
+                upstream_invalid
+            );
+            transition !object_result.passed {
+                true -> verdict_refused(VER_ERR_PUBLISHED_OBJECT_INVALID, DOMAIN_PUBLISHED_OBJECTS, object_result.status_code, 0u64),
+                false -> {
+                    let isa_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_isa_conformance_descriptors(
+                        isa_input,
+                        syscall_accesses,
+                        effect_catalog
+                    );
+                    transition !isa_result.passed {
+                        true -> verdict_refused(VER_ERR_ISA_CONFORMANCE_FAILED, DOMAIN_ISA_CONFORMANCE, isa_result.status_code, 1u64),
+                        false -> {
+                            let runtime_result: |published_verifier|::DomainCheckResult = |published_verifier|::verify_runtime_publication_custody(
+                                runtime_input,
+                                root_calls,
+                                components,
+                                component_calls,
+                                visit_states,
+                                dfs_stack_indices,
+                                dfs_stack_returns,
+                                children_scratch,
+                                sorted_boundary_ids,
+                                host_provision,
+                                sorted_host_requirements
+                            );
+                            transition !runtime_result.passed {
+                                true -> verdict_refused(VER_ERR_RUNTIME_PUBLICATION_INVALID, DOMAIN_RUNTIME_PUBLICATION, runtime_result.status_code, 2u64),
+                                false -> verdict_admitted(3u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Boundary 2: Verify installation admission (`installation-admission`),
+// provider admission (`provider-admission`), provider correspondence
+// (`provider-correspondence`), native bindings (`native-bindings`), and
+// target-provider selection supply (`target-providers`).
+public machine verify_installation_provider_and_binding_boundary(
+    install_input: |admission_verifier|::InstallationAdmissionInput,
+    guard_entries: @mutable [|inst_guards|::PlacementKey],
+    guard_entries_len: u64,
+    guard_requirements: @mutable [|inst_guards|::InstalledStackRequirement],
+    guard_requirements_len: u64,
+    active_operations: @[|inst_guards|::OperationKey],
+    ram_source_bodies: @[|inst_ram|::SourceFunctionRamRecord],
+    ram_obligations: @[|inst_ram|::RamObligationRecord],
+    ram_helpers: @[|inst_ram|::CheckedHelperRecord],
+    ram_selected_functions: @[|inst_ram|::SelectedFunctionCallsRecord],
+    ram_calls: @[|inst_ram|::PhysicalCallRecord],
+    ram_machines: @[u32],
+    arrival_entries: @[|inst_arrival|::ArrivalEntryInput],
+    arrival_requirements: @mutable [|inst_guards|::InstalledStackRequirement],
+    arrival_scratch: @mutable |inst_arrival|::ArrivalComposeScratch,
+    cpu_model: @[|inst_cpu|::UnitDescriptor],
+    written_units: @[u64],
+    read_units: @[u64],
+    provider_admission_input: |admission_verifier|::ProviderAdmissionInput,
+    review_boundaries: @[|prov_admission|::BoundaryDeclRow],
+    mechanism_boundaries: @[u32],
+    native_binding_boundaries: @[u32],
+    interrupt_registrations: @[|prov_admission|::InterruptRegRow],
+    interrupt_proposals: @[|prov_admission|::InterruptProposalRow],
+    provider_candidates: @[|prov_install|::CandidateRow],
+    selected_adapters: @[|prov_install|::SelectedAdapterRow],
+    out_selected_machines: @mutable [u64],
+    exact_plans: @[|prov_install|::ExactPlanRow],
+    supplied_imports: @[|prov_install|::SuppliedImportRow],
+    correspondence_input: |admission_verifier|::ProviderCorrespondenceInput,
+    correspondence_plans: @[|prov_external|::PlanSummary],
+    correspondence_provenance: @[|prov_boundary|::PlanProvenanceEntry],
+    flat_rows: @[|prov_boundary|::FlatSelectedRow],
+    external_providers: @[|prov_external|::ExternalProviderRecord],
+    body_candidates: @[|prov_bodies|::BoundaryApplicationCandidate],
+    boundary_demands: @[|prov_boundary|::BoundaryApplicationDemand],
+    out_realizations: @mutable [|prov_boundary|::BoundaryApplicationRealization],
+    callback_applications: @[|prov_callbacks|::CallbackApplicationRecord],
+    callback_machines: @[|prov_callbacks|::CallbackMachineRecord],
+    callback_operations: @[|prov_callbacks|::CallbackOperationRecord],
+    callback_occurrences: @[|prov_callbacks|::TerminalCallbackOccurrenceProposal],
+    binding_input: |admission_verifier|::NativeBindingAdmissionInput,
+    digest_rows: @[|native_bindings|::RetainedBindingDigestRow],
+    suppliers: @[|native_bindings|::EntryTableSupplier],
+    unique_boundary_ids: @[u64],
+    retained_calling_apps: @[|native_bindings|::RetainedCallingAppEntry],
+    expected_opaque_custody: @[|native_bindings|::OpaqueCustodyRow],
+    actual_opaque_custody: @[|native_bindings|::OpaqueCustodyRow],
+    target_provider_target_id: u64,
+    target_plans: @[|sync_invocations|::ProviderPlanSpec],
+    target_plan_rows: @[|sync_invocations|::PlanRowSpec],
+    target_receivers: @[|sync_invocations|::ReceiverApplicationSpec],
+    target_receiver_reqs: @[u64],
+    target_methods: @[|sync_invocations|::ServiceMethodSpec],
+    target_invocations: @[|sync_invocations|::ServiceSynchronousInvocation],
+    target_provider_selections: @[|provider_composition|::ModuleProviderSelectionSpec],
+    target_schemas: @[|provider_composition|::ServiceSchemaEntry],
+    target_candidates: @[|provider_selections|::ProviderCandidateConformance],
+    target_req_groups: @[|provider_selections|::ProviderInstanceRequirementGroup],
+    target_req_instances: @[|provider_selections|::RequiredProviderInstance],
+    target_machines: @[|provider_composition|::MachineCallNode],
+    target_boundaries: @[|provider_composition|::BoundaryDeclSpec],
+    target_services: @[|provider_composition|::ServiceDeclSpec],
+    target_callee_ids: @[u64],
+    target_boundary_call_ids: @[u64],
+    target_sync_service_ids: @[u64],
+    closure_has_target: bool,
+    closure_target_id: u64,
+    folded_dependencies: @[|provider_composition|::FoldedConstantDependencySpec],
+    supplied_candidates: @[|provider_selections|::ProviderInstallationSelection],
+    target_provider_scratch: @mutable |target_providers|::TargetProviderScratch
+) -> NativeVerificationVerdict
+    requires guard_entries_len <= guard_entries.length
+    requires guard_requirements_len <= guard_requirements.length
+    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
+    requires provider_candidates.length <= 1024u64
+{
+    let install_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_installation_admission_gates(
+        install_input,
+        guard_entries,
+        guard_entries_len,
+        guard_requirements,
+        guard_requirements_len,
+        active_operations,
+        ram_source_bodies,
+        ram_obligations,
+        ram_helpers,
+        ram_selected_functions,
+        ram_calls,
+        ram_machines,
+        arrival_entries,
+        arrival_requirements,
+        arrival_scratch,
+        cpu_model,
+        written_units,
+        read_units
+    );
+    transition !install_result.passed {
+        true -> verdict_refused(VER_ERR_INSTALLATION_ADMISSION_FAILED, DOMAIN_INSTALLATION_ADMISSION, install_result.status_code, 0u64),
+        false -> {
+            let provider_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_admission_gates(
+                provider_admission_input,
+                review_boundaries,
+                mechanism_boundaries,
+                native_binding_boundaries,
+                interrupt_registrations,
+                interrupt_proposals,
+                provider_candidates,
+                selected_adapters,
+                out_selected_machines,
+                exact_plans,
+                supplied_imports
+            );
+            transition !provider_result.passed {
+                true -> verdict_refused(VER_ERR_PROVIDER_ADMISSION_FAILED, DOMAIN_PROVIDER_ADMISSION, provider_result.status_code, 1u64),
+                false -> {
+                    let correspondence_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_provider_correspondence_gates(
+                        correspondence_input,
+                        correspondence_plans,
+                        correspondence_provenance,
+                        flat_rows,
+                        external_providers,
+                        body_candidates,
+                        boundary_demands,
+                        out_realizations,
+                        callback_applications,
+                        callback_machines,
+                        callback_operations,
+                        callback_occurrences
+                    );
+                    transition !correspondence_result.passed {
+                        true -> verdict_refused(VER_ERR_PROVIDER_CORRESPONDENCE_FAILED, DOMAIN_PROVIDER_CORRESPONDENCE, correspondence_result.status_code, 2u64),
+                        false -> {
+                            let binding_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_native_binding_admission(
+                                binding_input,
+                                digest_rows,
+                                suppliers,
+                                unique_boundary_ids,
+                                retained_calling_apps,
+                                expected_opaque_custody,
+                                actual_opaque_custody
+                            );
+                            transition !binding_result.passed {
+                                true -> verdict_refused(VER_ERR_NATIVE_BINDING_INVALID, DOMAIN_NATIVE_BINDINGS, binding_result.status_code, 3u64),
+                                false -> {
+                                    let target_provider_result: |admission_verifier|::AdmissionCheckResult = |admission_verifier|::verify_target_provider_supply(
+                                        target_provider_target_id,
+                                        target_plans,
+                                        target_plan_rows,
+                                        target_receivers,
+                                        target_receiver_reqs,
+                                        target_methods,
+                                        target_invocations,
+                                        target_provider_selections,
+                                        target_schemas,
+                                        target_candidates,
+                                        target_req_groups,
+                                        target_req_instances,
+                                        target_machines,
+                                        target_boundaries,
+                                        target_services,
+                                        target_callee_ids,
+                                        target_boundary_call_ids,
+                                        target_sync_service_ids,
+                                        closure_has_target,
+                                        closure_target_id,
+                                        folded_dependencies,
+                                        supplied_candidates,
+                                        target_provider_scratch
+                                    );
+                                    transition !target_provider_result.passed {
+                                        true ->
+                                            verdict_refused(
+                                                VER_ERR_TARGET_PROVIDER_ADMISSION_FAILED,
+                                                DOMAIN_TARGET_PROVIDERS,
+                                                target_provider_result.status_code,
+                                                4u64
+                                            ),
+                                        false -> verdict_admitted(5u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Boundary 3: Verify stage validators (`stage-validators`), numeric intrinsics
+// (`numeric-intrinsics`), component descriptions (`component-description`), and
+// behavior exclusions (`behavior-exclusions`).
+public machine verify_stage_intrinsic_component_and_exclusion_boundary(
+    stage_input: |policy_verifier|::StageValidatorHandoffInput,
+    validator_name_pool: @[u8],
+    validator_name_spans: @[|stage_validators|::NameSpan],
+    stage_components: @[|stage_validators|::ComponentProductCheck],
+    out_stage_rows: @mutable [|stage_validators|::StageValidationRow],
+    numeric_input: |policy_verifier|::NumericIntrinsicInput,
+    admitted_ops: @mutable [|numeric_admission|::AdmittedOperation],
+    admitted_count: @mutable u64,
+    admitted_sorted: @mutable bool,
+    owner_plans: @[|numeric_selection|::PlanOwnerView],
+    owner_rows: @[|numeric_selection|::SelectedRowOwnerView],
+    numeric_external_providers: @[|numeric_selection|::ExternalProviderRow],
+    retained_requirements: @[u64],
+    sorted_plan_rows: @[|numeric_signature|::PlanRowContract],
+    sorted_schema_methods: @[|numeric_signature|::SchemaMethodContract],
+    described_component: @|comp_records|::ComponentDescription,
+    derived_component: @|comp_records|::ComponentDescription,
+    exclusion_input: |policy_verifier|::BehaviorExclusionPolicyInput,
+    behavior_machines: @[|behavior_closure|::MachineBehaviorNode],
+    behavior_ops: @[|behavior_closure|::BehaviorOpNode],
+    behavior_boundaries: @[|behavior_closure|::BoundaryNode],
+    behavior_services: @[|behavior_closure|::ServiceParentsNode],
+    behavior_parent_edges: @[u64],
+    behavior_service_pool: @[u64],
+    behavior_realization_pool: @[u64],
+    behavior_entry_machines: @[u64],
+    service_declarations: @[|behavior_exclusions|::ServiceDeclRow],
+    claimed_policy_text_pool: @[u8],
+    required_policy_text_pool: @[u8]
+) -> NativeVerificationVerdict
+    requires stage_input.name_count <= validator_name_spans.length
+    requires stage_input.component_count <= stage_components.length
+{
+    let stage_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_stage_validator_handoff(
+        stage_input,
+        validator_name_pool,
+        validator_name_spans,
+        stage_components,
+        out_stage_rows
+    );
+    transition !stage_result.passed {
+        true -> verdict_refused(VER_ERR_STAGE_VALIDATOR_FAILED, DOMAIN_STAGE_VALIDATORS, stage_result.status_code, 0u64),
+        false -> {
+            let numeric_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_numeric_intrinsic_admission(
+                numeric_input,
+                admitted_ops,
+                admitted_count,
+                admitted_sorted,
+                owner_plans,
+                owner_rows,
+                numeric_external_providers,
+                retained_requirements,
+                sorted_plan_rows,
+                sorted_schema_methods
+            );
+            transition !numeric_result.passed {
+                true -> verdict_refused(VER_ERR_NUMERIC_INTRINSIC_INVALID, DOMAIN_NUMERIC_INTRINSICS, numeric_result.status_code, 1u64),
+                false -> {
+                    let component_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_component_description_contracts(
+                        described_component,
+                        derived_component
+                    );
+                    transition !component_result.passed {
+                        true -> verdict_refused(VER_ERR_COMPONENT_DESCRIPTION_INVALID, DOMAIN_COMPONENT_DESCRIPTION, component_result.status_code, 2u64),
+                        false -> {
+                            let exclusion_result: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_behavior_exclusion_policy(
+                                exclusion_input,
+                                behavior_machines,
+                                behavior_ops,
+                                behavior_boundaries,
+                                behavior_services,
+                                behavior_parent_edges,
+                                behavior_service_pool,
+                                behavior_realization_pool,
+                                behavior_entry_machines,
+                                service_declarations,
+                                claimed_policy_text_pool,
+                                required_policy_text_pool
+                            );
+                            transition !exclusion_result.passed {
+                                true -> verdict_refused(VER_ERR_BEHAVIOR_EXCLUSION_VIOLATED, DOMAIN_BEHAVIOR_EXCLUSIONS, exclusion_result.status_code, 3u64),
+                                false -> verdict_admitted(4u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let maximum_u64: u64 = 18446744073709551615u64;
+    match right <= maximum_u64 - left {
+        true -> left + right,
+        false -> maximum_u64
+    }
+}
+
+// Composes the three native trust-boundary verdicts fail-closed into a single
+// 12-subpackage publication admission decision.
+public machine combine_native_trust_boundary_verdicts(
+    published_verdict: NativeVerificationVerdict,
+    admission_verdict: NativeVerificationVerdict,
+    policy_verdict: NativeVerificationVerdict
+) -> NativeVerificationVerdict {
+    transition !published_verdict.admitted || published_verdict.status != VER_OK {
+        true -> published_verdict,
+        false -> {
+            transition !admission_verdict.admitted || admission_verdict.status != VER_OK {
+                true ->
+                    verdict_refused(
+                        admission_verdict.status,
+                        admission_verdict.failed_domain,
+                        admission_verdict.detail_code,
+                        saturating_add_u64(published_verdict.subpackages_verified, admission_verdict.subpackages_verified)
+                    ),
+                false -> {
+                    let verified_so_far: u64 = saturating_add_u64(published_verdict.subpackages_verified, admission_verdict.subpackages_verified);
+                    transition !policy_verdict.admitted || policy_verdict.status != VER_OK {
+                        true ->
+                            verdict_refused(
+                                policy_verdict.status,
+                                policy_verdict.failed_domain,
+                                policy_verdict.detail_code,
+                                saturating_add_u64(verified_so_far, policy_verdict.subpackages_verified)
+                            ),
+                        false -> verdict_admitted(saturating_add_u64(verified_so_far, policy_verdict.subpackages_verified))
+                    }
+                }
+            }
+        }
+    }
+}

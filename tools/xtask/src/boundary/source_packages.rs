@@ -225,7 +225,7 @@ fn catalog_name(directory: &str) -> Option<&'static str> {
 fn forbidden_path(consumer: &str, provider: &str) -> bool {
     const SOURCE: &str = "source/subsystems/source";
     const FRONTEND: &str = "source/subsystems/compiler/source-to-psi";
-    const NATIVE: &str = "source/subsystems/compiler/psi-to-native";
+    const NATIVE: &str = "source/subsystems/compiler/psi-to-code";
     const INTERPRETER: &str = "source/subsystems/interpreter";
     const PSI: &str = "source/subsystems/compiler/psi";
     const PACKAGES: &str = "source/subsystems/package-manager";
@@ -305,11 +305,11 @@ impl Packages<'_> {
             }
             // The native driver consumes saved Psi artifacts alongside its canonical backend packages.
             Some(
-                "source/subsystems/compiler/psi-to-native"
-                | "source/subsystems/compiler/psi-to-native/driver/canonical_native_pipeline"
-                | "source/subsystems/compiler/psi-to-native/driver/full_native_pipeline"
-                | "source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native"
-                | "source/subsystems/compiler/psi-to-native/targets/wasm",
+                "source/subsystems/compiler/psi-to-code"
+                | "source/subsystems/compiler/psi-to-code/driver/canonical_native_pipeline"
+                | "source/subsystems/compiler/psi-to-code/driver/full_native_pipeline"
+                | "source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native"
+                | "source/subsystems/compiler/psi-to-code/targets/wasm",
             ) => matches!(
                 dependency,
                 "source/subsystems/compiler/psi/artifact/codec"
@@ -331,7 +331,7 @@ impl Packages<'_> {
 // artifact store are leaf packages, not the Build driver or its evaluators.
 const SHARED_INPUTS: &[(&str, &str)] = &[
     (
-        "source/subsystems/compiler/psi-to-native/targets/calling-conventions",
+        "source/subsystems/compiler/psi-to-code/targets/calling-conventions",
         "source/subsystems/compiler/psi/semantics/default-integer-layouts",
     ),
     (
@@ -344,7 +344,7 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
     ),
     (
         "source/subsystems/compiler/build",
-        "source/subsystems/compiler/psi-to-native/targets/target",
+        "source/subsystems/compiler/psi-to-code/targets/target",
     ),
     (
         "source/subsystems/compiler/build",

@@ -48,7 +48,7 @@ For two through six sequenced calls with at most two distinct earlier arguments 
 
 ## What the compiler tried
 
-The test module in [selected instruction optimization](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order.rs) acts on a detached selected function before register assignment. The measurement build additionally inserts it immediately before plan verification and liveness reconstruction. The [Build selection contract](../../spec/build/optimizations.md#exact-selection) requires the empty selection to be the identity. The trial adapter is outside the landed compiler. No optimization name, default, or environment switch is added to Build.
+The test module in [selected instruction optimization](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order.rs) acts on a detached selected function before register assignment. The measurement build additionally inserts it immediately before plan verification and liveness reconstruction. The [Build selection contract](../../spec/build/optimizations.md#exact-selection) requires the empty selection to be the identity. The trial adapter is outside the landed compiler. No optimization name, default, or environment switch is added to Build.
 
 | Treatment | Input order within the reduction | Placement of reduction instructions |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ The combined builds took 0.67% longer in aggregate, while measured allocation ti
 
 ## Replication and limits
 
-The [test-only implementation](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order.rs) and its independent checker run with the following commands.
+The [test-only implementation](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/pressure_order.rs) and its independent checker run with the following commands.
 
 ```sh
 timeout 900 mbx clippy -p selected-instructions-to-selected-instructions --all-targets -- -D warnings < /dev/null

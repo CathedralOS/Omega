@@ -17,11 +17,11 @@ This ledger records individual native code experiments. The [transport inventory
 
 ## Run 1. Guarded masks
 
-[Range sweep](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/range_sweep/main.omg) covers nine guarded, direct and widened groups. The registered checks cover cutoffs. The native entry compares each pair for 65,536 inputs. [The measured change](https://github.com/CathedralOS/Omega/pull/17285) on `d20f562f19c` reduced the two mask bodies from 35 bytes each to 11 and 13 bytes through return. Independent calls and dependent calls responded differently. Keep the [profitability study](../drafts/measurements/guarded_profitability.md) separate from the measurements on that PR.
+[Range sweep](../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/range_sweep/main.omg) covers nine guarded, direct and widened groups. The registered checks cover cutoffs. The native entry compares each pair for 65,536 inputs. [The measured change](https://github.com/CathedralOS/Omega/pull/17285) on `d20f562f19c` reduced the two mask bodies from 35 bytes each to 11 and 13 bytes through return. Independent calls and dependent calls responded differently. Keep the [profitability study](../drafts/measurements/guarded_profitability.md) separate from the measurements on that PR.
 
 ## Runs 2–6. Five proof families
 
-[The shared fixture](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/fact_probes/main.omg) makes every result observable. Its registered check verifies boundary answers, record contents and zero, even and odd loop counts. Use `case_name=fact_probes` in the reproduction commands. [The change](https://github.com/CathedralOS/Omega/pull/17378) compares the compiler at `ba1122c971c` with `7a97c2afd8f` using identical source. Counts for a leaf include its return and exclude alignment padding.
+[The shared fixture](../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/fact_probes/main.omg) makes every result observable. Its registered check verifies boundary answers, record contents and zero, even and odd loop counts. Use `case_name=fact_probes` in the reproduction commands. [The change](https://github.com/CathedralOS/Omega/pull/17378) compares the compiler at `ba1122c971c` with `7a97c2afd8f` using identical source. Counts for a leaf include its return and exclude alignment padding.
 
 ### Where the proofs took effect
 
@@ -74,7 +74,7 @@ Run each executable with `time timeout 5 taskset -c "$cpu" "$out/image/omega-pro
 
 ## Run 7. A bound on a returned word
 
-[The live audit](https://github.com/CathedralOS/Omega/pull/17467) left a question about the default graph optimizer. In [the paired callers](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/returned_range/main.omg) a byte-sized return makes `(bounded(word) & (salt << 8)) ^ salt` equal to `salt`. Both callers require `salt <= 255`. The callees return the input through their bound and zero above it. Only the control admits 256.
+[The live audit](https://github.com/CathedralOS/Omega/pull/17467) left a question about the default graph optimizer. In [the paired callers](../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/returned_range/main.omg) a byte-sized return makes `(bounded(word) & (salt << 8)) ^ salt` equal to `salt`. Both callers require `salt <= 255`. The callees return the input through their bound and zero above it. Only the control admits 256.
 
 ### Two places the range stopped
 
@@ -118,13 +118,13 @@ The two incoming edges and a third, wider edge became the controls in run 8.
 
 ## Run 8. A bound across private calls
 
-[The test](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/private_range/main.omg) moves the expression from run 7 into three nested machines. All three require `salt <= 255`. None requires a bound on `value`. In `mix` the two tail calls pass 7 or a return bounded by 255. In `control` the return can reach 256. In `extra` a third call passes 256 when the input is 10. With salt 1 the last two must return 257 at words 256 and 10 respectively.
+[The test](../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/private_range/main.omg) moves the expression from run 7 into three nested machines. All three require `salt <= 255`. None requires a bound on `value`. In `mix` the two tail calls pass 7 or a return bounded by 255. In `control` the return can reach 256. In `extra` a third call passes 256 when the input is 10. With salt 1 the last two must return 257 at words 256 and 10 respectively.
 
 ### The first lost bound
 
 On the original compiler the two selected argument words in `mix` had intervals [7, 7] and [0, 255]. Both occupied the first argument register. At the helper's entry the same parameter had the full unsigned 64-bit interval. All three helpers retained the intersection. The live audit already accounted for all 80 records. It could not detect this missed use of a caller fact.
 
-[Selection](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction/caller_ranges.rs) now counts the resolved direct sites in the prepared Psi invocation summary. Each selected call must match a distinct checked site by caller, operation and target. For each parameter, match the scalar argument's position, value and type to one complete register use in the expected ABI view. Use the already normalized, single-definition range. Take the smallest interval containing every input and intersect it with the existing entry range. Read the original tables before publishing any changes so a cycle cannot supply its own proof.
+[Selection](../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction/caller_ranges.rs) now counts the resolved direct sites in the prepared Psi invocation summary. Each selected call must match a distinct checked site by caller, operation and target. For each parameter, match the scalar argument's position, value and type to one complete register use in the expected ABI view. Use the already normalized, single-definition range. Take the smallest interval containing every input and intersect it with the existing entry range. Read the original tables before publishing any changes so a cycle cannot supply its own proof.
 
 External entries, indirect targets, incomplete site sets, missing arguments and unknown ranges cannot justify the join. The checker contract is unchanged. The live regression checks the selected upper bounds of 255, 256 and 256 independently of how many instructions survive optimization. The unit regression removes and duplicates sites and deletes an input proof.
 
@@ -194,7 +194,7 @@ export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
 timeout 1200 mbx build --locked -p omega --bin omega </dev/null
 compiler=target/debug/omega
 case_name=${case_name:-range_sweep}
-cases=source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive
+cases=source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive
 out=$(mktemp -d)
 timeout 240 "$compiler" build --target linux_x86_64 --compare-tests --build-dir "$out/tests" "$cases/$case_name/build.omg" </dev/null
 timeout 240 "$compiler" build --target linux_x86_64 --timings-tsv --validator FactTransportAccounting --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$out/image" "$cases/$case_name/build.omg" </dev/null

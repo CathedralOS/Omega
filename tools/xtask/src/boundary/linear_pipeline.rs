@@ -12,22 +12,22 @@ fn recycled(root: &str, path: &str) -> bool {
 }
 
 pub(super) const NATIVE_STAGES: [&str; 5] = [
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
 ];
 pub(super) const SOURCE_DRIVER: &str = "source-rust/subsystems/compiler/source-to-psi";
 const SOURCE_PIPELINE: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline";
-const NATIVE_PIPELINE: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline";
+const NATIVE_PIPELINE: &str = "source-rust/subsystems/compiler/psi-to-code/pipeline";
 const REPRESENTATIONS: [&str; 2] = [
     "source-rust/subsystems/compiler/source-to-psi/representations",
-    "source-rust/subsystems/compiler/psi-to-native/representations",
+    "source-rust/subsystems/compiler/psi-to-code/representations",
 ];
 
 const RETIRED: [&str; 5] = [
-    "source-rust/subsystems/compiler/psi-to-native/saved-inputs",
+    "source-rust/subsystems/compiler/psi-to-code/saved-inputs",
     "omega-rust/omega/compilation/pipeline/07_native-layout",
     "omega-rust/omega/compilation/backend",
     "omega-rust/omega/compilation/realization",
@@ -586,10 +586,10 @@ mod tests {
     #[test]
     fn a_representation_cannot_link_a_numbered_stage() {
         const RECORDS: &str =
-            "source-rust/subsystems/compiler/psi-to-native/representations/new-records";
+            "source-rust/subsystems/compiler/psi-to-code/representations/new-records";
         const SOURCE_RECORDS: &str =
             "source-rust/subsystems/compiler/source-to-psi/representations/new-records";
-        const ENCODING: &str = "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission";
+        const ENCODING: &str = "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission";
         let stage11 = NATIVE_STAGES[4];
         let publication = PSI_STAGES[7];
         let receipts =
@@ -926,7 +926,7 @@ mod tests {
     #[test]
     fn nested_stages_and_streaming_reject_indirect_production_edges() {
         const SHARED: &str = "shared";
-        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/test-encoder";
+        const ENCODER: &str = "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/test-encoder";
         const FIXTURE: &str = "_recycling/source-rust/test-support/image-fixtures";
         let paths = NATIVE_STAGES
             .into_iter()

@@ -5,7 +5,7 @@ use super::{Allowance, Rule, under};
 
 macro_rules! native {
     ($path:literal) => {
-        concat!("source-rust/subsystems/compiler/psi-to-native", $path)
+        concat!("source-rust/subsystems/compiler/psi-to-code", $path)
     };
 }
 

@@ -18,7 +18,7 @@ platform-custody = { path = "../../../../../../foundation/filesystem" }
 record-storage = { path = "../../../../../../foundation/record-storage" }
 semantic-vocabulary = { path = "../../../../foundation/semantic-records" }
 build-model = { path = "../../../model" }
-target = { path = "../../../../psi-to-native/targets/target" }
+target = { path = "../../../../psi-to-code/targets/target" }
 wire = { path = "../../../../../../foundation/wire" }
 
 [target.'cfg(unix)'.dependencies]

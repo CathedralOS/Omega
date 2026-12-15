@@ -7,6 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "compiler_build_settings" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../foundation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/target" }));
     _ = builder.tests.group::<|bstest|::BuildSettingsTests::run, |bstest|::with_build_settings_bufs>();
 }

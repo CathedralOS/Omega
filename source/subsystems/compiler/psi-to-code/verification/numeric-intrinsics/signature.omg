@@ -1,0 +1,416 @@
+// Validate Terminal boundary contracts and IEEE float arithmetic signatures
+// against selected provider schema methods.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/signature.rs` 1:1.
+
+use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use catalog.omg as cat;
+
+public const COMPLETION_NORMAL_RETURN: u8 = 1u8;
+public const COMPLETION_OTHER: u8 = 2u8;
+
+public const RESULT_KIND_SCALAR: u8 = 1u8;
+public const RESULT_KIND_STRUCTURAL: u8 = 2u8;
+
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_OTHER: u8 = 2u8;
+
+public const SIG_OK: u8 = 0u8;
+public const SIG_ERR_CLASSIFY_RESULT: u8 = 1u8;
+public const SIG_ERR_BOUNDARY_SIGNATURE: u8 = 2u8;
+
+public data PlanRowContract [copy] {
+    requirement_id: u64;
+    declared_requirement_id: u64;
+}
+
+public data SchemaMethodContract [copy] {
+    requirement_id: u64;
+    completion: u8;
+    terminates_guarantee: bool;
+    termination_premises_empty: bool;
+    memberships_valid: bool;
+}
+
+public data StructuralTypeSummary [copy] {
+    id: u64;
+    is_conventional_float_class: bool;
+}
+
+public data BoundaryDeclSummary [copy] {
+    id: u64;
+    completion: u8;
+    unconditional_termination: bool;
+    result_kind: u8;
+    result_scalar: |sc|::ScalarTypeDesc;
+    result_has_qualifications: bool;
+    result_structural_type: u64;
+    result_multiplicity: u8;
+    result_has_projected_qualifications: bool;
+    structural_param_count: u64;
+    has_numeric_realization: bool;
+    numeric_realization: |cat|::NearestIeeeFloatArithmeticRealization;
+    retained_in_module: bool;
+}
+
+public data SignatureResult [copy] {
+    error: u8;
+    realization: |cat|::NearestIeeeFloatArithmeticRealization;
+}
+
+public machine boundary_contract_matches_selected_schema(
+    boundary_completion: u8,
+    boundary_unconditional_termination: bool,
+    plan_rows: @[PlanRowContract],
+    schema_methods: @[SchemaMethodContract],
+    requirement_id: u64
+) -> bool {
+    let row_index: u64 = find_unique_row(plan_rows, requirement_id, 0u64, plan_rows.length);
+    transition row_index >= plan_rows.length {
+        true -> false,
+        _ -> {
+            let declared_id: u64 = plan_rows[row_index].declared_requirement_id;
+            let method_index: u64 = find_unique_method(schema_methods, declared_id, 0u64, schema_methods.length);
+            transition method_index >= schema_methods.length {
+                true -> false,
+                _ -> {
+                    let method: SchemaMethodContract = schema_methods[method_index];
+                    method.completion == boundary_completion && boundary_unconditional_termination == (method.terminates_guarantee && method.termination_premises_empty)
+                        && method.memberships_valid
+                }
+            }
+        }
+    }
+
+    machine find_unique_row(
+        rows: @[PlanRowContract],
+        req: u64,
+        row_index: u64,
+        found_index: u64
+    ) -> u64
+        requires row_index <= rows.length
+        requires found_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true -> {
+                transition rows[row_index].requirement_id == req {
+                    true -> {
+                        transition found_index < rows.length {
+                            true -> rows.length,
+                            _ -> find_unique_row(rows, req, row_index + 1u64, row_index)
+                        }
+                    },
+                    _ -> find_unique_row(rows, req, row_index + 1u64, found_index)
+                }
+            },
+            _ -> found_index
+        }
+    }
+
+    machine find_unique_method(
+        methods: @[SchemaMethodContract],
+        req: u64,
+        method_index: u64,
+        found_index: u64
+    ) -> u64
+        requires method_index <= methods.length
+        requires found_index <= methods.length
+        terminates by methods.length - method_index
+    {
+        transition method_index < methods.length {
+            true -> {
+                transition methods[method_index].requirement_id == req {
+                    true -> {
+                        transition found_index < methods.length {
+                            true -> methods.length,
+                            _ -> find_unique_method(methods, req, method_index + 1u64, method_index)
+                        }
+                    },
+                    _ -> find_unique_method(methods, req, method_index + 1u64, found_index)
+                }
+            },
+            _ -> found_index
+        }
+    }
+}
+
+// O(log N) variant when `sorted_plan_rows` and `sorted_schema_methods` are sorted by `requirement_id`,
+// falling back to linear uniqueness checks if either slice is unsorted.
+public machine boundary_contract_matches_selected_schema_sorted(
+    boundary_completion: u8,
+    boundary_unconditional_termination: bool,
+    sorted_plan_rows: @[PlanRowContract],
+    sorted_schema_methods: @[SchemaMethodContract],
+    requirement_id: u64
+) -> bool {
+    let row_index: u64 = match plan_rows_non_decreasing(sorted_plan_rows, 0u64) {
+        true -> find_unique_row_sorted(sorted_plan_rows, requirement_id),
+        false -> find_unique_row_linear(sorted_plan_rows, requirement_id, 0u64, sorted_plan_rows.length)
+    };
+    transition row_index >= sorted_plan_rows.length {
+        true -> false,
+        _ -> {
+            let declared_id: u64 = sorted_plan_rows[row_index].declared_requirement_id;
+            let method_index: u64 = match schema_methods_non_decreasing(sorted_schema_methods, 0u64) {
+                true -> find_unique_method_sorted(sorted_schema_methods, declared_id),
+                false -> find_unique_method_linear(sorted_schema_methods, declared_id, 0u64, sorted_schema_methods.length)
+            };
+            transition method_index >= sorted_schema_methods.length {
+                true -> false,
+                _ -> {
+                    let method: SchemaMethodContract = sorted_schema_methods[method_index];
+                    method.completion == boundary_completion && boundary_unconditional_termination == (method.terminates_guarantee && method.termination_premises_empty)
+                        && method.memberships_valid
+                }
+            }
+        }
+    }
+
+    machine plan_rows_non_decreasing(
+        rows: @[PlanRowContract],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition rows.length > 1u64 && idx < rows.length - 1u64 {
+            false -> true,
+            true ->
+                match rows[idx].requirement_id <= rows[idx + 1u64].requirement_id {
+                    true -> plan_rows_non_decreasing(rows, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine schema_methods_non_decreasing(
+        methods: @[SchemaMethodContract],
+        idx: u64
+    ) -> bool
+        requires idx <= methods.length
+        terminates by methods.length - idx
+    {
+        transition methods.length > 1u64 && idx < methods.length - 1u64 {
+            false -> true,
+            true ->
+                match methods[idx].requirement_id <= methods[idx + 1u64].requirement_id {
+                    true -> schema_methods_non_decreasing(methods, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine find_unique_row_linear(
+        rows: @[PlanRowContract],
+        req: u64,
+        row_index: u64,
+        found_index: u64
+    ) -> u64
+        requires row_index <= rows.length && found_index <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true -> {
+                transition rows[row_index].requirement_id == req {
+                    true -> {
+                        transition found_index < rows.length {
+                            true -> rows.length,
+                            _ -> find_unique_row_linear(rows, req, row_index + 1u64, row_index)
+                        }
+                    },
+                    _ -> find_unique_row_linear(rows, req, row_index + 1u64, found_index)
+                }
+            },
+            _ -> found_index
+        }
+    }
+
+    machine find_unique_method_linear(
+        methods: @[SchemaMethodContract],
+        req: u64,
+        method_index: u64,
+        found_index: u64
+    ) -> u64
+        requires method_index <= methods.length && found_index <= methods.length
+        ensures result <= methods.length
+        terminates by methods.length - method_index
+    {
+        transition method_index < methods.length {
+            true -> {
+                transition methods[method_index].requirement_id == req {
+                    true -> {
+                        transition found_index < methods.length {
+                            true -> methods.length,
+                            _ -> find_unique_method_linear(methods, req, method_index + 1u64, method_index)
+                        }
+                    },
+                    _ -> find_unique_method_linear(methods, req, method_index + 1u64, found_index)
+                }
+            },
+            _ -> found_index
+        }
+    }
+
+    machine find_unique_row_sorted(
+        rows: @[PlanRowContract],
+        req: u64
+    ) -> u64
+        ensures result <= rows.length
+    {
+        let start: u64 = lower_bound(rows, req, 0u64, rows.length, rows.length);
+        transition start < rows.length && rows[start].requirement_id == req {
+            true -> {
+                let next_index: u64 = start + 1u64;
+                transition next_index < rows.length && rows[next_index].requirement_id == req {
+                    true -> rows.length,
+                    _ -> start
+                }
+            },
+            _ -> rows.length
+        }
+
+        machine lower_bound(
+            rows: @[PlanRowContract],
+            req: u64,
+            lo: u64,
+            hi: u64,
+            remaining: u64
+        ) -> u64
+            requires lo <= hi && hi <= rows.length
+            ensures result <= rows.length
+            terminates by remaining
+        {
+            transition lo < hi && remaining > 0u64 {
+                true -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    match rows[mid].requirement_id < req {
+                        true -> lower_bound(rows, req, mid + 1u64, hi, remaining - 1u64),
+                        _ -> lower_bound(rows, req, lo, mid, remaining - 1u64)
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+
+    machine find_unique_method_sorted(
+        methods: @[SchemaMethodContract],
+        req: u64
+    ) -> u64
+        ensures result <= methods.length
+    {
+        let start: u64 = lower_bound(methods, req, 0u64, methods.length, methods.length);
+        transition start < methods.length && methods[start].requirement_id == req {
+            true -> {
+                let next_index: u64 = start + 1u64;
+                transition next_index < methods.length && methods[next_index].requirement_id == req {
+                    true -> methods.length,
+                    _ -> start
+                }
+            },
+            _ -> methods.length
+        }
+
+        machine lower_bound(
+            methods: @[SchemaMethodContract],
+            req: u64,
+            lo: u64,
+            hi: u64,
+            remaining: u64
+        ) -> u64
+            requires lo <= hi && hi <= methods.length
+            ensures result <= methods.length
+            terminates by remaining
+        {
+            transition lo < hi && remaining > 0u64 {
+                true -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    match methods[mid].requirement_id < req {
+                        true -> lower_bound(methods, req, mid + 1u64, hi, remaining - 1u64),
+                        _ -> lower_bound(methods, req, lo, mid, remaining - 1u64)
+                    }
+                },
+                _ -> lo
+            }
+        }
+    }
+}
+
+public machine float_arithmetic_signature(
+    realization: |cat|::NearestIeeeFloatArithmeticRealization,
+    boundary: BoundaryDeclSummary,
+    scalar_params: @[|sc|::ScalarTypeDesc],
+    structural_types: @[StructuralTypeSummary]
+) -> SignatureResult {
+    transition realization.operation == |cat|::OP_CLASSIFY {
+        true -> {
+            let format_valid: bool = realization.format == |sc|::IEEE_FMT_BINARY32 || realization.format == |sc|::IEEE_FMT_BINARY64;
+            let cheap_ok: bool = format_valid && boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
+                scalar_params[0],
+                |cat|::scalar_float(realization.format)
+            ) && boundary.structural_param_count == 0u64 && boundary.result_multiplicity == MULT_UNRESTRICTED && !boundary.result_has_qualifications
+                && !boundary.result_has_projected_qualifications;
+            transition !cheap_ok {
+                true -> SignatureResult { error: SIG_ERR_CLASSIFY_RESULT, realization: realization },
+                _ -> {
+                    let type_index: u64 = find_unique_struct(structural_types, boundary.result_structural_type, 0u64, structural_types.length);
+                    transition type_index < structural_types.length && structural_types[type_index].is_conventional_float_class {
+                        true -> SignatureResult { error: SIG_OK, realization: realization },
+                        _ -> SignatureResult { error: SIG_ERR_CLASSIFY_RESULT, realization: realization }
+                    }
+                }
+            }
+        },
+        _ -> {
+            let cheap_ok: bool = boundary.result_kind == RESULT_KIND_SCALAR && boundary.structural_param_count == 0u64 && |cat|::realization_signature_matches(
+                realization,
+                scalar_params,
+                boundary.result_scalar
+            );
+            transition !cheap_ok {
+                true -> SignatureResult { error: SIG_ERR_BOUNDARY_SIGNATURE, realization: realization },
+                _ -> {
+                    let qual_ok: bool = match !boundary.result_has_qualifications {
+                        true -> true,
+                        _ ->
+                            boundary.retained_in_module && boundary.has_numeric_realization && |cat|::realization_op_eq(
+                                boundary.numeric_realization,
+                                realization
+                            )
+                    };
+                    transition qual_ok {
+                        true -> SignatureResult { error: SIG_OK, realization: realization },
+                        _ -> SignatureResult { error: SIG_ERR_BOUNDARY_SIGNATURE, realization: realization }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_unique_struct(
+        types: @[StructuralTypeSummary],
+        id: u64,
+        type_index: u64,
+        found_index: u64
+    ) -> u64
+        requires type_index <= types.length
+        requires found_index <= types.length
+        terminates by types.length - type_index
+    {
+        transition type_index < types.length {
+            true -> {
+                transition types[type_index].id == id {
+                    true -> {
+                        transition found_index < types.length {
+                            true -> types.length,
+                            _ -> find_unique_struct(types, id, type_index + 1u64, type_index)
+                        }
+                    },
+                    _ -> find_unique_struct(types, id, type_index + 1u64, found_index)
+                }
+            },
+            _ -> found_index
+        }
+    }
+}

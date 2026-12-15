@@ -1,0 +1,507 @@
+// Native realization proposal projection, entry-table suppliers, callback occurrence projection,
+// and authority permission sorting.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal/src/native_proposal/{native_proposal.rs,proposal.rs}` 1:1.
+
+use callback_settlement.omg as cb;
+
+public const PROP_OK: u32 = 0u32;
+public const PROP_ERR_TARGET_DISAGREE: u32 = 1u32;
+public const PROP_ERR_INTRINSIC_CUSTODY: u32 = 2u32;
+public const PROP_ERR_CALLBACK_PLACEMENT_DRIFT: u32 = 3u32;
+public const PROP_ERR_UNSELECTED_RETAINED_PLACEMENT: u32 = 4u32;
+public const PROP_ERR_CHECKED_FORWARDING_INVALID: u32 = 5u32;
+public const PROP_ERR_MISSING_UNIQUE_PLACEMENT: u32 = 6u32;
+public const PROP_ERR_CAPACITY: u32 = 7u32;
+
+public const ROOT_PROGRAM: u8 = 0u8;
+public const ROOT_COMPONENT: u8 = 1u8;
+public const ROOT_SHARED_LIBRARY: u8 = 2u8;
+
+public const SUPPLIER_PHYSICAL_ENTRY: u8 = 0u8;
+public const SUPPLIER_FOREIGN_EXPORT: u8 = 1u8;
+
+public data EntryTableSupplier [copy] {
+    kind: u8;
+    machine_id: u64;
+    has_boundary: bool;
+    boundary_id: u64;
+}
+
+public data ProviderCandidateEntry [copy] {
+    candidate_machine: u64;
+    boundary_id: u64;
+    abi_hash: u64;
+}
+
+public data SharedExportEntry [copy] {
+    is_resolved: bool;
+    machine_id: u64;
+}
+
+public data AuthorityPermissionRow [copy] {
+    service_schema_key: u64;
+    requirement_key: u64;
+    permission_bits: u32;
+}
+
+public data CheckedAdapterSummary [copy] {
+    requirement_hash: u64;
+    selected_requirement_hash: u64;
+    plan_digest: u64;
+    machine_hash: u64;
+}
+
+public data CallbackOccurrenceCheckRow [copy] {
+    application_index: u32;
+    static_machine_ordinal: u32;
+    requirement_hash: u64;
+    contract_commitment: u64;
+    registrar_binding_kind: u8;
+    has_native_binding: bool;
+    expected_selected_req_hash: u64;
+    expected_plan_digest: u64;
+    expected_machine_hash: u64;
+}
+
+public data ProjectedCallbackOccurrence [copy] {
+    placement_index: u64;
+    application_index: u32;
+    thunk_identity: u64;
+}
+
+public data CallbackProjectionOutcome [copy] {
+    status: u32;
+    len: u64;
+}
+
+machine find_unique_adapter_boundary_loop(
+    candidates: @[ProviderCandidateEntry],
+    cand_count: u64,
+    adapter_machine: u64,
+    physical_abi_hash: u64,
+    idx: u64,
+    found_count: u64,
+    found_boundary: u64
+) -> u64
+    requires cand_count <= candidates.length && idx <= cand_count && found_count <= idx
+    terminates by cand_count - idx
+{
+    transition (idx >= cand_count) {
+        true -> {
+            transition (found_count == 1u64) {
+                true -> found_boundary,
+                false -> 0u64
+            }
+        },
+        false -> {
+            let c: ProviderCandidateEntry = candidates[idx];
+            transition (c.candidate_machine == adapter_machine && c.abi_hash == physical_abi_hash) {
+                true ->
+                    find_unique_adapter_boundary_loop(candidates, cand_count, adapter_machine, physical_abi_hash, idx + 1u64, found_count + 1u64, c.boundary_id),
+                false -> find_unique_adapter_boundary_loop(candidates, cand_count, adapter_machine, physical_abi_hash, idx + 1u64, found_count, found_boundary)
+            }
+        }
+    }
+}
+
+machine collect_shared_exports_loop(
+    exports: @[SharedExportEntry],
+    export_count: u64,
+    idx: u64,
+    out_len: u64,
+    out: @mutable [EntryTableSupplier]
+) -> u64
+    requires export_count <= exports.length && idx <= export_count && out_len <= out.length
+    terminates by export_count - idx
+{
+    transition (idx >= export_count || out_len >= out.length) {
+        true -> out_len,
+        false -> {
+            let e: SharedExportEntry = exports[idx];
+            transition (e.is_resolved && e.machine_id > 0u64) {
+                true -> {
+                    out[out_len] = EntryTableSupplier {
+                        kind: SUPPLIER_FOREIGN_EXPORT,
+                        machine_id: e.machine_id,
+                        has_boundary: false,
+                        boundary_id: 0u64
+                    };
+                    collect_shared_exports_loop(exports, export_count, idx + 1u64, out_len + 1u64, out)
+                },
+                false -> collect_shared_exports_loop(exports, export_count, idx + 1u64, out_len, out)
+            }
+        }
+    }
+}
+
+public machine collect_entry_table_suppliers(
+    root_kind: u8,
+    program_entry_machine: u64,
+    has_physical_adapter: bool,
+    adapter_machine: u64,
+    physical_abi_hash: u64,
+    candidates: @[ProviderCandidateEntry],
+    cand_count: u64,
+    shared_exports: @[SharedExportEntry],
+    shared_export_count: u64,
+    out: @mutable [EntryTableSupplier]
+) -> u64
+    requires cand_count <= candidates.length && shared_export_count <= shared_exports.length && out.length >= 2u64
+{
+    transition (root_kind == ROOT_PROGRAM) {
+        true -> {
+            out[0u64] = EntryTableSupplier {
+                kind: SUPPLIER_PHYSICAL_ENTRY,
+                machine_id: program_entry_machine,
+                has_boundary: false,
+                boundary_id: 0u64
+            };
+            transition (has_physical_adapter) {
+                true -> {
+                    let b: u64 = find_unique_adapter_boundary_loop(candidates, cand_count, adapter_machine, physical_abi_hash, 0u64, 0u64, 0u64);
+                    transition (b > 0u64) {
+                        true -> {
+                            out[1u64] = EntryTableSupplier {
+                                kind: SUPPLIER_PHYSICAL_ENTRY,
+                                machine_id: adapter_machine,
+                                has_boundary: true,
+                                boundary_id: b
+                            };
+                            2u64
+                        },
+                        false -> 1u64
+                    }
+                },
+                false -> 1u64
+            }
+        },
+        false -> {
+            transition (root_kind == ROOT_SHARED_LIBRARY) {
+                true -> collect_shared_exports_loop(shared_exports, shared_export_count, 0u64, 0u64, out),
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine count_placements_for_app_loop(
+    placements: @[|cb|::NativeCallbackPlacement],
+    placement_count: u64,
+    app_index: u32,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires placement_count <= placements.length && idx <= placement_count && acc <= idx
+    terminates by placement_count - idx
+{
+    transition (idx >= placement_count) {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match placements[idx].application_index == app_index {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_placements_for_app_loop(placements, placement_count, app_index, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine count_matching_checked_adapters_loop(
+    adapters: @[CheckedAdapterSummary],
+    adapter_count: u64,
+    req_hash: u64,
+    sel_req_hash: u64,
+    plan_digest: u64,
+    machine_hash: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires adapter_count <= adapters.length && idx <= adapter_count && acc <= idx
+    terminates by adapter_count - idx
+{
+    transition (idx >= adapter_count) {
+        true -> acc,
+        false -> {
+            let a: CheckedAdapterSummary = adapters[idx];
+            let matched: bool = a.requirement_hash == req_hash && a.selected_requirement_hash == sel_req_hash && a.plan_digest == plan_digest
+                && a.machine_hash == machine_hash;
+            let next_acc: u64 = match matched {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_matching_checked_adapters_loop(adapters, adapter_count, req_hash, sel_req_hash, plan_digest, machine_hash, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine validate_callback_apps_coverage_loop(
+    checks: @[CallbackOccurrenceCheckRow],
+    check_count: u64,
+    placements: @[|cb|::NativeCallbackPlacement],
+    placement_count: u64,
+    adapters: @[CheckedAdapterSummary],
+    adapter_count: u64,
+    idx: u64
+) -> u32
+    requires check_count <= checks.length && placement_count <= placements.length && adapter_count <= adapters.length && idx <= check_count
+    terminates by check_count - idx
+{
+    transition (idx >= check_count) {
+        true -> PROP_OK,
+        false -> {
+            let row: CallbackOccurrenceCheckRow = checks[idx];
+            let p_count: u64 = count_placements_for_app_loop(placements, placement_count, row.application_index, 0u64, 0u64);
+            transition (row.registrar_binding_kind == |cb|::CB_BINDING_NONE) {
+                true -> {
+                    transition (row.has_native_binding) {
+                        true -> {
+                            transition (p_count != 1u64) {
+                                true -> PROP_ERR_MISSING_UNIQUE_PLACEMENT,
+                                false ->
+                                    validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, idx + 1u64)
+                            }
+                        },
+                        false -> {
+                            transition (p_count != 0u64) {
+                                true -> PROP_ERR_UNSELECTED_RETAINED_PLACEMENT,
+                                false ->
+                                    validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, idx + 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (row.registrar_binding_kind == |cb|::CB_BINDING_CHECKED_ADAPTER) {
+                        true -> {
+                            let a_count: u64 = count_matching_checked_adapters_loop(
+                                adapters,
+                                adapter_count,
+                                row.requirement_hash,
+                                row.expected_selected_req_hash,
+                                row.expected_plan_digest,
+                                row.expected_machine_hash,
+                                0u64,
+                                0u64
+                            );
+                            transition (row.expected_machine_hash == 0u64 || a_count != 1u64 || p_count != 0u64) {
+                                true -> PROP_ERR_CHECKED_FORWARDING_INVALID,
+                                false ->
+                                    validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, idx + 1u64)
+                            }
+                        },
+                        false -> {
+                            transition (row.registrar_binding_kind != |cb|::CB_BINDING_IMPORT && row.registrar_binding_kind != |cb|::CB_BINDING_INTRINSIC) {
+                                true -> PROP_ERR_CALLBACK_PLACEMENT_DRIFT,
+                                false -> {
+                                    transition (p_count != 1u64) {
+                                        true -> PROP_ERR_MISSING_UNIQUE_PLACEMENT,
+                                        false ->
+                                            validate_callback_apps_coverage_loop(
+                                                checks,
+                                                check_count,
+                                                placements,
+                                                placement_count,
+                                                adapters,
+                                                adapter_count,
+                                                idx + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_check_by_app_index_loop(
+    checks: @[CallbackOccurrenceCheckRow],
+    check_count: u64,
+    app_index: u32,
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
+) -> u64
+    requires check_count <= checks.length && idx <= check_count && found_count <= idx && found_idx <= check_count
+    terminates by check_count - idx
+{
+    transition (idx >= check_count) {
+        true -> {
+            transition (found_count == 1u64) {
+                true -> found_idx,
+                false -> check_count
+            }
+        },
+        false -> {
+            transition (checks[idx].application_index == app_index) {
+                true -> find_check_by_app_index_loop(checks, check_count, app_index, idx + 1u64, found_count + 1u64, idx),
+                false -> find_check_by_app_index_loop(checks, check_count, app_index, idx + 1u64, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine project_placements_loop(
+    artifact_id: u64,
+    checks: @[CallbackOccurrenceCheckRow],
+    check_count: u64,
+    placements: @[|cb|::NativeCallbackPlacement],
+    placement_count: u64,
+    idx: u64,
+    out: @mutable [ProjectedCallbackOccurrence]
+) -> CallbackProjectionOutcome
+    requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && idx <= placement_count
+    terminates by placement_count - idx
+{
+    transition (idx >= placement_count) {
+        true -> CallbackProjectionOutcome { status: PROP_OK, len: placement_count },
+        false -> {
+            let p: |cb|::NativeCallbackPlacement = placements[idx];
+            let c_idx: u64 = find_check_by_app_index_loop(checks, check_count, p.application_index, 0u64, 0u64, check_count);
+            transition (c_idx >= check_count) {
+                true -> CallbackProjectionOutcome { status: PROP_ERR_CALLBACK_PLACEMENT_DRIFT, len: idx },
+                false -> {
+                    let row: CallbackOccurrenceCheckRow = checks[c_idx];
+                    transition (row.static_machine_ordinal != p.static_machine_ordinal || row.requirement_hash != p.requirement_hash || row.contract_commitment != p.contract_commitment) {
+                        true -> CallbackProjectionOutcome { status: PROP_ERR_CALLBACK_PLACEMENT_DRIFT, len: idx },
+                        false -> {
+                            out[idx] = ProjectedCallbackOccurrence {
+                                placement_index: idx,
+                                application_index: p.application_index,
+                                thunk_identity: (artifact_id ^ 0x9E3779B97F4A7C15u64) ^ (idx + 1u64)
+                            };
+                            project_placements_loop(artifact_id, checks, check_count, placements, placement_count, idx + 1u64, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine project_callback_occurrences(
+    artifact_id: u64,
+    checks: @[CallbackOccurrenceCheckRow],
+    check_count: u64,
+    placements: @[|cb|::NativeCallbackPlacement],
+    placement_count: u64,
+    adapters: @[CheckedAdapterSummary],
+    adapter_count: u64,
+    out: @mutable [ProjectedCallbackOccurrence]
+) -> CallbackProjectionOutcome
+    requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && adapter_count <= adapters.length
+{
+    let cov_status: u32 = validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, 0u64);
+    transition (cov_status != PROP_OK) {
+        true -> CallbackProjectionOutcome { status: cov_status, len: 0u64 },
+        false -> project_placements_loop(artifact_id, checks, check_count, placements, placement_count, 0u64, out)
+    }
+}
+
+public machine permission_less(
+    a: AuthorityPermissionRow,
+    b: AuthorityPermissionRow
+) -> bool {
+    transition (a.service_schema_key < b.service_schema_key) {
+        true -> true,
+        false -> {
+            transition (a.service_schema_key > b.service_schema_key) {
+                true -> false,
+                false -> {
+                    a.requirement_key < b.requirement_key
+                }
+            }
+        }
+    }
+}
+
+machine sift_down_permissions(
+    rows: @mutable [AuthorityPermissionRow],
+    heap_len: u64,
+    root_index: u64,
+    steps_remaining: u64
+)
+    requires heap_len <= rows.length && root_index < heap_len
+    terminates by steps_remaining
+{
+    transition (steps_remaining > 0u64 && root_index < 1073741824u64) {
+        true -> {
+            let left_child: u64 = (root_index * 2u64) + 1u64;
+            transition (left_child < heap_len && left_child < rows.length) {
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let largest_child: u64 = match (right_child < heap_len && right_child < rows.length && permission_less(rows[left_child], rows[right_child])) {
+                        true -> right_child,
+                        false -> left_child
+                    };
+                    transition (largest_child < heap_len && largest_child < rows.length && permission_less(rows[root_index], rows[largest_child])) {
+                        true -> {
+                            let tmp: AuthorityPermissionRow = rows[root_index];
+                            rows[root_index] = rows[largest_child];
+                            rows[largest_child] = tmp;
+                            sift_down_permissions(rows, heap_len, largest_child, steps_remaining - 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+machine build_permissions_heap(
+    rows: @mutable [AuthorityPermissionRow],
+    len: u64,
+    remaining: u64
+)
+    requires len <= rows.length && remaining <= len
+    terminates by remaining
+{
+    transition (remaining > 0u64) {
+        true -> {
+            let node_index: u64 = remaining - 1u64;
+            sift_down_permissions(rows, len, node_index, len);
+            build_permissions_heap(rows, len, node_index)
+        },
+        false -> {}
+    }
+}
+
+machine extract_permissions_heap(
+    rows: @mutable [AuthorityPermissionRow],
+    heap_len: u64
+)
+    requires heap_len <= rows.length
+    terminates by heap_len
+{
+    transition (heap_len > 1u64) {
+        true -> {
+            let last_index: u64 = heap_len - 1u64;
+            let top_row: AuthorityPermissionRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_row;
+            sift_down_permissions(rows, last_index, 0u64, last_index);
+            extract_permissions_heap(rows, last_index)
+        },
+        false -> {}
+    }
+}
+
+public machine sort_authority_permissions(
+    rows: @mutable [AuthorityPermissionRow],
+    len: u64
+)
+    requires len <= rows.length
+{
+    transition (len <= 1u64) {
+        true -> {},
+        false -> {
+            build_permissions_heap(rows, len, len / 2u64);
+            extract_permissions_heap(rows, len)
+        }
+    }
+}

@@ -24,7 +24,7 @@ Scope Boundary
 
 This module owns target-neutral source compilation only. It does not select
 native providers, allocate registers, emit object files, or execute Build scripts
-(see `psi-to-native/driver/driver.rs` and `build/project_build.rs`).
+(see `psi-to-code/driver/driver.rs` and `build/project_build.rs`).
 */
 
 /*

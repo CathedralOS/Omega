@@ -1,0 +1,105 @@
+// Byte widths of AArch64 private callback field materialization.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/abi/callback_geometry.rs` 1:1.
+
+use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
+
+public data OptU16 [copy] {
+    some: bool;
+    value: u16;
+}
+
+public machine callback_field_bytes(
+    root: |na|::MachineRegister,
+    placements: @[|sf|::LayoutPlacementReport]
+) -> OptU16 {
+    transition placements.length == 0u64 || root.wire_class != |na|::REG_CLASS_AARCH64_X || root.index > 30u8 || (root.index >= 15u8 && root.index <= 17u8) {
+        true -> OptU16 { some: false, value: 0u16 },
+        _ -> walk(placements, 0u64, 8u16)
+    }
+
+    machine walk(
+        placements: @[|sf|::LayoutPlacementReport],
+        placement_index: u64,
+        total: u16
+    ) -> OptU16
+        requires placement_index <= placements.length
+        terminates by placements.length - placement_index
+    {
+        transition placement_index < placements.length {
+            true -> {
+                let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 18446744073709551615u64);
+                transition !res.ok {
+                    true -> OptU16 { some: false, value: 0u16 },
+                    _ -> {
+                        let frag: |sf|::ScalarFragment = res.fragment;
+                        let count: u32 = (frag.container_width_bits / 8u16) as u32;
+                        let off: u64 = frag.container_byte_offset;
+                        let whole: bool = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
+                        transition count >= 1u32 && count <= 8u32 {
+                            true -> {
+                                let is_pow2: bool = count == 1u32 || count == 2u32 || count == 4u32 || count == 8u32;
+                                transition is_pow2 {
+                                    true -> {
+                                        let stride: u64 = count as u64;
+                                        transition (off % stride) != 0u64 || (off / stride) > 4095u64 {
+                                            true -> OptU16 { some: false, value: 0u16 },
+                                            _ -> {
+                                                let add_b: u32 = step_bytes(whole, 1u32, 1u32);
+                                                let rem: u32 = 65535u32 - (total as u32);
+                                                transition add_b <= rem {
+                                                    true -> walk(placements, placement_index + 1u64, total + (add_b as u16)),
+                                                    _ -> OptU16 { some: false, value: 0u16 }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> {
+                                        let span: u64 = (count - 1u32) as u64;
+                                        transition off <= 4095u64 && span <= 4095u64 - off {
+                                            true -> {
+                                                let add_b: u32 = match count {
+                                                    3u32 -> step_bytes(whole, 7u32, 5u32),
+                                                    5u32 -> step_bytes(whole, 11u32, 9u32),
+                                                    6u32 -> step_bytes(whole, 13u32, 11u32),
+                                                    _ -> step_bytes(whole, 15u32, 13u32)
+                                                };
+                                                let rem: u32 = 65535u32 - (total as u32);
+                                                transition add_b <= rem {
+                                                    true -> walk(placements, placement_index + 1u64, total + (add_b as u16)),
+                                                    _ -> OptU16 { some: false, value: 0u16 }
+                                                }
+                                            },
+                                            _ -> OptU16 { some: false, value: 0u16 }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> OptU16 { some: false, value: 0u16 }
+                        }
+                    }
+                }
+            },
+            _ -> OptU16 { some: true, value: total }
+        }
+    }
+
+    machine step_bytes(
+        whole: bool,
+        load: u32,
+        store: u32
+    ) -> u32
+        requires load <= 20u32 && store <= 20u32
+        ensures result <= 168u32
+    {
+        let words: u32 = match whole {
+            true -> {
+                1u32 + store
+            },
+            _ -> {
+                load + 2u32 + store
+            }
+        };
+        words * 4u32
+    }
+}

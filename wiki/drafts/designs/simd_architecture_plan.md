@@ -60,7 +60,7 @@ The compiler owns exact hardware instruction contracts, not algorithms.
 - **Real instructions only.** Every vector instruction in the x86-64 and AArch64 catalogs maps 1-to-1 to a real hardware instruction with its architectural mnemonic and operand widths (for example, x86-64 `vpaddw`, `vpshufb`, `vpmovmskb`, `vfmadd213ps`, `vpclmulqdq`, `vpermq`; AArch64 `add.8h`, `tbl.16b`, `ld3.16b`, `st4.16b`, `udot.4s`, `srshr.4s`, `pmull.1q`).
 - **Checked target feature requirements.** Each instruction declares the CPU feature it requires (such as `sse2`, `ssse3`, `sse4_1`, `avx2`, `fma`, `avx512f`, `avx512bw`, `pclmulqdq`, `neon`, `dotprod`, `pmull`) as an ordinary guarded `Trap` route on `!|<isa>|::cpu_supports(|<isa>|::Feature::<Extension>)` ([CPU-feature obligations](../../spec/language/assembly.md#cpu-feature-obligations)). The checker discharges that obligation via `requires`, a runtime `transition` on `|<isa>|::cpu_supports(...)`, or the target row's 3-state [target CPU feature policy](../../spec/build/configuration.md#target-cpu-feature-policies) (`Runtime` default, `Guaranteed`, or `Disabled`).
 - **Exact Psi semantics.** Every catalog instruction defines deterministic lane-level semantics for Psi interpretation so `omega run` and native executables agree on every vector test without maintaining duplicate scalar fallback bodies.
-- **Value-type vector registers.** `Lanes<Element, const LANE_COUNT: u64>` gains `[copy]` semantics and native register promotion in `psi-to-native` so passing and returning `Lanes<Element, LANE_COUNT>` by value stays in XMM/YMM/ZMM or V0–V31 registers instead of round-tripping through stack pointers.
+- **Value-type vector registers.** `Lanes<Element, const LANE_COUNT: u64>` gains `[copy]` semantics and native register promotion in `psi-to-code` so passing and returning `Lanes<Element, LANE_COUNT>` by value stays in XMM/YMM/ZMM or V0–V31 registers instead of round-tripping through stack pointers.
 - **Wasm `v128` compatibility.** Keep portable lowering compatible with the [`wasm32` target plan](wasm_target_plan.md) so `v128` target providers plug into the same Layer 1/Layer 2 boundary.
 
 ### Layer 1: Per-architecture libraries (`core::arch` parity, safe)
@@ -110,7 +110,7 @@ Reaching parity with Rust's `std::simd` + `core::arch` is the baseline. Omega's 
 ## Phased enactment plan
 
 ### Phase 1: Value-type vectors and CPU-feature contracts
-- Make `Lanes<Element, const LANE_COUNT: u64>` a `[copy]` type and ensure `psi-to-native` promotes `Lanes` values (16, 32, and 64 bytes) into XMM/YMM/ZMM (x86-64) and V0–V31 (AArch64) registers across calls and loops without stack round-trips.
+- Make `Lanes<Element, const LANE_COUNT: u64>` a `[copy]` type and ensure `psi-to-code` promotes `Lanes` values (16, 32, and 64 bytes) into XMM/YMM/ZMM (x86-64) and V0–V31 (AArch64) registers across calls and loops without stack round-trips.
 - Wire target CPU-feature requirements (`sse2`, `ssse3`, `sse4_1`, `avx2`, `fma`, `avx512f`, `avx512bw`, `pclmulqdq`, `neon`, `dotprod`, `pmull`) through Layer 0 instruction contracts per [CPU-feature obligations](../../spec/language/assembly.md#cpu-feature-obligations) and [target CPU feature policies](../../spec/build/configuration.md#target-cpu-feature-policies) (`|<isa>|::cpu_supports(|<isa>|::Feature::...)`, guarded `Trap` routes, and 3-state `Runtime`/`Guaranteed`/`Disabled` Build policies).
 - Keep `source-rust/` and `source/subsystems/compiler/` aligned on the same Layer 0 instruction catalog and feature rules.
 

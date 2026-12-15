@@ -404,7 +404,7 @@ and forbidden dependency chains. For example, after registering
 both claim the same file.
 
 The two compiler roots expose `source_to_psi_envelope.omg` and
-`psi_to_native_envelope.omg` to check their registered children. This
+`psi_to_code_envelope.omg` to check their registered children. This
 permission applies to direct registrations under the declared directories
 of that compiler half. Stage and driver imports retain their own rules.
 
