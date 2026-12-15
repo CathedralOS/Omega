@@ -256,38 +256,44 @@ public machine test_static_param_pool_and_call_rewrite_planning()
 {
     // 1. Static-parameter pool skips empty slices and appends non-empty spans once per machine.
     mutable entries: [|dl|::StaticParamPoolEntry; 4];
-    mutable sym_buf: [u32; 8];
-    let empty_params: [u32; 0] = [];
-    let r0: |dl|::PoolAppendResult = |dl|::pool_append_static_params(@mutable entries[..], 0u64, @mutable sym_buf[..], 0u64, @empty_params[..]);
-    assert_true(r0.ok && r0.entry_index == 4294967295u32 && r0.new_entry_count == 0u64);
-
-    let m1_params: [u32; 2] = [900u32, 901u32];
-    let r1: |dl|::PoolAppendResult = |dl|::pool_append_static_params(
+    mutable parameter_symbols: [u32; 8];
+    let empty_parameters: [u32; 0] = [];
+    let empty_pool: |dl|::PoolAppendResult = |dl|::pool_append_static_params(
         @mutable entries[..],
-        r0.new_entry_count,
-        @mutable sym_buf[..],
-        r0.new_symbol_count,
-        @m1_params[..]
+        0u64,
+        @mutable parameter_symbols[..],
+        0u64,
+        @empty_parameters[..]
     );
-    assert_true(r1.ok && r1.entry_index == 0u32 && r1.new_entry_count == 1u64 && r1.new_symbol_count == 2u64);
-    assert_true(entries[0].offset == 0u32 && entries[0].len == 2u32);
-    assert_true(sym_buf[0] == 900u32 && sym_buf[1] == 901u32);
+    assert_true(empty_pool.ok && empty_pool.entry_index == 4294967295u32 && empty_pool.new_entry_count == 0u64);
 
-    // 2. Call rewrite planning: StaticRow projects row field & contract without writing new_args_out.
-    let type_refs: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }];
-    let params: [|ff|::FamilyParamSpec; 2] = [
+    let machine_parameters: [u32; 2] = [900u32, 901u32];
+    let populated_pool: |dl|::PoolAppendResult = |dl|::pool_append_static_params(
+        @mutable entries[..],
+        empty_pool.new_entry_count,
+        @mutable parameter_symbols[..],
+        empty_pool.new_symbol_count,
+        @machine_parameters[..]
+    );
+    assert_true(populated_pool.ok && populated_pool.entry_index == 0u32 && populated_pool.new_entry_count == 1u64 && populated_pool.new_symbol_count == 2u64);
+    assert_true(entries[0].offset == 0u32 && entries[0].len == 2u32);
+    assert_true(parameter_symbols[0] == 900u32 && parameter_symbols[1] == 901u32);
+
+    // Static projection leaves the output untouched.
+    let type_references: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }];
+    let parameters: [|ff|::FamilyParamSpec; 2] = [
         |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
         |ff|::FamilyParamSpec { is_const: false, carrier_kind: 0u8 }
     ];
     let roster: [u64; 4] = [16u64, 1u64, 32u64, 2u64];
-    let field_syms: [u32; 2] = [501u32, 502u32];
+    let field_symbols: [u32; 2] = [501u32, 502u32];
     let row_contracts: [u32; 2] = [601u32, 602u32];
     let enclosing: [u32; 1] = [900u32];
-    let orig_args: [u32; 2] = [40u32, 41u32];
-    mutable rt_plans: [|ff|::RuntimeArgPlan; 4];
-    mutable new_args: [u64; 8];
+    let ordinary_arguments: [u32; 2] = [40u32, 41u32];
+    mutable runtime_plans: [|ff|::RuntimeArgPlan; 4];
+    mutable dispatch_arguments: [u64; 5] = [91u64, 92u64, 93u64, 94u64, 95u64];
 
-    let static_args: [|ff|::FamilyCallArg; 2] = [
+    let static_arguments: [|ff|::FamilyCallArg; 2] = [
         |ff|::FamilyCallArg {
             has_static_value: true,
             static_value: 32u64,
@@ -305,26 +311,26 @@ public machine test_static_param_pool_and_call_rewrite_planning()
             type_ref_id: 0u32
         }
     ];
-    let p_static: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
-        @type_refs[..],
-        @params[..],
+    let static_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         2u64,
-        @field_syms[..],
+        @field_symbols[..],
         @row_contracts[..],
-        @static_args[..],
+        @static_arguments[..],
         @enclosing[..],
         10u32,
-        @orig_args[..],
-        @mutable rt_plans[..],
-        @mutable new_args[..]
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable dispatch_arguments[..]
     );
-    assert_true(p_static.kind == |dl|::REWRITE_STATIC_ROW && p_static.row_index == 1u64);
-    assert_true(p_static.field_symbol == 502u32 && p_static.row_contract == 602u32);
-    assert_true(p_static.new_arg_count == 0u64);
+    assert_true(static_plan.kind == |dl|::REWRITE_STATIC_ROW && static_plan.row_index == 1u64);
+    assert_true(static_plan.field_symbol == 502u32 && static_plan.row_contract == 602u32);
+    assert_true(static_plan.new_argument_count == 0u64 && dispatch_arguments[0] == 91u64);
 
-    // 3. RuntimeValues builds `[callee, index_exprs..., orig_args...]` in order.
-    let runtime_args: [|ff|::FamilyCallArg; 2] = [
+    // Runtime dispatch writes the callee, indices and ordinary arguments in order.
+    let runtime_arguments: [|ff|::FamilyCallArg; 2] = [
         |ff|::FamilyCallArg {
             has_static_value: false,
             static_value: 0u64,
@@ -342,23 +348,57 @@ public machine test_static_param_pool_and_call_rewrite_planning()
             type_ref_id: 0u32
         }
     ];
-    let p_rt: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
-        @type_refs[..],
-        @params[..],
+    let short_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
         @roster[..],
         2u64,
-        @field_syms[..],
+        @field_symbols[..],
         @row_contracts[..],
-        @runtime_args[..],
+        @runtime_arguments[..],
         @enclosing[..],
         10u32,
-        @orig_args[..],
-        @mutable rt_plans[..],
-        @mutable new_args[..]
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable dispatch_arguments[..4]
     );
-    assert_true(p_rt.kind == |dl|::REWRITE_RUNTIME_DISPATCH && p_rt.new_arg_count == 5u64);
-    assert_true(new_args[0] == 10u64 && new_args[1] == 900u64 && new_args[2] == 77u64);
-    assert_true(new_args[3] == 40u64 && new_args[4] == 41u64);
+    assert_true(short_plan.kind == |dl|::REWRITE_ERROR && short_plan.new_argument_count == 0u64);
+    assert_true(dispatch_arguments[0] == 91u64 && dispatch_arguments[1] == 92u64 && dispatch_arguments[2] == 93u64 && dispatch_arguments[3] == 94u64);
+    let runtime_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        2u64,
+        @field_symbols[..],
+        @row_contracts[..],
+        @runtime_arguments[..],
+        @enclosing[..],
+        10u32,
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable dispatch_arguments[..]
+    );
+    assert_true(runtime_plan.kind == |dl|::REWRITE_RUNTIME_DISPATCH && runtime_plan.new_argument_count == 5u64);
+    assert_true(dispatch_arguments[0] == 10u64 && dispatch_arguments[1] == 900u64 && dispatch_arguments[2] == 77u64);
+    assert_true(dispatch_arguments[3] == 40u64 && dispatch_arguments[4] == 41u64);
+    mutable larger_output: [u64; 6];
+    larger_output[5] = 96u64;
+    let larger_plan: |dl|::CallRewritePlan = |dl|::plan_call_rewrite(
+        @type_references[..],
+        @parameters[..],
+        @roster[..],
+        2u64,
+        @field_symbols[..],
+        @row_contracts[..],
+        @runtime_arguments[..],
+        @enclosing[..],
+        10u32,
+        @ordinary_arguments[..],
+        @mutable runtime_plans[..],
+        @mutable larger_output[..]
+    );
+    assert_true(larger_plan.kind == |dl|::REWRITE_RUNTIME_DISPATCH && larger_plan.new_argument_count == 5u64);
+    assert_true(larger_output[4] == 41u64 && larger_output[5] == 96u64);
 }
 
 public machine test_dispatch_machine_layout_single_and_multi_row()
