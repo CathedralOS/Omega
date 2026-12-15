@@ -1971,24 +1971,32 @@ public machine decode_proof_evidence_envelope(
 // Shared signature, result, crash-route, and reach decoders
 // =========================================================================
 
-machine decode_value_declaration(
+public data ScalarDeclaration [copy] {
+    status: u8;
+    identity: u64;
+    scalar_type: |places|::ScalarTypeWire;
+}
+
+public machine decode_value_declaration(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> |wire|::ReadU64Result {
-    let value_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match value_id.status != |codec|::CODEC_OK {
-        true -> |wire|::ReadU64Result { status: value_id.status, value: 0u64 },
-        false -> {
-            let scalar_type: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-            match scalar_type.status != |codec|::CODEC_OK {
-                true -> |wire|::ReadU64Result { status: scalar_type.status, value: 0u64 },
-                false -> {
-                    let qualification_set: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match qualification_set.status != |codec|::CODEC_OK {
-                        true -> |wire|::ReadU64Result { status: qualification_set.status, value: 0u64 },
-                        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: value_id.value }
-                    }
-                }
+) -> ScalarDeclaration {
+    let identity: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition identity.status == |codec|::CODEC_OK {
+        false -> ScalarDeclaration { status: identity.status, .. },
+        true -> {
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
+            let status: u8 = match scalar.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u64(reader, bytes).status,
+                false -> scalar.status
+            };
+            match status == |codec|::CODEC_OK {
+                true -> ScalarDeclaration {
+                        status: status,
+                        identity: identity.value,
+                        scalar_type: scalar.value
+                    },
+                false -> ScalarDeclaration { status: status, .. }
             }
         }
     }
@@ -2004,7 +2012,7 @@ machine decode_value_declarations_loop(
     match remaining_declarations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let declaration_result: |wire|::ReadU64Result = decode_value_declaration(reader, bytes);
+            let declaration_result: ScalarDeclaration = decode_value_declaration(reader, bytes);
             match declaration_result.status != |codec|::CODEC_OK {
                 true -> declaration_result.status,
                 false -> decode_value_declarations_loop(reader, bytes, remaining_declarations - 1u64)
@@ -2013,7 +2021,7 @@ machine decode_value_declarations_loop(
     }
 }
 
-machine decode_value_declarations_list(
+public machine decode_value_declarations_list(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     min_element_bytes: u64
@@ -2315,11 +2323,11 @@ machine decode_machine_result(
             },
         tag_result.value == MACHINE_RESULT_UNIT -> empty_result,
         tag_result.value == MACHINE_RESULT_SCALAR -> {
-            let declaration_result: |wire|::ReadU64Result = decode_value_declaration(reader, bytes);
+            let declaration_result: ScalarDeclaration = decode_value_declaration(reader, bytes);
             MachineResultSummary {
                 status: declaration_result.status,
                 tag: MACHINE_RESULT_SCALAR,
-                scalar_id: declaration_result.value,
+                scalar_id: declaration_result.identity,
                 structural_place_id: 0u64,
                 structural_type_id: 0u64
             }

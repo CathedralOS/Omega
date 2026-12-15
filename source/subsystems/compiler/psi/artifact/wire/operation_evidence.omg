@@ -8,6 +8,7 @@ use {wire}/digest_encoder.omg as digest;
 use {wire}/record_views.omg as views;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/places.omg;
 use callable_and_contract_catalog.omg as contracts;
 use loading_and_sections.omg as loading;
 
@@ -204,6 +205,16 @@ data ProbeResult [copy] {
     exhausted: bool;
 }
 
+machine identity_hash(
+    owner: u64,
+    identity: u64
+) -> u64 {
+    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u64(@mutable hash, owner);
+    |fnv|::fnv1a_u64(@mutable hash, identity);
+    |fnv|::fnv1a_finish(hash)
+}
+
 // Insertion and execution-site lookup must follow the same probe chain.
 // A full-table miss at lookup is ordinary. A budget refusal is not.
 machine bucket(
@@ -213,13 +224,10 @@ machine bucket(
     machine_local: bool,
     work: @mutable |loading|::LoadAccount
 ) -> ProbeResult {
-    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-    |fnv|::fnv1a_u64(@mutable hash, owner);
-    |fnv|::fnv1a_u64(@mutable hash, identity);
     let capacity: u64 = slots.length;
     transition {
         capacity == 0 -> ProbeResult { index: capacity, exhausted: false },
-        _ -> probe(slots, owner, identity, machine_local, |fnv|::fnv1a_finish(hash) % capacity, capacity, work)
+        _ -> probe(slots, owner, identity, machine_local, identity_hash(owner, identity) % capacity, capacity, work)
     }
 
     machine probe(
@@ -263,6 +271,7 @@ public data IntegerSite [copy] {
 public data GoalLink [copy] {
     start: u64;
     site: IntegerSite;
+    previous: u64;
 }
 
 // One bit per indexed seal. Two execution operands claiming the same
@@ -272,12 +281,144 @@ public data GoalLink [copy] {
 public data SiteMatches {
     owner: u64;
     matched: u64;
+    goal_head: u64;
+    duplicate_value: bool;
     seen: [u64; 128];
     operations: [|prefix|::IdentitySlot; 4096];
     sealed: [bool; 4096];
     ambiguous: bool;
     work: |loading|::LoadAccount;
     exhausted: bool;
+}
+
+// The Rust receiver builds SortedValueTypes from machine parameters,
+// ordinary block parameters and scalar results. IDs may be sparse and
+// declarations can follow uses. Retain one machine's index until its
+// contract (which contains the parameters) has been decoded.
+public data ValueSlot [copy] {
+    owner: u64;
+    identity: u64;
+    sign: u8;
+    width: u16;
+}
+
+machine value_slot(
+    values: @[ValueSlot],
+    sites: @mutable SiteMatches,
+    identity: u64
+) -> u64 {
+    let capacity: u64 = values.length;
+    match capacity == 0 {
+        true -> capacity,
+        false -> {
+            let start: u64 = identity_hash(sites.owner, identity) % capacity;
+            probe(values, sites, identity, start, capacity)
+        }
+    }
+
+    machine probe(
+        values: @[ValueSlot],
+        sites: @mutable SiteMatches,
+        identity: u64,
+        index: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || index >= values.length -> values.length,
+            !charge(@mutable sites.work, 1) -> {
+                sites.exhausted = true;
+                values.length
+            },
+            values[index].owner != sites.owner || values[index].identity == identity -> index,
+            _ -> {
+                let next: u64 = match index + 1 == values.length {
+                    true -> 0,
+                    false -> index + 1
+                };
+                probe(values, sites, identity, next, remaining - 1)
+            }
+        }
+    }
+}
+
+public machine declare_value(
+    values: @mutable [ValueSlot],
+    sites: @mutable SiteMatches,
+    identity: u64,
+    scalar: |places|::ScalarTypeWire
+) {
+    transition {
+        sites.owner == 0 || values.length == 0 || sites.exhausted || sites.duplicate_value -> {},
+        _ -> {
+            let index: u64 = value_slot(@values[..], sites, identity);
+            transition {
+                index >= values.length -> {
+                    sites.exhausted = true;
+                },
+                values[index].owner == sites.owner -> {
+                    sites.duplicate_value = true;
+                },
+                _ -> {
+                    let sign: u8 = match scalar.tag == |places|::SCALAR_INTEGER {
+                        true -> scalar.sub_tag,
+                        false -> 0
+                    };
+                    values[index] = ValueSlot {
+                        owner: sites.owner,
+                        identity: identity,
+                        sign: sign,
+                        width: scalar.width_bits
+                    };
+                }
+            }
+        }
+    }
+}
+
+// Link only this machine's matched goals. A machine with no such goal
+// requires no lookup and never scans another machine's seals.
+public machine bind_operands(
+    values: @[ValueSlot],
+    sites: @mutable SiteMatches,
+    goals: @[GoalLink],
+    remaining: u64
+)
+    terminates by remaining
+{
+    let head: u64 = sites.goal_head;
+    transition {
+        head == 0 || sites.exhausted || sites.ambiguous -> {},
+        head > goals.length || remaining == 0 || sites.duplicate_value -> {
+            sites.ambiguous = true;
+        },
+        _ -> {
+            let link: GoalLink = goals[head - 1];
+            let left: u64 = value_slot(values, sites, link.site.left);
+            let right: u64 = value_slot(values, sites, link.site.right);
+            transition {
+                left >= values.length || right >= values.length -> {
+                    sites.ambiguous = true;
+                },
+                !same_carrier(values[left], sites.owner, link.site) || !same_carrier(values[right], sites.owner, link.site) -> {
+                    sites.ambiguous = true;
+                },
+                _ -> {
+                    sites.goal_head = link.previous;
+                    bind_operands(values, sites, goals, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine same_carrier(
+        value: ValueSlot,
+        owner: u64,
+        site: IntegerSite
+    ) -> bool {
+        value.owner == owner && value.sign == site.sign && value.width == site.width
+    }
 }
 
 // Machine bodies arrive in strictly increasing ID order. An operation
