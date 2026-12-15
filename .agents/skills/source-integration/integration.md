@@ -194,3 +194,8 @@ For a one-based local ID guarded by `id > start`, alpha.5 could prove
 `(id - 1) - start` but lost the lower bound in `id - start - 1`. Convert
 to the zero-based table index before subtracting the owner offset. Verify
 that removing the guard still refuses and keep exact arithmetic.
+
+For record parameters, check the field carriers as well as the record ID.
+Rust emits separate address and u64 declarations for the linear Extent.
+The image and initial storage parameters share the record and have distinct
+identities. An inline carrier must match the field's wire kind and width.
