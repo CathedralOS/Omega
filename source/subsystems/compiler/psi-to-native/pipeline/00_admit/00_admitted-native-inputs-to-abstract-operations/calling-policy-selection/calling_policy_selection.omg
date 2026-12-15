@@ -262,30 +262,38 @@ machine resolve_shape_path_bottom_up(
                                         }
                                     }
                                 },
-                                false -> {
-                                    let first_field: u64 = shape_node.element_or_first_field;
-                                    let record_field_count: u64 = shape_node.field_count;
-                                    match first_field > field_count || record_field_count > field_count - first_field {
-                                        true -> ShapePathSummary {
+                                false ->
+                                    match shape_node.shape_class == SHAPE_CLASS_RECORD {
+                                        false -> ShapePathSummary {
                                                 status_code: SHAPE_PATH_OUT_OF_RANGE,
                                                 path_depth: 0u64,
                                                 first_step_ordinal: 0u64
                                             },
-                                        false ->
-                                            scan_record_fields_bottom_up(
-                                                fields,
-                                                field_count,
-                                                resolved,
-                                                current_shape_index,
-                                                first_field,
-                                                first_field + record_field_count,
-                                                first_field,
-                                                0u64,
-                                                0u64,
-                                                0u64
-                                            )
+                                        true -> {
+                                            let first_field: u64 = shape_node.element_or_first_field;
+                                            let record_field_count: u64 = shape_node.field_count;
+                                            match first_field > field_count || record_field_count > field_count - first_field {
+                                                true -> ShapePathSummary {
+                                                        status_code: SHAPE_PATH_OUT_OF_RANGE,
+                                                        path_depth: 0u64,
+                                                        first_step_ordinal: 0u64
+                                                    },
+                                                false ->
+                                                    scan_record_fields_bottom_up(
+                                                        fields,
+                                                        field_count,
+                                                        resolved,
+                                                        current_shape_index,
+                                                        first_field,
+                                                        first_field + record_field_count,
+                                                        first_field,
+                                                        0u64,
+                                                        0u64,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
                 }
@@ -318,7 +326,7 @@ public machine resolve_shape_path(
     requires field_count <= 8u64
     requires root_shape_index <= 8u64
 {
-    transition root_shape_index >= shape_count {
+    transition root_shape_index >= shape_count || target_shape_index >= shape_count {
         true -> {
             ShapePathSummary {
                 status_code: SHAPE_PATH_OUT_OF_RANGE,
@@ -862,9 +870,32 @@ public data SortedAbiIndexEntry [copy] {
 }
 
 public data SortedAbiInsertResult [copy] {
+    ok: bool;
     found_existing: bool;
     existing_row_index: u64;
     entry_count: u64;
+}
+
+machine abi_entries_strictly_sorted(
+    entries: @[SortedAbiIndexEntry],
+    entry_count: u64,
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length && idx <= entry_count
+    terminates by entry_count - idx
+{
+    match idx < entry_count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> abi_entries_strictly_sorted(entries, entry_count, idx + 1u64),
+                true ->
+                    match entries[idx - 1u64].abi_identifier < entries[idx].abi_identifier {
+                        true -> abi_entries_strictly_sorted(entries, entry_count, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
 }
 
 machine lower_bound_abi_index(
@@ -924,30 +955,43 @@ public machine lookup_or_insert_calling_abi_index(
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
 {
-    let found_index: u64 = lower_bound_abi_index(entries, entry_count, abi_identifier);
-    match found_index < entry_count && entries[found_index].abi_identifier == abi_identifier {
-        true -> SortedAbiInsertResult {
-                found_existing: true,
-                existing_row_index: entries[found_index].row_index,
+    match abi_entries_strictly_sorted(@entries[..], entry_count, 0u64) {
+        false -> SortedAbiInsertResult {
+                ok: false,
+                found_existing: false,
+                existing_row_index: 0u64,
                 entry_count: entry_count
             },
-        false ->
-            match entry_count < entries.length {
-                false -> SortedAbiInsertResult {
-                        found_existing: false,
-                        existing_row_index: 0u64,
+        true -> {
+            let found_index: u64 = lower_bound_abi_index(entries, entry_count, abi_identifier);
+            match found_index < entry_count && entries[found_index].abi_identifier == abi_identifier {
+                true -> SortedAbiInsertResult {
+                        ok: true,
+                        found_existing: true,
+                        existing_row_index: entries[found_index].row_index,
                         entry_count: entry_count
                     },
-                true -> {
-                    shift_right(entries, entry_count, found_index);
-                    entries[found_index] = SortedAbiIndexEntry { abi_identifier: abi_identifier, row_index: next_row_index };
-                    SortedAbiInsertResult {
-                        found_existing: false,
-                        existing_row_index: 0u64,
-                        entry_count: entry_count + 1u64
+                false ->
+                    match entry_count < entries.length {
+                        false -> SortedAbiInsertResult {
+                                ok: false,
+                                found_existing: false,
+                                existing_row_index: 0u64,
+                                entry_count: entry_count
+                            },
+                        true -> {
+                            shift_right(entries, entry_count, found_index);
+                            entries[found_index] = SortedAbiIndexEntry { abi_identifier: abi_identifier, row_index: next_row_index };
+                            SortedAbiInsertResult {
+                                ok: true,
+                                found_existing: false,
+                                existing_row_index: 0u64,
+                                entry_count: entry_count + 1u64
+                            }
+                        }
                     }
-                }
             }
+        }
     }
 
     machine shift_right(
@@ -975,6 +1019,11 @@ public machine contains_calling_abi_index(
 ) -> bool
     requires entry_count <= entries.length
 {
-    let found_index: u64 = lower_bound_abi_index(entries, entry_count, abi_identifier);
-    found_index < entry_count && entries[found_index].abi_identifier == abi_identifier
+    match abi_entries_strictly_sorted(entries, entry_count, 0u64) {
+        false -> false,
+        true -> {
+            let found_index: u64 = lower_bound_abi_index(entries, entry_count, abi_identifier);
+            found_index < entry_count && entries[found_index].abi_identifier == abi_identifier
+        }
+    }
 }
