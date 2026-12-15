@@ -32,6 +32,7 @@ public const SCALAR_OP_BIT_AND: u64 = 9u64;
 public const SCALAR_OP_BIT_OR: u64 = 10u64;
 public const SCALAR_OP_EXACT_SHL: u64 = 11u64;
 public const SCALAR_OP_WRAP_SHL: u64 = 12u64;
+public const SCALAR_OP_IEEE_BITS: u64 = 13u64;
 
 public const LOWER_MATH_LITERAL: u64 = 1u64;
 public const LOWER_MATH_VALUE: u64 = 2u64;
@@ -46,8 +47,11 @@ public const LOWER_REM: u64 = 10u64;
 public const LOWER_BITWISE: u64 = 11u64;
 public const LOWER_EXACT_SHIFT: u64 = 12u64;
 public const LOWER_WRAP_SHIFT: u64 = 13u64;
+public const LOWER_FIRST_PROJECTION: u64 = 14u64;
 
 public data IeeeFloatParts [copy] {
+    // Raw identity survives even when two literals have the same meaning.
+    raw_bits: u64;
     meaning_tag: u64;
     is_neg: bool;
     magnitude: u64;
@@ -64,6 +68,7 @@ public data FloatExactParams [copy] {
 }
 
 machine classify_ieee_fields(
+    raw_bits: u64,
     sign: bool,
     exp_all_ones: bool,
     frac_nonzero: bool,
@@ -72,11 +77,26 @@ machine classify_ieee_fields(
     transition exp_all_ones {
         true -> {
             transition frac_nonzero {
-                true -> IeeeFloatParts { meaning_tag: MEANING_NAN, is_neg: false, magnitude: 0u64 },
+                true -> IeeeFloatParts {
+                        raw_bits: raw_bits,
+                        meaning_tag: MEANING_NAN,
+                        is_neg: false,
+                        magnitude: 0u64
+                    },
                 false -> {
                     transition sign {
-                        true -> IeeeFloatParts { meaning_tag: MEANING_NEG_INF, is_neg: true, magnitude: 0u64 },
-                        false -> IeeeFloatParts { meaning_tag: MEANING_POS_INF, is_neg: false, magnitude: 0u64 }
+                        true -> IeeeFloatParts {
+                                raw_bits: raw_bits,
+                                meaning_tag: MEANING_NEG_INF,
+                                is_neg: true,
+                                magnitude: 0u64
+                            },
+                        false -> IeeeFloatParts {
+                                raw_bits: raw_bits,
+                                meaning_tag: MEANING_POS_INF,
+                                is_neg: false,
+                                magnitude: 0u64
+                            }
                     }
                 }
             }
@@ -85,11 +105,26 @@ machine classify_ieee_fields(
             transition mag == 0u64 {
                 true -> {
                     transition sign {
-                        true -> IeeeFloatParts { meaning_tag: MEANING_NEG_ZERO, is_neg: true, magnitude: 0u64 },
-                        false -> IeeeFloatParts { meaning_tag: MEANING_FINITE, is_neg: false, magnitude: 0u64 }
+                        true -> IeeeFloatParts {
+                                raw_bits: raw_bits,
+                                meaning_tag: MEANING_NEG_ZERO,
+                                is_neg: true,
+                                magnitude: 0u64
+                            },
+                        false -> IeeeFloatParts {
+                                raw_bits: raw_bits,
+                                meaning_tag: MEANING_FINITE,
+                                is_neg: false,
+                                magnitude: 0u64
+                            }
                     }
                 },
-                false -> IeeeFloatParts { meaning_tag: MEANING_FINITE, is_neg: sign, magnitude: mag }
+                false -> IeeeFloatParts {
+                        raw_bits: raw_bits,
+                        meaning_tag: MEANING_FINITE,
+                        is_neg: sign,
+                        magnitude: mag
+                    }
             }
         }
     }
@@ -102,7 +137,7 @@ public machine classify_ieee_f32_literal(
     let exp_all_ones: bool = ((bits >> 23u64) & 255u64) == 255u64;
     let frac_nonzero: bool = (bits & 8388607u64) != 0u64;
     let mag: u64 = bits & 2147483647u64;
-    classify_ieee_fields(sign, exp_all_ones, frac_nonzero, mag)
+    classify_ieee_fields(bits & 4294967295u64, sign, exp_all_ones, frac_nonzero, mag)
 }
 
 public machine classify_ieee_f64_literal(
@@ -112,7 +147,7 @@ public machine classify_ieee_f64_literal(
     let exp_all_ones: bool = ((bits >> 52u64) & 2047u64) == 2047u64;
     let frac_nonzero: bool = (bits & 4503599627370495u64) != 0u64;
     let mag: u64 = bits & 9223372036854775807u64;
-    classify_ieee_fields(sign, exp_all_ones, frac_nonzero, mag)
+    classify_ieee_fields(bits, sign, exp_all_ones, frac_nonzero, mag)
 }
 
 public machine canonicalize_ieee_comparison(
@@ -161,9 +196,10 @@ public machine classify_scalar_lowering(
     is_signed: bool,
     computational_fixed: bool
 ) -> u64 {
-    transition op_kind == SCALAR_OP_LITERAL {
-        true -> LOWER_MATH_LITERAL,
-        false -> {
+    transition {
+        op_kind == SCALAR_OP_IEEE_BITS -> LOWER_FIRST_PROJECTION,
+        op_kind == SCALAR_OP_LITERAL -> LOWER_MATH_LITERAL,
+        _ -> {
             transition op_kind == SCALAR_OP_VALUE {
                 true -> LOWER_MATH_VALUE,
                 false -> {

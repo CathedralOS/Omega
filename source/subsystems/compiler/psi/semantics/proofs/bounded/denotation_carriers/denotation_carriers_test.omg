@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -46,6 +45,20 @@ public machine test_ieee_f32_and_f64_literal_classification()
     assert_true(d_nzero.meaning_tag == |dc|::MEANING_NEG_ZERO);
     let d_pinf: |dc|::IeeeFloatParts = |dc|::classify_ieee_f64_literal(9218868437227405312u64);
     assert_true(d_pinf.meaning_tag == |dc|::MEANING_POS_INF);
+}
+
+public machine test_float_bits_keep_raw_identity()
+    satisfies BoundedDenotationCarriersTests::run
+    crashes? Trap
+{
+    let signaling: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(0x7f800001u64);
+    let quiet: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(0x7fc00001u64);
+    assert_true(signaling.meaning_tag == |dc|::MEANING_NAN && signaling.meaning_tag == quiet.meaning_tag);
+    assert_true(signaling.raw_bits == 0x7f800001u64 && quiet.raw_bits == 0x7fc00001u64);
+    let wide: |dc|::IeeeFloatParts = |dc|::classify_ieee_f64_literal(0xfff8000000000042u64);
+    assert_true(wide.meaning_tag == |dc|::MEANING_NAN && wide.raw_bits == 0xfff8000000000042u64);
+    assert_true(|dc|::classify_ieee_f64_literal(0x8000000000000000u64).raw_bits == 0x8000000000000000u64);
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_IEEE_BITS, false, true) == |dc|::LOWER_FIRST_PROJECTION);
 }
 
 public machine test_ieee_comparison_and_transport_gating()

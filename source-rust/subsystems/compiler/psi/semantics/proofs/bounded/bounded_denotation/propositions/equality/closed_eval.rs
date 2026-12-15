@@ -60,6 +60,26 @@ impl Denotation {
             return Ok(None);
         };
         *rem = r;
+        // A substituted float literal is a definition whose body is a
+        // pair. The kernel reduces its first projection definitionally, so
+        // reflexivity suffices. An open value or a meaning alone cannot fold.
+        if let Term::Fst { pair } = *self.arena.get_ref(term)
+            && let Term::Constant { declaration, .. } = *self.arena.get_ref(pair)
+            && let Some(body) = self
+                .declarations
+                .get(declaration as usize)
+                .and_then(|d| d.body)
+            && let Term::Pair { first, .. } = *self.arena.get_ref(body)
+            && self.has_closed_math_value(first)
+        {
+            let carrier = self.integer_constant()?;
+            return Ok(Some(Equation {
+                carrier,
+                from: term,
+                to: first,
+                evidence: self.refl(carrier, first),
+            }));
+        }
         let orig_ref = self.arena.get_ref(term);
         let children_info = Self::term_children(orig_ref);
         let apply_parts = match *orig_ref {

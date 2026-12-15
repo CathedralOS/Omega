@@ -73,6 +73,78 @@ public machine test_simplify_two_expr_and_pick_split_atom()
     require_true(|et|::pick_two_split_atom(@a, @ctx[..], 1u32, eq_y_one) == y);
 }
 
+public machine test_substitution_preserves_raw_float_projection()
+    satisfies EqualityTransportTests::run
+    crashes? Trap
+{
+    mutable a: |et|::TransportArena;
+    |et|::arena_init(@mutable a);
+    let source: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_ATOM,
+            carrier: |et|::CARRIER_FLOAT,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let projected: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_FST,
+            carrier: |et|::CARRIER_INT,
+            a: source,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let raw: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_INT_LIT,
+            carrier: |et|::CARRIER_INT,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 2143289345i64
+        }
+    );
+    let meaning: u32 = a.two_zero;
+    let literal: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_FLOAT_LITERAL,
+            carrier: |et|::CARRIER_FLOAT,
+            a: raw,
+            b: meaning,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let res: |et|::RewritePair = |et|::replacement_context(@mutable a, projected, source, literal, 1u32);
+    require_true(res.ok && |et|::closed_float_bits(@a, res.rewritten) == raw);
+    require_true(|et|::closed_float_bits(@a, projected) == |et|::INVALID_U32);
+    require_true(|et|::closed_float_bits(@a, res.context) == |et|::INVALID_U32);
+    let hole: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_VAR, carrier: |et|::CARRIER_FLOAT, a: 1u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let expected: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_FST,
+            carrier: |et|::CARRIER_INT,
+            a: hole,
+            b: 0u32,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    require_true(res.context == expected);
+    let erased: |et|::RewritePair = |et|::replacement_context(@mutable a, projected, source, meaning, 0u32);
+    require_true(|et|::closed_float_bits(@a, erased.rewritten) == |et|::INVALID_U32);
+}
+
 public machine test_replacement_context_binder_depth_shift()
     satisfies EqualityTransportTests::run
     crashes? Trap

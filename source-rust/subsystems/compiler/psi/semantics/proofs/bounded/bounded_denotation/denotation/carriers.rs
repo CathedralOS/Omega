@@ -129,7 +129,7 @@ impl Denotation {
         let format = value.format();
         let float_carrier = self.carrier(ScalarType::IeeeFloat(format))?;
         let (raw_bits, _) = Self::ieee_float_literal_parts(value);
-        let raw_bits_term = self.binary_term(false, raw_bits)?;
+        let raw_bits_term = self.math_literal(BigInt::from_u128(raw_bits))?;
         let meaning_term = self.ieee_literal_meaning_term(value)?;
         let body = self.pair(raw_bits_term, meaning_term);
         let literal_position = self.position()?;
@@ -994,6 +994,17 @@ impl Denotation {
                 self.math_literal(value)?
             } else {
                 match cur {
+                    // The float carrier is (raw bits, meaning). Only the
+                    // first projection retains zero signs and NaN payloads.
+                    ScalarTerm::IeeeFloatBits { format, operand } => {
+                        if operand.scalar_type() != ScalarType::IeeeFloat(*format) {
+                            return Err(BoundedDenotationError::Unsupported(
+                                "float bits source type",
+                            ));
+                        }
+                        let pair = self.scalar_term(operand)?;
+                        self.fst(pair)
+                    }
                     ScalarTerm::Value {
                         id,
                         scalar_type: ScalarType::Integer(src),

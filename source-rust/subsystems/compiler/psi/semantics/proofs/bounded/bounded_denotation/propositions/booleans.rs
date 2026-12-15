@@ -890,6 +890,7 @@ impl Denotation {
     ) -> Option<(TermRebuildKind, [TermHandle; 4], usize, bool)> {
         let z = TermHandle::invalid();
         Some(match *orig {
+            Term::Fst { pair } => (TermRebuildKind::Fst, [pair, z, z, z], 1, false),
             Term::Apply {
                 function: a,
                 argument: b,
@@ -930,6 +931,7 @@ impl Denotation {
             return orig_h;
         }
         let built = match kind {
+            TermRebuildKind::Fst => Term::Fst { pair: c[0] },
             TermRebuildKind::Apply => Term::Apply {
                 function: c[0],
                 argument: c[1],
@@ -1030,6 +1032,7 @@ impl Denotation {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TermRebuildKind {
+    Fst,
     Apply,
     Id,
     Pi,
