@@ -23,6 +23,7 @@ use crate::{Discharged, goal, refusal};
 pub(crate) fn check<'a>(
     machine: &Machine<'_, 'a>,
     tables: &mut MachineTables,
+    release_proofs: bool,
     mut decided: Option<&mut [Option<Checked<Discharged>>]>,
     mut counterexamples: Option<&mut Vec<(ObligationId, crate::prove::OrderCounterexample)>>,
     activity: &mut crate::ProofSearchActivity,
@@ -72,7 +73,7 @@ pub(crate) fn check<'a>(
                             } => {
                                 let cached = arrivals.get_mut(slot)?.take()?;
                                 Discharged::ProofEvidence(Box::new(
-                                    cached.into_evidence(assumptions, axioms),
+                                    cached.into_evidence(assumptions, axioms)?,
                                 ))
                             }
                             SavedJoinVerdict::Inline(discharged) => discharged,
@@ -150,6 +151,7 @@ pub(crate) fn check<'a>(
         },
     }
     let from_outcome = |outcome: crate::ArrivalOutcome| match outcome {
+        crate::ArrivalOutcome::Verified => JoinVerdict::Discharged(Discharged::Verified),
         crate::ArrivalOutcome::Evidence(evidence) => {
             JoinVerdict::Discharged(Discharged::ProofEvidence(Box::new(evidence)))
         }
@@ -219,6 +221,7 @@ pub(crate) fn check<'a>(
             target: BlockId,
             point: ProgramPoint,
             formed: Checked<Proposition>,
+            is_identity: bool,
             target_can_weaken: bool,
         }
 
@@ -273,6 +276,7 @@ pub(crate) fn check<'a>(
                 target,
                 point,
                 formed,
+                is_identity,
                 target_can_weaken,
             };
             if is_identity {
@@ -287,6 +291,17 @@ pub(crate) fn check<'a>(
             crate::ArrivalDisposition::ReturnAndCache
         } else {
             crate::ArrivalDisposition::ReturnOnce
+        };
+
+        // A later round can fall below the parallel threshold. Retain the
+        // same scalar dependencies in both paths. Mixed identity verdicts
+        // still need each proof until the whole conjunction succeeds.
+        let scalar_disposition = if release_proofs {
+            crate::ArrivalDisposition::VerifyOnly {
+                cache: any_weakenable,
+            }
+        } else {
+            disposition
         };
 
         let mut record_outcome = |slot: usize,
@@ -403,7 +418,7 @@ pub(crate) fn check<'a>(
                                 crate::discharge::ArrivalSlot {
                                     verified_arrivals,
                                     slot: item.slot,
-                                    disposition,
+                                    disposition: scalar_disposition,
                                     diagnose: want_diagnose && !item.target_can_weaken,
                                 },
                                 want_counterexamples.then_some(&mut local_counterexamples),
@@ -497,7 +512,11 @@ pub(crate) fn check<'a>(
                             crate::discharge::ArrivalSlot {
                                 verified_arrivals: &machine.plan.verified_arrivals,
                                 slot: item.slot,
-                                disposition,
+                                disposition: if item.is_identity {
+                                    disposition
+                                } else {
+                                    scalar_disposition
+                                },
                                 diagnose: want_diagnose && !item.target_can_weaken,
                             },
                             counterexamples.as_deref_mut(),

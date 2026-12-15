@@ -161,9 +161,19 @@ fn check_prepared_machine(
     // before using them downstream (`fact_validity.md`).
     monitor.set_subphase("check_joins", tables.knowledge.len());
     let mut counterexamples = Vec::new();
+    let release_proofs = matches!(
+        retention,
+        DischargeRetention::ReleaseProofEvidence {
+            fact_accounting: crate::FactAccountingMode::Disabled,
+            ..
+        }
+    );
     let (_weakened_joins, reusable_knowledge) = prepared.check_joins(
         tables,
-        Some(&mut decided),
+        Some(super::preparation::JoinDecisions {
+            verdicts: &mut decided,
+            release_proofs,
+        }),
         Some(&mut counterexamples),
         unreached,
         law_instances,
@@ -171,13 +181,7 @@ fn check_prepared_machine(
         activity,
     )?;
     monitor.set_subphase("loans", tables.knowledge.len());
-    if matches!(
-        retention,
-        DischargeRetention::ReleaseProofEvidence {
-            fact_accounting: crate::FactAccountingMode::Disabled,
-            ..
-        }
-    ) {
+    if release_proofs {
         for slot in &mut decided {
             if matches!(slot, Some(Ok(Discharged::ProofEvidence(_)))) {
                 *slot = Some(Ok(Discharged::Verified));
