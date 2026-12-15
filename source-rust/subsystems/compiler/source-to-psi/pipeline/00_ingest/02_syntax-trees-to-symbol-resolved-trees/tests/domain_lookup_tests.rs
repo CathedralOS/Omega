@@ -44,6 +44,36 @@ fn resolve_source(source_text: &str) -> crate::source_resolved::SymbolResolvedTr
     resolve_result(source_text).unwrap_or_else(|errors| panic!("resolve failed: {errors:?}"))
 }
 
+#[test]
+fn data_and_domain_cleanup_select_the_machine_declaration() {
+    let program = resolve_source(
+        "data Lease dropped by release { mark: u32; }
+         data Guard { mark: u32; }
+         domain Guard::Held dropped by unlock;
+         machine release(lease: Lease) {}
+         machine unlock(guard: Guard) {}",
+    );
+    let data_cleanup = program
+        .data_definitions
+        .iter()
+        .find_map(|data| data.cleanup_selection.as_ref())
+        .expect("Lease cleanup");
+    let domain_cleanup = program
+        .domain_definitions
+        .iter()
+        .find_map(|domain| domain.cleanup_selection.as_ref())
+        .expect("Held cleanup");
+    for (selection, expected) in [(data_cleanup, "release"), (domain_cleanup, "unlock")] {
+        let machine = program
+            .machines
+            .by_symbol(selection.symbol)
+            .expect("cleanup machine");
+        assert_eq!(program.symbols.name(machine.symbol), expected);
+        let entry = program.machine_state_handles(machine.states)[0];
+        assert_ne!(program.machine_state(entry).symbol, selection.symbol);
+    }
+}
+
 fn fact_domain(program: &crate::source_resolved::SymbolResolvedTrees) -> SymbolHandle {
     let data = program
         .data_definitions

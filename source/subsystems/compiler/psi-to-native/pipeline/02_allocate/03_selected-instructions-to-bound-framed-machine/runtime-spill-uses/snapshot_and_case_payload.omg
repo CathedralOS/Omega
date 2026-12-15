@@ -184,7 +184,7 @@ public machine snapshot_copy_source_use(
         true -> {
             let copy_inst: SpillBlockInst = insts[copy_index];
             let ostart: u64 = copy_inst.operands_start as u64;
-            match copy_inst.operands_len == 5u32 {
+            match copy_inst.kind == SNAP_KIND_COPY_BYTES && copy_inst.operands_len == 5u32 && ostart <= operands.length && 5u64 <= operands.length - ostart {
                 false -> unsupported,
                 true -> {
                     let p0: u64 = index_in_bounds(ostart, 0u64, operands.length);
@@ -474,7 +474,8 @@ public machine case_payload_address_corresponds(
                             let lstart: u64 = load.operands_start as u64;
                             let lp0: u64 = index_in_bounds(lstart, 0u64, operands.length);
                             let lp1: u64 = index_in_bounds(lstart, 1u64, operands.length);
-                            match access_ok && is_clean_edge_instruction(load, edge) && load.operands_len == 2u32 && lp0 < operands.length && lp1 < operands.length {
+                            match access_ok && load.kind == SNAP_KIND_LOAD && is_clean_edge_instruction(load, edge) && load.operands_len == 2u32
+                                    && lp0 < operands.length && lp1 < operands.length {
                                 false -> false,
                                 true -> {
                                     let ptr_op: SpillInstOperand = operands[lp0];

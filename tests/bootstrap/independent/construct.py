@@ -1362,6 +1362,7 @@ CLI_DEPENDENCIES = {
     'application_source_to_native': (
         'syntax_trees_text', 'build_inputs_build_execution_inputs', 'build_inputs_import_resolution',
         'backend_target', 'canonical_native_pipeline', 'checked_program_to_psi', 'compiler_source_to_psi', 'native_driver_saved_psi_to_native',
+        'compiler_foundation', 'source_admission', 'psi_application_identity',
         'psi_artifact_codec',
         'build_inputs_package_selection_and_generated', 'compiler_driver_entry_targets_and_contracts',
         'psi_verify', 'wire',

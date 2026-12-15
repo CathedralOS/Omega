@@ -217,6 +217,16 @@ public machine test_check_multiblock_cfg_positive_and_negative()
     |checker|::check_lowered_program(@prog_ok, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict) && verdict.checked_block_count == 4u32);
 
+    require_ok(verdict.value_has_bounds[3] && verdict.value_min[3] == 11 && verdict.value_max[3] == 22);
+    // Every arrival must carry a bounded value in the parameter's own type.
+    prog_ok.insts[1].type_id = |tside|::TYPE_U8;
+    |checker|::check_lowered_program(@prog_ok, @typed, @mutable verdict);
+    require_ok(!verdict.value_has_bounds[3]);
+    prog_ok.insts[1].type_id = |tside|::TYPE_U64;
+    prog_ok.blocks[2].term_val_a = |lpir|::VALUE_NONE;
+    |checker|::check_lowered_program(@prog_ok, @typed, @mutable verdict);
+    require_ok(!verdict.value_has_bounds[3]);
+
     // Negative: non-boolean branch condition refused fail-closed.
     mutable prog_bad_cond: |lpir|::LoweredProgram;
     |lpir|::init_lowered_program(@mutable prog_bad_cond);

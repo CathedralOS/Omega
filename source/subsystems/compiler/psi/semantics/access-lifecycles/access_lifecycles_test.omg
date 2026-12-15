@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -304,7 +303,7 @@ machine view_content_dfs_and_storage_roles_test()
         200u32,
         @domains[..]
     ));
-    // Run owner on View must fail.
+    // Run owner on View must fail; unknown op >= 4 must fail closed.
     assert_true(!|access_lifecycles|::validate_storage_roles(
         |access_lifecycles|::OP_VIEW,
         true,
@@ -319,6 +318,7 @@ machine view_content_dfs_and_storage_roles_test()
         200u32,
         @domains[..]
     ));
+    assert_true(!|access_lifecycles|::validate_storage_roles(4u8, false, false, 0u32, 10u32, true, 11u32, true, 12u32, 100u32, 200u32, @domains[..]));
 }
 
 machine result_contract_and_view_slot_test()
@@ -404,12 +404,19 @@ machine result_contract_and_view_slot_test()
     ];
     let slot: |result_contract|::ViewRefSlotResult = |result_contract|::access_view_reference_slot(@types[..], @cases[..], @fields[..], 10u32);
     assert_true(slot.found && slot.case_id == 100u32 && slot.field_id == 500u32 && slot.referent == 42u32);
+    assert_true(!|result_contract|::access_view_reference_slot(@types[..], @cases[..1u64], @fields[..], 10u32).found);
+    let erased_fields: [|result_contract|::RcFieldRow; 1] = [|result_contract|::RcFieldRow { field_id: 500u32, is_erased: true, is_structural: true, structural_type: 11u32, is_u64_scalar: false }];
+    assert_true(!|result_contract|::access_view_reference_slot(@types[..], @cases[..], @erased_fields[..], 10u32).found);
+    let unsorted_types: [|result_contract|::RcTypeRow; 2] = [types[1u64], types[0u64]];
+    assert_true(!|result_contract|::access_view_reference_slot(@unsorted_types[..], @cases[..], @fields[..], 10u32).found);
     assert_true(|result_contract|::validate_failure_cases(@types[..], @cases[..], @fields[..], 20u32));
     assert_true(!|result_contract|::validate_failure_cases(@types[..], @cases[..], @fields[..], 10u32));
 
     let quals: [u32; 2] = [10u32, 12u32];
     assert_true(|result_contract|::validate_storage_qualifications(@quals[..], 0u64, 10u32, 12u32));
     assert_true(!|result_contract|::validate_storage_qualifications(@quals[..], 1u64, 10u32, 12u32));
+    let garbage_quals: [u32; 2] = [10u32, 999u32];
+    assert_true(!|result_contract|::validate_storage_qualifications(@garbage_quals[..], 0u64, 10u32, 10u32));
 
     assert_true(|result_contract|::validate_result_contract_shape(
         |result_contract|::RC_OP_VIEW,

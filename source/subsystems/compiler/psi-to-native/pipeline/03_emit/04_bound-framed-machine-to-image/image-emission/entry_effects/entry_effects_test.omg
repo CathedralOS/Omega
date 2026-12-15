@@ -126,6 +126,44 @@ public machine test_attach_and_validate_x86_64_private_bridge_and_physical_shim(
         0u8
     ];
     assert_true(|ee|::validate_entry_effects(|ee|::ARCH_X86_64, @bad_text[..], @privates[..], @regions[..], shim) == |ee|::STATUS_CALL_TARGET_MISMATCH);
+
+    // Unknown shim surface (>= 2) must fail closed in both attach and validate, leaving regions untouched.
+    mutable untouched_regions: [|ee|::ExecutableRegionRow; 2] = [
+        |ee|::ExecutableRegionRow {
+            origin: |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
+            section_offset: 0u64,
+            byte_count: 16u64,
+            has_entry_effects: false,
+            entry_effects_digest: 0u64,
+            has_footprint: false,
+            footprint_digest: 0u64
+        },
+        |ee|::ExecutableRegionRow {
+            origin: |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
+            section_offset: 24u64,
+            byte_count: 8u64,
+            has_entry_effects: false,
+            entry_effects_digest: 0u64,
+            has_footprint: false,
+            footprint_digest: 0u64
+        }
+    ];
+    let bad_surface_shim: |ee|::PhysicalShimRow = |ee|::PhysicalShimRow {
+        present: true,
+        surface: 2u32,
+        symbol_offset: 24u64,
+        has_generated_evidence: true,
+        generated_footprint_digest: 333u64,
+        generated_effects_digest: 444u64,
+        stack_switch_bytes_valid: true
+    };
+    assert_true(|ee|::attach_entry_effects(@privates[..], @mutable untouched_regions[..], bad_surface_shim) == |ee|::STATUS_PHYSICAL_MISSING_EVIDENCE);
+    assert_true(!untouched_regions[0u64].has_entry_effects && !untouched_regions[0u64].has_footprint);
+    assert_true(|ee|::validate_entry_effects(|ee|::ARCH_X86_64, @final_text[..], @privates[..], @regions[..], bad_surface_shim) == |ee|::STATUS_PHYSICAL_REPLAY_MISMATCH);
+
+    // Duplicate matching compiler regions fail closed.
+    let dup_regions: [|ee|::ExecutableRegionRow; 2] = [regions[0u64], regions[0u64]];
+    assert_true(|ee|::validate_entry_effects(|ee|::ARCH_X86_64, @final_text[..], @privates[..], @dup_regions[..], shim) == |ee|::STATUS_MISSING_PRIVATE_REGION);
 }
 
 public machine test_aarch64_bl_relocation_and_wasm_refusal()
@@ -164,4 +202,12 @@ public machine test_aarch64_bl_relocation_and_wasm_refusal()
     assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @text[..], 0u64, 8u64, 4u64) == |ee|::STATUS_OK);
     assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @text[..], 0u64, 8u64, 8u64) == |ee|::STATUS_CALL_TARGET_MISMATCH);
     assert_true(|ee|::validate_body_call_target(|ee|::ARCH_WASM64, @text[..], 0u64, 4u64, 20u64) == |ee|::STATUS_UNSUPPORTED_ARCH);
+
+    // Negative displacement underflow past 0 must fail closed instead of wrapping to near u64::MAX.
+    // x86-64: field_offset=4, next_pc=8, rel32=-16 (0xfffffff0) would wrap to 0xfffffffffffffff8.
+    let underflow_x86: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0xf0u8, 0xffu8, 0xffu8, 0xffu8];
+    assert_true(|ee|::validate_body_call_target(|ee|::ARCH_X86_64, @underflow_x86[..], 0u64, 4u64, 0xfffffffffffffff8u64) == |ee|::STATUS_CALL_TARGET_MISMATCH);
+    // AArch64: field_offset=4, imm26=-2 words (-8 bytes, 0x97fffffe) would wrap to 0xfffffffffffffffc.
+    let underflow_a64: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0xfeu8, 0xffu8, 0xffu8, 0x97u8];
+    assert_true(|ee|::validate_body_call_target(|ee|::ARCH_AARCH64, @underflow_a64[..], 0u64, 4u64, 0xfffffffffffffffcu64) == |ee|::STATUS_CALL_TARGET_MISMATCH);
 }

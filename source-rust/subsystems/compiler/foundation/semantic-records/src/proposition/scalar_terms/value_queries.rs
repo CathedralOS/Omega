@@ -72,16 +72,32 @@ impl ScalarTerm {
         self.integer_big_bounded(INLINE_QUERY_DEPTH)
     }
 
+    // A retained projection can acquire a literal operand through structural
+    // substitution. Its operand is a float, so neither integer traversal
+    // should visit it as an integer subexpression.
+    fn integer_leaf(&self) -> Option<(IntegerType, bignum::BigInt)> {
+        match self {
+            Self::Integer { scalar_type, value } => {
+                Some((*scalar_type, IntegerType::big_from_compact(*value)))
+            }
+            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
+            Self::IeeeFloatBits { format, operand } => match operand.as_ref() {
+                Self::IeeeFloatLiteral(value) if value.format() == *format => Some((
+                    format.bits_type(),
+                    bignum::BigInt::from_u128(value.raw_bits()),
+                )),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     fn integer_big_bounded(&self, depth: u8) -> Option<(IntegerType, bignum::BigInt)> {
         if depth == 0 {
             return self.integer_big_iterative();
         }
         let next = depth - 1;
         match self {
-            Self::Integer { scalar_type, value } => {
-                Some((*scalar_type, IntegerType::big_from_compact(*value)))
-            }
-            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
             Self::IntegerBitwiseNot {
                 scalar_type,
                 operand,
@@ -326,7 +342,7 @@ impl ScalarTerm {
                 };
                 Some((*scalar_type, value))
             }
-            _ => None,
+            _ => self.integer_leaf(),
         }
     }
 
@@ -394,10 +410,6 @@ impl ScalarTerm {
         operands: &mut Vec<Option<(IntegerType, bignum::BigInt)>>,
     ) -> Option<(IntegerType, bignum::BigInt)> {
         match self {
-            Self::Integer { scalar_type, value } => {
-                Some((*scalar_type, IntegerType::big_from_compact(*value)))
-            }
-            Self::WideInteger { scalar_type, value } => Some((*scalar_type, (**value).clone())),
             Self::IntegerBitwiseNot { scalar_type, .. } => {
                 let (operand_type, operand) = Self::pop_integer_operand(operands)?;
                 if operand_type != *scalar_type {
@@ -564,7 +576,7 @@ impl ScalarTerm {
                 };
                 Some((*scalar_type, value))
             }
-            _ => None,
+            _ => self.integer_leaf(),
         }
     }
 

@@ -251,6 +251,9 @@ pub(super) fn finish_reading_into<'source>(
         Some(&program),
         parallel_machines,
     )?;
+    // The lowered program owns its operations. Release the input bodies before
+    // reference and storage analysis allocate their per-machine tables.
+    drop(bodies);
     elaboration.machines = program.symbols.clone();
     for schema in &elaboration.static_schemas {
         for declaration in &schema.requirements {

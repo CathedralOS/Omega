@@ -1,5 +1,3 @@
-use {omega}/language/core/numeric/numeric_policy.omg;
-
 // 1:1 port of image-emission/src/image/entry_effects.rs:
 // - `attach_entry_effects` & `validate_entry_effects` for private functions and physical entry shims
 // - `validate_body_call_target` for x86-64 `rel32` and AArch64 `bl imm26` text relocations
@@ -73,13 +71,16 @@ public data PhysicalShimRow [copy] {
     stack_switch_bytes_valid: bool;
 }
 
-machine find_compiler_region_exact(
+machine find_compiler_region_exact_unique(
     regions: @[ExecutableRegionRow],
     section_offset: u64,
     byte_count: u64,
-    region_index: u64
+    region_index: u64,
+    found_count: u64,
+    first_index: u64
 ) -> u64
     requires region_index <= regions.length
+    requires first_index <= regions.length
     ensures result <= regions.length
     terminates by regions.length - region_index
 {
@@ -88,11 +89,64 @@ machine find_compiler_region_exact(
             let region: ExecutableRegionRow = regions[region_index];
             let matches: bool = region.origin == REGION_ORIGIN_COMPILER_FUNCTION && region.section_offset == section_offset && region.byte_count == byte_count;
             match matches {
-                true -> region_index,
-                _ -> find_compiler_region_exact(regions, section_offset, byte_count, region_index + 1u64)
+                false -> find_compiler_region_exact_unique(regions, section_offset, byte_count, region_index + 1u64, found_count, first_index),
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_compiler_region_exact_unique(regions, section_offset, byte_count, region_index + 1u64, 1u64, region_index),
+                        false -> regions.length
+                    }
             }
         },
-        _ -> regions.length
+        _ ->
+            match found_count == 1u64 {
+                true -> first_index,
+                false -> regions.length
+            }
+    }
+}
+
+machine find_compiler_region_exact(
+    regions: @[ExecutableRegionRow],
+    section_offset: u64,
+    byte_count: u64,
+    region_index: u64
+) -> u64
+    requires region_index <= regions.length
+    ensures result <= regions.length
+{
+    find_compiler_region_exact_unique(regions, section_offset, byte_count, region_index, 0u64, regions.length)
+}
+
+machine find_compiler_region_by_offset_unique(
+    regions: @[ExecutableRegionRow],
+    section_offset: u64,
+    region_index: u64,
+    found_count: u64,
+    first_index: u64
+) -> u64
+    requires region_index <= regions.length
+    requires first_index <= regions.length
+    ensures result <= regions.length
+    terminates by regions.length - region_index
+{
+    transition region_index < regions.length {
+        true -> {
+            let region: ExecutableRegionRow = regions[region_index];
+            let matches: bool = region.origin == REGION_ORIGIN_COMPILER_FUNCTION && region.section_offset == section_offset;
+            match matches {
+                false -> find_compiler_region_by_offset_unique(regions, section_offset, region_index + 1u64, found_count, first_index),
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_compiler_region_by_offset_unique(regions, section_offset, region_index + 1u64, 1u64, region_index),
+                        false -> regions.length
+                    }
+            }
+        },
+        _ ->
+            match found_count == 1u64 {
+                true -> first_index,
+                false -> regions.length
+            }
     }
 }
 
@@ -103,19 +157,8 @@ machine find_compiler_region_by_offset(
 ) -> u64
     requires region_index <= regions.length
     ensures result <= regions.length
-    terminates by regions.length - region_index
 {
-    transition region_index < regions.length {
-        true -> {
-            let region: ExecutableRegionRow = regions[region_index];
-            let matches: bool = region.origin == REGION_ORIGIN_COMPILER_FUNCTION && region.section_offset == section_offset;
-            match matches {
-                true -> region_index,
-                _ -> find_compiler_region_by_offset(regions, section_offset, region_index + 1u64)
-            }
-        },
-        _ -> regions.length
-    }
+    find_compiler_region_by_offset_unique(regions, section_offset, region_index, 0u64, regions.length)
 }
 
 machine read_le_u32(
@@ -148,29 +191,54 @@ public machine validate_body_call_target(
                     let word: u32 = read_le_u32(final_text, field_offset);
                     match architecture {
                         0u32 -> {
-                            // X86_64Relative32: target == field_offset + 4 + sign_extend_32(word)
+                            // X86_64Relative32: checked_add_signed(field_offset + 4, sign_extend_32(word))
                             let next_pc: u64 = field_offset + 4u64;
-                            let signed_disp: u64 = match (word & 2147483648u32) != 0u32 {
-                                true -> ((word as u64) | 18446744069414584320u64),
-                                _ -> (word as u64)
+                            let target_ok: bool = match (word & 2147483648u32) == 0u32 {
+                                true -> {
+                                    let disp: u64 = word as u64;
+                                    match body_offset >= disp {
+                                        true -> body_offset - disp == next_pc,
+                                        false -> false
+                                    }
+                                },
+                                false -> {
+                                    let mag: u64 = 4294967296u64 - (word as u64);
+                                    match next_pc >= mag {
+                                        true -> next_pc - mag == body_offset,
+                                        false -> false
+                                    }
+                                }
                             };
-                            let resolved: u64 = ((next_pc as + |numeric_policy|::Wrapping) + (signed_disp as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-                            match resolved == body_offset {
+                            match target_ok {
                                 true -> STATUS_OK,
                                 _ -> STATUS_CALL_TARGET_MISMATCH
                             }
                         },
                         1u32 -> {
-                            // Aarch64Branch26: imm26 is word-scaled signed offset from instruction address
+                            // Aarch64Branch26: checked_add_signed(field_offset, sign_extend_26(imm26) * 4)
                             let aligned: bool = (field_offset & 3u64) == 0u64 && (body_offset & 3u64) == 0u64;
                             let imm26: u64 = (word & 67108863u32) as u64;
-                            let signed_words: u64 = match (imm26 & 33554432u64) != 0u64 {
-                                true -> (imm26 | 18446744073642442752u64),
-                                _ -> imm26
+                            let target_ok: bool = match (imm26 & 33554432u64) == 0u64 {
+                                true -> {
+                                    let byte_delta: u64 = imm26 << 2u64;
+                                    match body_offset >= byte_delta {
+                                        true -> body_offset - byte_delta == field_offset,
+                                        false -> false
+                                    }
+                                },
+                                false ->
+                                    match imm26 < 67108864u64 {
+                                        false -> false,
+                                        true -> {
+                                            let mag_bytes: u64 = (67108864u64 - imm26) << 2u64;
+                                            match field_offset >= mag_bytes {
+                                                true -> field_offset - mag_bytes == body_offset,
+                                                false -> false
+                                            }
+                                        }
+                                    }
                             };
-                            let byte_delta: u64 = ((signed_words as + |numeric_policy|::Wrapping) * (4u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-                            let resolved: u64 = ((field_offset as + |numeric_policy|::Wrapping) + (byte_delta as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
-                            match aligned && resolved == body_offset {
+                            match aligned && target_ok {
                                 true -> STATUS_OK,
                                 _ -> STATUS_CALL_TARGET_MISMATCH
                             }
@@ -180,6 +248,38 @@ public machine validate_body_call_target(
                 }
             }
         }
+    }
+}
+
+machine prevalidate_private_entries_loop(
+    privates: @[PrivateEntryRow],
+    regions: @[ExecutableRegionRow],
+    private_index: u64
+) -> u32
+    requires private_index <= privates.length
+    terminates by privates.length - private_index
+{
+    transition private_index < privates.length {
+        true -> {
+            let entry: PrivateEntryRow = privates[private_index];
+            match entry.symbol_found {
+                false -> STATUS_MISSING_PRIVATE_SYMBOL,
+                _ -> {
+                    let span_ok: bool = entry.symbol_handle_matches && entry.symbol_offset == entry.function_text_offset && entry.symbol_size == entry.function_byte_count;
+                    match span_ok {
+                        false -> STATUS_PRIVATE_SPAN_MISMATCH,
+                        _ -> {
+                            let region_index: u64 = find_compiler_region_exact(regions, entry.symbol_offset, entry.symbol_size, 0u64);
+                            match region_index < regions.length {
+                                false -> STATUS_MISSING_PRIVATE_REGION,
+                                _ -> prevalidate_private_entries_loop(privates, regions, private_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> STATUS_OK
     }
 }
 
@@ -233,36 +333,69 @@ machine attach_private_entries_loop(
     }
 }
 
+machine prevalidate_attach_shim(
+    regions: @[ExecutableRegionRow],
+    shim: PhysicalShimRow
+) -> u32 {
+    match !shim.present {
+        true -> STATUS_OK,
+        false ->
+            match shim.surface == ENTRY_SURFACE_HOSTED {
+                true -> STATUS_OK,
+                false ->
+                    match shim.surface == ENTRY_SURFACE_PHYSICAL {
+                        false -> STATUS_PHYSICAL_MISSING_EVIDENCE,
+                        true ->
+                            match shim.has_generated_evidence {
+                                false -> STATUS_PHYSICAL_MISSING_EVIDENCE,
+                                true ->
+                                    match find_compiler_region_by_offset(regions, shim.symbol_offset, 0u64) < regions.length {
+                                        false -> STATUS_PHYSICAL_MISSING_REGION,
+                                        true -> STATUS_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 public machine attach_entry_effects(
     privates: @[PrivateEntryRow],
     regions: @mutable [ExecutableRegionRow],
     shim: PhysicalShimRow
 ) -> u32 {
-    let private_status: u32 = attach_private_entries_loop(privates, regions, 0u64);
-    match private_status != STATUS_OK {
-        true -> private_status,
+    let pre_priv: u32 = prevalidate_private_entries_loop(privates, @regions[..], 0u64);
+    match pre_priv != STATUS_OK {
+        true -> pre_priv,
         _ -> {
-            match shim.present && shim.surface == ENTRY_SURFACE_PHYSICAL {
-                false -> STATUS_OK,
+            let pre_shim: u32 = prevalidate_attach_shim(@regions[..], shim);
+            match pre_shim != STATUS_OK {
+                true -> pre_shim,
                 _ -> {
-                    match shim.has_generated_evidence {
-                        false -> STATUS_PHYSICAL_MISSING_EVIDENCE,
+                    let private_status: u32 = attach_private_entries_loop(privates, regions, 0u64);
+                    match private_status != STATUS_OK {
+                        true -> private_status,
                         _ -> {
-                            let region_index: u64 = find_compiler_region_by_offset(regions, shim.symbol_offset, 0u64);
-                            match region_index < regions.length {
-                                false -> STATUS_PHYSICAL_MISSING_REGION,
+                            match shim.present && shim.surface == ENTRY_SURFACE_PHYSICAL {
+                                false -> STATUS_OK,
                                 _ -> {
-                                    let existing: ExecutableRegionRow = regions[region_index];
-                                    regions[region_index] = ExecutableRegionRow {
-                                        origin: existing.origin,
-                                        section_offset: existing.section_offset,
-                                        byte_count: existing.byte_count,
-                                        has_entry_effects: true,
-                                        entry_effects_digest: shim.generated_effects_digest,
-                                        has_footprint: true,
-                                        footprint_digest: shim.generated_footprint_digest
-                                    };
-                                    STATUS_OK
+                                    let region_index: u64 = find_compiler_region_by_offset(regions, shim.symbol_offset, 0u64);
+                                    match region_index < regions.length {
+                                        false -> STATUS_PHYSICAL_MISSING_REGION,
+                                        _ -> {
+                                            let existing: ExecutableRegionRow = regions[region_index];
+                                            regions[region_index] = ExecutableRegionRow {
+                                                origin: existing.origin,
+                                                section_offset: existing.section_offset,
+                                                byte_count: existing.byte_count,
+                                                has_entry_effects: true,
+                                                entry_effects_digest: shim.generated_effects_digest,
+                                                has_footprint: true,
+                                                footprint_digest: shim.generated_footprint_digest
+                                            };
+                                            STATUS_OK
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -357,29 +490,38 @@ public machine validate_entry_effects(
     match private_status != STATUS_OK {
         true -> private_status,
         _ -> {
-            match shim.present && shim.surface == ENTRY_SURFACE_PHYSICAL {
-                false -> STATUS_OK,
-                _ -> {
-                    match shim.has_generated_evidence {
-                        false -> STATUS_PHYSICAL_MISSING_EVIDENCE,
-                        _ -> {
-                            let region_index: u64 = find_compiler_region_by_offset(regions, shim.symbol_offset, 0u64);
-                            match region_index < regions.length {
-                                false -> STATUS_PHYSICAL_MISSING_REGION,
-                                _ -> {
-                                    let region: ExecutableRegionRow = regions[region_index];
-                                    let span_ok: bool = shim.symbol_offset <= MAX_U64 - region.byte_count && shim.symbol_offset + region.byte_count <= final_text.length;
-                                    let replay_ok: bool = span_ok && shim.stack_switch_bytes_valid && region.has_entry_effects && region.entry_effects_digest == shim.generated_effects_digest
-                                        && region.has_footprint && region.footprint_digest == shim.generated_footprint_digest;
-                                    match replay_ok {
-                                        true -> STATUS_OK,
-                                        _ -> STATUS_PHYSICAL_REPLAY_MISMATCH
+            match !shim.present {
+                true -> STATUS_OK,
+                false ->
+                    match shim.surface == ENTRY_SURFACE_HOSTED {
+                        true -> STATUS_OK,
+                        false ->
+                            match shim.surface == ENTRY_SURFACE_PHYSICAL {
+                                false -> STATUS_PHYSICAL_REPLAY_MISMATCH,
+                                true -> {
+                                    match shim.has_generated_evidence {
+                                        false -> STATUS_PHYSICAL_MISSING_EVIDENCE,
+                                        _ -> {
+                                            let region_index: u64 = find_compiler_region_by_offset(regions, shim.symbol_offset, 0u64);
+                                            match region_index < regions.length {
+                                                false -> STATUS_PHYSICAL_MISSING_REGION,
+                                                _ -> {
+                                                    let region: ExecutableRegionRow = regions[region_index];
+                                                    let span_ok: bool = shim.symbol_offset <= MAX_U64 - region.byte_count && shim.symbol_offset + region.byte_count <= final_text.length;
+                                                    let replay_ok: bool = span_ok && shim.stack_switch_bytes_valid && region.has_entry_effects
+                                                        && region.entry_effects_digest == shim.generated_effects_digest && region.has_footprint
+                                                        && region.footprint_digest == shim.generated_footprint_digest;
+                                                    match replay_ok {
+                                                        true -> STATUS_OK,
+                                                        _ -> STATUS_PHYSICAL_REPLAY_MISMATCH
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
-                }
             }
         }
     }

@@ -17,7 +17,12 @@ impl FlowAdapter<'_> {
         let position = (block.id, u32::try_from(index).ok()?);
         *self.failure_position = Some(position);
 
-        let mut step = DescriptorFlowStep::default();
+        // An operation falls through to exactly one position. Only
+        // terminators need space for a variable number of successors.
+        let mut step = DescriptorFlowStep {
+            successors: Vec::with_capacity(1),
+            ..Default::default()
+        };
         self.record_scalar_observations(position, operation, &mut step)?;
 
         let mut needs_invocation_summary =

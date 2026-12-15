@@ -108,6 +108,15 @@ public machine test_preparation_matching_and_forwarded_quals()
     let bad_out: [|alp|::OutputQualRow; 1] = [|alp|::OutputQualRow { has_case_and_field: true, case_id: 2u64, field_identity: 9u64, tail_len: 0u64, tail_hash: 0u64, domain: 99u64 }];
     require_true(|alp|::forwarded_qualifications(@ok_out[..], 2u64, @allowed[..], @root_quals[..], @proj_quals[..]));
     require_true(!|alp|::forwarded_qualifications(@bad_out[..], 2u64, @allowed[..], @root_quals[..], @proj_quals[..]));
+
+    // Wrapping u64::MAX start + off must not wrap to index 0.
+    let wrap_allowed: [|alp|::AllowedFieldSource; 1] = [|alp|::AllowedFieldSource { field_identity: 9u64, has_source: true, root_qual_start: 0xffffffffffffffffu64, root_qual_len: 2u64, proj_qual_start: 0xffffffffffffffffu64, proj_qual_len: 2u64 }];
+    require_true(!|alp|::forwarded_qualifications(@ok_out[..], 2u64, @wrap_allowed[..], @root_quals[..], @proj_quals[..]));
+
+    // Invalid prep_sig.plan_kind fails closed on OP_OPEN_LEASE.
+    mutable bad_prep: |alp|::PrepSignature = prep_fixed;
+    bad_prep.plan_kind = 99u64;
+    require_true(!|alp|::same_preparation(open_lease, bad_prep));
 }
 
 public machine test_publication_and_lease_shapes()
@@ -116,6 +125,7 @@ public machine test_publication_and_lease_shapes()
 {
     let routes_ok: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_LEASE_ISSUER];
     let routes_bad: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_OTHER];
+    let routes_dup: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_REPLY_ISSUER];
     let pub_in: |alp|::PublicationCheckInput = |alp|::PublicationCheckInput {
         request_access: |alp|::ACCESS_OWNED,
         request_mult: |alp|::MULT_LINEAR,
@@ -143,6 +153,7 @@ public machine test_publication_and_lease_shapes()
     };
     require_true(|alp|::check_publication_anchor(pub_in, @routes_ok[..]) == |alp|::ERR_OK);
     require_true(|alp|::check_publication_anchor(pub_in, @routes_bad[..]) == |alp|::ERR_PUB_ISSUANCE_POLICY);
+    require_true(|alp|::check_publication_anchor(pub_in, @routes_dup[..]) == |alp|::ERR_PUB_ISSUANCE_POLICY);
 
     // Lease carrier operand matching (stored-reply normalization accepted).
     let carrier_in: |alp|::LeaseCarrierInput = |alp|::LeaseCarrierInput {
@@ -170,6 +181,10 @@ public machine test_publication_and_lease_shapes()
         expected_stored_reply: 66u64
     };
     require_true(|alp|::check_lease_carrier(carrier_in) == |alp|::ERR_OK);
+    mutable bad_mode_carrier: |alp|::LeaseCarrierInput = carrier_in;
+    bad_mode_carrier.lease_mode = 99u64;
+    bad_mode_carrier.expected_mode = 99u64;
+    require_true(|alp|::check_lease_carrier(bad_mode_carrier) == |alp|::ERR_LEASE_OPERANDS);
 
     // OpenLease single-pass sum recognition (Mismatch before Leased, reversed mismatch fields).
     let cases: [|alp|::OpenLeaseCaseRow; 2] = [
@@ -216,6 +231,11 @@ public machine test_publication_and_lease_shapes()
     require_true(ol.status == |alp|::ERR_OK);
     require_true(ol.leased_case == 10u64 && ol.leased_field == 101u64 && ol.lease_owner == 700u64);
     require_true(ol.mismatch_case == 20u64 && ol.mismatch_owner == 201u64 && ol.mismatch_permit == 202u64);
+
+    // Out-of-bounds mismatch field_start fails closed with ERR_OPEN_FIELD_COUNT.
+    mutable oob_cases: [|alp|::OpenLeaseCaseRow; 2] = cases;
+    oob_cases[0u64].field_start = 2u64;
+    require_true(|alp|::check_open_lease_result_shape(true, true, false, @oob_cases[..], @fields[..], 800u64, 900u64, true).status == |alp|::ERR_OPEN_FIELD_COUNT);
 
     // LeaseGet mutable vs shared, and ResumeLease.
     let get_ok: |alp|::LeaseGetInput = |alp|::LeaseGetInput {

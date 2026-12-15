@@ -88,6 +88,30 @@ machine bsearch_rc_type(
     }
 }
 
+machine rc_types_strictly_sorted_loop(
+    types: @[RcTypeRow],
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    transition idx >= types.length {
+        true -> true,
+        false -> {
+            let next_idx: u64 = idx + 1u64;
+            transition next_idx >= types.length {
+                true -> true,
+                false -> {
+                    transition types[idx].type_id < types[next_idx].type_id {
+                        true -> rc_types_strictly_sorted_loop(types, next_idx),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `access_view_reference_slot`.
 public machine access_view_reference_slot(
     types: @[RcTypeRow],
@@ -96,44 +120,55 @@ public machine access_view_reference_slot(
     result_type: u32
 ) -> ViewRefSlotResult {
     let none: ViewRefSlotResult = ViewRefSlotResult { found: false, case_id: 0u32, field_id: 0u32, referent: 0u32 };
-    let tpos: u64 = bsearch_rc_type(types, 0u64, types.length, result_type);
-    transition tpos < types.length {
+    transition rc_types_strictly_sorted_loop(types, 0u64) {
         false -> none,
         true -> {
-            let row: RcTypeRow = types[tpos];
-            transition row.shape == RC_SHAPE_SUM && row.items_len == 2u64 {
+            let tpos: u64 = bsearch_rc_type(types, 0u64, types.length, result_type);
+            transition tpos < types.length {
                 false -> none,
                 true -> {
-                    transition row.items_start < cases.length {
+                    let row: RcTypeRow = types[tpos];
+                    transition row.shape == RC_SHAPE_SUM && row.items_len == 2u64 {
                         false -> none,
                         true -> {
-                            let ready: RcCaseRow = cases[row.items_start];
-                            transition ready.fields_len == 1u64 {
+                            let start: u64 = row.items_start;
+                            transition cases.length >= 2u64 {
                                 false -> none,
                                 true -> {
-                                    transition ready.fields_start < fields.length {
+                                    transition start <= cases.length - 2u64 {
                                         false -> none,
                                         true -> {
-                                            let f: RcFieldRow = fields[ready.fields_start];
-                                            transition f.is_structural {
+                                            let ready: RcCaseRow = cases[start];
+                                            transition ready.fields_len == 1u64 {
                                                 false -> none,
                                                 true -> {
-                                                    let rpos: u64 = bsearch_rc_type(types, 0u64, types.length, f.structural_type);
-                                                    transition rpos < types.length {
+                                                    transition ready.fields_start < fields.length {
                                                         false -> none,
                                                         true -> {
-                                                            let rrow: RcTypeRow = types[rpos];
-                                                            let is_read_ref: bool = rrow.shape == RC_SHAPE_REF && (rrow.ref_access == RC_ACCESS_SHARED_BORROW
-                                                                || rrow.ref_access == RC_ACCESS_MUTABLE_BORROW);
-                                                            transition is_read_ref {
+                                                            let f: RcFieldRow = fields[ready.fields_start];
+                                                            transition !f.is_erased && f.is_structural {
                                                                 false -> none,
-                                                                true ->
-                                                                    ViewRefSlotResult {
-                                                                        found: true,
-                                                                        case_id: ready.case_id,
-                                                                        field_id: f.field_id,
-                                                                        referent: rrow.referent
+                                                                true -> {
+                                                                    let rpos: u64 = bsearch_rc_type(types, 0u64, types.length, f.structural_type);
+                                                                    transition rpos < types.length {
+                                                                        false -> none,
+                                                                        true -> {
+                                                                            let rrow: RcTypeRow = types[rpos];
+                                                                            let is_read_ref: bool = rrow.shape == RC_SHAPE_REF && (rrow.ref_access == RC_ACCESS_SHARED_BORROW
+                                                                                || rrow.ref_access == RC_ACCESS_MUTABLE_BORROW);
+                                                                            transition is_read_ref {
+                                                                                false -> none,
+                                                                                true ->
+                                                                                    ViewRefSlotResult {
+                                                                                        found: true,
+                                                                                        case_id: ready.case_id,
+                                                                                        field_id: f.field_id,
+                                                                                        referent: rrow.referent
+                                                                                    }
+                                                                            }
+                                                                        }
                                                                     }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -158,15 +193,15 @@ machine u64_pair_case_ok(
     transition c.fields_len == 2u64 {
         false -> false,
         true -> {
-            transition c.fields_start < fields.length {
+            let start: u64 = c.fields_start;
+            transition fields.length >= 2u64 {
                 false -> false,
                 true -> {
-                    let idx1: u64 = c.fields_start + 1u64;
-                    transition idx1 < fields.length {
+                    transition start <= fields.length - 2u64 {
                         false -> false,
                         true -> {
-                            let f0: RcFieldRow = fields[c.fields_start];
-                            let f1: RcFieldRow = fields[idx1];
+                            let f0: RcFieldRow = fields[start];
+                            let f1: RcFieldRow = fields[start + 1u64];
                             !f0.is_erased && f0.is_u64_scalar && !f1.is_erased && f1.is_u64_scalar
                         }
                     }
@@ -183,28 +218,27 @@ public machine validate_failure_cases(
     fields: @[RcFieldRow],
     reason_type: u32
 ) -> bool {
-    let tpos: u64 = bsearch_rc_type(types, 0u64, types.length, reason_type);
-    transition tpos < types.length {
+    transition rc_types_strictly_sorted_loop(types, 0u64) {
         false -> false,
         true -> {
-            let row: RcTypeRow = types[tpos];
-            transition !row.owns_linear_claim && row.shape == RC_SHAPE_SUM && row.items_len == 3u64 {
+            let tpos: u64 = bsearch_rc_type(types, 0u64, types.length, reason_type);
+            transition tpos < types.length {
                 false -> false,
                 true -> {
-                    transition row.items_start < cases.length {
+                    let row: RcTypeRow = types[tpos];
+                    transition !row.owns_linear_claim && row.shape == RC_SHAPE_SUM && row.items_len == 3u64 {
                         false -> false,
                         true -> {
-                            let idx1: u64 = row.items_start + 1u64;
-                            transition idx1 < cases.length {
+                            let start: u64 = row.items_start;
+                            transition cases.length >= 3u64 {
                                 false -> false,
                                 true -> {
-                                    let idx2: u64 = idx1 + 1u64;
-                                    transition idx2 < cases.length {
+                                    transition start <= cases.length - 3u64 {
                                         false -> false,
                                         true -> {
-                                            let c_range: RcCaseRow = cases[row.items_start];
-                                            let c_align: RcCaseRow = cases[idx1];
-                                            let c_incompat: RcCaseRow = cases[idx2];
+                                            let c_range: RcCaseRow = cases[start];
+                                            let c_align: RcCaseRow = cases[start + 1u64];
+                                            let c_incompat: RcCaseRow = cases[start + 2u64];
                                             u64_pair_case_ok(c_range, fields) && u64_pair_case_ok(c_align, fields) && c_incompat.fields_len == 0u64
                                         }
                                     }
@@ -230,9 +264,7 @@ public machine validate_storage_qualifications(
         true -> {
             let q0: u32 = quals[0u64];
             let q1: u32 = quals[1u64];
-            let has_granted: bool = q0 == granted || q1 == granted;
-            let has_content: bool = q0 == content || q1 == content;
-            has_granted && has_content
+            (q0 == granted && q1 == content) || (q0 == content && q1 == granted)
         }
     }
 }

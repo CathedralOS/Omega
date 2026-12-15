@@ -68,6 +68,14 @@ fn comparison(compare: &Site, branch: &Site, effects: &[&str]) -> Option<Test> {
     })
 }
 
+fn flag_unit(flags: &str) -> Option<u32> {
+    match flags {
+        "RegisterUnitId(96)" => Some(96),
+        "RegisterUnitId(97)" => Some(97),
+        _ => None,
+    }
+}
+
 impl Flow {
     pub(super) fn entry_block(&self) -> usize {
         assert!(!self.successors.is_empty(), "missing incoming control flow");
@@ -202,6 +210,50 @@ impl Flow {
         reaches(None) && !reaches(Some(writer))
     }
 
+    // Follow only forced predecessor edges. The compared word must be
+    // defined before the comparison, and cannot be redefined on the way
+    // to the use. A missing path, a join or an entry bypass proves nothing.
+    pub(super) fn unsigned_floor(
+        &self,
+        consumer: usize,
+        source: usize,
+        flags: Option<&str>,
+        definition: usize,
+        starts: &[usize],
+    ) -> Option<u64> {
+        let flags = flag_unit(flags?)?;
+        let writer = starts.partition_point(|&start| start <= definition) - 1;
+        if definition + 1 >= starts[writer + 1] {
+            return None;
+        }
+        let mut block = consumer;
+        for _ in 0..self.tests.len().min(64) {
+            if block == self.entry {
+                break;
+            }
+            let (parent, ordinal) = self.predecessors[block]?;
+            if let Some(test) = self.tests[parent]
+                && test.unsigned
+                && test.flags == flags
+                && test.source == source
+                && (ordinal == 0) != test.taken_less
+                && self.dominates(parent, consumer)
+                && (if writer == parent {
+                    definition + 2 < starts[parent + 1]
+                } else {
+                    self.dominates(writer, parent)
+                })
+            {
+                return u64::try_from(test.limit).ok();
+            }
+            if parent == writer {
+                break;
+            }
+            block = parent;
+        }
+        None
+    }
+
     pub(super) fn bounds(
         &self,
         mut block: usize,
@@ -210,11 +262,7 @@ impl Flow {
         definition: Option<usize>,
         starts: &[usize],
     ) -> Option<(i128, i128)> {
-        let flags = match flags? {
-            "RegisterUnitId(96)" => 96,
-            "RegisterUnitId(97)" => 97,
-            _ => return None,
-        };
+        let flags = flag_unit(flags?)?;
         // Only a unique entry-block definition can justify using the
         // same word at every comparison and at the candidate.
         let definition = definition?;
@@ -373,6 +421,56 @@ mod tests {
             )
             .replace("BranchI64", "BranchU64")
             .replace("~lt,", "~ult,")
+    }
+
+    #[test]
+    fn erased_word_decrement_needs_the_forced_unsigned_arm() {
+        let word = "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})";
+        let original = unsigned(3, 100)
+            .replace("~0~u64~", &format!("~0~{word}~"))
+            .replace(
+                "SignExtendI32~1,~2,~;ReturnScalar~2,~~",
+                "OP~1,~2,~o1,;ReturnScalar~~~",
+            );
+        let check = |stream: &str, amount: u64| {
+            let digest = ["7"; 32].join(",");
+            let opcode = format!(
+                "ExactSubtractI64Immediate{{immediate:Unsigned({amount}),obligation:ObligationId(1),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
+            );
+            let witness = format!("0![]!!6~{opcode}~1.0.Use,2.0.Def,~0~4~[]~[]~[]~o1,;!!");
+            let mut input = Input::new(1, 1, ROSTER, &stream.replace("OP~", &format!("{opcode}~")));
+            let span = Span {
+                visit: 1,
+                target: 1,
+                block: 3,
+                start: 0,
+                width: 1,
+            };
+            let mut premises = Premises {
+                flags: Some("RegisterUnitId(97)"),
+                exact_origins: Some(Vec::new()),
+                ..Default::default()
+            };
+            assert!(input.consume(&span, &witness, &mut premises));
+            verify(&witness, 1, "rewrite 4 0 empty/ empty", &premises, false).unwrap()
+        };
+        assert_eq!(check(&original, 3), [1, 0, 0, 1]);
+        assert_eq!(check(&original, 4), [1, 0, 0, 0]);
+        for changed in [
+            original.replace("ult,2,1~2,1,", "ult,1,2~1,2,"),
+            original.replace("Unsigned(3)}~1,", "Unsigned(3)}~0,"),
+            original
+                .replacen("BranchU64", "BranchI64", 1)
+                .replacen("~ult,", "~lt,", 1),
+            original.replace("!!flow2", "!d1,!flow2"),
+            original.replace("Id(97)", "Id(96)"),
+            original.replace("~stop~~~", "~jump,3~3,~~"),
+            original.replace("flow2~0", "flow2~1"),
+            original.replace("Bits(64)", "Bits(32)"),
+            original.replace("sign:Unsigned", "sign:Signed"),
+        ] {
+            assert_eq!(check(&changed, 3), [1, 0, 0, 0], "{changed}");
+        }
     }
 
     #[test]

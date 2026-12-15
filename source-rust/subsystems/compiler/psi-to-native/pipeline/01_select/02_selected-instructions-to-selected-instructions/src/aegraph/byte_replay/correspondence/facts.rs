@@ -2,7 +2,7 @@
 //! values they justify. A rewrite may erase an exact instruction. Report that
 //! separately, even when the low-word result still agrees.
 use super::{
-    Check,
+    Check, ExactCarrier,
     Failure::{Invalid, Unsupported},
     Value,
 };
@@ -151,13 +151,13 @@ pub(super) fn compare_indexed(
     retained: Vec<Fact>,
     origins: &[usize],
     algebra: &super::Algebra,
-    fixed_integers: &[bool],
+    carriers: &[ExactCarrier],
 ) -> Check<[usize; 4]> {
     if origins.len() != retained.len() {
         return Err(Invalid("wrong proof origin count"));
     }
     let count = incoming.len();
-    if !fixed_integers.is_empty() && fixed_integers.len() != count {
+    if !carriers.is_empty() && carriers.len() != count {
         return Err(Invalid("wrong exact carrier count"));
     }
     let mut slots: Vec<_> = incoming.into_iter().map(Some).collect();
@@ -183,7 +183,17 @@ pub(super) fn compare_indexed(
         .filter_map(|(index, slot)| slot.as_ref().map(|fact| (index, fact)))
         .filter(|&(index, fact)| {
             fact.unconditional()
-                || fixed_integers.get(index) == Some(&true) && fact.bounded(algebra)
+                || match carriers.get(index) {
+                    None | Some(ExactCarrier::Unknown) => false,
+                    Some(ExactCarrier::Fixed) => fact.bounded(algebra),
+                    Some(ExactCarrier::UnsignedWord { floor }) => {
+                        fact.bounded(algebra)
+                            || (fact.operation == "Sub(_,_)"
+                                && fact.arguments[1]
+                                    .constant()
+                                    .is_some_and(|amount| amount <= *floor))
+                    }
+                }
         })
         .count();
     Ok([count, origins.len(), commuted, discharged])

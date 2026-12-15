@@ -1,5 +1,6 @@
 // The application owns the target slot and installed package inventory.
 // Keep target-specific tables out of the source-to-Psi frontend.
+use entry_identity.omg as identity;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
 use {build_inputs_build_execution_inputs}/installed_core.omg as core;
 use {build_inputs_import_resolution}/file_imports.omg as imports;
@@ -45,10 +46,12 @@ public machine project_installed_entry(
     workspace: @mutable |frontend|::Workspace,
     surface: @mutable |projection|::LocalSurface,
     calling_page: @mutable |syntax|::ParsedText,
-    storage: @mutable |storage_parent|::Page
+    storage: @mutable |storage_parent|::Page,
+    names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
     crashes? Trap
 {
+    |identity|::clear(names);
     |storage_parent|::clear(storage);
     |vocabulary|::clear(surface, calling_page);
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
@@ -73,7 +76,8 @@ public machine project_installed_entry(
                         |projection|::Result::NeedsImports -> |vocabulary|::bind(file, input, generation, surface, calling_page),
                         _ -> |vocabulary|::Binding::Refused
                     };
-                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(slot, sources, input, generation, workspace, surface, storage) {
+                    transition binding in |vocabulary|::Binding::Refused || !complete_parents(slot, sources, input, generation, workspace, surface, storage)
+                            || !retain_selected(slot, @sources.files[..sources.file_count], input, workspace.file_index, surface.selection, generation, names) {
                         true -> {
                             |vocabulary|::clear(surface, calling_page);
                             |storage_parent|::clear(storage);
@@ -193,5 +197,26 @@ machine complete_parents(
             |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, |core|::path(index)) -> index,
             _ -> extent_index(path, index + 1)
         }
+    }
+}
+
+// The selector has already verified the module path and declaration, the
+// manifest and physical source commitment, and the closed trait application.
+machine retain_selected(
+    slot: |targets|::EntrySlotInfo,
+    files: @[|driver|::EntryContractSourceFile],
+    input: @[u8],
+    index: u64,
+    selection: |frontend|::Selection,
+    generation: u32,
+    names: @mutable |identity|::Names
+) -> bool {
+    transition selection {
+        |frontend|::Selection::Selected { source_id,.. } ->
+            match index < files.length && files[index].source_id == source_id as u64 {
+                true -> |identity|::retain(input, files[index], |targets|::entry_slot_boundary_schema(slot), generation, names),
+                false -> false
+            },
+        _ -> false
     }
 }

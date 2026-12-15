@@ -14,8 +14,7 @@ machine expect(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -618,4 +617,300 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
         @mutable out_cbs[..]
     );
     expect(r_bad.status == |sd|::STACK_ERR_MISSING_FOREIGN_INST);
+}
+
+public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    // 1. frame_protocol: duplicate preserved register is refused with PROTO_ERR_NON_CANONICAL_SLOTS,
+    //    and invalid probe refuses without mutating out_slots.
+    let views: [|fp|::RegisterViewInfo; 1] = [|fp|::RegisterViewInfo { view_id: 10u32, reg_kind: |fp|::REG_KIND_X86_GPR, reg_number: 3u8 }];
+    let dup_restores: [|fp|::UnwindRestoreRow; 2] = [
+        |fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 16u64, size_bytes: 8u64 },
+        |fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }
+    ];
+    let dup_fns: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 2u64 }];
+    let header: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
+        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
+        frame_abi: |fp|::ABI_SYSV_AMD64,
+        env_abi: |fp|::ABI_SYSV_AMD64,
+        frame_env_id: 1u64,
+        env_id: 1u64,
+        frame_model_id: 2u64,
+        env_model_id: 2u64,
+        canonical_model_id: 2u64
+    };
+    let zf: |fp|::PlannedFrameFunction = empty_planned_fn();
+    let sentinel_slot: |fp|::PlannedFrameSlot = |fp|::PlannedFrameSlot { view_id: 777u32, offset_bytes: 0u64, size_bytes: 0u64 };
+    mutable out_fp_fns: [|fp|::PlannedFrameFunction; 1] = [zf];
+    mutable out_fp_slots: [|fp|::PlannedFrameSlot; 2] = [sentinel_slot, sentinel_slot];
+    let r_dup: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @dup_fns[..],
+        @dup_restores[..],
+        @views[..],
+        1u64,
+        @mutable out_fp_fns[..],
+        @mutable out_fp_slots[..]
+    );
+    expect(r_dup.status == |fp|::PROTO_ERR_NON_CANONICAL_SLOTS);
+
+    // Invalid probe leaves out_slots untouched.
+    out_fp_slots[0u64] = sentinel_slot;
+    let bad_probe_fns: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 8192u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
+    let r_probe: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @bad_probe_fns[..],
+        @dup_restores[..],
+        @views[..],
+        1u64,
+        @mutable out_fp_fns[..],
+        @mutable out_fp_slots[..]
+    );
+    expect(r_probe.status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
+    expect(out_fp_slots[0u64].view_id == 777u32);
+
+    // 2. physical_stack_demand: unknown arch refused, ARCH_WASM64 accepted with 0 linkage.
+    let fns_ok: [|sd|::StackFunctionIn; 2] = [
+        |sd|::StackFunctionIn {
+            machine_id: 1u32,
+            layout_machine_id: 1u32,
+            allocated_machine_id: 1u32,
+            frame_size_bytes: 32u64,
+            red_zone_resident_bytes: 0u64,
+            max_temporary_bytes: 0u32,
+            insts_start: 0u64,
+            insts_count: 2u64,
+            contracts_start: 0u64,
+            contracts_count: 2u64,
+            foreign_start: 0u64,
+            foreign_count: 0u64
+        },
+        |sd|::StackFunctionIn {
+            machine_id: 2u32,
+            layout_machine_id: 2u32,
+            allocated_machine_id: 2u32,
+            frame_size_bytes: 16u64,
+            red_zone_resident_bytes: 0u64,
+            max_temporary_bytes: 0u32,
+            insts_start: 2u64,
+            insts_count: 0u64,
+            contracts_start: 2u64,
+            contracts_count: 0u64,
+            foreign_start: 0u64,
+            foreign_count: 0u64
+        }
+    ];
+    let insts_ok: [|sd|::SelectedInstRow; 2] = [
+        |sd|::SelectedInstRow {
+            inst_id: 10u32,
+            call_kind: |sd|::INST_CALL_DIRECT,
+            selected_target_or_contract: 2u32
+        },
+        |sd|::SelectedInstRow {
+            inst_id: 20u32,
+            call_kind: |sd|::INST_TAIL_CALL_DIRECT,
+            selected_target_or_contract: 2u32
+        }
+    ];
+    // Intentionally unsorted contracts (inst 20 before inst 10) to test unsorted contract lookup.
+    let unsorted_contracts: [|sd|::CallContractRow; 2] = [
+        |sd|::CallContractRow {
+            inst_id: 20u32,
+            target_kind: |sd|::CONTRACT_TARGET_MACHINE,
+            target_machine_or_callee: 2u32,
+            contract_id: 0u32,
+            owner_kind: |sd|::OWNER_OPERATION,
+            owner_id: 2u32,
+            owner_action_ordinal: 0u32
+        },
+        |sd|::CallContractRow {
+            inst_id: 10u32,
+            target_kind: |sd|::CONTRACT_TARGET_MACHINE,
+            target_machine_or_callee: 2u32,
+            contract_id: 0u32,
+            owner_kind: |sd|::OWNER_OPERATION,
+            owner_id: 1u32,
+            owner_action_ordinal: 0u32
+        }
+    ];
+    let reached_empty: [u32; 1] = [1u32];
+    let invs_empty: [|sd|::CallableInvocationRow; 1] = [|sd|::CallableInvocationRow { caller_machine_id: 0u32, owner_kind: 0u8, owner_id: 0u32, owner_action_ordinal: 0u32, callee_id: 0u32, contract_id: 0u32, resolved: false, targets_start: 0u64, targets_count: 0u64 }];
+    let targets_empty: [u32; 1] = [0u32];
+    let foreign_empty: [|sd|::ForeignCallRow; 1] = [|sd|::ForeignCallRow { inst_id: 0u32, invocation_site_id: 0u32, is_syscall: false, declared_extent_bytes: 0u32, callbacks_start: 0u64, callbacks_count: 0u64 }];
+    let cb_empty: [|sd|::ForeignCallbackRow; 1] = [|sd|::ForeignCallbackRow { callback_function: 0u32, registrar_invokes_callback: false }];
+    let zs_fn: |sd|::PhysicalStackFunctionOut = empty_stack_fn();
+    let zs_call: |sd|::PhysicalStackCallOut = empty_stack_call();
+    let zs_fc: |sd|::PhysicalForeignCallOut = empty_foreign_call();
+    mutable out_sf: [|sd|::PhysicalStackFunctionOut; 2] = [zs_fn, zs_fn];
+    mutable out_sc: [|sd|::PhysicalStackCallOut; 4] = [zs_call, zs_call, zs_call, zs_call];
+    mutable out_sfc: [|sd|::PhysicalForeignCallOut; 1] = [zs_fc];
+    mutable out_scb: [u32; 1] = [0u32];
+
+    // Unknown arch (0 and 99) refused.
+    let r_arch0: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        0u8,
+        2u64,
+        @fns_ok[..],
+        @insts_ok[..],
+        @unsorted_contracts[..],
+        @reached_empty[..],
+        1u64,
+        @invs_empty[..],
+        0u64,
+        @targets_empty[..],
+        @foreign_empty[..],
+        @cb_empty[..],
+        @mutable out_sf[..],
+        @mutable out_sc[..],
+        @mutable out_sfc[..],
+        @mutable out_scb[..]
+    );
+    expect(r_arch0.status == |sd|::STACK_ERR_UNSUPPORTED_ARCH);
+
+    let r_arch99: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        99u8,
+        2u64,
+        @fns_ok[..],
+        @insts_ok[..],
+        @unsorted_contracts[..],
+        @reached_empty[..],
+        1u64,
+        @invs_empty[..],
+        0u64,
+        @targets_empty[..],
+        @foreign_empty[..],
+        @cb_empty[..],
+        @mutable out_sf[..],
+        @mutable out_sc[..],
+        @mutable out_sfc[..],
+        @mutable out_scb[..]
+    );
+    expect(r_arch99.status == |sd|::STACK_ERR_UNSUPPORTED_ARCH);
+
+    // Unsorted contracts + ARCH_WASM64 succeed with 0 linkage bytes.
+    let r_unsorted_c: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        |sd|::ARCH_WASM64,
+        2u64,
+        @fns_ok[..],
+        @insts_ok[..],
+        @unsorted_contracts[..],
+        @reached_empty[..],
+        1u64,
+        @invs_empty[..],
+        0u64,
+        @targets_empty[..],
+        @foreign_empty[..],
+        @cb_empty[..],
+        @mutable out_sf[..],
+        @mutable out_sc[..],
+        @mutable out_sfc[..],
+        @mutable out_scb[..]
+    );
+    expect(r_unsorted_c.status == |sd|::STACK_OK);
+    expect(r_unsorted_c.total_calls == 2u64);
+    expect(out_sc[0u64].owner_id == 1u32 && out_sc[0u64].caller_live_bytes == 32u32);
+    expect(out_sc[1u64].owner_id == 2u32 && out_sc[1u64].caller_live_bytes == 0u32);
+
+    // 3. red_zone_resident_bytes > frame_size_bytes refused even with foreign_count == 0.
+    let bad_rz_fns: [|sd|::StackFunctionIn; 1] = [|sd|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 16u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 0u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 0u64 }];
+    let r_rz: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        |sd|::ARCH_X86_64,
+        1u64,
+        @bad_rz_fns[..],
+        @insts_ok[..],
+        @unsorted_contracts[..],
+        @reached_empty[..],
+        1u64,
+        @invs_empty[..],
+        0u64,
+        @targets_empty[..],
+        @foreign_empty[..],
+        @cb_empty[..],
+        @mutable out_sf[..],
+        @mutable out_sc[..],
+        @mutable out_sfc[..],
+        @mutable out_scb[..]
+    );
+    expect(r_rz.status == |sd|::STACK_ERR_OVERFLOW);
+
+    // 4. Unknown inst.call_kind (99u8) refused with STACK_ERR_TARGET_MISMATCH.
+    let bad_kind_insts: [|sd|::SelectedInstRow; 1] = [|sd|::SelectedInstRow { inst_id: 10u32, call_kind: 99u8, selected_target_or_contract: 2u32 }];
+    let one_fn: [|sd|::StackFunctionIn; 1] = [|sd|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 1u64, contracts_start: 0u64, contracts_count: 1u64, foreign_start: 0u64, foreign_count: 0u64 }];
+    let r_bad_kind: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        |sd|::ARCH_X86_64,
+        1u64,
+        @one_fn[..],
+        @bad_kind_insts[..],
+        @unsorted_contracts[..],
+        @reached_empty[..],
+        1u64,
+        @invs_empty[..],
+        0u64,
+        @targets_empty[..],
+        @foreign_empty[..],
+        @cb_empty[..],
+        @mutable out_sf[..],
+        @mutable out_sc[..],
+        @mutable out_sfc[..],
+        @mutable out_scb[..]
+    );
+    expect(r_bad_kind.status == |sd|::STACK_ERR_TARGET_MISMATCH);
+
+    // 5. Unknown c.owner_kind (0u8) refused with STACK_ERR_TARGET_MISMATCH.
+    let bad_owner_c: [|sd|::CallContractRow; 1] = [|sd|::CallContractRow { inst_id: 10u32, target_kind: |sd|::CONTRACT_TARGET_MACHINE, target_machine_or_callee: 1u32, contract_id: 0u32, owner_kind: 0u8, owner_id: 1u32, owner_action_ordinal: 0u32 }];
+    let direct_inst: [|sd|::SelectedInstRow; 1] = [|sd|::SelectedInstRow { inst_id: 10u32, call_kind: |sd|::INST_CALL_DIRECT, selected_target_or_contract: 1u32 }];
+    let r_bad_owner: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        |sd|::ARCH_X86_64,
+        1u64,
+        @one_fn[..],
+        @direct_inst[..],
+        @bad_owner_c[..],
+        @reached_empty[..],
+        1u64,
+        @invs_empty[..],
+        0u64,
+        @targets_empty[..],
+        @foreign_empty[..],
+        @cb_empty[..],
+        @mutable out_sf[..],
+        @mutable out_sc[..],
+        @mutable out_sfc[..],
+        @mutable out_scb[..]
+    );
+    expect(r_bad_owner.status == |sd|::STACK_ERR_TARGET_MISMATCH);
+
+    // 6. Unsorted reached_machines still catches STACK_ERR_LOST_REACHED_CALLABLE.
+    let callable_inst: [|sd|::SelectedInstRow; 1] = [|sd|::SelectedInstRow { inst_id: 10u32, call_kind: |sd|::INST_CALL_CALLABLE, selected_target_or_contract: 55u32 }];
+    let callable_c: [|sd|::CallContractRow; 1] = [|sd|::CallContractRow { inst_id: 10u32, target_kind: |sd|::CONTRACT_TARGET_CALLABLE, target_machine_or_callee: 500u32, contract_id: 55u32, owner_kind: |sd|::OWNER_OPERATION, owner_id: 1u32, owner_action_ordinal: 0u32 }];
+    let unsorted_reached: [u32; 3] = [3u32, 1u32, 2u32];
+    let r_unsorted_reached: |sd|::PhysicalStackPlanResult = |sd|::plan_physical_stack_program_for_entry(
+        true,
+        |sd|::ARCH_X86_64,
+        1u64,
+        @one_fn[..],
+        @callable_inst[..],
+        @callable_c[..],
+        @unsorted_reached[..],
+        3u64,
+        @invs_empty[..],
+        0u64,
+        @targets_empty[..],
+        @foreign_empty[..],
+        @cb_empty[..],
+        @mutable out_sf[..],
+        @mutable out_sc[..],
+        @mutable out_sfc[..],
+        @mutable out_scb[..]
+    );
+    expect(r_unsorted_reached.status == |sd|::STACK_ERR_LOST_REACHED_CALLABLE);
 }

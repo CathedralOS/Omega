@@ -2016,40 +2016,11 @@ public machine normalize_scalar_arena(
                         true
                     },
                     false ->
-                        match kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS {
-                            true -> fold_float_bits(arena, node_index),
-                            false ->
-                                match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
-                                    true -> canonicalize_symmetric(arena, scratch, node_index),
-                                    false -> false
-                                }
+                        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
+                            true -> canonicalize_symmetric(arena, scratch, node_index),
+                            false -> false
                         }
                 }
-        }
-    }
-
-    machine fold_float_bits(
-        arena: @mutable |scalar_terms|::FullScalarArena,
-        node_index: u64
-    ) -> bool
-        requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
-    {
-        let operand_index: u64 = arena.nodes[node_index].left_node as u64;
-        match operand_index < node_index && arena.nodes[operand_index].kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_LITERAL {
-            false -> false,
-            true -> {
-                let format: u8 = arena.nodes[node_index].float_format;
-                let bits_val: u64 = match format == |scalars|::IEEE_FMT_BINARY32 {
-                    true -> arena.nodes[operand_index].float_bits & 4294967295u64,
-                    false -> arena.nodes[operand_index].float_bits
-                };
-                mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
-                literal.kind = |scalar_terms|::SCALAR_KIND_INTEGER;
-                literal.primary_int_type = |scalar_terms|::ieee_float_bits_type(format);
-                literal.integer_value = |integer_types|::int_val_u(bits_val);
-                arena.nodes[node_index] = literal;
-                true
-            }
         }
     }
 

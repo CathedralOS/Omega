@@ -52,6 +52,57 @@ public machine test_imported_calls_select_the_named_file()
     check(call("use other.omg as src; machine f() -> bool { |src|::g(true) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 60, false) in Result::Typed);
 }
 
+public machine test_explicit_call_types_use_the_selected_machine_and_caller_scope()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    check(call(
+        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        87,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(true, 4u64) } machine other() -> u64 { |src|::take::<u64, bool>(4u64, true) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        151,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine relay<U>(v: U) -> U { |src|::take::<U, bool>(v, false) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        86,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; data Box<T> { item: T; } machine hold<'a, T, Role>(v: @'a T) -> Box<@'a T> { Box::<@'a T> { item: v } } machine forward<'a, V, R>(v: @'a V) -> Box<@'a V> { hold::<V, R>(v) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        195,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(true, 4u64) }machine take<T, U>(v: T, extra: U) -> T { v }",
+        87,
+        false
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64>(1u64, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        87,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; machine direct() -> u64 { |src|::take::<bool, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        86,
+        true
+    ) in Result::Mismatch);
+    check(call(
+        "use other.omg as src; machine direct() -> bool { |src|::take::<bool, u64, bool>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        93,
+        true
+    ) in Result::Arity);
+    check(call(
+        "use other.omg as src; machine direct() -> bool { |src|::take::<Unbound, u64>(true, 4u64) }public machine take<T, U>(v: T, extra: U) -> T { v }",
+        90,
+        true
+    ) in Result::MissingType);
+}
+
 public machine test_imported_constant_uses_the_selected_file()
     satisfies ImportedCallsTests::run
     crashes? Trap
