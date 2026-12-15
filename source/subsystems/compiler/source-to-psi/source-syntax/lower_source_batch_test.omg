@@ -64,12 +64,17 @@ data PreparedPair {
 machine prepare_pair(
     bytes: @[u8],
     split: u64,
+    installed: bool,
     pair: @mutable PreparedPair
 )
     crashes? Trap
     requires split <= bytes.length
 {
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    files[1].origin = match installed {
+        true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+        false -> |custody|::SOURCE_ORIGIN_USER
+    };
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pair.pages[..]) in |batch|::BatchResult::Complete);
     check(|resolve_batch|::resolve_module_pages(bytes, @pair.pages[..], @mutable pair.bindings[..], @mutable pair.symbols) in |resolve_batch|::ModuleResult::Complete);
@@ -305,7 +310,7 @@ public machine test_structured_operand_identity_across_pages()
     let split: u64 = 126;
     check(split <= source.length);
     mutable pair: PreparedPair;
-    prepare_pair(source, split, @mutable pair);
+    prepare_pair(source, split, false, @mutable pair);
     mutable program: |ir|::LoweredProgram;
     check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.machine_count == 5 && pair.prepared.specs.type_args_count == 2);
@@ -478,7 +483,7 @@ public machine test_closed_call_into_another_page()
     let split: u64 = 48;
     check(split <= source.length);
     mutable pair: PreparedPair;
-    prepare_pair(source, split, @mutable pair);
+    prepare_pair(source, split, false, @mutable pair);
     mutable program: |ir|::LoweredProgram;
     check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.machine_count == 2 && program.local_count == 1 && program.inst_count == 4);
@@ -489,6 +494,46 @@ public machine test_closed_call_into_another_page()
     check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 2);
 }
 
+public machine test_unapplied_machines_require_supply()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    refused("machine pass<U>(n: U) -> U reaches none;", @mutable work);
+    refused("boundary machine pass<U>(n: U) -> U reaches none;", @mutable work);
+    refused("boundary machine pass<U>(n: U) -> U reaches none { n }", @mutable work);
+    refused("machine test<T>() { machine other(); }", @mutable work);
+    check(|envelope|::parse_through_check_text("machine pass<U>(n: U) -> U { n }", @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(|envelope|::parse_through_check_text("boundary trait Reader<U> { machine pass(n: U) -> U reaches none; }", @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+    machine refused(
+        source: @[u8],
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+        check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_MACHINE_SUPPLY);
+    }
+}
+
+public machine test_only_installed_headers_can_be_omitted()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine main() {}boundary machine read() reaches none;";
+    let split: u64 = 17;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    mutable program: |ir|::LoweredProgram;
+    prepare_pair(bytes, split, true, @mutable pair);
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.machine_count == 1 && program.machines[0].sym_id == pair.bindings[0].root_syms[0]);
+    prepare_pair(bytes, split, false, @mutable pair);
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
+    check(program.refusal.kind == |ir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == pair.bindings[1].root_syms[0]);
+}
+
 public machine test_lower_calls_across_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
@@ -497,7 +542,7 @@ public machine test_lower_calls_across_pages()
     let split: u64 = 47;
     check(split <= bytes.length);
     mutable pair: PreparedPair;
-    prepare_pair(bytes, split, @mutable pair);
+    prepare_pair(bytes, split, false, @mutable pair);
     mutable program: |ir|::LoweredProgram;
     // Both pages use the same root and expression ordinals. The second
     // page must call h, not repeat f's call to g.
@@ -538,7 +583,7 @@ public machine test_decoded_bytes_from_distinct_pages()
     let split: u64 = 30;
     check(split <= bytes.length);
     mutable pair: PreparedPair;
-    prepare_pair(bytes, split, @mutable pair);
+    prepare_pair(bytes, split, false, @mutable pair);
     mutable program: |ir|::LoweredProgram;
     // Both pages use the same root and expression ordinals. The second
     // page must call h, not repeat f's call to g.

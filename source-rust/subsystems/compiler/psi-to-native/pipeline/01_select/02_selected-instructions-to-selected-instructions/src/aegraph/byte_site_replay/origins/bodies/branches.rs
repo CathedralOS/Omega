@@ -64,7 +64,7 @@ fn constant(rows: &[Operation], id: ValueId, kind: ScalarType) -> Option<(usize,
     Some((node, value))
 }
 
-fn call_site(machine: &TerminalMachine, operation: u64) -> Option<(&Block, usize)> {
+pub(super) fn call_site(machine: &TerminalMachine, operation: u64) -> Option<(&Block, usize)> {
     machine.blocks.iter().find_map(|block| {
         Some((
             block,

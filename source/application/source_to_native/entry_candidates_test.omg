@@ -412,6 +412,22 @@ public machine typed_parent_requirements(
     storage.workspace.page.roots.items[5] = provider;
     storage.workspace.page.roots.items[6] = provider;
     require_true(|calling|::select(source, @storage.workspace.page.roots, current.reference, current.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    let shapes: |driver|::EntryContractSourceFile = storage.sources.files[2];
+    storage.sources.files[2].is_selected = false;
+    refused(storage, @mutable surface, cli);
+    storage.sources.files[2] = shapes;
+    let helper: u64 = shapes.source.offset;
+    match helper < storage.bytes.length {
+        true -> {
+            let prior_byte: u8 = storage.bytes[helper];
+            storage.bytes[helper] = prior_byte ^ 1u8;
+            refused(storage, @mutable surface, cli);
+            storage.bytes[helper] = prior_byte;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     let calling_file: |driver|::EntryContractSourceFile = storage.sources.files[1];
     storage.sources.files[1].is_selected = false;
     refused(storage, @mutable surface, cli);

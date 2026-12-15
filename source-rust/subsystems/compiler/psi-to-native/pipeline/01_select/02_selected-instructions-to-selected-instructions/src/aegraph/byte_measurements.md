@@ -307,11 +307,29 @@ a bijection of computation registers preserving class, type, source value
 and definition site. Each snapshot uses its own register numbering.
 
 `DAG nested leaf` reports computation rows and visit rows carrying exact
-facts. The comparison skips entry setup, copies and move-only jumps.
-Unused address calculations contribute only their offsets. Rows with
-omitted opcodes supply operand relationships alone. This check gives no
-credit for argument setup, copy semantics, return delivery or complete
-semantic equivalence. The original unmatched call count remains visible.
+facts. `visit_returns` and `published_returns` count scalar exits at
+each snapshot. The retained leaf must return its final computation,
+optionally through one copy. Each corresponding exit must copy the paired
+computation into the same caller register. Require an empty join and an
+immediate copy from that register on resumption. Both caller registers
+must identify the outer call's scalar type, value and node in sealed Psi.
+An edge assignment to the shared result register invalidates the match.
+
+`visit_assignments` and `published_assignments` count matched scalar
+assignments inside the loop. Resolve the retained leaf's edge arguments
+simultaneously after its copies, allowing one intervening move-only jump.
+Read the inlined copies in execution order and compare every destination
+and its original source using the computation register mapping. Require
+each scratch register to have one definition and one use in the transfer.
+Reject extra writes, interleaved moves, copies on conditional branches
+and missing edge evidence. Counts include assignments that preserve a
+register's previous value.
+
+Argument setup before the first branch remains outside the comparison.
+Unused address calculations contribute only their offsets.
+Rows with omitted opcodes supply operand relationships alone. The check
+does not establish full semantic equivalence or later uses of the result.
+The original unmatched call count remains visible.
 
 Join each record to DAGSTAGE1 by serial within a single capture. Read the
 space-separated prefix before the first tab. Subsequent fields are

@@ -2333,6 +2333,12 @@ machine lower_single_machine(
     let count: u64 = prepared.specs.count as u64;
     transition {
         !|lpir|::is_ok(program) -> {},
+        // Check the declaration even if this generic has no applications.
+        // An installed header is available to its own intrinsic reader. It
+        // never supplies an empty implementation for OP_CALL.
+        declaration.bodyless && machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length && resolved.installed_machine_header[(machine_sym - 1) as u64] -> {},
+        declaration.bodyless || declaration.boundary ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY, declaration.span.span.start, declaration.span.span.end, machine_sym),
         count > |pside|::MAX_SPECS -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
         _ -> emit_instances(source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, 0, count, program)
     }
