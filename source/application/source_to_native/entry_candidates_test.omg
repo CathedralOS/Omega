@@ -1,3 +1,4 @@
+use {syntax_trees_text}/expressions/values.omg as exprs;
 use {compiler_source_to_psi}/source-syntax/entry_plan.omg as plans;
 use {compiler_source_to_psi}/source-syntax/entry_realization.omg as realized;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -512,7 +513,8 @@ machine refused(
     require_true(storage.names.realization.machine == 0 && storage.names.policy_machine.length == 0 && storage.names.policy_entry.length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
-    require_true(storage.shapes.generation == 0 && storage.shapes.scope == 0 && storage.shapes.parsed.roots.count == 0);
+    require_true(storage.shapes.types.generation == 0 && storage.shapes.types.module_scope == 0 && storage.shapes.types.source_id == 0);
+    require_true(storage.shapes.binding.generation == 0 && storage.shapes.binding.module_scope == 0 && storage.shapes.parsed.roots.count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
 }
@@ -797,6 +799,33 @@ machine check_realization(
     }
 }
 
+// Resolving the provider's own calls must leave the nested helper call
+// and its result available on the imported page.
+machine retained_call(
+    page: @|plans|::Shapes,
+    target: u32,
+    index: u64
+) -> bool
+    requires index <= page.parsed.roots.tables.expressions.count
+    terminates by page.parsed.roots.tables.expressions.count - index
+{
+    transition {
+        index >= page.parsed.roots.tables.expressions.count || index >= page.parsed.roots.tables.expressions.nodes.length || index >= page.types.expr_types.length ->
+            false,
+        _ -> {
+            let item: |exprs|::ExpressionNode = page.parsed.roots.tables.expressions.nodes[index];
+            let head: u64 = match item {
+                |exprs|::ExpressionNode::Call { value } -> value.callee.arena_index as u64,
+                _ -> 0u64
+            };
+            transition head > 0 && head <= page.binding.expr_syms.length && page.binding.expr_syms[head - 1] == target && page.types.expr_types[index] == |typed|::TYPE_BOOL {
+                true -> true,
+                false -> retained_call(page, target, index + 1)
+            }
+        }
+    }
+}
+
 // The call target in the actual Rust artifact is the target helper,
 // distinct from the policy's qualified realization. Both Boundary types
 // belong to the selected imported module, not the entry page.
@@ -814,11 +843,11 @@ machine check_plan(
     let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
     let argument: u32 = parameter(@typed.pool, machine_type, result);
     require_true(|symbols|::is_ok(table) && |typed|::is_ok(typed));
-    let shape_scope: u32 = storage.shapes.scope;
-    require_true(storage.shapes.generation == storage.names.generation && storage.shapes.source_id as u64 == storage.sources.files[2].source_id);
+    let shape_scope: u32 = storage.shapes.binding.module_scope;
+    require_true(storage.shapes.binding.generation > storage.names.generation && storage.shapes.binding.source_id == storage.sources.files[2].source_id);
     require_true(shape_scope > |symbols|::ROOT_SYMBOL && shape_scope != scope);
     require_true(table.file_aliases[1].importer == table.file_aliases[0].importer && table.file_aliases[1].scope == shape_scope);
-    require_true(table.file_aliases[2].importer == storage.shapes.source_id as u64 && table.file_aliases[2].scope == scope);
+    require_true(table.file_aliases[2].importer == storage.shapes.binding.source_id && table.file_aliases[2].scope == scope);
     require_true(|symbols|::name_equals(@table.names, table.file_aliases[1].name, "shapes"));
     require_true(|symbols|::name_equals(@table.names, table.file_aliases[2].name, "abi"));
     require_true(table.file_alias_count == 3 && scope > |symbols|::ROOT_SYMBOL && table.file_aliases[0].scope == scope);
@@ -827,6 +856,23 @@ machine check_plan(
     require_true(named(table, integer_shape as u64, shape_scope, "hosted_entry_integer_shape"));
     let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
     require_true(named(table, nested as u64, integer_shape, "integer"));
+    require_true(storage.shapes.types.source_id == storage.shapes.binding.source_id && storage.shapes.types.generation == storage.shapes.binding.generation);
+    require_true(storage.shapes.types.module_scope == shape_scope);
+    match integer_shape > 0 && integer_shape as u64 <= table.symbol_decl_index.length {
+        true -> {
+            let root: u64 = table.symbol_decl_index[(integer_shape - 1) as u64] as u64;
+            match root < storage.shapes.parsed.roots.count && root < storage.shapes.binding.root_syms.length {
+                true -> require_true(storage.shapes.binding.root_syms[root] == integer_shape),
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(retained_call(@storage.shapes, nested, 0));
     // Both machines receive the same borrowed shape and byte count.
     // Their signature symbols survive restoration of the provider page.
     match nested > 0 && nested as u64 <= typed.sym_types.length && integer_shape > 0 && integer_shape as u64 <= typed.sym_types.length {
@@ -876,6 +922,13 @@ machine check_plan(
         }
     };
     require_true(target != storage.names.realization.machine && storage.names.plan.call.generation == storage.names.generation);
+    let row: u64 = storage.names.plan.realization_index;
+    match row < storage.names.plan.root_syms.length {
+        true -> require_true(storage.names.plan.root_syms[row] == storage.names.realization.machine),
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(named(table, target as u64, |symbols|::ROOT_SYMBOL, helper));
     // The helper and its nested single machine own different signature
     // parameters. Re-resolving the outer header would bind it twice.

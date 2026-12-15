@@ -482,7 +482,7 @@ public machine load_binding(
     resolved.fact_syms = binding.fact_syms;
 }
 
-machine save_binding(
+public machine save_binding(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     binding: @mutable ResolvedPage
 ) {
