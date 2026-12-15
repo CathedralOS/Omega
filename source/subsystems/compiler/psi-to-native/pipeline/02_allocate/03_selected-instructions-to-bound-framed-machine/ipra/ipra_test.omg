@@ -333,3 +333,44 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
     mutable short_out: [|ipra|::CallGraphOrderEntry; 4];
     require_ok(|ipra|::compute_call_graph_order(70u64, @edges[..], @functions[..], @mutable short_out[..]) == 0u64);
 }
+
+public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+{
+    // 1. OOB caller or callee in compute_call_graph_order fails closed (returns 0).
+    let leaf: |ipra|::FunctionCallFacts = |ipra|::FunctionCallFacts {
+        is_hw_entry: false,
+        has_any_call: false,
+        virtual_register_count: 4u64
+    };
+    let funcs: [|ipra|::FunctionCallFacts; 2] = [leaf, leaf];
+    let bad_edges: [|ipra|::CallEdge; 1] = [|ipra|::CallEdge { caller: 0u32, callee: 9u32, is_tail: false }];
+    let empty_entry: |ipra|::CallGraphOrderEntry = |ipra|::CallGraphOrderEntry { index: 0u32, ipra_eligible: false, preserve_arg_regs: false };
+    mutable out: [|ipra|::CallGraphOrderEntry; 2] = [empty_entry, empty_entry];
+    require_ok(|ipra|::compute_call_graph_order(2u64, @bad_edges[..], @funcs[..], @mutable out[..]) == 0u64);
+
+    // 2. Duplicate callee_id in callee_table falls back conservatively to full raw_clobber_units.
+    let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16);
+    let dup_table: [|ipra|::CalleeClobberRow; 2] = [
+        |ipra|::CalleeClobberRow { callee_id: 1u32, clobbers: |ipra|::unit_mask_empty() },
+        |ipra|::CalleeClobberRow { callee_id: 1u32, clobbers: |ipra|::unit_mask_single(1u16) }
+    ];
+    let caller_insts: [|ipra|::InstClobberDesc; 1] = [|ipra|::InstClobberDesc { operand_write_units: |ipra|::unit_mask_empty(), implicit_def_units: |ipra|::unit_mask_empty(), raw_clobber_units: alloc, direct_callee: 1u32 }];
+    let clobbers: |ipra|::UnitMask128 = |ipra|::compute_function_clobbers(
+        @caller_insts[..],
+        @dup_table[..],
+        alloc,
+        |ipra|::unit_mask_empty(),
+        |ipra|::unit_mask_empty()
+    );
+    require_ok(|ipra|::unit_mask_contains(clobbers, 0u16) && |ipra|::unit_mask_contains(clobbers, 1u16));
+
+    // 3. Non-zero adj_offsets[0] in compute_csr_sccs fails closed with zeroed outputs.
+    let bad_start_offsets: [u64; 3] = [1u64, 1u64, 2u64];
+    let targets: [u32; 2] = [1u32, 0u32];
+    mutable scc_root: [u32; 2] = [9u32, 9u32];
+    mutable scc_size: [u32; 2] = [9u32, 9u32];
+    require_ok(!|ipra|::compute_csr_sccs(2u64, @bad_start_offsets[..], @targets[..], @mutable scc_root[..], @mutable scc_size[..]));
+    require_ok(scc_root[0u64] == 0u32 && scc_size[0u64] == 0u32 && scc_root[1u64] == 0u32 && scc_size[1u64] == 0u32);
+}
