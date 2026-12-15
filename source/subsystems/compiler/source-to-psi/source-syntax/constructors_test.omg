@@ -184,3 +184,27 @@ public machine test_nested_constructor_near_the_end_of_the_field_table()
     check(file.roots.tables.expressions.fields[(fields as u64) - 2].value.arena_index == 3);
     check(file.roots.tables.expressions.fields[(fields as u64) - 1].value.arena_index == 4);
 }
+
+// expressions/constructors.rs::an_applied_constructor_keeps_the_arguments_on_each_named_owner
+public machine test_applied_constructor_keeps_each_owner()
+    satisfies ConstructorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "const V: T = Envelope::<u32>::Body::<bool>::Value { value: true };";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.count == 2 && table.field_count == 1);
+    match table.nodes[1] {
+        |values|::ExpressionNode::StructLiteral { value } -> {
+            check(value.constructor_name.source_span.span.start == 13 && value.constructor_name.source_span.span.end == 49);
+            check(value.constructor_name.kind == |ids|::IDENT_KIND_OWNED && value.constructor_name.owned_len == 21);
+            check(|keywords|::lexeme_equals(@table.path_text.owned_bytes[0..21], "Envelope::Body::Value"));
+            check(value.application_type.generation == 1 && value.application_type.arena_index != 0);
+            check(value.fields.count == 1 && table.fields[0].value.arena_index == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
