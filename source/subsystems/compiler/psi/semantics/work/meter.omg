@@ -51,6 +51,7 @@ public data PaymentSource [copy] {
 public data WorkMeter {
     schedule: |sch|::WorkSchedule;
     has_budget: bool;
+    track_sites: bool;
     work_remaining: u64;
     usage: WorkUsage;
     payment: PaymentSource;
@@ -215,6 +216,16 @@ public machine meter_init_with_budget(
     meter_init_with_payment(m, payment_unbounded(), true, units);
 }
 
+// Hosts that consume only totals and exhaustion events must not stop
+// execution when a program has more sites than the fixed attribution map.
+public machine meter_init_budget_only(
+    m: @mutable WorkMeter,
+    units: u64
+) {
+    meter_init_with_budget(m, units);
+    m.track_sites = false;
+}
+
 public machine meter_init_with_payment(
     m: @mutable WorkMeter,
     payment: PaymentSource,
@@ -224,6 +235,7 @@ public machine meter_init_with_payment(
     let sched: |sch|::WorkSchedule = |sch|::work_schedule_current();
     m.schedule = sched;
     m.has_budget = has_budget;
+    m.track_sites = true;
     m.work_remaining = work_remaining;
     m.payment = payment;
     usage_init(@mutable m.usage, sched.identity);
@@ -340,8 +352,13 @@ public machine meter_charge_site(
                                 _ -> {
                                     let new_total: u64 = m.usage.total_units + units;
                                     let raw: u64 = site.id - 1u64;
-                                    let attr_err: u8 = match site.kind == |sch|::SITE_OPERATION {
-                                        true -> charge_op(m, site.id, raw, units),
+                                    let attr_err: u8 = match {
+                                        !m.track_sites ->
+                                            match payment_try_pay(@mutable m.payment, units) {
+                                                true -> WORK_OK,
+                                                false -> WORK_ERR_PAYMENT_REFUSED
+                                            },
+                                        site.kind == |sch|::SITE_OPERATION -> charge_op(m, site.id, raw, units),
                                         _ -> charge_ed(m, site.id, raw, units)
                                     };
                                     transition attr_err != WORK_OK {
@@ -369,8 +386,7 @@ public machine meter_charge_site(
             true -> {
                 m.work_remaining = m.work_remaining - units;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

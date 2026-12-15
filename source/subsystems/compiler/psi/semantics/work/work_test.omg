@@ -30,6 +30,25 @@ machine require_true(
     }
 }
 
+public machine test_budget_only_meter()
+    satisfies TerminalWorkTests::run
+    crashes? Trap
+{
+    mutable m: |mtr|::WorkMeter;
+    |mtr|::meter_init_budget_only(@mutable m, 7u64);
+    let site: |sch|::WorkChargeSite = |sch|::site_operation(401u64);
+    require_true(|mtr|::meter_charge_site(@mutable m, site, 5u64).error == |mtr|::WORK_OK);
+    let result: |mtr|::ChargeOutcome = |mtr|::meter_charge_site(@mutable m, site, 3u64);
+    require_true(result.error == |mtr|::WORK_ERR_EXHAUSTED);
+    require_true(result.exhausted.work_used == 5u64 && result.exhausted.remaining_units == 2u64 && result.exhausted.required_units == 3u64);
+    require_true(m.usage.total_units == 5u64 && m.payment.charged_units == 5u64 && m.work_remaining == 2u64);
+    require_true(|attr|::attr_map_is_empty(@m.usage.attribution));
+    // Reusing the same workspace in normal mode restores site attribution.
+    |mtr|::meter_init_with_budget(@mutable m, 7u64);
+    require_true(|mtr|::meter_charge_site(@mutable m, site, 5u64).error == |mtr|::WORK_OK);
+    require_true(!|attr|::attr_map_is_empty(@m.usage.attribution));
+}
+
 public machine test_schedule_and_meter_budget()
     satisfies TerminalWorkTests::run
     crashes? Trap

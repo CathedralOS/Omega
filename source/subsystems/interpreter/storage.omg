@@ -12,6 +12,7 @@ use {interpreter_host_imports}/numerics_and_io.omg as host_io;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_declaration_encoding}/places.omg;
+use {terminal_work}/meter.omg;
 use values.omg as vals;
 
 public const MAX_MACHINES_INDEXED: u64 = 512u64;
@@ -140,7 +141,7 @@ public data InterpreterState {
     tmp_places: [PlaceBinding; 64];
     tmp_ids: [u64; 64];
 
-    work_remaining: u64;
+    work: |meter|::WorkMeter;
     next_root_id: u64;
 }
 

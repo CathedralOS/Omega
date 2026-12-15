@@ -48,6 +48,16 @@ public data RunScratch {
     vm: |vmst|::InterpreterState;
 }
 
+machine write_work_count(
+    count: u64
+)
+    reaches |process|::StandardError
+{
+    mutable decimal: [u8; 20];
+    let length: u64 = |src|::append_u64_decimal(@mutable decimal[..], 0u64, count);
+    |err|::ErrorConsole::write(@decimal[..length]);
+}
+
 machine execution_result(
     ev: |engine|::RunEvent,
     target: u8
@@ -96,8 +106,19 @@ machine execution_result(
             |err|::ErrorConsole::write_line("Psi: program entry returned a non-process result");
             200i32
         },
-        |engine|::RunEvent::WorkExhausted -> {
-            |err|::ErrorConsole::write_line("Psi: work budget exhausted; raise --psi-work-budget to permit more work");
+        |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
+            |err|::ErrorConsole::write("Psi: Work budget exhausted: ");
+            write_work_count(work_used);
+            match work_used == 1u64 {
+                true -> |err|::ErrorConsole::write(" unit used, "),
+                false -> |err|::ErrorConsole::write(" units used, ")
+            };
+            write_work_count(remaining_units);
+            |err|::ErrorConsole::write(" remaining; next charge requires ");
+            write_work_count(required_units);
+            |err|::ErrorConsole::write(" (schedule ");
+            write_work_count(schedule_marker);
+            |err|::ErrorConsole::write_line("); raise --psi-work-budget to permit more work");
             200i32
         },
         |engine|::RunEvent::Unavailable -> {

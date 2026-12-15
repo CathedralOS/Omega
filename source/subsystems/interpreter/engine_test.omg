@@ -17,6 +17,8 @@ use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/wire.omg;
+use {terminal_work}/schedule.omg;
+use {terminal_work}/meter.omg;
 use engine.omg as eng;
 use storage.omg as st;
 
@@ -415,6 +417,123 @@ machine run_module(
             |eng|::step_until_event(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm)
         }
     }
+}
+
+machine check_exhaustion(
+    event: |eng|::RunEvent,
+    expected_site: |schedule|::WorkChargeSite,
+    used: u64
+)
+    crashes? Trap
+{
+    match event {
+        |eng|::RunEvent::WorkExhausted { site, work_used, remaining_units, required_units, schedule_marker } -> {
+            require_ok(schedule_marker == |schedule|::CURRENT_SCHEDULE_MARKER);
+            require_ok(|schedule|::site_eq(site, expected_site));
+            require_ok(work_used == used && remaining_units == 0u64 && required_units == 1u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_work_exhaustion_preserves_instruction(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 2u32);
+    write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 101u64, 1u64, true);
+    write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 303u64, 2u64, false);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901u64);
+    let length: u64 = writer.offset;
+    transition length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            register_entry_machine(bufs, 0u64, blocks_off, length);
+            let summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
+            let semantic: @[u8] = @bufs.semantic[..length];
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            let op: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            check_exhaustion(op, |schedule|::site_operation(303u64), 1u64);
+            require_ok(bufs.vm.scalar_top == 1u64);
+            require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1u64) == |meter|::WORK_OK);
+            let exit: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            check_exhaustion(exit, |schedule|::site_edge(901u64), 2u64);
+            require_ok(bufs.vm.scalar_top == 2u64 && bufs.vm.frame_depth == 1u64);
+            require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1u64) == |meter|::WORK_OK);
+            let done: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(is_complete_unit(done));
+            require_ok(bufs.vm.work.usage.total_units == 3u64 && bufs.vm.work.work_remaining == 0u64);
+        }
+    }
+}
+
+machine write_empty_successor(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8],
+    edge: u64
+) {
+    _ = |wire|::write_id(writer, bytes, edge);
+    _ = |wire|::write_id(writer, bytes, 10u64);
+    _ = |wire|::write_u32(writer, bytes, 0u32); // runtime scalars
+    _ = |wire|::write_u32(writer, bytes, 0u32); // erased scalars
+    _ = |wire|::write_u32(writer, bytes, 0u32); // erased proofs
+    _ = |wire|::write_u32(writer, bytes, 0u32); // structural arguments
+    _ = |wire|::write_u32(writer, bytes, 0u32); // cleanup actions
+}
+
+machine check_conditional_work(
+    bufs: @mutable EngineTestBufs,
+    condition: bool,
+    expected_edge: u64
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_off: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 101u64, 1u64, condition);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 15u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    write_empty_successor(@mutable writer, @mutable bufs.semantic[..], 701u64);
+    write_empty_successor(@mutable writer, @mutable bufs.semantic[..], 707u64);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    let length: u64 = writer.offset;
+    transition length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            register_entry_machine(bufs, 0u64, blocks_off, length);
+            let summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
+            let semantic: @[u8] = @bufs.semantic[..length];
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            let event: |eng|::RunEvent = |eng|::step_until_event(semantic, @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm);
+            check_exhaustion(event, |schedule|::site_edge(expected_edge), 1u64);
+        }
+    }
+}
+
+public machine test_work_charges_selected_edge(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    check_conditional_work(bufs, true, 701u64);
+    check_conditional_work(bufs, false, 707u64);
 }
 
 machine is_complete_unit(
