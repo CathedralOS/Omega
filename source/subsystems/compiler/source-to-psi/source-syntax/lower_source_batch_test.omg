@@ -1424,3 +1424,44 @@ public machine test_declared_inference_matches_nested_formals()
         check(|envelope|::parse_through_check_text(wrong_result, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
     }
 }
+
+public machine test_nested_transition_leaves_return_from_the_machine()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "machine choose(a: bool, b: bool) -> u64 { transition a { true -> { let x: u64 = 8u64; transition b { true -> x, _ -> 2 } }, _ -> { transition b { false -> 3, _ -> 4 } } } }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    // The two inner decisions each terminate twice. No join or
+    // synthetic return is needed after either decision.
+    check(work.lowered.block_count == 7);
+    check(work.lowered.blocks[0].terminator_kind == |ir|::TERM_BRANCH);
+    check(work.lowered.blocks[1].terminator_kind == |ir|::TERM_BRANCH);
+    check(work.lowered.blocks[2].terminator_kind == |ir|::TERM_BRANCH);
+    check(work.lowered.blocks[3].terminator_kind == |ir|::TERM_RETURN);
+    check(work.lowered.blocks[4].terminator_kind == |ir|::TERM_RETURN);
+    check(work.lowered.blocks[5].terminator_kind == |ir|::TERM_RETURN);
+    check(work.lowered.blocks[6].terminator_kind == |ir|::TERM_RETURN);
+}
+
+public machine test_match_exit_uses_machine_result_instead_of_join_type()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let exit: @[u8] = "machine choose(a: bool, b: bool) -> u64 { let seen: bool = match a { true -> { transition b { true -> 1u64, _ -> 2u64 } }, _ -> false }; 3u64 }";
+    check(|envelope|::parse_through_check_text(exit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let wrong: @[u8] = "machine choose(a: bool, b: bool) -> u64 { let seen: bool = match a { true -> { transition b { true -> true, _ -> 2u64 } }, _ -> false }; 3u64 }";
+    check(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_nested_transition_refuses_missing_or_closed_exits()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let partial: @[u8] = "machine choose(a: bool, b: bool) -> u64 { transition a { true -> { transition b { true -> 1u64 } }, _ -> 3u64 } }";
+    check(|envelope|::parse_through_check_text(partial, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    let closed: @[u8] = "machine choose(a: bool, b: bool) -> u64 crashes? Trap { transition a { true -> { crash Trap; transition b { true -> 1u64, _ -> 2u64 } }, _ -> 3u64 } }";
+    check(|envelope|::parse_through_check_text(closed, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+}

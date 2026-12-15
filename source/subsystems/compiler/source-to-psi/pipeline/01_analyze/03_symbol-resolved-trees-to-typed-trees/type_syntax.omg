@@ -91,6 +91,7 @@ data ExprWorkStack {
 }
 
 data LocalTypeContext {
+    machine_result: u32;
     return_type: |rel|::PageHandle;
     table: |local_ty|::LocalTypeTable;
     rows: [|local_ty|::LocalTypeRow; LOCAL_TYPE_CAPACITY];
@@ -125,6 +126,7 @@ machine clamp_u32_to_u8(
 machine init_local_type_context(
     context: @mutable LocalTypeContext
 ) {
+    context.machine_result = |tside|::TYPE_NONE;
     context.return_type = |rel|::PageHandle { .. };
     context.table = |local_ty|::local_type_table_new();
     clear_slots(@mutable context.slots[..], 0u64);
@@ -3046,7 +3048,7 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::Block { value } ->
                             match {
                                 value.tail.arena_index != 0 -> get_expr_type(typed, value.tail),
-                                |flow|::ends_in_crash(@tables.statements, value) -> |tside|::TYPE_NEVER,
+                                |flow|::ends_in_crash(@tables.statements, value) || |flow|::ends_in_dispatch(@tables.statements, value) -> |tside|::TYPE_NEVER,
                                 _ -> |tside|::TYPE_UNIT
                             },
                         |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value, typed),
@@ -3367,7 +3369,15 @@ machine drain_expr_worklist(
                                                             match dslot < (tables.statements.dispatches.used.count as u64) && dslot < tables.statements.dispatches.items.length {
                                                                 true -> {
                                                                     let dispatch_item: |flow|::TableDispatch = tables.statements.dispatches.items[dslot];
-                                                                    push_dispatch_children(tables, handle, dispatch_item, work.expected_type, stack, typed);
+                                                                    // An exit in a match arm returns from the enclosing machine.
+                                                                    push_dispatch_children(
+                                                                        tables,
+                                                                        handle,
+                                                                        dispatch_item,
+                                                                        local_ctx.machine_result,
+                                                                        stack,
+                                                                        typed
+                                                                    );
                                                                 },
                                                                 false -> {}
                                                             };
@@ -4338,6 +4348,7 @@ public machine type_machine_body(
         push_stmt_handles_reverse(@tables.statements.handles[..], statements, expected_ret, @mutable stack, typed);
         mutable local_ctx: LocalTypeContext;
         init_local_type_context(@mutable local_ctx);
+        local_ctx.machine_result = expected_ret;
         local_ctx.return_type = declaration.return_type;
         mutable expr_index_ctx: LoweredExprIndexContext;
         init_lowered_expr_index_context(@mutable expr_index_ctx);

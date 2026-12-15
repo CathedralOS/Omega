@@ -60,6 +60,7 @@ const WORK_INDEX_RETURN: u8 = 16u8;
 const WORK_MATCH_ROW: u8 = 17u8;
 const WORK_CONDITION: u8 = 18u8;
 const WORK_BOOLEAN_RESULT: u8 = 19u8;
+const WORK_NESTED_DISPATCH: u8 = 20u8;
 
 data LowerWorkItem [copy] {
     kind: u8;
@@ -1342,7 +1343,7 @@ machine expand_row(
             match !last && offset < 4294967295 {
                 true -> {
                     let resume: u8 = match terminal {
-                        true -> WORK_STMT,
+                        true -> work.kind,
                         false -> WORK_MATCH_ROW
                     };
                     push_work_ext(stack, resume, work.handle, empty, join, offset + 1, program);
@@ -1350,12 +1351,17 @@ machine expand_row(
                 },
                 false -> {}
             };
-            let finish: u8 = match terminal {
-                true -> WORK_RETURN_EXPR,
-                false -> WORK_MATCH_END_ARM
+            match schedule_nested_dispatch(tables, row.value, stack, program) {
+                true -> {},
+                false -> {
+                    let finish: u8 = match terminal {
+                        true -> WORK_RETURN_EXPR,
+                        false -> WORK_MATCH_END_ARM
+                    };
+                    push_work_ext(stack, finish, row.value, empty, join, result, program);
+                    push_work(stack, WORK_EXPR_EXPAND, row.value, 0, program);
+                }
             };
-            push_work_ext(stack, finish, row.value, empty, join, result, program);
-            push_work(stack, WORK_EXPR_EXPAND, row.value, 0, program);
             // A two-way Boolean decision already owns the subject. Route
             // its operands to the selected arms without a value join.
             let direct: bool = first && |rows|::boolean_decision(tables, expression, @row);
@@ -1371,6 +1377,42 @@ machine expand_row(
             match first && !direct {
                 true -> schedule_captures(tables, expression, subjects.count, stack, program),
                 false -> {}
+            }
+        }
+    }
+}
+
+// An arm ending in another dispatch has no value to join or
+// return here. Its leaves return directly. Only its last statement can
+// run with the outer dispatch's remaining rows still on the work stack.
+machine schedule_nested_dispatch(
+    tables: @|trees|::SyntaxTreeTables,
+    target: |rel|::PageHandle,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+) -> bool {
+    let id: u64 = target.arena_index as u64;
+    transition {
+        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length -> false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
+            transition node {
+                |exprs|::ExpressionNode::Block { value } -> {
+                    transition {
+                        value.statements.count == 0 || !|flow|::ends_in_dispatch(@tables.statements, value) -> false,
+                        _ -> {
+                            let tail: |rel|::PageHandle = |flow|::final_statement(@tables.statements, value);
+                            push_work(stack, WORK_NESTED_DISPATCH, tail, 0, program);
+                            let prefix: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+                                start: value.statements.start,
+                                count: value.statements.count - 1
+                            };
+                            push_stmt_handles_rev(@tables.statements.block_statements[..], prefix, stack, program);
+                            true
+                        }
+                    }
+                },
+                _ -> false
             }
         }
     }
@@ -2054,7 +2096,7 @@ machine drain_lower_worklist(
                             finish_lower_expr(source, decoded, tables, resolved, typed, prepared, block_id, local_start, work.handle, val_map, program);
                             block_id
                         },
-                        work.kind == WORK_STMT -> {
+                        work.kind == WORK_STMT || work.kind == WORK_NESTED_DISPATCH -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
@@ -2094,8 +2136,9 @@ machine drain_lower_worklist(
                                                     push_work(stack, WORK_EXPR_EXPAND, expression, 0u32, program),
                                                 |flow|::StatementNode::Dispatch { handle } -> {
                                                     let id: u64 = handle.arena_index as u64;
-                                                    match stack.len == 0 && handle.generation == work.handle.generation && id > 0 && id <= tables.statements.dispatches.used.count as u64
-                                                            && id <= tables.statements.dispatches.items.length {
+                                                    let open: bool = block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_NONE;
+                                                    match open && (stack.len == 0 || work.kind == WORK_NESTED_DISPATCH) && handle.generation == work.handle.generation
+                                                            && id > 0 && id <= tables.statements.dispatches.used.count as u64 && id <= tables.statements.dispatches.items.length {
                                                         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0, 0, 0),
                                                         true -> {
                                                             let dispatch: |flow|::TableDispatch = tables.statements.dispatches.items[id - 1];
