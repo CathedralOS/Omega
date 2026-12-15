@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -310,6 +309,18 @@ public machine test_installed_interrupt_bridge_21_word_arrival_frame()
     assert_true(ops[0u64].op_kind == |pr|::OP_X86_ADJUST_STACK);
     assert_true(ops[0u64].size_or_val == 16u32);
     assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_INTERRUPT_RETURN);
+
+    let bad_active_frame: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: |pr|::PROTO_ACTIVE,
+        frame_kind: 3u64,
+        hardware_frame_bytes: 40u32,
+        root_slot_from_top: 56u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 0u32,
+        table_bytes: 4096u32
+    };
+    assert_true(|neb|::plan_installed_interrupt_entry_bridge(req, bad_active_frame, ack_place, ack_place, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
 }
 
 public machine test_installed_fatal_context_bridge_and_guards()
@@ -397,4 +408,112 @@ public machine test_installed_fatal_context_bridge_and_guards()
         preemption: |pr|::PREEMPT_MASKED
     };
     assert_true(|pr|::validate_fatal_entry_protocol(16u16, false, bad_state, req.body_footprint) == |pr|::NEB_UNSUPPORTED_FATAL_PRESERVATION);
+
+    // Regression: AArch64 X4 (reg_id == 4 == REG_X86_RSP) written by internal body must be preserved on AArch64.
+    let a64_x4_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_AARCH64,
+        internal_arch: |pr|::ARCH_AARCH64,
+        inbound_arch: |pr|::ARCH_AARCH64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_CALL_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: |pr|::reg_bit(4u64),
+        inbound_ordinary_clobbers: |pr|::reg_bit(16u64) | |pr|::reg_bit(17u64),
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: empty_state(|pr|::ARCH_AARCH64),
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: false,
+            registers_mask: 0u64,
+            machine_state: 0u16,
+            clobbered_state: 0u16
+        },
+        stack_commit_granule: 4096u64
+    };
+    let no_params: [|pr|::ValuePlacementSpec; 1] = [empty_placement()];
+    let no_joins: [|neb|::ParameterJoinSpec; 1] = [|neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 }];
+    let a64_x4_res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(a64_x4_req, @no_params[..], @no_params[..], @no_joins[..], 0u64, @mutable ops[..]);
+    assert_true(a64_x4_res.status == |pr|::NEB_OK && a64_x4_res.preserved_count == 1u64);
+
+    // Mismatched req.has_result != req.internal_has_result fails closed.
+    let bad_has_res_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_AARCH64,
+        internal_arch: |pr|::ARCH_AARCH64,
+        inbound_arch: |pr|::ARCH_AARCH64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_CALL_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: 0u64,
+        inbound_ordinary_clobbers: |pr|::reg_bit(16u64) | |pr|::reg_bit(17u64),
+        has_result: true,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: empty_state(|pr|::ARCH_AARCH64),
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: false,
+            registers_mask: 0u64,
+            machine_state: 0u16,
+            clobbered_state: 0u16
+        },
+        stack_commit_granule: 4096u64
+    };
+    assert_true(|neb|::plan_native_entry_bridge(bad_has_res_req, @no_params[..], @no_params[..], @no_joins[..], 0u64, @mutable ops[..]).status == |pr|::NEB_UNSUPPORTED_VALUE_TRANSPORT);
+
+    // Unknown class_kind and non-power-of-two alignment fail closed in validate_value_transport.
+    mutable bad_class: |pr|::ValuePlacementSpec = empty_placement();
+    bad_class.class_kind = 8u64;
+    assert_true(|pr|::validate_value_transport(bad_class, bad_class, 0u64).status == |pr|::NEB_UNSUPPORTED_VALUE_TRANSPORT);
+    mutable bad_align: |pr|::ValuePlacementSpec = empty_placement();
+    bad_align.alignment = 3u16;
+    assert_true(|pr|::validate_value_transport(bad_align, bad_align, 0u64).status == |pr|::NEB_UNSUPPORTED_VALUE_TRANSPORT);
+
+    // Unknown protocol_kind, unknown frame_kind, and non-opaque fatal frame_kind / zero granule fail closed.
+    let bad_proto_plan: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: 2u64,
+        frame_kind: |pr|::FRAME_NO_ERROR_CODE,
+        hardware_frame_bytes: 40u32,
+        root_slot_from_top: 56u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 0u32,
+        table_bytes: 4096u32
+    };
+    assert_true(|neb|::plan_installed_interrupt_entry_bridge(req, bad_proto_plan, src, dst, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
+    let bad_fatal_frame: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: |pr|::PROTO_FATAL,
+        frame_kind: |pr|::FRAME_NO_ERROR_CODE,
+        hardware_frame_bytes: 48u32,
+        root_slot_from_top: 0u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 512u32,
+        table_bytes: 4096u32
+    };
+    assert_true(|neb|::plan_installed_fatal_entry_bridge(req, bad_fatal_frame, src, dst, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
+    mutable zero_granule_req: |neb|::NativeEntryBridgeRequestSpec = req;
+    zero_granule_req.stack_commit_granule = 0u64;
+    let ok_fatal_plan: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: |pr|::PROTO_FATAL,
+        frame_kind: |pr|::FRAME_OPAQUE_FATAL,
+        hardware_frame_bytes: 48u32,
+        root_slot_from_top: 0u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 512u32,
+        table_bytes: 4096u32
+    };
+    assert_true(|neb|::plan_installed_fatal_entry_bridge(zero_granule_req, ok_fatal_plan, src, dst, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
 }

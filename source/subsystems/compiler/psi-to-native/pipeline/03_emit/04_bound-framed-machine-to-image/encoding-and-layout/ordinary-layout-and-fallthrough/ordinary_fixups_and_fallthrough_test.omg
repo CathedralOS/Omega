@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -142,6 +141,25 @@ public machine test_ordinary_fixup_and_callback_validation()
         patch_byte_width: 4u8
     };
     assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], bad_fa, @arm_cbs[..]) == |ol|::OL_ERR_UNEXPECTED);
+
+    // Unknown foreign fixup state >= 2 and unknown callback destination_kind >= 3 are rejected.
+    let bad_state_for: |ol|::ForeignFixupCheck = |ol|::ForeignFixupCheck {
+        kind: |ol|::FOR_KIND_AARCH64_BL26,
+        state: 2u8,
+        boundary: 12u64,
+        ordinal: 1u32,
+        expected_boundary: 12u64,
+        expected_ordinal: 1u32,
+        is_foreign_op: true,
+        addend: 0i64,
+        opcode_row_offset: 8u16,
+        patch_row_offset: 8u16,
+        reference_row_offset: 8u16,
+        patch_byte_width: 4u8
+    };
+    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], bad_state_for, @arm_cbs[..]) == |ol|::OL_ERR_UNEXPECTED);
+    let bad_dest_cbs: [|ol|::CallbackMaterializationRow; 1] = [|ol|::CallbackMaterializationRow { destination_kind: 3u8, code_row_offset: 0u16, code_byte_count: 8u16, encoding_kind: |ol|::CB_ENC_AARCH64_PAGE_ADDR, patch_row_offset: 0u16, page_offset_patch_row_offset: 4u16 }];
+    assert_true(|ol|::validate_foreign_fixup(|ol|::ARCH_AARCH64, 0u64, @arm_for_bytes[..], for_fix, @bad_dest_cbs[..]) == |ol|::OL_ERR_UNEXPECTED);
 }
 
 public machine test_x86_fallthrough_elision_and_budget()
@@ -191,5 +209,23 @@ public machine test_x86_fallthrough_elision_and_budget()
     blocks[0u64].jump_bytes_len = 5u64;
     let tight: |ol|::WorkBudget = |ol|::WorkBudget { rule_evaluations: 10u64, candidates: 10u64, commits: 0u64 };
     let res_bad: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable blocks[..], tight);
-    assert_true(res_bad.error == |ol|::OL_ERR_BUDGET_COMMITS);
+    assert_true(res_bad.error == |ol|::OL_ERR_BUDGET_COMMITS && !res_bad.needs_reflow && blocks[0u64].jump_bytes_len == 5u64);
+
+    // Later malformed branch leaves earlier elidable block untouched and returns needs_reflow == false.
+    mutable atomic_blocks: [|ol|::FallthroughBlock; 3] = [
+        blocks[0u64],
+        |ol|::FallthroughBlock {
+            block_id: 1u32,
+            has_last_jump: true,
+            jump_bytes_len: 5u64,
+            jump_target_block: 2u32,
+            jump_displacement: 0i64,
+            form_matches: false,
+            effects_match: true,
+            read_target_matches: true
+        },
+        blocks[2u64]
+    ];
+    let res_malformed: |ol|::ElideResult = |ol|::elide_fallthrough_jumps(@mutable atomic_blocks[..], budget);
+    assert_true(res_malformed.error == |ol|::OL_ERR_MALFORMED_BRANCH && !res_malformed.needs_reflow && atomic_blocks[0u64].jump_bytes_len == 5u64);
 }
