@@ -323,4 +323,34 @@ public machine test_validation_boundary_and_claims()
     orphan_cc.machines[0].content_claim_count = 2;
     orphan_cc.machines[0].content_claims[1].claim_id = 9999;
     require_true(|ir|::validate_installed_provider_calls(@orphan_cc).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+
+    // 10. Over-capacity table counts, projection/claim counts, and unknown op_kind fail closed
+    mutable over_ops: |ir|::CallValidationInput = make_valid_call_input();
+    over_ops.op_count = 33;
+    require_true(|ir|::validate_installed_provider_calls(@over_ops).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+
+    mutable over_empty_ops: |ir|::CallValidationInput;
+    over_empty_ops.op_count = 33;
+    require_true(|ir|::validate_installed_provider_calls(@over_empty_ops).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+
+    mutable over_proj_q: |ir|::CallValidationInput = make_valid_call_input();
+    over_proj_q.boundaries[0].result.proj_qual_count = 5;
+    over_proj_q.ops[1].abs_result.proj_qual_count = 5;
+    over_proj_q.ops[1].terminal_result.proj_qual_count = 5;
+    over_proj_q.machines[0].result.proj_qual_count = 5;
+    over_proj_q.machines[0].abs_result.proj_qual_count = 5;
+    require_true(|ir|::validate_installed_provider_calls(@over_proj_q).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+
+    mutable over_param_quals: |ir|::CallValidationInput = make_valid_call_input();
+    over_param_quals.boundaries[0].param_qual_domain_count[0] = 5;
+    require_true(|ir|::validate_installed_provider_calls(@over_param_quals).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+
+    mutable over_receipts: |ir|::CallValidationInput = make_valid_call_input();
+    over_receipts.ops[1].receipt_count = 9;
+    over_receipts.machines[0].entry_claim_count = 9;
+    require_true(|ir|::validate_installed_provider_calls(@over_receipts).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
+
+    mutable bad_op_kind: |ir|::CallValidationInput = make_valid_call_input();
+    bad_op_kind.ops[2].op_kind = 99;
+    require_true(|ir|::validate_installed_provider_calls(@bad_op_kind).status == |ir|::VALIDATION_ERR_CALL_MISMATCH);
 }
