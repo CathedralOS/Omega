@@ -262,6 +262,7 @@ machine publish_saved_targets(
     buffers: @mutable SourceToNativeTestBuffers,
     entry_machine_id: u64
 ) -> |frontend|::ApplicationPublication
+    ensures result.written > 0
     crashes? Trap
 {
     let published: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
