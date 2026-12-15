@@ -78,6 +78,7 @@ const ARM64_OPC_LSRV_X: u32 = 2596283392u32; // 0x9AC0_2400
 const ARM64_OPC_ASRV_X: u32 = 2596284416u32; // 0x9AC0_2800
 const ARM64_OPC_SBFM_X: u32 = 2470445056u32; // 0x9340_0000 (`sbfm Xd, Xn, #0, #imms`)
 const ARM64_OPC_UBFM_X: u32 = 3544186880u32; // 0xD340_0000 (`ubfm Xd, Xn, #0, #imms`)
+const ARM64_OPC_AND_X_IMM: u32 = 2453667840u32; // 0x9240_0000 (`and Xd, Xn, #(2^(imms+1)-1)`)
 const ARM64_OPC_B: u32 = 335544320u32; // 0x1400_0000 (`b #rel26`)
 const ARM64_OPC_BL: u32 = 2483027968u32; // 0x9400_0000 (`bl #rel26`)
 const ARM64_OPC_CBZ_X: u32 = 3019898880u32; // 0xB400_0000 (`cbz Xt, #rel19`)
@@ -1581,20 +1582,136 @@ machine append_x86_pop(
     }
 }
 
-// Encodes a 64-bit variable shift (`shl`=/4, `shr`=/5, `sar`=/7) without
-// requiring BMI2 or clobbering any register other than `destination_register`
-// by shifting `[rsp]` by `cl` and restoring `rcx` when `destination_register != rcx`.
+machine is_fixed_integer(
+    ty: |scalar_body|::ScalarType
+) -> bool
+    ensures !result || (ty.width >= 1u16 && ty.width <= 64u16)
+{
+    transition ty.tag == |scalar_body|::unsigned_type(64u16).tag && ty.width >= 1u16 && ty.width <= 64u16 {
+        true -> true,
+        false -> false
+    }
+}
+
+machine same_fixed_integer_types(
+    left_ty: |scalar_body|::ScalarType,
+    right_ty: |scalar_body|::ScalarType
+) -> bool
+    ensures !result || (left_ty.width >= 1u16 && left_ty.width <= 64u16 && right_ty.width == left_ty.width && right_ty.signed == left_ty.signed)
+{
+    transition is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.width == right_ty.width && left_ty.signed == right_ty.signed {
+        true -> true,
+        false -> false
+    }
+}
+
+// Euclidean modulo mask for power-of-two wrapping shift widths (`8`, `16`, `32`, `64`).
+machine shift_width_mask(
+    width: u16
+) -> u8 {
+    match width {
+        8u16 -> 7u8,
+        16u16 -> 15u8,
+        32u16 -> 31u8,
+        64u16 -> 63u8,
+        _ -> 0u8
+    }
+}
+
+// AArch64 logical-immediate `imms` for `and x17, Xn, #(width - 1)` on narrow power-of-two widths.
+machine arm64_shift_mask_imms(
+    width: u16
+) -> u32
+    ensures result <= 4u32
+{
+    match width {
+        8u16 -> 2u32, // #7
+        16u16 -> 3u32, // #15
+        32u16 -> 4u32, // #31
+        _ -> 0u32
+    }
+}
+
+// Restores canonical zero-extension (unsigned) or sign-extension (signed) in-place on x86-64.
+machine append_x86_normalize_int(
+    scratch: @mutable [u8; 64],
+    base_len: u64,
+    reg: u8,
+    width: u16,
+    signed: bool
+) -> |x86_selected|::AppendResult
+    requires base_len <= 48u64 && reg < 16u8 && width >= 1u16 && width <= 64u16
+    ensures result.next_len <= 64u64
+{
+    transition width == 64u16 {
+        true -> |x86_selected|::AppendResult { ok: true, next_len: base_len },
+        false -> {
+            let ext: |x86_selected|::AppendResult = |x86_scalar|::encode_extend_integer_word(reg, reg, width as u8, signed, @mutable scratch[base_len..64u64]);
+            transition ext.ok && ext.next_len <= 64u64 - base_len {
+                true -> |x86_selected|::AppendResult { ok: true, next_len: base_len + ext.next_len },
+                false -> |x86_selected|::AppendResult { ok: false, next_len: 0u64 }
+            }
+        }
+    }
+}
+
+// Restores canonical zero-extension (unsigned) or sign-extension (signed) in-place on AArch64.
+machine append_arm64_normalize_int(
+    scratch: @mutable [u8; 64],
+    base_len: u64,
+    reg: u8,
+    width: u16,
+    signed: bool
+) -> |arm64_offset|::AppendBytesResult
+    requires base_len <= 60u64 && reg <= 30u8 && width >= 1u16 && width <= 64u16
+    ensures result.next_len <= 64u64
+{
+    transition width == 64u16 {
+        true -> |arm64_offset|::AppendBytesResult { ok: true, next_len: base_len },
+        false -> {
+            let base_bfm: u32 = match signed {
+                true -> ARM64_OPC_SBFM_X,
+                false -> ARM64_OPC_UBFM_X
+            };
+            let imms: u32 = (width - 1u16) as u32;
+            let ext: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                |arm64_scalar|::SIMPLE_RR,
+                base_bfm | (imms << 10u32),
+                0u32,
+                0u32,
+                0u8,
+                reg,
+                reg,
+                0u8,
+                0u8,
+                @mutable scratch[base_len..64u64]
+            );
+            transition ext.ok && ext.next_len <= 64u64 - base_len {
+                true -> |arm64_offset|::AppendBytesResult { ok: true, next_len: base_len + ext.next_len },
+                false -> |arm64_offset|::AppendBytesResult { ok: false, next_len: 0u64 }
+            }
+        }
+    }
+}
+
+// Encodes a variable shift (`shl`=/4, `shr`=/5, `sar`=/7) for power-of-two widths
+// (8, 16, 32, 64) without requiring BMI2 or clobbering any register other than
+// `destination_register` by masking `cl` mod `width`, shifting `[rsp]` by `cl`,
+// restoring `rcx`, and re-normalizing left-shifted narrow results to `width`.
 machine encode_x86_shift_var(
     left_register: u8,
     right_register: u8,
     destination_register: u8,
     shift_extension: u8,
+    width: u16,
+    signed: bool,
     scratch: @mutable [u8; 64]
 ) -> |x86_selected|::AppendResult
     requires left_register < 16u8
         && right_register < 16u8
         && destination_register < 16u8
         && (shift_extension == 4u8 || shift_extension == 5u8 || shift_extension == 7u8)
+        && (width == 8u16 || width == 16u16 || width == 32u16 || width == 64u16)
     ensures result.next_len <= 64u64
 {
     let save_rcx: bool = destination_register != 1u8;
@@ -1620,12 +1737,22 @@ machine encode_x86_shift_var(
                 true -> p2 + 3u64,
                 false -> p2
             };
+            let p3_masked: u64 = match width < 64u16 {
+                true -> {
+                    // and cl, (width - 1) (`80 E1 ib`)
+                    scratch[p3] = 128u8;
+                    scratch[p3 + 1u64] = 225u8;
+                    scratch[p3 + 2u64] = shift_width_mask(width);
+                    p3 + 3u64
+                },
+                false -> p3
+            };
             // REX.W (0x48), 0xD3, ModRM(mod=0, reg=ext, rm=4 SIB), SIB([rsp] = 0x24)
-            scratch[p3] = 72u8;
-            scratch[p3 + 1u64] = 211u8;
-            scratch[p3 + 2u64] = (shift_extension << 3u8) | 4u8;
-            scratch[p3 + 3u64] = 36u8;
-            let p4: u64 = p3 + 4u64;
+            scratch[p3_masked] = 72u8;
+            scratch[p3_masked + 1u64] = 211u8;
+            scratch[p3_masked + 2u64] = (shift_extension << 3u8) | 4u8;
+            scratch[p3_masked + 3u64] = 36u8;
+            let p4: u64 = p3_masked + 4u64;
             let p5: u64 = append_x86_pop(scratch, p4, destination_register);
             let p6: u64 = match save_rcx {
                 true -> {
@@ -1634,19 +1761,11 @@ machine encode_x86_shift_var(
                 },
                 false -> p5
             };
-            |x86_selected|::AppendResult { ok: true, next_len: p6 }
+            match shift_extension == 4u8 && width < 64u16 {
+                true -> append_x86_normalize_int(scratch, p6, destination_register, width, signed),
+                false -> |x86_selected|::AppendResult { ok: true, next_len: p6 }
+            }
         }
-    }
-}
-
-machine is_fixed_integer(
-    ty: |scalar_body|::ScalarType
-) -> bool
-    ensures !result || (ty.width >= 1u16 && ty.width <= 64u16)
-{
-    transition ty.tag == |scalar_body|::unsigned_type(64u16).tag && ty.width >= 1u16 && ty.width <= 64u16 {
-        true -> true,
-        false -> false
     }
 }
 
@@ -1996,6 +2115,128 @@ machine arm64_comparison_word(
     }
 }
 
+machine lower_x86_64_bitwise_not_op(
+    source_reg: u8,
+    src_ty: |scalar_body|::ScalarType,
+    result_ty: |scalar_body|::ScalarType,
+    destination_register: u8,
+    scratch: @mutable [u8; 64]
+) -> CodegenResult
+    requires source_reg < 16u8 && destination_register < 16u8
+{
+    transition same_fixed_integer_types(src_ty, result_ty) {
+        false -> CodegenResult {
+                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                text_length: 0u64,
+                lowered_operation_count: 0u64
+            },
+        true -> {
+            let encoded: |x86_selected|::AppendResult = |x86_scalar|::encode_bitwise_not(source_reg, destination_register, @mutable scratch[..]);
+            transition encoded.ok && encoded.next_len <= 48u64 {
+                false -> CodegenResult {
+                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                true -> {
+                    let normalized: |x86_selected|::AppendResult = append_x86_normalize_int(
+                        scratch,
+                        encoded.next_len,
+                        destination_register,
+                        result_ty.width,
+                        result_ty.signed
+                    );
+                    match normalized.ok {
+                        true -> CodegenResult {
+                                status: COMPILE_OK,
+                                text_length: normalized.next_len,
+                                lowered_operation_count: 1u64
+                            },
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_x86_64_binary_int_op(
+    kind: u8,
+    left_register: u8,
+    right_register: u8,
+    left_ty: |scalar_body|::ScalarType,
+    right_ty: |scalar_body|::ScalarType,
+    result_ty: |scalar_body|::ScalarType,
+    destination_register: u8,
+    scratch: @mutable [u8; 64]
+) -> CodegenResult
+    requires left_register < 16u8 && right_register < 16u8 && destination_register < 16u8
+{
+    transition same_fixed_integer_types(left_ty, right_ty) && same_fixed_integer_types(left_ty, result_ty) {
+        false -> CodegenResult {
+                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                text_length: 0u64,
+                lowered_operation_count: 0u64
+            },
+        true -> {
+            let encoded: |x86_selected|::AppendResult = match kind {
+                |scalar_body|::WRAPPING_INTEGER_ADD -> |x86_scalar|::encode_lea_reg(left_register, right_register, destination_register, @mutable scratch[..]),
+                |scalar_body|::WRAPPING_INTEGER_SUBTRACT ->
+                    |x86_scalar|::encode_subtract_i64(
+                        select_x86_subtract_variant(left_register, right_register, destination_register),
+                        left_register,
+                        right_register,
+                        destination_register,
+                        @mutable scratch[..]
+                    ),
+                |scalar_body|::WRAPPING_INTEGER_MULTIPLY ->
+                    |x86_scalar|::encode_multiply_i64(
+                        select_x86_multiply_variant(left_register, right_register, destination_register),
+                        left_register,
+                        right_register,
+                        destination_register,
+                        @mutable scratch[..]
+                    ),
+                |scalar_body|::INTEGER_BITWISE_AND ->
+                    |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_AND, left_register, right_register, destination_register, @mutable scratch[..]),
+                |scalar_body|::INTEGER_BITWISE_OR ->
+                    |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_OR, left_register, right_register, destination_register, @mutable scratch[..]),
+                _ -> |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_XOR, left_register, right_register, destination_register, @mutable scratch[..])
+            };
+            let needs_wrap_norm: bool = kind == |scalar_body|::WRAPPING_INTEGER_ADD || kind == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY;
+            transition encoded.ok && encoded.next_len <= 48u64 {
+                false -> CodegenResult {
+                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                true -> {
+                    let final_enc: |x86_selected|::AppendResult = match needs_wrap_norm {
+                        true -> append_x86_normalize_int(scratch, encoded.next_len, destination_register, result_ty.width, result_ty.signed),
+                        false -> encoded
+                    };
+                    match final_enc.ok {
+                        true -> CodegenResult {
+                                status: COMPILE_OK,
+                                text_length: final_enc.next_len,
+                                lowered_operation_count: 1u64
+                            },
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine lower_x86_64_operation(
     operation: |scalar_body|::ScalarOperation,
     destination_register: u8,
@@ -2059,25 +2300,14 @@ machine lower_x86_64_operation(
                         text_length: 0u64,
                         lowered_operation_count: 0u64
                     },
-                true -> {
-                    let encoded: |x86_selected|::AppendResult = |x86_scalar|::encode_bitwise_not(
+                true ->
+                    lower_x86_64_bitwise_not_op(
                         source_lookup.register_code,
+                        source_lookup.scalar_type,
+                        operation.result.scalar_type,
                         destination_register,
-                        @mutable scratch[..]
-                    );
-                    match encoded.ok {
-                        true -> CodegenResult {
-                                status: COMPILE_OK,
-                                text_length: encoded.next_len,
-                                lowered_operation_count: 1u64
-                            },
-                        false -> CodegenResult {
-                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                text_length: 0u64,
-                                lowered_operation_count: 0u64
-                            }
-                    }
-                }
+                        scratch
+                    )
             }
         },
         kind == |scalar_body|::BOOLEAN_NOT -> {
@@ -2267,8 +2497,9 @@ machine lower_x86_64_operation(
                     let left_ty: |scalar_body|::ScalarType = left_lookup.scalar_type;
                     let right_ty: |scalar_body|::ScalarType = right_lookup.scalar_type;
                     let result_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
-                    let shift_ok: bool = is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && is_fixed_integer(result_ty) && left_ty.width == 64u16
-                        && result_ty.width == 64u16 && left_ty.signed == result_ty.signed && right_ty.width >= 8u16;
+                    let width: u16 = left_ty.width;
+                    let shift_width_ok: bool = width == 8u16 || width == 16u16 || width == 32u16 || width == 64u16;
+                    let shift_ok: bool = same_fixed_integer_types(left_ty, result_ty) && is_fixed_integer(right_ty) && shift_width_ok;
                     transition shift_ok {
                         false -> CodegenResult {
                                 status: COMPILE_ERR_UNSUPPORTED_OPERATION,
@@ -2289,6 +2520,8 @@ machine lower_x86_64_operation(
                                 right_lookup.register_code,
                                 destination_register,
                                 shift_ext,
+                                width,
+                                left_ty.signed,
                                 scratch
                             );
                             match encoded.ok {
@@ -2317,47 +2550,17 @@ machine lower_x86_64_operation(
                         text_length: 0u64,
                         lowered_operation_count: 0u64
                     },
-                true -> {
-                    let left_register: u8 = left_lookup.register_code;
-                    let right_register: u8 = right_lookup.register_code;
-                    let encoded: |x86_selected|::AppendResult = match kind {
-                        |scalar_body|::WRAPPING_INTEGER_ADD ->
-                            |x86_scalar|::encode_lea_reg(left_register, right_register, destination_register, @mutable scratch[..]),
-                        |scalar_body|::WRAPPING_INTEGER_SUBTRACT ->
-                            |x86_scalar|::encode_subtract_i64(
-                                select_x86_subtract_variant(left_register, right_register, destination_register),
-                                left_register,
-                                right_register,
-                                destination_register,
-                                @mutable scratch[..]
-                            ),
-                        |scalar_body|::WRAPPING_INTEGER_MULTIPLY ->
-                            |x86_scalar|::encode_multiply_i64(
-                                select_x86_multiply_variant(left_register, right_register, destination_register),
-                                left_register,
-                                right_register,
-                                destination_register,
-                                @mutable scratch[..]
-                            ),
-                        |scalar_body|::INTEGER_BITWISE_AND ->
-                            |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_AND, left_register, right_register, destination_register, @mutable scratch[..]),
-                        |scalar_body|::INTEGER_BITWISE_OR ->
-                            |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_OR, left_register, right_register, destination_register, @mutable scratch[..]),
-                        _ -> |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_XOR, left_register, right_register, destination_register, @mutable scratch[..])
-                    };
-                    match encoded.ok {
-                        true -> CodegenResult {
-                                status: COMPILE_OK,
-                                text_length: encoded.next_len,
-                                lowered_operation_count: 1u64
-                            },
-                        false -> CodegenResult {
-                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                text_length: 0u64,
-                                lowered_operation_count: 0u64
-                            }
-                    }
-                }
+                true ->
+                    lower_x86_64_binary_int_op(
+                        kind,
+                        left_lookup.register_code,
+                        right_lookup.register_code,
+                        left_lookup.scalar_type,
+                        right_lookup.scalar_type,
+                        operation.result.scalar_type,
+                        destination_register,
+                        scratch
+                    )
             }
         },
         kind == |scalar_body|::SATURATING_INTEGER_ADD || kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY -> {
@@ -3579,6 +3782,259 @@ machine lower_x86_64_machine(
     }
 }
 
+machine lower_aarch64_bitwise_not_op(
+    source_reg: u8,
+    src_ty: |scalar_body|::ScalarType,
+    result_ty: |scalar_body|::ScalarType,
+    destination_register: u8,
+    scratch: @mutable [u8; 64]
+) -> CodegenResult
+    requires source_reg <= 30u8 && destination_register <= 30u8
+{
+    transition same_fixed_integer_types(src_ty, result_ty) {
+        false -> CodegenResult {
+                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                text_length: 0u64,
+                lowered_operation_count: 0u64
+            },
+        true -> {
+            let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                |arm64_scalar|::SIMPLE_RM_RD,
+                ARM64_OPC_MVN_X,
+                0u32,
+                0u32,
+                0u8,
+                source_reg,
+                destination_register,
+                0u8,
+                0u8,
+                @mutable scratch[..]
+            );
+            transition encoded.ok && encoded.next_len <= 60u64 {
+                false -> CodegenResult {
+                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                true -> {
+                    let normalized: |arm64_offset|::AppendBytesResult = append_arm64_normalize_int(
+                        scratch,
+                        encoded.next_len,
+                        destination_register,
+                        result_ty.width,
+                        result_ty.signed
+                    );
+                    match normalized.ok {
+                        true -> CodegenResult {
+                                status: COMPILE_OK,
+                                text_length: normalized.next_len,
+                                lowered_operation_count: 1u64
+                            },
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_aarch64_shift_op(
+    kind: u8,
+    left_reg: u8,
+    right_reg: u8,
+    left_ty: |scalar_body|::ScalarType,
+    right_ty: |scalar_body|::ScalarType,
+    result_ty: |scalar_body|::ScalarType,
+    destination_register: u8,
+    scratch: @mutable [u8; 64]
+) -> CodegenResult
+    requires left_reg <= 30u8 && right_reg <= 30u8 && destination_register <= 30u8
+{
+    let width: u16 = left_ty.width;
+    let shift_width_ok: bool = width == 8u16 || width == 16u16 || width == 32u16 || width == 64u16;
+    let shift_ok: bool = same_fixed_integer_types(left_ty, result_ty) && is_fixed_integer(right_ty) && shift_width_ok;
+    transition shift_ok {
+        false -> CodegenResult {
+                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                text_length: 0u64,
+                lowered_operation_count: 0u64
+            },
+        true -> {
+            let is_left_shift: bool = kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT;
+            let shift_opcode: u32 = match is_left_shift {
+                true -> ARM64_OPC_LSLV_X,
+                false ->
+                    match left_ty.signed {
+                        true -> ARM64_OPC_ASRV_X,
+                        false -> ARM64_OPC_LSRV_X
+                    }
+            };
+            transition width == 64u16 {
+                true -> {
+                    let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                        |arm64_scalar|::SIMPLE_RRR,
+                        shift_opcode,
+                        0u32,
+                        0u32,
+                        0u8,
+                        left_reg,
+                        right_reg,
+                        destination_register,
+                        0u8,
+                        @mutable scratch[..]
+                    );
+                    match encoded.ok {
+                        true -> CodegenResult {
+                                status: COMPILE_OK,
+                                text_length: encoded.next_len,
+                                lowered_operation_count: 1u64
+                            },
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            }
+                    }
+                },
+                false -> {
+                    let imms: u32 = arm64_shift_mask_imms(width);
+                    let mask_enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                        |arm64_scalar|::SIMPLE_RR,
+                        ARM64_OPC_AND_X_IMM | (imms << 10u32),
+                        0u32,
+                        0u32,
+                        0u8,
+                        right_reg,
+                        17u8,
+                        0u8,
+                        0u8,
+                        @mutable scratch[..]
+                    );
+                    transition !mask_enc.ok || mask_enc.next_len != 4u64 {
+                        true -> CodegenResult {
+                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            },
+                        false -> {
+                            let sh_enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                                |arm64_scalar|::SIMPLE_RRR,
+                                shift_opcode,
+                                0u32,
+                                0u32,
+                                0u8,
+                                left_reg,
+                                17u8,
+                                destination_register,
+                                0u8,
+                                @mutable scratch[4u64..64u64]
+                            );
+                            transition !sh_enc.ok || sh_enc.next_len != 4u64 {
+                                true -> CodegenResult {
+                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                        text_length: 0u64,
+                                        lowered_operation_count: 0u64
+                                    },
+                                false -> {
+                                    let final_enc: |arm64_offset|::AppendBytesResult = match is_left_shift {
+                                        true -> append_arm64_normalize_int(scratch, 8u64, destination_register, width, left_ty.signed),
+                                        false -> |arm64_offset|::AppendBytesResult { ok: true, next_len: 8u64 }
+                                    };
+                                    match final_enc.ok {
+                                        true -> CodegenResult {
+                                                status: COMPILE_OK,
+                                                text_length: final_enc.next_len,
+                                                lowered_operation_count: 1u64
+                                            },
+                                        false -> CodegenResult {
+                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                text_length: 0u64,
+                                                lowered_operation_count: 0u64
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_aarch64_binary_int_op(
+    kind: u8,
+    left_reg: u8,
+    right_reg: u8,
+    left_ty: |scalar_body|::ScalarType,
+    right_ty: |scalar_body|::ScalarType,
+    result_ty: |scalar_body|::ScalarType,
+    destination_register: u8,
+    scratch: @mutable [u8; 64]
+) -> CodegenResult
+    requires left_reg <= 30u8 && right_reg <= 30u8 && destination_register <= 30u8
+{
+    transition same_fixed_integer_types(left_ty, right_ty) && same_fixed_integer_types(left_ty, result_ty) {
+        false -> CodegenResult {
+                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                text_length: 0u64,
+                lowered_operation_count: 0u64
+            },
+        true -> {
+            let base_opcode: u32 = match kind {
+                |scalar_body|::WRAPPING_INTEGER_ADD -> ARM64_OPC_ADD_X,
+                |scalar_body|::WRAPPING_INTEGER_SUBTRACT -> ARM64_OPC_SUB_X,
+                |scalar_body|::WRAPPING_INTEGER_MULTIPLY -> ARM64_OPC_MUL_X,
+                |scalar_body|::INTEGER_BITWISE_AND -> ARM64_OPC_AND_X,
+                |scalar_body|::INTEGER_BITWISE_OR -> ARM64_OPC_ORR_X,
+                _ -> ARM64_OPC_EOR_X
+            };
+            let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                |arm64_scalar|::SIMPLE_RRR,
+                base_opcode,
+                0u32,
+                0u32,
+                0u8,
+                left_reg,
+                right_reg,
+                destination_register,
+                0u8,
+                @mutable scratch[..]
+            );
+            let needs_wrap_norm: bool = kind == |scalar_body|::WRAPPING_INTEGER_ADD || kind == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY;
+            transition encoded.ok && encoded.next_len <= 60u64 {
+                false -> CodegenResult {
+                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                true -> {
+                    let final_enc: |arm64_offset|::AppendBytesResult = match needs_wrap_norm {
+                        true -> append_arm64_normalize_int(scratch, encoded.next_len, destination_register, result_ty.width, result_ty.signed),
+                        false -> encoded
+                    };
+                    match final_enc.ok {
+                        true -> CodegenResult {
+                                status: COMPILE_OK,
+                                text_length: final_enc.next_len,
+                                lowered_operation_count: 1u64
+                            },
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine lower_aarch64_operation(
     operation: |scalar_body|::ScalarOperation,
     destination_register: u8,
@@ -3642,32 +4098,14 @@ machine lower_aarch64_operation(
                         text_length: 0u64,
                         lowered_operation_count: 0u64
                     },
-                true -> {
-                    let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
-                        |arm64_scalar|::SIMPLE_RM_RD,
-                        ARM64_OPC_MVN_X,
-                        0u32,
-                        0u32,
-                        0u8,
+                true ->
+                    lower_aarch64_bitwise_not_op(
                         source_lookup.register_code,
+                        source_lookup.scalar_type,
+                        operation.result.scalar_type,
                         destination_register,
-                        0u8,
-                        0u8,
-                        @mutable scratch[..]
-                    );
-                    match encoded.ok {
-                        true -> CodegenResult {
-                                status: COMPILE_OK,
-                                text_length: encoded.next_len,
-                                lowered_operation_count: 1u64
-                            },
-                        false -> CodegenResult {
-                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                text_length: 0u64,
-                                lowered_operation_count: 0u64
-                            }
-                    }
-                }
+                        scratch
+                    )
             }
         },
         kind == |scalar_body|::BOOLEAN_NOT -> {
@@ -3891,54 +4329,17 @@ machine lower_aarch64_operation(
                         text_length: 0u64,
                         lowered_operation_count: 0u64
                     },
-                true -> {
-                    let left_ty: |scalar_body|::ScalarType = left_lookup.scalar_type;
-                    let right_ty: |scalar_body|::ScalarType = right_lookup.scalar_type;
-                    let result_ty: |scalar_body|::ScalarType = operation.result.scalar_type;
-                    let shift_ok: bool = is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && is_fixed_integer(result_ty) && left_ty.width == 64u16
-                        && result_ty.width == 64u16 && left_ty.signed == result_ty.signed && right_ty.width >= 8u16;
-                    transition shift_ok {
-                        false -> CodegenResult {
-                                status: COMPILE_ERR_UNSUPPORTED_OPERATION,
-                                text_length: 0u64,
-                                lowered_operation_count: 0u64
-                            },
-                        true -> {
-                            let shift_opcode: u32 = match kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT {
-                                true -> ARM64_OPC_LSLV_X,
-                                false ->
-                                    match left_ty.signed {
-                                        true -> ARM64_OPC_ASRV_X,
-                                        false -> ARM64_OPC_LSRV_X
-                                    }
-                            };
-                            let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
-                                |arm64_scalar|::SIMPLE_RRR,
-                                shift_opcode,
-                                0u32,
-                                0u32,
-                                0u8,
-                                left_lookup.register_code,
-                                right_lookup.register_code,
-                                destination_register,
-                                0u8,
-                                @mutable scratch[..]
-                            );
-                            match encoded.ok {
-                                true -> CodegenResult {
-                                        status: COMPILE_OK,
-                                        text_length: encoded.next_len,
-                                        lowered_operation_count: 1u64
-                                    },
-                                false -> CodegenResult {
-                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                        text_length: 0u64,
-                                        lowered_operation_count: 0u64
-                                    }
-                            }
-                        }
-                    }
-                }
+                true ->
+                    lower_aarch64_shift_op(
+                        kind,
+                        left_lookup.register_code,
+                        right_lookup.register_code,
+                        left_lookup.scalar_type,
+                        right_lookup.scalar_type,
+                        operation.result.scalar_type,
+                        destination_register,
+                        scratch
+                    )
             }
         },
         kind == |scalar_body|::WRAPPING_INTEGER_ADD || kind == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY || kind == |scalar_body|::INTEGER_BITWISE_AND || kind == |scalar_body|::INTEGER_BITWISE_OR || kind == |scalar_body|::INTEGER_BITWISE_XOR -> {
@@ -3950,40 +4351,17 @@ machine lower_aarch64_operation(
                         text_length: 0u64,
                         lowered_operation_count: 0u64
                     },
-                true -> {
-                    let base_opcode: u32 = match kind {
-                        |scalar_body|::WRAPPING_INTEGER_ADD -> ARM64_OPC_ADD_X,
-                        |scalar_body|::WRAPPING_INTEGER_SUBTRACT -> ARM64_OPC_SUB_X,
-                        |scalar_body|::WRAPPING_INTEGER_MULTIPLY -> ARM64_OPC_MUL_X,
-                        |scalar_body|::INTEGER_BITWISE_AND -> ARM64_OPC_AND_X,
-                        |scalar_body|::INTEGER_BITWISE_OR -> ARM64_OPC_ORR_X,
-                        _ -> ARM64_OPC_EOR_X
-                    };
-                    let encoded: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
-                        |arm64_scalar|::SIMPLE_RRR,
-                        base_opcode,
-                        0u32,
-                        0u32,
-                        0u8,
+                true ->
+                    lower_aarch64_binary_int_op(
+                        kind,
                         left_lookup.register_code,
                         right_lookup.register_code,
+                        left_lookup.scalar_type,
+                        right_lookup.scalar_type,
+                        operation.result.scalar_type,
                         destination_register,
-                        0u8,
-                        @mutable scratch[..]
-                    );
-                    match encoded.ok {
-                        true -> CodegenResult {
-                                status: COMPILE_OK,
-                                text_length: encoded.next_len,
-                                lowered_operation_count: 1u64
-                            },
-                        false -> CodegenResult {
-                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                text_length: 0u64,
-                                lowered_operation_count: 0u64
-                            }
-                    }
-                }
+                        scratch
+                    )
             }
         },
         kind == |scalar_body|::SATURATING_INTEGER_ADD || kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY -> {
