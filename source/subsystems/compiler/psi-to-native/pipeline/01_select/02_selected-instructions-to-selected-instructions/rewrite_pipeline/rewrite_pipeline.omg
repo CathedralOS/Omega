@@ -4953,6 +4953,78 @@ machine insert_instruction_at_block_end(
     }
 }
 
+machine const_val_to_csel_xzr_variant(
+    imm_val: u64
+) -> u8 {
+    match imm_val {
+        0u64 -> |selected_ir|::SEL_CSEL_ZERO,
+        1u64 -> |selected_ir|::SEL_CSEL_ONE,
+        18446744073709551615u64 -> |selected_ir|::SEL_CSEL_ALL_ONES,
+        _ -> |selected_ir|::SEL_CSEL_PLAIN
+    }
+}
+
+machine build_if_convert_select_inst(
+    is_bool_diamond: bool,
+    bool_inverted: bool,
+    use_fall_xzr: bool,
+    fall_xzr_var: u8,
+    use_taken_xzr: bool,
+    taken_xzr_var: u8,
+    res_vreg: u64,
+    true_vreg: u64,
+    false_vreg: u64,
+    branch_cond: u64
+) -> |selected_ir|::SelectedInstructionEntry {
+    let cond_u8: u8 = (branch_cond & 255u64) as u8;
+    match {
+        is_bool_diamond ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                auxiliary_kind: branch_cond_to_mat_bool_aux(branch_cond, bool_inverted),
+                reads_flags: true,
+                ..
+            },
+        use_fall_xzr ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_CSEL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                source_left_vreg: true_vreg,
+                source_right_vreg: true_vreg,
+                auxiliary_kind: cond_u8,
+                shift_amount: fall_xzr_var,
+                reads_flags: true,
+                ..
+            },
+        use_taken_xzr ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_CSEL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                source_left_vreg: false_vreg,
+                source_right_vreg: false_vreg,
+                auxiliary_kind: invert_csel_cond_kind(cond_u8),
+                shift_amount: taken_xzr_var,
+                reads_flags: true,
+                ..
+            },
+        _ ->
+            |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_CSEL,
+                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                destination_vreg: res_vreg,
+                source_left_vreg: true_vreg,
+                source_right_vreg: false_vreg,
+                auxiliary_kind: cond_u8,
+                reads_flags: true,
+                ..
+            }
+    }
+}
+
 machine if_convert_return_branches_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_start: u64,
@@ -5059,11 +5131,17 @@ machine if_convert_return_branches_in_range(
                                                 let bool_direct: bool = taken_is_imm && fall_is_imm && taken_imm_val == 1u64 && fall_imm_val == 0u64;
                                                 let bool_inverted: bool = taken_is_imm && fall_is_imm && taken_imm_val == 0u64 && fall_imm_val == 1u64;
                                                 let is_bool_diamond: bool = bool_direct || bool_inverted;
-                                                let need_t: u64 = match taken_is_imm && !is_bool_diamond {
+                                                let is_arm64_target: bool = target.target_arch == |selected_ir|::SEL_ARCH_AARCH64;
+                                                let fall_xzr_var: u8 = const_val_to_csel_xzr_variant(fall_imm_val);
+                                                let taken_xzr_var: u8 = const_val_to_csel_xzr_variant(taken_imm_val);
+                                                let use_fall_xzr: bool = is_arm64_target && !is_bool_diamond && fall_is_imm && fall_xzr_var != |selected_ir|::SEL_CSEL_PLAIN;
+                                                let use_taken_xzr: bool = is_arm64_target && !is_bool_diamond && !use_fall_xzr && taken_is_imm
+                                                    && taken_xzr_var != |selected_ir|::SEL_CSEL_PLAIN;
+                                                let need_t: u64 = match taken_is_imm && !is_bool_diamond && !use_taken_xzr {
                                                     true -> 1u64,
                                                     false -> 0u64
                                                 };
-                                                let need_f: u64 = match fall_is_imm && !is_bool_diamond {
+                                                let need_f: u64 = match fall_is_imm && !is_bool_diamond && !use_fall_xzr {
                                                     true -> 1u64,
                                                     false -> 0u64
                                                 };
@@ -5103,7 +5181,7 @@ machine if_convert_return_branches_in_range(
                                                                     true -> last_idx,
                                                                     false -> block_end_pos
                                                                 };
-                                                                let ok_t: bool = match taken_is_imm && !is_bool_diamond {
+                                                                let ok_t: bool = match need_t == 1u64 {
                                                                     false -> true,
                                                                     true ->
                                                                         insert_instruction_at_block_end(
@@ -5119,7 +5197,7 @@ machine if_convert_return_branches_in_range(
                                                                             }
                                                                         )
                                                                 };
-                                                                let ok_f: bool = match ok_t && fall_is_imm && !is_bool_diamond {
+                                                                let ok_f: bool = match ok_t && need_f == 1u64 {
                                                                     false -> ok_t,
                                                                     true ->
                                                                         insert_instruction_at_block_end(
@@ -5153,31 +5231,18 @@ machine if_convert_return_branches_in_range(
                                                                             }
                                                                         )
                                                                 };
-                                                                let select_inst: |selected_ir|::SelectedInstructionEntry = match is_bool_diamond {
-                                                                    true ->
-                                                                        |selected_ir|::SelectedInstructionEntry {
-                                                                            opcode: |selected_ir|::SEL_OP_MAT_BOOL,
-                                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                            destination_vreg: res_vreg,
-                                                                            auxiliary_kind: branch_cond_to_mat_bool_aux(
-                                                                                term.branch_condition_kind,
-                                                                                bool_inverted
-                                                                            ),
-                                                                            reads_flags: true,
-                                                                            ..
-                                                                        },
-                                                                    false ->
-                                                                        |selected_ir|::SelectedInstructionEntry {
-                                                                            opcode: |selected_ir|::SEL_OP_CSEL,
-                                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                            destination_vreg: res_vreg,
-                                                                            source_left_vreg: true_vreg,
-                                                                            source_right_vreg: false_vreg,
-                                                                            auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
-                                                                            reads_flags: true,
-                                                                            ..
-                                                                        }
-                                                                };
+                                                                let select_inst: |selected_ir|::SelectedInstructionEntry = build_if_convert_select_inst(
+                                                                    is_bool_diamond,
+                                                                    bool_inverted,
+                                                                    use_fall_xzr,
+                                                                    fall_xzr_var,
+                                                                    use_taken_xzr,
+                                                                    taken_xzr_var,
+                                                                    res_vreg,
+                                                                    true_vreg,
+                                                                    false_vreg,
+                                                                    term.branch_condition_kind
+                                                                );
                                                                 let ok_csel: bool = match ok_cmp {
                                                                     false -> false,
                                                                     true ->
