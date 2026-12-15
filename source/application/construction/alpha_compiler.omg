@@ -1582,6 +1582,8 @@ const BOOL_ARM: u64 = 8;
 const FALSE_ARM: u64 = 9;
 const INT_ARM: u64 = 10;
 const LAST_ARM: u64 = 11;
+const MATCH_INTEGER: u64 = 12;
+const LET_INTEGER: u64 = 13;
 
 machine blk_push(
     st: @mutable |acor|::CompilerState,
@@ -1705,7 +1707,7 @@ machine compile_blk_pop(
     st.blk_sp = idx;
     // Check each arm before a later expression can replace its kind.
     // The first frame carries the destination in p2, the fallback in p1.
-    match k == MATCH_TRUE || k == MATCH_FALSE || k == MATCH_ELSE {
+    match k == MATCH_TRUE || k == MATCH_FALSE || k == MATCH_INTEGER || k == MATCH_ELSE {
         true -> {
             let slot: u64 = match k == MATCH_ELSE {
                 true -> p1,
@@ -1717,21 +1719,21 @@ machine compile_blk_pop(
     };
     // After dropping arm locals, the pending binding is the last slot.
     let count: u64 = st.v_count;
-    match (k == LET_TRUE || k == LET_FALSE || k == LET_ELSE) && count > 0 && count <= |acor|::MAX_VARS {
+    match (k == LET_TRUE || k == LET_FALSE || k == LET_INTEGER || k == LET_ELSE) && count > 0 && count <= |acor|::MAX_VARS {
         true -> {
             let slot: u64 = st.v_kind[count - 1];
             |acor|::check_scalar_value(st, slot);
         },
         _ -> {}
     };
-    match k == MATCH_TRUE || k == MATCH_FALSE || k == LET_TRUE || k == LET_FALSE {
+    match k == MATCH_TRUE || k == MATCH_FALSE || k == MATCH_INTEGER || k == LET_TRUE || k == LET_FALSE || k == LET_INTEGER {
         true -> {
             // A statement continues at the join, unlike a transition.
             let pend: u64 = |acor|::emit_jmp(st, 0);
             |acor|::expect(st, |acor|::TK_COMMA);
             |acor|::patch_here(st, p1);
-            expect_fallback(st, k == MATCH_FALSE || k == LET_FALSE);
-            match k == LET_TRUE || k == LET_FALSE {
+            expect_fallback(st, k == MATCH_FALSE || k == LET_FALSE, k == MATCH_INTEGER || k == LET_INTEGER);
+            match k == LET_TRUE || k == LET_FALSE || k == LET_INTEGER {
                 true -> {
                     blk_push(st, LET_ELSE, p2, pend);
                 },
@@ -1829,9 +1831,9 @@ machine enclosing_result(
             let k: u64 = st.blk_k[sp - 1];
             let count: u64 = st.blk_v[sp - 1];
             transition {
-                k == MATCH_TRUE || k == MATCH_FALSE -> st.blk_p2[sp - 1],
+                k == MATCH_TRUE || k == MATCH_FALSE || k == MATCH_INTEGER -> st.blk_p2[sp - 1],
                 k == MATCH_ELSE -> st.blk_p1[sp - 1],
-                (k == LET_TRUE || k == LET_FALSE || k == LET_ELSE) && count > 0 && count <= |acor|::MAX_VARS -> st.v_kind[count - 1],
+                (k == LET_TRUE || k == LET_FALSE || k == LET_INTEGER || k == LET_ELSE) && count > 0 && count <= |acor|::MAX_VARS -> st.v_kind[count - 1],
                 _ -> st.cur_result_slot
             }
         },
@@ -1876,6 +1878,21 @@ machine check_match_result(
     }
 }
 
+machine match_frame(
+    init: bool,
+    integer: bool,
+    reversed: bool
+) -> u64 {
+    transition {
+        init && integer -> LET_INTEGER,
+        init && reversed -> LET_FALSE,
+        init -> LET_TRUE,
+        integer -> MATCH_INTEGER,
+        reversed -> MATCH_FALSE,
+        _ -> MATCH_TRUE
+    }
+}
+
 // A match used as an initializer carries the destination slot across
 // both branches. Store the selected value once at the join.
 machine compile_match(
@@ -1890,25 +1907,22 @@ machine compile_match(
         _ -> match_destination(st)
     };
     |acor|::expect(st, |acor|::TK_LBRACE);
+    let integer: bool = st.tok_kind == |acor|::TK_PIPE;
     let reversed: bool = |acor|::tok_is5(st, 102, 97, 108, 115, 101);
-    let kind: u64 = match init {
-        true -> LET_TRUE,
-        _ -> MATCH_TRUE
-    };
-    let reverse_kind: u64 = match init {
-        true -> LET_FALSE,
-        _ -> MATCH_FALSE
-    };
-    let p_else: u64 = compile_arm_test(st, BOOL_ARM, 0);
-    |acor|::expect(st, |acor|::TK_ARROW);
-    match reversed {
+    let kind: u64 = match_frame(init, integer, reversed);
+    mutable p_else: u64 = 0;
+    match integer {
         true -> {
-            blk_push(st, reverse_kind, p_else, destination);
+            let subject: u64 = |acor|::binary_operand(st);
+            |acor|::check_integer_subject(st);
+            p_else = compile_arm_test(st, INT_ARM, subject);
         },
         _ -> {
-            blk_push(st, kind, p_else, destination);
+            p_else = compile_arm_test(st, BOOL_ARM, 0);
         }
     };
+    |acor|::expect(st, |acor|::TK_ARROW);
+    blk_push(st, kind, p_else, destination);
     compile_arm_body(st, false);
 }
 
@@ -2026,6 +2040,19 @@ machine set_block_tail(
     st.tail_expr = st.blk_k[idx] >= GUARD_ARM && st.blk_k[idx] <= LAST_ARM;
 }
 
+// Both ByteRead and imported integers start with a file qualifier.
+// Peek at its binding and restore the opening pipe for either parser.
+machine console_pattern(
+    st: @mutable |acor|::CompilerState
+) -> bool {
+    let start: u64 = st.tok_start;
+    |acor|::next_tok(st);
+    let unit: u64 = |acor|::qualified_unit(st);
+    st.pos = start;
+    |acor|::next_tok(st);
+    unit == |acor|::CONSOLE_PROVIDER
+}
+
 machine compile_transition(
     st: @mutable |acor|::CompilerState
 ) {
@@ -2038,18 +2065,18 @@ machine compile_transition(
         _ -> {
             compile_expr(st);
             |acor|::expect(st, |acor|::TK_LBRACE);
-            match st.tok_kind == |acor|::TK_PIPE {
+            match st.tok_kind == |acor|::TK_PIPE && console_pattern(st) {
                 true -> {
                     compile_byteread_transition(st);
                     |acor|::expect(st, |acor|::TK_RBRACE);
                 },
                 _ -> {
-                    match st.tok_kind == |acor|::TK_INT {
+                    match st.tok_kind == |acor|::TK_INT || st.tok_kind == |acor|::TK_PIPE {
                         true -> {
                             // An arm body can replace both the expression type and the last callee.
                             let subject: u64 = |acor|::binary_operand(st);
                             |acor|::check_integer_subject(st);
-                            compile_arm(st, INT_ARM, |acor|::scalar_shape(subject));
+                            compile_arm(st, INT_ARM, subject);
                         },
                         _ -> {
                             compile_arm(st, BOOL_ARM, 0);
@@ -2105,10 +2132,17 @@ machine compile_arm_test(
             |acor|::check_scalar_value(st, |acor|::SCALAR_BOOL);
             |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0)
         },
-        kind == INT_ARM && st.tok_kind == |acor|::TK_INT -> {
-            let value: u64 = st.tok_val;
-            |acor|::check_integer_pattern(st, subject, value);
-            |acor|::next_tok(st);
+        kind == INT_ARM && (st.tok_kind == |acor|::TK_INT || st.tok_kind == |acor|::TK_PIPE) -> {
+            mutable value: u64 = st.tok_val;
+            match st.tok_kind == |acor|::TK_PIPE {
+                true -> {
+                    value = |acor|::constant_pattern(st, subject);
+                },
+                _ -> {
+                    |acor|::check_integer_pattern(st, |acor|::scalar_shape(subject), value);
+                    |acor|::next_tok(st);
+                }
+            };
             |acor|::emit_imm(st, 1, value);
             let hit: u64 = |acor|::emit_jcmp(st, |acor|::OP_JEQ, 0, 1, 0);
             let miss: u64 = |acor|::emit_jmp(st, 0);
@@ -2147,7 +2181,7 @@ machine finish_transition_arm(
             |acor|::patch_here(st, skip);
             match kind == BOOL_ARM || kind == FALSE_ARM {
                 true -> {
-                    expect_fallback(st, kind == FALSE_ARM);
+                    expect_fallback(st, kind == FALSE_ARM, false);
                     blk_push(st, LAST_ARM, 0, 0);
                     compile_arm_body(st, true);
                 },
@@ -2205,10 +2239,15 @@ machine close_arms(
 
 machine expect_fallback(
     st: @mutable |acor|::CompilerState,
-    first_false: bool
+    first_false: bool,
+    wildcard_only: bool
 ) {
     let wildcard: bool = st.tok_kind == |acor|::TK_IDENT && st.tok_len == 1 && |acor|::pkt_at(st, st.tok_start) == 95;
-    match wildcard || (first_false && |acor|::tok_is4(st, 116, 114, 117, 101)) || (!first_false && |acor|::tok_is5(st, 102, 97, 108, 115, 101)) {
+    let complement: bool = match first_false {
+        true -> |acor|::tok_is4(st, 116, 114, 117, 101),
+        _ -> |acor|::tok_is5(st, 102, 97, 108, 115, 101)
+    };
+    match wildcard || (!wildcard_only && complement) {
         true -> {
             |acor|::next_tok(st);
             |acor|::expect(st, |acor|::TK_ARROW);
