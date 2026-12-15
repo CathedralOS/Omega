@@ -190,6 +190,15 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     );
     require_ok(win_res.admitted && win_res.object_format == |target_profile_mod|::FMT_COFF);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
+
+    let macos_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(macos_x64.admitted && macos_x64.object_format == |target_profile_mod|::FMT_MACHO && macos_x64.allocated_vreg_count == 3u64);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 }
 
 public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
@@ -219,6 +228,15 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     );
     require_ok(macos_arm.admitted && macos_arm.object_format == |target_profile_mod|::FMT_MACHO);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+
+    let windows_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(windows_arm.admitted && windows_arm.object_format == |target_profile_mod|::FMT_COFF && windows_arm.allocated_vreg_count == 3u64);
+    require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
 }
 
 public machine test_full_five_stage_pipeline_refuses_profile_mismatch(

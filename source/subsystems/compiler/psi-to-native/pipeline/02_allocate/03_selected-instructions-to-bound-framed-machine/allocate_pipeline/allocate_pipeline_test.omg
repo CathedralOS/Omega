@@ -167,3 +167,44 @@ public machine test_allocate_refuses_unadmitted_abi_mismatch_and_undefined_vreg(
     let s3: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(s3 == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 }
+
+public machine test_copy_coalescing_respects_live_input(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
+    bufs.selected.instructions[0].opcode = |selected_ir|::SEL_OP_COPY_I64;
+    bufs.selected.instructions[0].source_right_vreg = 0u64;
+    bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 3u64,
+        source_right_vreg: 2u64,
+        ..
+    };
+    let dying: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(dying == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.instructions[0].destination_preg == 7u8 && bufs.bound.instructions[1].source_left_preg == 7u8);
+    bufs.selected.instructions[1].source_right_vreg = 1u64;
+    let live: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
+    require_ok(live == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.instructions[1].source_right_preg == 7u8 && bufs.bound.instructions[1].source_left_preg != 7u8);
+}
+
+public machine test_preserve_live_value_across_call(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    bufs.selected.terminators[0].condition_vreg = 3u64;
+    let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    let saved: u8 = bufs.bound.instructions[0].destination_preg;
+    require_ok(saved >= 19u8 && saved <= 22u8 && bufs.bound.terminators[0].condition_preg == saved);
+    require_ok(bufs.bound.functions[0].callee_saved_count == 1u64);
+}

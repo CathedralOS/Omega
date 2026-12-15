@@ -17,6 +17,7 @@ use {backend_target}/target_profile.omg;
 use {bound_framed_machine}/bound_framed_machine.omg as bound_machine;
 use {bound_framed_machine}/entries.omg as bound_entries;
 use {bound_framed_machine}/issuer.omg as bound_issuer;
+use {home_assignment}/production.omg;
 use {home_assignment}/exact_home_solver.omg as home_solver;
 use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
 use {native03_call_plans}/internal_calls.omg;
@@ -450,7 +451,7 @@ public machine allocate_and_bind_function(
                                                 solver_problem,
                                                 @mutable workspace.solver
                                             );
-                                            let solve_outcome: |home_solver|::SolveResult = |home_solver|::solve_exact_homes(
+                                            let solve_outcome: |home_solver|::SolveResult = |production|::solve_prepared_homes(
                                                 solver_problem,
                                                 request.max_solver_trials,
                                                 @mutable workspace.solver
@@ -472,7 +473,7 @@ public machine allocate_and_bind_function(
                                                         solver_problem,
                                                         @workspace.solver.assigned_homes[0u64..domain_count]
                                                     );
-                                                    match !score_outcome.valid {
+                                                    match !score_outcome.valid || score_outcome.saved_count != solve_outcome.saved_count || score_outcome.broken_copies != solve_outcome.broken_copies {
                                                         true -> fail_allocation(ALLOC_ERR_HOME_SCORE_INVALID, 1u32, request),
                                                         false -> {
                                                             let homes_populated: bool = populate_solved_homes_loop(
