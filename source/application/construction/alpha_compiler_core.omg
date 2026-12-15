@@ -1161,6 +1161,29 @@ machine lex_ident(
     }
 }
 
+machine integer_radix(
+    letter: u8
+) -> u64 {
+    transition {
+        letter == 120 || letter == 88 -> 16,
+        letter == 111 || letter == 79 -> 8,
+        letter == 98 || letter == 66 -> 2,
+        _ -> 10
+    }
+}
+
+// Sixteen is outside every supported base. Keep letters a..f available
+// to the next token unless this is a hexadecimal magnitude.
+machine integer_digit(
+    b: u8
+) -> u64 {
+    transition {
+        is_digit(b) -> b as u64 % 16,
+        (b >= 65 && b <= 70) || (b >= 97 && b <= 102) -> b as u64 % 16 + 9,
+        _ -> 16
+    }
+}
+
 machine lex_int(
     st: @mutable CompilerState,
     start: u64
@@ -1168,39 +1191,55 @@ machine lex_int(
     st.tok_kind = TK_INT;
     st.tok_start = start;
     st.tok_val = 0;
-    let p: u64 = st.pos;
     let end: u64 = st.src_end;
-    match p <= end {
-        true -> lex_int_loop(st, p, end, 0, 0),
+    mutable radix: u64 = 10;
+    match start < end && start + 1 < end && pkt_at(st, start) == 48 {
+        true -> {
+            radix = integer_radix(pkt_at(st, start + 1));
+            match radix != 10 {
+                true -> {
+                    st.pos = start + 2;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    let p: u64 = st.pos;
+    match p <= end && radix <= 16 {
+        true -> lex_int_loop(st, p, end, radix, 0, 0, false),
         _ -> {}
     };
     st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
 
-    // Multiply two 32-bit limbs by ten. The carry stays small and Alpha
-    // never has to compare or divide a value with the sign bit set.
+    // Two 32-bit limbs keep all intermediates below the sign bit, even
+    // at base 16. Separators do not count as digits after a prefix.
     machine lex_int_loop(
         st: @mutable CompilerState,
         p: u64,
         end: u64,
+        radix: u64,
         low: u64,
-        high: u64
+        high: u64,
+        seen: bool
     )
-        requires p <= end, low < LIMB_BASE, high < LIMB_BASE
+        requires p <= end, radix <= 16, low < LIMB_BASE, high < LIMB_BASE
         terminates by end - p
     {
-        let cont: bool = p < end && is_digit(pkt_at(st, p));
-        transition cont {
-            true -> {
-                // The low nibble of an ASCII decimal digit is its value.
-                let digit: u64 = pkt_at(st, p) as u64 % 16;
-                let next_low: u64 = low * 10 + digit;
-                let next_high: u64 = high * 10 + next_low / LIMB_BASE;
-                st.pos = p + 1;
+        st.pos = p;
+        let b: u8 = pkt_at(st, p);
+        let digit: u64 = integer_digit(b);
+        transition {
+            p < end && b == 95 -> lex_int_loop(st, p + 1, end, radix, low, high, seen),
+            p < end && digit < radix -> {
+                let next_low: u64 = low * radix + digit % 16;
+                let next_high: u64 = high * radix + next_low / LIMB_BASE;
                 transition next_high < LIMB_BASE {
-                    true -> lex_int_loop(st, p + 1, end, next_low % LIMB_BASE, next_high),
+                    true -> lex_int_loop(st, p + 1, end, radix, next_low % LIMB_BASE, next_high, true),
                     _ -> set_err(st, ERR_UNSUPPORTED)
                 }
             },
+            !seen || (p < end && is_digit(b)) -> set_err(st, ERR_PARSING),
             _ -> {
                 st.tok_val = high * LIMB_BASE + low;
             }
@@ -1208,9 +1247,8 @@ machine lex_int(
     }
 }
 
-// Only an adjacent scalar name belongs to a decimal literal. Leave
-// lex_int unchanged so consumers that need the spelling (including
-// termination measures) still see the magnitude and suffix separately.
+// Only an adjacent scalar name belongs to a literal. Keep the magnitude
+// and suffix separate in the lexer for consumers such as rank checks.
 public machine integer_suffix(
     st: @mutable CompilerState,
     max_kind: u64

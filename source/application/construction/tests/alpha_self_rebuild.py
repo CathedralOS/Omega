@@ -378,6 +378,34 @@ machine main() -> u8 {{
         refused("i32", 42, operation, "let d: i32 = 0;", "(-d)")
 
 
+def verify_integer_spellings(binary: Path, gen2: Path) -> None:
+    """Keep the same magnitude checks for all bases and digit separators."""
+    for spelling, status in (
+        ("0x2Au8", 0), ("0B10_1010u8", 0), ("0o52u8", 0),
+        ("4_2u8", 0), ("42_u8", 0), ("0X2_a__u8", 0),
+        ("0x100u8", 249), ("0o400u8", 249), ("0b1_0000_0000u8", 249),
+        ("4__2_", 0), ("0X_2a", 0), ("0x2_A", 0), ("0o52", 0),
+        ("0B101_010", 0), ("0b101010", 0), ("0x01 + 0O51", 0),
+        ("0xff - 0b11010101", 0),
+        ("0x", 250), ("0b_", 250), ("0o", 250), ("0xG", 250),
+        ("0o58", 250), ("0b102", 250), ("0x100", 249),
+        ("0x1_0000_0000_0000_002a", 246), ("0b1" + "0" * 64, 246),
+    ):
+        source = f"machine main() -> u8 {{ {spelling} }}".encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, spelling)
+
+    # Compare both limbs, since process exit alone observes only the low byte.
+    source = b"""
+const N: u64 = 0xffff_ffff_ffff_ffff;
+machine main() -> u8 {
+    transition N == 18446744073709551615 { true -> 42, _ -> 3 }
+}
+"""
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    check_resolution(binary, gen2, packet, 0, 42, "hexadecimal u64 maximum")
+
+
 def verify_arithmetic_carriers(binary: Path, gen2: Path) -> None:
     # Comparing the result avoids relying on the binding or return type
     # to catch an incompatible operand. Test both declaration orders.
@@ -520,6 +548,7 @@ machine main() -> u8 {{
 
 
 def verify_expression_types(binary: Path, gen2: Path) -> None:
+    verify_integer_spellings(binary, gen2)
     verify_division(binary, gen2)
     verify_arithmetic_carriers(binary, gen2)
     # The bootstrap stages share source inputs. The construction application
@@ -1139,6 +1168,8 @@ def verify_byte_guarantees(binary: Path, gen2: Path) -> None:
             check_resolution(binary, gen2, packet, status, expected if not status else None, name)
 
     for condition, body, status in (
+        ("result <= 0x2au8", "0o52u8", 0),
+        ("result <= 0x2au8", "0b101011u8", 247),
         ("result <= 42u8", "42u8", 0),
         ("result <= 42u8", "43u8", 247),
         ("result == 42u8", "41u8 + 1u8", 0),
