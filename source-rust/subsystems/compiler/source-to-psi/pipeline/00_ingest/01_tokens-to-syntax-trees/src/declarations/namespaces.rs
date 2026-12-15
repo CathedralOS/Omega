@@ -1,6 +1,6 @@
+use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
 use syntax_trees::SyntaxTrees;
-use syntax_trees::identifier::Identifier;
 use syntax_trees::item::PackageDeclaration;
 use tokens::PunctuationKind;
 
@@ -8,42 +8,31 @@ pub(crate) fn parse_package_declaration<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, PackageDeclaration> {
-    let (path, input) = parse_dot_or_colon_path(input, |member| {
-        syntax_trees.items.append_identifier_path_member(member)
-    })?;
-    let input = take_optional_semicolon(input)?;
-
-    Ok((PackageDeclaration { path }, input))
-}
-
-fn parse_dot_or_colon_path<'tokens, 'source>(
-    input: Input<'tokens, 'source>,
-    mut append_member: impl FnMut(Identifier) -> arena::Handle<Identifier>,
-) -> ParseResult<'tokens, 'source, arena::HandleSpan<Identifier>> {
-    let (first, mut rest) = input.take_identifier()?;
-    let mut path = arena::HandleSpan::empty();
-    path.push_contiguous(append_member(first));
-
-    loop {
-        rest = match rest.first_punctuation() {
-            Some(PunctuationKind::Dot) => rest.take_punctuation(PunctuationKind::Dot, ".")?,
-            Some(PunctuationKind::ColonColon) => {
-                rest.take_punctuation(PunctuationKind::ColonColon, "::")?
+    let mut rest = input;
+    let path = syntax_trees
+        .items
+        .try_insert_identifier_path_members(|members| {
+            loop {
+                let (member, next) = rest.take_identifier()?;
+                members.insert(member);
+                match next.first_punctuation() {
+                    Some(PunctuationKind::Dot) => {
+                        rest = next.take_punctuation(PunctuationKind::Dot, ".")?
+                    }
+                    Some(PunctuationKind::ColonColon) => rest = next.take_path_separator()?,
+                    _ => {
+                        rest = take_optional_semicolon(next)?;
+                        return Ok::<_, ParseError>(());
+                    }
+                }
             }
-            _ => break,
-        };
-
-        let (member, next) = rest.take_identifier()?;
-        path.push_contiguous(append_member(member));
-        rest = next;
-    }
-
-    Ok((path, rest))
+        })?;
+    Ok((PackageDeclaration { path }, rest))
 }
 
 pub(crate) fn take_optional_semicolon<'tokens, 'source>(
     input: Input<'tokens, 'source>,
-) -> Result<Input<'tokens, 'source>, crate::errors::parse_error::ParseError> {
+) -> Result<Input<'tokens, 'source>, ParseError> {
     if input.at_punctuation(PunctuationKind::Semicolon) {
         input.take_punctuation(PunctuationKind::Semicolon, ";")
     } else {

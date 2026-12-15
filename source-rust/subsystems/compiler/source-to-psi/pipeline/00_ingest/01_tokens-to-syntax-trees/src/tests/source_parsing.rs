@@ -459,6 +459,45 @@ fn file_qualifiers_keep_their_enclosing_declaration() {
 }
 
 #[test]
+fn refused_package_paths_leave_the_next_span_contiguous() {
+    let mut trees = SyntaxTrees::new_with_generation(SourceId(1), 3);
+    let retained = Lexer::new("package foundation;").tokenize().unwrap();
+    let original = parse(&mut trees, SourceId(1), &retained).unwrap();
+    for (source, expected_site) in [
+        ("package graphics.", 17..17),
+        ("package graphics::self;", 18..22),
+        ("package graphics.color:: /* gap */ ;", 35..36),
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let error = parse(&mut trees, SourceId(2), &tokens).unwrap_err();
+        let site = error.source_span.span;
+        assert_eq!(site.start..site.end, expected_site);
+    }
+
+    let tokens = Lexer::new("package graphics /* gap */ . public :: palette; package layout")
+        .tokenize()
+        .unwrap();
+    let parsed = parse(&mut trees, SourceId(3), &tokens).unwrap();
+    assert_eq!(parsed.items.len(), 2);
+    for (handle, start, names) in [
+        (original.items[0], 1, &["foundation"][..]),
+        (parsed.items[0], 2, &["graphics", "public", "palette"][..]),
+        (parsed.items[1], 5, &["layout"][..]),
+    ] {
+        let Item::Package(declaration) = trees.root_item(handle) else {
+            panic!("expected a package declaration");
+        };
+        assert_eq!(declaration.path.start().arena_index(), start);
+        assert_eq!(declaration.path.start().generation(), 3);
+        let members = trees.items.identifier_path_members(declaration.path);
+        assert_eq!(members.len(), names.len());
+        for (member, name) in members.iter().zip(names) {
+            assert_eq!(member.as_str(&trees), *name);
+        }
+    }
+}
+
+#[test]
 fn refused_imports_leave_the_identifier_page_ready_for_the_next_file() {
     let mut trees = SyntaxTrees::new(SourceId(1));
     let first = Lexer::new("use retained.omg;").tokenize().unwrap();
