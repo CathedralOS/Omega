@@ -55,6 +55,8 @@ public data DispatchMachineLayout [copy] {
     remap_count: u64;
     lifetime_count: u64;
     body_kind: u8;
+    direct_field_symbol: u32;
+    direct_row_contract: u32;
     arm_count: u64;
     ok: bool;
 }
@@ -415,7 +417,7 @@ public machine plan_dispatch_machine_layout(
     let parameter_count: u64 = ordinary_start + ordinary_parameter_symbols.length;
     let row_count: u64 = row_contracts.length;
     let parameters_fit: bool = parameter_count <= 4294967295u64 && parameter_count <= parameters_out.length && parameter_count <= remaps_out.length;
-    let arms_fit: bool = row_count <= arms_out.length;
+    let arms_fit: bool = row_count <= 1u64 || row_count <= arms_out.length;
     let lifetimes: LifetimeMergeResult = match parameters_fit && arms_fit {
         true -> merge_dispatch_lifetimes(free_lifetimes, declared_lifetimes, lifetimes_out),
         false -> LifetimeMergeResult { .. }
@@ -448,19 +450,28 @@ public machine plan_dispatch_machine_layout(
                 @mutable remaps_out[ordinary_start..parameter_count],
                 0u64
             );
-            fill_dispatch_arms(row_contracts, first_field_symbol, arms_out, 0u64);
-            let body_kind: u8 = match {
-                row_count == 0u64 -> DISPATCH_BODY_EMPTY,
-                row_count == 1u64 -> DISPATCH_BODY_DIRECT_ROW,
-                _ -> DISPATCH_BODY_MATCH_ARMS
-            };
-            DispatchMachineLayout {
+            mutable layout: DispatchMachineLayout = DispatchMachineLayout {
                 param_count: parameter_count,
                 remap_count: parameter_count,
                 lifetime_count: lifetimes.count,
-                body_kind: body_kind,
-                arm_count: row_count,
-                ok: true
+                body_kind: DISPATCH_BODY_EMPTY,
+                ok: true,
+                ..
+            };
+            transition {
+                row_count == 0u64 -> layout,
+                row_count == 1u64 -> {
+                    layout.body_kind = DISPATCH_BODY_DIRECT_ROW;
+                    layout.direct_field_symbol = first_field_symbol;
+                    layout.direct_row_contract = row_contracts[0];
+                    layout
+                },
+                _ -> {
+                    fill_dispatch_arms(row_contracts, first_field_symbol, arms_out, 0u64);
+                    layout.body_kind = DISPATCH_BODY_MATCH_ARMS;
+                    layout.arm_count = row_count;
+                    layout
+                }
             }
         }
     }

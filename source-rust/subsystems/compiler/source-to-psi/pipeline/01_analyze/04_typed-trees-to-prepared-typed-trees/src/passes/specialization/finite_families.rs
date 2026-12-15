@@ -1178,20 +1178,21 @@ fn ensure_dispatch_machine(
         let subjects_span = program.expression_table.insert_match_captures(captures);
         let last_row = record.row_contracts.len() - 1;
         let mut arms = Vec::with_capacity(record.row_contracts.len());
+        // Materializing values also borrows the expression table. Stage one
+        // row at a time and drain it into the arena without losing capacity.
+        let mut patterns = Vec::with_capacity(index_parameters.len());
         for (row_index, row) in info.family.rows.iter().enumerate() {
-            let patterns: Vec<MatchPattern> = if row_index == last_row {
-                vec![MatchPattern::Wildcard; info.family.parameters.len()]
+            if row_index == last_row {
+                patterns.resize(index_parameters.len(), MatchPattern::Wildcard);
             } else {
-                info.family
-                    .parameters
-                    .iter()
-                    .zip(&row.values)
-                    .map(|(family_parameter, value)| {
-                        MatchPattern::Value(value.to_expression(program, family_parameter.carrier))
-                    })
-                    .collect()
-            };
-            let patterns_span = program.expression_table.insert_match_patterns(patterns);
+                for (parameter, value) in info.family.parameters.iter().zip(&row.values) {
+                    let expression = value.to_expression(program, parameter.carrier);
+                    patterns.push(MatchPattern::Value(expression));
+                }
+            }
+            let patterns_span = program
+                .expression_table
+                .insert_match_patterns(patterns.drain(..));
             let value = make_row_call(program, row_index);
             arms.push(TableMatchArm {
                 patterns: patterns_span,
@@ -1330,6 +1331,15 @@ mod tests {
 
     #[test]
     fn dispatch_parameters_keep_index_order_and_forward_ordinary_symbols() {
+        check_dispatch_layout(&["row_0"]);
+    }
+
+    #[test]
+    fn dispatch_patterns_keep_each_tuple_and_end_with_wildcards() {
+        check_dispatch_layout(&["row_0", "row_1", "row_2"]);
+    }
+
+    fn check_dispatch_layout(row_names: &[&'static str]) {
         use super::*;
         use crate::source_state::callable_values::RuntimeCallableContract;
         use crate::source_state::signature::StateSignature;
@@ -1351,7 +1361,9 @@ mod tests {
         let record_symbol = declarations.handle_at(1);
         let field_symbols = builder.insert_children(
             record_symbol,
-            [(SymbolKind::Field, SymbolNameRef::Static("row_0"))],
+            row_names
+                .iter()
+                .map(|name| (SymbolKind::Field, SymbolNameRef::Static(name))),
         );
         let names: Vec<_> = (0..322)
             .map(|position| format!("input_{position}"))
@@ -1412,17 +1424,25 @@ mod tests {
                         is_const: false,
                     })
                     .collect(),
-                rows: vec![FiniteFamilyRow {
-                    values: vec![FiniteFamilyValue::Boolean(true); 65],
-                }],
+                rows: (0..row_names.len())
+                    .map(|row_index| FiniteFamilyRow {
+                        values: (0..65)
+                            .map(|position| FiniteFamilyValue::Boolean(position == row_index))
+                            .collect(),
+                    })
+                    .collect(),
             },
         };
         let record = LoweredRecord {
             record_symbol,
             record_name: Identifier::generated_static("TransformFamily"),
             field_symbols,
-            field_names: vec![Identifier::generated_static("row_0")],
-            row_contracts: vec![contract],
+            field_names: row_names
+                .iter()
+                .copied()
+                .map(Identifier::generated_static)
+                .collect(),
+            row_contracts: vec![contract; row_names.len()],
         };
         let (machine_symbol, _) = ensure_dispatch_machine(
             &mut program,
@@ -1447,9 +1467,36 @@ mod tests {
             panic!("expected dispatch body")
         };
         let expressions = &program.expression_table;
-        let ExpressionNode::Call(call) = expressions.expression(*body) else {
-            panic!("expected direct row call")
+        let first_call = if row_names.len() == 1 {
+            *body
+        } else {
+            let ExpressionNode::Match(dispatch) = expressions.expression(*body) else {
+                panic!("expected a multi-row dispatch match")
+            };
+            let arms = expressions.match_arms(dispatch.arms);
+            assert_eq!(arms.len(), row_names.len());
+            for (row_index, arm) in arms.iter().enumerate() {
+                let patterns = expressions.match_patterns(arm.patterns);
+                assert_eq!(patterns.len(), 65);
+                for (position, pattern) in patterns.iter().enumerate() {
+                    if row_index + 1 == arms.len() {
+                        assert!(matches!(pattern, MatchPattern::Wildcard));
+                    } else {
+                        let MatchPattern::Value(value) = pattern else {
+                            panic!("expected a tuple value")
+                        };
+                        assert!(
+                            matches!(expressions.expression(*value), ExpressionNode::Boolean(enabled) if *enabled == (position == row_index))
+                        );
+                    }
+                }
+            }
+            arms[0].value
         };
+        let ExpressionNode::Call(call) = expressions.expression(first_call) else {
+            panic!("expected a row call")
+        };
+        assert_eq!(call.runtime_call.unwrap().contract, contract);
         let callee = call.runtime_call.unwrap().callee;
         let ExpressionNode::Member(selected) = expressions.expression(callee) else {
             panic!("expected a record field projection");
