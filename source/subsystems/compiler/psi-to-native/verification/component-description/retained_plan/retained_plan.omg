@@ -332,7 +332,7 @@ machine validate_entry_claims(
     transition idx < end {
         true -> {
             let cur: EntryClaim = claims[idx];
-            match cur.carrier_id == 0 || cur.carry_valid == 0 {
+            match cur.carrier_id == 0 || cur.carry_valid != 1 {
                 true -> ERR_ENTRY_CLAIM_ORDER,
                 _ ->
                     match idx > start {
@@ -364,7 +364,7 @@ machine validate_result_claims(
     transition idx < end {
         true -> {
             let cur: ResultClaim = claims[idx];
-            match cur.carry_valid == 0 {
+            match cur.carry_valid != 1 {
                 true -> ERR_RESULT_CLAIM_ORDER,
                 _ ->
                     match idx > start {
@@ -508,7 +508,7 @@ machine validate_premises(
     transition idx < end {
         true -> {
             let cur: ProgressPremise = premises[idx];
-            match cur.profile_id == 0 || cur.subject_tag != 1 || cur.routes_ordered == 0 {
+            match cur.profile_id == 0 || cur.subject_tag != 1 || cur.routes_ordered != 1 {
                 true -> ERR_PROGRESS_PREMISE_ORDER,
                 _ ->
                     match idx > start {
@@ -541,8 +541,8 @@ machine validate_calling_apps(
     transition idx < end {
         true -> {
             let cur: CallingApplication = apps[idx];
-            match cur.actual_requirement != method_req || cur.declaring_application == 0 || cur.operands_valid == 0 || cur.report_coordinate == 0
-                    || cur.commitment_len != 32 || cur.commitment_nonzero == 0 {
+            match cur.actual_requirement != method_req || cur.declaring_application == 0 || cur.operands_valid != 1 || cur.report_coordinate == 0
+                    || cur.commitment_len != 32 || cur.commitment_nonzero != 1 {
                 true -> ERR_CALLING_APP_INVALID,
                 _ ->
                     match idx > start {
@@ -711,7 +711,7 @@ machine validate_methods_loop(
     transition idx < method_count {
         true -> {
             let m: MethodSchema = methods[idx];
-            match m.name_id == 0 || m.requirement_id == 0 {
+            match m.name_id == 0 || m.requirement_id == 0 || m.has_result > 1 {
                 true -> ERR_METHOD_ORDER_OR_DUP,
                 _ -> {
                     let order_ok: bool = match idx > 0 {
@@ -939,7 +939,7 @@ public machine read_provider_plan_input(
     match header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment {
         true -> fail_plan(ERR_COMMITMENT_OR_BOUNDS),
         _ ->
-            match header.domain_tag != PROVIDER_PLAN_DOMAIN_TAG {
+            match header.domain_tag != PROVIDER_PLAN_DOMAIN_TAG || header.has_provider_package > 1 || header.has_origin_package > 1 {
                 true -> fail_plan(ERR_UNKNOWN_SCHEMA),
                 _ -> {
                     let mrc: u64 = validate_methods_loop(

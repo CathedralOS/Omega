@@ -46,7 +46,7 @@ machine is_empty_aggregate_placement(
     shape: PlacementShape,
     location_count: u64
 ) -> bool {
-    shape.byte_size == 0u64 && location_count == 0u64 && is_power_of_two(shape.alignment)
+    shape.value_class <= CLASS_OTHER && shape.byte_size == 0u64 && location_count == 0u64 && is_power_of_two(shape.alignment)
 }
 
 machine is_aligned_to_power_of_two(
@@ -133,8 +133,8 @@ public machine indirect_argument(
         false -> {
             let loc: PlacementLocation = locations[0u64];
             let borrowed_class: bool = shape.value_class == CLASS_BORROWED_REF || shape.value_class == CLASS_BORROWED_SCALAR_REF;
-            transition (loc.kind != LOC_INDIRECT || !loc.has_copy_stack_offset || borrowed_class || loc.byte_size == 0u64 || loc.byte_size != shape.byte_size
-                    || loc.alignment != shape.alignment || !is_power_of_two(loc.alignment)) {
+            transition (shape.value_class > CLASS_OTHER || loc.kind != LOC_INDIRECT || !loc.has_copy_stack_offset || borrowed_class || loc.byte_size == 0u64
+                    || loc.byte_size != shape.byte_size || loc.alignment != shape.alignment || !is_power_of_two(loc.alignment)) {
                 true -> IndirectArgumentMatch { matched: false, copy_stack_byte_offset: 0u64 },
                 false -> {
                     let align_req: u64 = clamp_indirect_alignment(loc.alignment);
@@ -237,7 +237,7 @@ public machine owned_argument_placement(
         true -> true,
         false -> {
             let borrowed_class: bool = shape.value_class == CLASS_BORROWED_REF || shape.value_class == CLASS_BORROWED_SCALAR_REF;
-            transition (!is_power_of_two(shape.alignment) || borrowed_class || shape.byte_size == 0u64) {
+            transition (shape.value_class > CLASS_OTHER || !is_power_of_two(shape.alignment) || borrowed_class || shape.byte_size == 0u64) {
                 true -> false,
                 false -> {
                     // Fast path: check validity and contiguous in-order tiling in one pass.

@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -89,7 +88,8 @@ public machine test_scalar_and_structural_array_inputs()
     assert_true(seq.has_live_length && seq.live_length == 3u64);
     assert_true(offsets[0u64] == 16u64 && offsets[1u64] == 32u64 && offsets[2u64] == 48u64);
 
-    // Aliasing result place (place_id == 2) rejected.
+    // Aliasing result place (place_id == 2) rejected without mutating out_offsets.
+    offsets[0u64] = 777u64;
     let aliased: |az|::StructuralArrayPlan = |az|::plan_structural_array_elements(
         |az|::ARR_SHAPE_FIXED_ARRAY,
         3u64,
@@ -103,7 +103,7 @@ public machine test_scalar_and_structural_array_inputs()
         @elem_args[..],
         @mutable offsets[..]
     );
-    assert_true(!aliased.valid);
+    assert_true(!aliased.valid && offsets[0u64] == 777u64);
 }
 
 public machine test_zeroed_structural_home_and_leaf_stores()
@@ -202,7 +202,33 @@ public machine test_zeroed_structural_home_and_leaf_stores()
     // Typed empty view is rejected (needs layout owner).
     let l_bad: [|az|::ZeroedLeafSpec; 1] = [|az|::ZeroedLeafSpec { kind: |az|::LEAF_EMPTY_TYPED_VIEW, base_offset: 0u64, field_offset: 0u64, width_bytes: 0u64, has_runtime_elements: false, has_pointer_slots: false, has_descriptor_offset: false, descriptor_offset: 0u64, length_offset: 0u64, case_selector: 0u64, byte_array_length: 0u64, tag_byte_size: 0u64, }];
     let bad_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@l_bad[..], @mutable stores[..]);
-    assert_true(!bad_plan.valid);
+    assert_true(!bad_plan.valid && bad_plan.store_count == 0u64);
+
+    // Insufficient out_stores capacity fails closed without mutating out_stores.
+    stores[0u64] = |az|::ZeroedStoreOp { byte_offset: 999u64, width_bytes: 4u64 };
+    let over_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@leaves[..], @mutable stores[..7u64]);
+    assert_true(!over_plan.valid && over_plan.store_count == 0u64 && stores[0u64].byte_offset == 999u64);
+
+    // Unknown leaf kind fails closed without mutating out_stores.
+    let l_unk: [|az|::ZeroedLeafSpec; 2] = [
+        l_rec,
+        |az|::ZeroedLeafSpec {
+            kind: 99u64,
+            base_offset: 0u64,
+            field_offset: 0u64,
+            width_bytes: 8u64,
+            has_runtime_elements: false,
+            has_pointer_slots: false,
+            has_descriptor_offset: false,
+            descriptor_offset: 0u64,
+            length_offset: 0u64,
+            case_selector: 0u64,
+            byte_array_length: 0u64,
+            tag_byte_size: 0u64
+        }
+    ];
+    let unk_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@l_unk[..], @mutable stores[..]);
+    assert_true(!unk_plan.valid && unk_plan.store_count == 0u64 && stores[0u64].byte_offset == 999u64);
 }
 
 public machine test_aggregate_result_placements_and_home_forwarding()
@@ -256,6 +282,11 @@ public machine test_aggregate_result_placements_and_home_forwarding()
     let ind_match: |ari|::IndirectArgumentMatch = |ari|::indirect_argument(shape32, @ind_ok_loc[..]);
     assert_true(ind_match.matched && ind_match.copy_stack_byte_offset == 32u64);
     assert_true(|ari|::owned_argument_placement(shape32, @ind_ok_loc[..]));
+
+    // Unknown value_class fails closed.
+    let shape_unk: |ari|::PlacementShape = |ari|::PlacementShape { value_class: 99u8, byte_size: 32u64, alignment: 16u64 };
+    assert_true(!|ari|::indirect_argument(shape_unk, @ind_ok_loc[..]).matched);
+    assert_true(!|ari|::owned_argument_placement(shape_unk, @ind_ok_loc[..]));
 
     // Out-of-order mixed Register + Stack fragments tiling 16B cleanly.
     let mixed_ooo: [|ari|::PlacementLocation; 2] = [
