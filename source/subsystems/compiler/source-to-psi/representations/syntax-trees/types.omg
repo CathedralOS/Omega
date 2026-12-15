@@ -37,22 +37,21 @@ public data TypeReferenceNode [copy] {
     case FixedArray(element_type: |spans|::PageHandle, length: FixedArrayLength);
 }
 
-// Nodes and path components accumulate across all declarations in a file.
-// A single name may occupy several slots even when it has only one node.
-public const TYPE_REFERENCE_CAPACITY: u64 = 512u64;
-// A slice or borrow adds a node without consuming another name.
-// Keep the identifier and parameter pages at their independent limit.
+// Node handles index syntax, resolution and typing. Path components have
+// their own offsets. A qualified name can consume more than one component.
 public const TYPE_NODE_CAPACITY: u64 = 768u64;
+public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
 
 public data TypeReferenceTable {
     generated_names: |ids|::IdentifierTextArena;
     nodes: [TypeReferenceNode; TYPE_NODE_CAPACITY];
     count: u64;
-    names: [|ids|::Identifier; TYPE_REFERENCE_CAPACITY];
+    names: [|ids|::Identifier; TYPE_PATH_MEMBER_CAPACITY];
     used: u64;
     constraints: [DomainConstraint; 128];
     constraint_count: u64;
-    arguments: [|spans|::PageHandle; 128];
+    // Arguments point to child nodes already allocated on this page.
+    arguments: [|spans|::PageHandle; TYPE_NODE_CAPACITY];
     argument_count: u64;
     lifetimes: [|ids|::Identifier; 128];
     lifetime_count: u64;

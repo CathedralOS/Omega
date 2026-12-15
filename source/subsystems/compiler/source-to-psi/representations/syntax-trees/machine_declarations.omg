@@ -6,7 +6,6 @@ use relocation.omg as spans;
 use identifiers.omg as ids;
 use declarations.omg as decl;
 use expressions/values.omg;
-use types.omg;
 
 // Contract keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
@@ -62,8 +61,7 @@ public data StateParameterNode [copy] {
 }
 
 public data ParameterPage {
-    // Each parameter across the file needs at least one type reference.
-    items: [StateParameterNode; |types|::TYPE_REFERENCE_CAPACITY];
+    items: [StateParameterNode; 512];
     used: u32;
 }
 

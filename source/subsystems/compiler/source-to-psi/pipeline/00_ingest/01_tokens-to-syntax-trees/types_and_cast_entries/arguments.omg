@@ -37,7 +37,7 @@ public data Application [copy] {
 // Match the two destination pages. Each frame remembers the start of
 // its suffix, so suspending a constraint never widens an argument slot.
 public data HandleList {
-    arguments: [|spans|::PageHandle; 128];
+    arguments: [|spans|::PageHandle; |types|::TYPE_NODE_CAPACITY];
     argument_count: u64;
 }
 
@@ -52,7 +52,7 @@ public machine span(
     count: u64,
     generation: u32
 ) -> |spans|::PageHandleSpan
-    requires start <= 128, count <= 128
+    requires start < 4294967295u64, count <= 4294967295u64
 {
     transition count == 0 {
         true -> |spans|::PageHandleSpan { .. },
@@ -106,7 +106,7 @@ machine append_arguments(
     first: u64,
     index: u64
 )
-    requires index <= items.length, first <= 128, items.length <= 128 - first
+    requires index <= items.length, first <= table.arguments.length, items.length <= table.arguments.length - first
     terminates by items.length - index
 {
     transition index == items.length {
@@ -159,7 +159,7 @@ machine append_constraints(
     first: u64,
     index: u64
 )
-    requires index <= items.length, first <= 128, items.length <= 128 - first
+    requires index <= items.length, first <= table.constraints.length, items.length <= table.constraints.length - first
     terminates by items.length - index
 {
     transition index == items.length {
