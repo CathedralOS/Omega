@@ -1981,9 +1981,31 @@ machine drain_prep_worklist(
                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, work.require_const, prepared),
                                                 |exprs|::ExpressionNode::Call { value } -> {
-                                                    push_expr_handles(@tables.expressions.expression_handles[..], value.arguments, false, stack, prepared);
-                                                    push_work(stack, WORK_EXPR_EXPAND, value.callee, false, prepared);
-                                                    push_work(stack, WORK_EXPR_EXPAND, value.receiver, false, prepared);
+                                                    match resolved.call_routes[expr_slot] == |rside|::CALL_ROOT_PATH || resolved.call_routes[expr_slot] == |rside|::CALL_ROOT_DESCRIPTION {
+                                                        true -> {
+                                                            // A protocol requirement has no ordinary callable body. Refuse until
+                                                            // the Build activation and Product operands can be prepared together.
+                                                            let span: |rel|::SyntaxSpan = tables.expressions.spans[expr_slot].span;
+                                                            |pside|::record_refusal(
+                                                                prepared,
+                                                                |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                                                span.start,
+                                                                span.end,
+                                                                typed.call_targets[expr_slot]
+                                                            );
+                                                        },
+                                                        false -> {
+                                                            push_expr_handles(
+                                                                @tables.expressions.expression_handles[..],
+                                                                value.arguments,
+                                                                false,
+                                                                stack,
+                                                                prepared
+                                                            );
+                                                            push_work(stack, WORK_EXPR_EXPAND, value.callee, false, prepared);
+                                                            push_work(stack, WORK_EXPR_EXPAND, value.receiver, false, prepared);
+                                                        }
+                                                    }
                                                 },
                                                 |exprs|::ExpressionNode::Member { value } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, value.receiver, work.require_const, prepared),

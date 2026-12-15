@@ -1,0 +1,152 @@
+use source-syntax/source_syntax.omg as syntax;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use source-syntax/type_source_batch.omg as type_batch;
+use source-syntax/prepare_source_batch.omg as prepare;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait BuildSelectionProtocolTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_root_path_commits_the_installed_requirement()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    verify("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", true, "bind", 0);
+}
+
+public machine test_runtime_description_uses_the_declared_type()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    verify("machine f(b: @mutable Plan, description: Entry) { Build::bind(b, Slot, description); }", true, "bind_description", 0);
+    verify("machine f(b: @mutable Plan, bad: u64) { Build::bind(b, Slot, bad); }", true, "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    verify("machine f(b: u64) { Build::bind(b, Slot, main); }", true, "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public machine test_user_page_cannot_supply_the_protocol()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    verify("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", false, "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
+machine verify(
+    entry: @[u8],
+    installed: bool,
+    operation: @[u8],
+    error: u8
+)
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>public data Plan {} public data Entry {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind(a: u64) reaches none; machine bind_description(a: u64, e: Entry) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }";
+    mutable main: |syntax|::ParsedText;
+    mutable pages: [|batch|::ParsedSource; 1];
+    check(bytes.length > 15);
+    pages[0].file = file(1, 15, bytes.length - 15);
+    pages[0].file.path = |custody|::TextSpan { start: 0, len: 15 };
+    pages[0].file.origin = match installed {
+        true -> |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+        false -> |custody|::SOURCE_ORIGIN_USER
+    };
+    pages[0].file.resolution_stratum = |custody|::STRATUM_BASE;
+    pages[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_page(@bytes[15..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    let selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    let imports: [|sources|::SourceImportBinding; 0] = [];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        file(0, 0, entry.length),
+        @main.roots,
+        bytes,
+        @pages[..],
+        selection,
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check((symbols.selection_protocol != 0) == installed && (symbols.selection_receiver != 0) == installed);
+    let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
+        entry,
+        @main.roots,
+        @first,
+        bytes,
+        @pages[..],
+        @bindings[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    );
+    transition result {
+        |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(error != 0 && source_id == 0 && refusal.kind == error),
+        |type_batch|::ModuleResult::Complete -> {
+            check(error == 0);
+            let count: u64 = main.roots.tables.expressions.count;
+            check(count > 0 && count <= output[0].call_targets.length);
+            let picked: u32 = output[0].call_targets[count - 1];
+            check(picked != 0 && picked == |side|::find_child_by_name_and_kind(
+                @symbols,
+                symbols.selection_protocol,
+                |side|::lookup_name_id(@symbols.names, operation),
+                |side|::KIND_STATE
+            ));
+            mutable prepared: |prep|::PreparedSyntaxSideTable;
+            mutable facts: [|prepare|::PreparedPage; 2];
+            check(|prepare|::prepare_with_entry(
+                @main.roots,
+                @first,
+                @pages[..],
+                @bindings[..],
+                @output[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable prepared,
+                @mutable facts[..]
+            ) in |prepare|::ModuleResult::Refused);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
