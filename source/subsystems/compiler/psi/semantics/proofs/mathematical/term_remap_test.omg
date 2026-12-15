@@ -1,0 +1,167 @@
+use terms_and_whnf.omg as tw;
+
+public trait TermRemapTests {
+    machine run()
+        crashes? Trap;
+}
+
+// Five shared pairs over one leaf represent 63 occurrences in six rows.
+machine seed(
+    nodes: @mutable [|tw|::TermNode]
+)
+    requires nodes.length >= 6
+{
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 0u32, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1u32, c1: 1u32, .. };
+    nodes[3] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 2u32, c1: 2u32, .. };
+    nodes[4] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 3u32, c1: 3u32, .. };
+    nodes[5] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 4u32, c1: 4u32, .. };
+}
+
+public machine relocation_preserves_shared_pairs()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 12];
+    seed(@mutable nodes[..]);
+    let result: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 6u32, 5u32, 1u32);
+    match result.status == |tw|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1 && nodes[6].payload == 4u32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine substitution_preserves_shared_pairs()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 12];
+    seed(@mutable nodes[..]);
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
+    nodes[6] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    let result: |tw|::TermOpResult = |tw|::term_substitute(@mutable nodes[..], 7u32, 5u32, 6u32);
+    match result.status == |tw|::KERNEL_OK && result.next_len == 12u32 && result.handle == 11u32 && nodes[11].c0 == nodes[11].c1 && nodes[7].c0 == 6u32
+            && nodes[7].c1 == 6u32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine unchanged_graph_needs_no_slots()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 6];
+    seed(@mutable nodes[..]);
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    let result: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 6u32, 5u32, 1u32);
+    match result.status == |tw|::KERNEL_OK && result.next_len == 6u32 && result.handle == 5u32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine substitution_distinguishes_binder_depth()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 4];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 0u32, .. };
+    nodes[2] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
+    let result: |tw|::TermOpResult = |tw|::term_substitute(@mutable nodes[..], 3u32, 1u32, 2u32);
+    match result.status == |tw|::KERNEL_OK && result.handle == 3u32 && nodes[3].c0 == 2u32 && nodes[3].c1 == 0u32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine relocation_is_local_to_query()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 3];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
+    let first: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 1u32, 0u32, 1u32);
+    let second: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 2u32, 0u32, 2u32);
+    match first.status == |tw|::KERNEL_OK && second.status == |tw|::KERNEL_OK && first.handle == 1u32 && second.handle == 2u32 && nodes[1].payload == 4u32
+            && nodes[2].payload == 5u32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine relocation_refuses_overflow()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 2];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 4294967295u32, .. };
+    let result: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 1u32, 0u32, 1u32);
+    match result.status == |tw|::KERNEL_ERR_OVERFLOW && result.next_len == 1u32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine appended_rows_cannot_validate_bad_input_edges()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 6];
+    nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
+    // Remapping the first child appends row 2. The input has no such child.
+    nodes[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 2u32, .. };
+    let result: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 2u32, 1u32, 1u32);
+    match result.status == |tw|::KERNEL_ERR_INVALID_HANDLE {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine relocation_continues_when_memo_overflow_is_full()
+    satisfies TermRemapTests::run
+    crashes? Trap
+{
+    mutable nodes: [|tw|::TermNode; 134];
+    nodes[64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
+    chain(@mutable nodes[..], 65u64);
+    let result: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 99u32, 98u32, 1u32);
+    match result.status == |tw|::KERNEL_OK && result.next_len == 134u32 && nodes[99].payload == 4u32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+
+    machine chain(
+        nodes: @mutable [|tw|::TermNode],
+        index: u64
+    )
+        requires nodes.length >= 99u64 && index >= 65u64 && index <= 99u64
+        terminates by 99u64 - index
+    {
+        transition index < 99u64 {
+            true -> {
+                nodes[index] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: (index - 1u64) as u32, .. };
+                chain(nodes, index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

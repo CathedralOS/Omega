@@ -1,0 +1,187 @@
+// Handle-indexed open-addressed syntax interning over the term arena.
+use terms_and_whnf.omg as tw;
+
+public const TST_OK: u8 = 0u8;
+public const TST_ERR_FULL: u8 = 1u8;
+public const TST_ERR_DUMMY: u8 = 2u8;
+
+public const TST_ENTRY_CAP: u64 = 64u64;
+public const TST_BUCKET_CAP: u64 = 128u64;
+public const TST_BUCKET_MASK: u64 = 127u64;
+
+public data SyntaxEntry [copy] {
+    hash: u64;
+    handle: u32;
+}
+
+public data TermSyntaxTable {
+    entry_len: u64;
+    entries: [SyntaxEntry; 64];
+    buckets: [u32; 128];
+}
+
+public data InternResult [copy] {
+    status: u8;
+    handle: u32;
+    next_len: u32;
+    inserted_new: bool;
+}
+
+public machine tst_init(
+    tbl: @mutable TermSyntaxTable
+) {
+    tbl.entry_len = 0u64;
+    zero_buckets(@mutable tbl.buckets[..], 0u64);
+
+    machine zero_buckets(
+        buckets: @mutable [u32],
+        bucket_index: u64
+    )
+        requires buckets.length == TST_BUCKET_CAP && bucket_index <= TST_BUCKET_CAP
+        terminates by TST_BUCKET_CAP - bucket_index
+    {
+        transition bucket_index < TST_BUCKET_CAP {
+            true -> {
+                buckets[bucket_index] = 0u32;
+                zero_buckets(buckets, bucket_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine tst_hash_node(
+    node: |tw|::TermNode
+) -> u64 {
+    let k0: u64 = ((node.tag as u64) << 32u64) | (node.payload as u64);
+    let k1: u64 = ((node.c0 as u64) << 32u64) | (node.c1 as u64);
+    let k2: u64 = ((node.c2 as u64) << 32u64) | (node.c3 as u64);
+    let m0: u64 = k0 *% 11400714819323198485u64;
+    let m1: u64 = k1 *% 5871781006564002453u64;
+    let m2: u64 = k2 *% 13787848793156543929u64;
+    let mixed: u64 = m0 ^ m1 ^ m2;
+    mixed ^ (mixed >> 32u64)
+}
+
+public machine tst_nodes_eq(
+    a: |tw|::TermNode,
+    b: |tw|::TermNode
+) -> bool {
+    a.tag == b.tag && a.payload == b.payload && a.c0 == b.c0 && a.c1 == b.c1 && a.c2 == b.c2 && a.c3 == b.c3
+}
+
+// Handle-indexed open-addressed interning mirroring `TermSyntaxTable` in
+// `proof_evidence/batch/batch.rs`: deduplicates without cloning `TermNode`s
+// into map keys, failing closed on `TERM_DUMMY` or full capacity.
+public machine tst_intern(
+    tbl: @mutable TermSyntaxTable,
+    nodes: @mutable [|tw|::TermNode],
+    term_len: u32,
+    node: |tw|::TermNode
+) -> InternResult {
+    match node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT {
+        true -> InternResult {
+                status: TST_ERR_DUMMY,
+                handle: 0u32,
+                next_len: term_len,
+                inserted_new: false
+            },
+        _ -> {
+            let eff_entries: u64 = match tbl.entry_len <= TST_ENTRY_CAP {
+                true -> tbl.entry_len,
+                _ -> TST_ENTRY_CAP
+            };
+            let eff_terms: u64 = match (term_len as u64) <= nodes.length {
+                true -> term_len as u64,
+                _ -> nodes.length
+            };
+            let hash: u64 = tst_hash_node(node);
+            let start_slot: u64 = hash & TST_BUCKET_MASK;
+            probe(tbl, nodes, term_len, eff_terms, eff_entries, node, hash, start_slot, 0u64)
+        }
+    }
+
+    machine probe(
+        tbl: @mutable TermSyntaxTable,
+        nodes: @mutable [|tw|::TermNode],
+        term_len: u32,
+        eff_terms: u64,
+        eff_entries: u64,
+        node: |tw|::TermNode,
+        hash: u64,
+        slot: u64,
+        steps: u64
+    ) -> InternResult
+        requires eff_terms <= nodes.length && eff_entries <= TST_ENTRY_CAP && slot < TST_BUCKET_CAP && steps <= TST_BUCKET_CAP
+        terminates by TST_BUCKET_CAP - steps
+    {
+        transition steps < TST_BUCKET_CAP {
+            true -> {
+                let entry_raw: u32 = tbl.buckets[slot];
+                match entry_raw == 0u32 {
+                    true ->
+                        match eff_entries >= TST_ENTRY_CAP {
+                            true -> InternResult {
+                                    status: TST_ERR_FULL,
+                                    handle: 0u32,
+                                    next_len: term_len,
+                                    inserted_new: false
+                                },
+                            _ -> {
+                                let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, term_len, node);
+                                match pushed.status != |tw|::KERNEL_OK {
+                                    true -> InternResult {
+                                            status: TST_ERR_FULL,
+                                            handle: 0u32,
+                                            next_len: term_len,
+                                            inserted_new: false
+                                        },
+                                    _ -> {
+                                        tbl.entries[eff_entries] = SyntaxEntry { hash: hash, handle: pushed.handle };
+                                        tbl.entry_len = eff_entries + 1u64;
+                                        tbl.buckets[slot] = (eff_entries + 1u64) as u32;
+                                        InternResult {
+                                            status: TST_OK,
+                                            handle: pushed.handle,
+                                            next_len: pushed.next_len,
+                                            inserted_new: true
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    _ -> {
+                        let e_idx: u64 = (entry_raw - 1u32) as u64;
+                        match e_idx < eff_entries {
+                            true -> {
+                                let entry: SyntaxEntry = tbl.entries[e_idx];
+                                let h_idx: u64 = entry.handle as u64;
+                                match entry.hash == hash && h_idx < eff_terms && tst_nodes_eq(nodes[h_idx], node) {
+                                    true -> InternResult {
+                                            status: TST_OK,
+                                            handle: entry.handle,
+                                            next_len: term_len,
+                                            inserted_new: false
+                                        },
+                                    _ -> probe(tbl, nodes, term_len, eff_terms, eff_entries, node, hash, (slot + 1u64) & TST_BUCKET_MASK, steps + 1u64)
+                                }
+                            },
+                            _ -> InternResult {
+                                    status: TST_ERR_FULL,
+                                    handle: 0u32,
+                                    next_len: term_len,
+                                    inserted_new: false
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> InternResult {
+                    status: TST_ERR_FULL,
+                    handle: 0u32,
+                    next_len: term_len,
+                    inserted_new: false
+                }
+        }
+    }
+}
