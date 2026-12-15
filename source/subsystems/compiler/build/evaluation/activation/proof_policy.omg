@@ -1,7 +1,6 @@
 // build/evaluation/activation/activation.rs::default_proof_policy_override.
 // The caller lends argument zero. Its path names a field by identity, while
 // the leaf uses the field ID declared by that specific policy record.
-use receiver_fields.omg as receiver;
 use {compiler_build_settings}/normalized_settings.omg as settings;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_catalog.omg as catalog;
@@ -23,27 +22,27 @@ public machine default_proof_policy_override(
     records: @[|catalog|::StructuralRow],
     receiver_type: u64
 ) -> ProofPolicyOverride {
-    mutable proof: |fields|::FieldDeclaration;
-    let found: |receiver|::Lookup = |receiver|::find_field(semantic, identities, records, receiver_type, "proof", @mutable proof);
-    transition {
-        found in |receiver|::Lookup::MissingRecord || found in |receiver|::Lookup::Absent -> ProofPolicyOverride::Absent,
-        found in |receiver|::Lookup::Invalid -> ProofPolicyOverride::Invalid,
-        _ ->
+    transition |catalog|::find_field(semantic, identities, records, receiver_type, "proof") {
+        |catalog|::NamedField::MissingRecord -> ProofPolicyOverride::Absent,
+        |catalog|::NamedField::Absent -> ProofPolicyOverride::Absent,
+        |catalog|::NamedField::Invalid -> ProofPolicyOverride::Invalid,
+        |catalog|::NamedField::Found { value as proof } ->
             match proof.field_type {
-                |fields|::FieldType::Structural { type_id } -> {
-                    mutable terms: |fields|::FieldDeclaration;
-                    let term: |receiver|::Lookup = |receiver|::find_field(semantic, identities, records, type_id, "index_expansion_terms", @mutable terms);
-                    transition term in |receiver|::Lookup::Found && is_u64(terms.field_type) {
-                        true ->
-                            ProofPolicyOverride::Scalar {
-                                argument_index: 0,
-                                parent_identity: proof.header.identity,
-                                field_id: terms.header.field_id,
-                                value: |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                |fields|::FieldType::Structural { type_id } ->
+                    match |catalog|::find_field(semantic, identities, records, type_id, "index_expansion_terms") {
+                        |catalog|::NamedField::Found { value as terms } ->
+                            match is_u64(terms.field_type) {
+                                true ->
+                                    ProofPolicyOverride::Scalar {
+                                        argument_index: 0,
+                                        parent_identity: proof.header.identity,
+                                        field_id: terms.header.field_id,
+                                        value: |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+                                    },
+                                false -> ProofPolicyOverride::Invalid
                             },
-                        false -> ProofPolicyOverride::Invalid
-                    }
-                },
+                        _ -> ProofPolicyOverride::Invalid
+                    },
                 _ -> ProofPolicyOverride::Invalid
             }
     }

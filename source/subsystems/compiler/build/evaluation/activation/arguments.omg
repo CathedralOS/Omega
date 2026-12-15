@@ -2,12 +2,9 @@
 // field belongs to the original receiver. Each position is a fixed index
 // into the activation's span table, including duplicates and empty tokens.
 // Psi owns validation of the declared views and charging their backing.
-use receiver_fields.omg as receiver;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/structural_catalog.omg as catalog;
-use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
-
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as storage;
 
@@ -34,11 +31,9 @@ public machine initial_values(
     transition arguments.length == 0 {
         true -> InitialValues::Absent,
         false -> {
-            mutable field: |fields|::FieldDeclaration;
-            let result: |receiver|::Lookup = |receiver|::find_field(semantic, identities, records, receiver_type, "arguments", @mutable field);
-            transition result {
-                |receiver|::Lookup::Absent -> InitialValues::MissingField,
-                |receiver|::Lookup::Found -> retain(field.header.field_id, arguments, values, backing, 0, 0),
+            transition |catalog|::find_field(semantic, identities, records, receiver_type, "arguments") {
+                |catalog|::NamedField::Absent -> InitialValues::MissingField,
+                |catalog|::NamedField::Found { value } -> retain(value.header.field_id, arguments, values, backing, 0, 0),
                 _ -> InitialValues::InvalidReceiver
             }
         }
