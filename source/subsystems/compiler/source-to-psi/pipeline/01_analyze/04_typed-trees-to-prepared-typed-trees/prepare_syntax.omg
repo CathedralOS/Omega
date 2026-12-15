@@ -1731,7 +1731,7 @@ machine prepare_call_expression(
                                             );
                                             match spec_id != |pside|::SPEC_NONE {
                                                 true -> {
-                                                    prepared.call_spec_ids[expr_slot] = spec_id;
+                                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
                                                     prepared.metrics.generic_specs_count = increment_u32_saturating(prepared.metrics.generic_specs_count);
                                                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                                 },
@@ -1751,7 +1751,7 @@ machine prepare_call_expression(
                     let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, body_sym);
                     match spec_id != |pside|::SPEC_NONE {
                         true -> {
-                            prepared.call_spec_ids[expr_slot] = spec_id;
+                            prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
                             prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                         },
                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, body_sym)

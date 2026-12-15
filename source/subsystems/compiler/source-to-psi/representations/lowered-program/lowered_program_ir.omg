@@ -59,6 +59,9 @@ public const OP_FIELD_READ: u8 = 30u8;
 public const OP_STRUCT_INIT: u8 = 31u8;
 public const OP_INDEX_READ: u8 = 32u8;
 public const OP_CALL: u8 = 33u8;
+// arg_a identifies a boundary requirement by its declaration symbol.
+// arg_b and imm_u64 index the ordinary call argument range.
+public const OP_BOUNDARY_CALL: u8 = 41u8;
 public const OP_BLOCK_PARAM: u8 = 34u8;
 public const OP_FIELD_WRITE: u8 = 35u8;
 public const OP_INDEX_WRITE: u8 = 36u8;

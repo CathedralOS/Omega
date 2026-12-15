@@ -115,7 +115,7 @@ public machine test_prepare_calls_across_pages()
         transition index < |prep|::MAX_PREPARED_EXPRS {
             false -> false,
             true ->
-                match page.call_spec_ids[index] == spec {
+                match |prep|::machine_spec(page.calls[index]) == spec {
                     true -> true,
                     false -> calls(page, spec, index + 1)
                 }
