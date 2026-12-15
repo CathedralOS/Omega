@@ -9,6 +9,7 @@ use {psi_declaration_encoding}/tags.omg as declaration;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
+use stored_views.omg as views;
 
 public machine scalar_type_for_type_id(
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -137,9 +138,8 @@ public machine declare(
     map: @mutable TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
-    let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
     transition {
-        kind != |typed_table|::TY_KIND_DATA -> leaf(typed, ty, reference, input),
+        !|views|::is_record(resolved, typed, ty) -> leaf(typed, ty, reference, input),
         _ -> {
             mutable pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
             pending[0] = Frame { ty: ty, next: 0 };
@@ -248,7 +248,7 @@ machine visit(
                 ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
                 map.ids[ty - 1] != 0 -> Declaration::Ready { id: map.ids[ty - 1] },
                 owner == 0 || owner > resolved.symbol_count || index >= |resolved_table|::MAX_SYMBOLS -> Declaration::Unsupported,
-                resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL || resolved.type_parameters[index].count != 0 || resolved.data_lifetime_count[index] != 0 || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
+                (row.case_end != row.case_start && resolved.data_lifetime_count[index] != 0) || resolved.symbol_kind[index] != |resolved_table|::KIND_DATA || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL || typed.domain_predicates[index].facts.count != 0 || typed.cleanup_selections[index].application.arena_index != 0 ->
                     Declaration::Unsupported,
                 !row.valid || row.start > row.end || row.end > program.fields.length || row.end > program.field_count || row.case_start > row.case_end || row.case_end > program.cases.length ->
                     Declaration::Unsupported,
@@ -261,7 +261,7 @@ machine visit(
                             pending[depth - 1].next = frame.next +| 1;
                             visit(resolved, typed, program, map, input, pending, depth, fuel - 1)
                         },
-                        |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_DATA -> {
+                        |views|::is_record(resolved, typed, child) -> {
                             transition depth < pending.length {
                                 false -> Declaration::Full,
                                 true -> {
@@ -271,7 +271,16 @@ machine visit(
                             }
                         },
                         _ -> {
-                            let result: Declaration = leaf(typed, child, false, input);
+                            let result: Declaration = match |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_REFERENCE {
+                                false -> leaf(typed, child, false, input),
+                                true -> {
+                                    let view: u64 = |views|::declare(@typed.pool, child, @mutable map.ids[..], input);
+                                    match view == 0 {
+                                        true -> Declaration::Unsupported,
+                                        false -> Declaration::Ready { id: view }
+                                    }
+                                }
+                            };
                             transition result {
                                 Declaration::Ready { id } -> {
                                     map.ids[key] = id;
@@ -354,7 +363,8 @@ machine aggregate(
                 name.len == 0 || multiplicity == 0 -> Declaration::Unsupported,
                 _ -> {
                     let result: Declaration = match cases.length == 0 {
-                        true -> members(resolved, typed, owner, fields, map, input, @mutable spec, 0),
+                        // A lifetime with no witness needs an erased-lifetime declaration.
+                        true -> members(resolved, typed, owner, fields, map, input, @mutable spec, resolved.data_lifetime_count[index] == 0, 0),
                         false -> {
                             spec.shape_tag = |type_wire|::TAG_SUM;
                             spec.first_field = 0;
@@ -416,7 +426,7 @@ machine variants(
                         name.full -> Declaration::Full,
                         name.len == 0 -> Declaration::Unsupported,
                         _ -> {
-                            let result: Declaration = members(resolved, typed, row.symbol, @fields[consumed..end], map, input, spec, 0);
+                            let result: Declaration = members(resolved, typed, row.symbol, @fields[consumed..end], map, input, spec, true, 0);
                             transition result in Declaration::Ready {
                                 false -> result,
                                 true -> {
@@ -447,6 +457,7 @@ machine members(
     map: @TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput,
     spec: @mutable |canonical_publish|::PublishedStructuralTypeSpec,
+    lifetime_accounted: bool,
     offset: u64
 ) -> Declaration
     requires offset <= fields.length
@@ -454,6 +465,7 @@ machine members(
 {
     let at: u64 = input.structural_field_count;
     transition {
+        offset == fields.length && !lifetime_accounted -> Declaration::Unsupported,
         offset == fields.length -> Declaration::Ready { id: spec.id },
         at >= input.structural_fields.length -> Declaration::Full,
         _ -> {
@@ -461,10 +473,13 @@ machine members(
             let symbol: u64 = field.symbol as u64;
             let ty: u64 = field.type_id as u64;
             let index: u64 = symbol -| 1;
+            let view: bool = |typed_table|::type_kind(@typed.pool, field.type_id) == |typed_table|::TY_KIND_REFERENCE;
             transition {
                 field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
                 resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id || typed.byte_field_domains[index] != 0 ->
+                    Declaration::Unsupported,
+                view && (resolved.stored_view_owner[index] != owner || owner == 0 || (owner as u64) > resolved.data_lifetime_count.length || resolved.data_lifetime_count[(owner - 1) as u64] != 1) ->
                     Declaration::Unsupported,
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
@@ -474,6 +489,7 @@ machine members(
                         name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
                         child == 0 && fixed_storage_scalar(field.type_id) == |typed_table|::TYPE_NONE -> Declaration::Unsupported,
                         _ -> {
+                            let inline: bool = view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE;
                             let value: |field_wire|::FieldType = match child > 0 {
                                 true -> {
                                     let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[child - 1];
@@ -481,7 +497,13 @@ machine members(
                                     spec.owns_linear_claim = spec.owns_linear_claim && row.multiplicity != |declaration|::MULTIPLICITY_LINEAR;
                                     spec.no_code_affine_cleanup = spec.no_code_affine_cleanup && row.no_code_affine_cleanup;
                                     spec.descriptor_cleanup = spec.descriptor_cleanup && row.descriptor_cleanup;
-                                    |field_wire|::FieldType::Structural { type_id: child }
+                                    match inline {
+                                        true ->
+                                            |field_wire|::FieldType::ByteSequence {
+                                                carrier: |canonical_publish|::borrowed_byte_carrier(|declaration|::ACCESS_SHARED_BORROW)
+                                            },
+                                        false -> |field_wire|::FieldType::Structural { type_id: child }
+                                    }
                                 },
                                 false ->
                                     |field_wire|::FieldType::Scalar {
@@ -493,11 +515,14 @@ machine members(
                                 name_start: name.start,
                                 name_len: name.len,
                                 field_type: value,
-                                inline_carrier: 0u64,
+                                inline_carrier: match inline {
+                                    true -> child,
+                                    false -> 0
+                                },
                                 relevance: |field_wire|::TAG_RELEVANCE_RELEVANT
                             };
                             input.structural_field_count = at + 1;
-                            members(resolved, typed, owner, fields, map, input, spec, offset + 1)
+                            members(resolved, typed, owner, fields, map, input, spec, lifetime_accounted || view, offset + 1)
                         }
                     }
                 }
