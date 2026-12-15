@@ -1,0 +1,891 @@
+// Canonical Stage 03 (`03_selected-instructions-to-bound-framed-machine`)
+// executable pipeline: consumes a Stage 01/02 `SelectedInstructionProgram`,
+// performs target-ABI physical register allocation (liveness last-use tracking,
+// ABI parameter pre-binding, volatile-first + callee-saved allocation, and
+// spill-slot fallback), derives 16-byte aligned stack frames and return-address
+// custody via `frame-layout` and `frame-protocol`, and emits a fail-closed
+// `BoundFramedMachineProgram` for Stage 04 emission.
+
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {native_stage03_frame_layout}/callee_save_storage.omg as frame_layout;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
+
+const MAX_TRACKED_VREGS: u64 = 64u64;
+const MAX_PHYS_POOL: u64 = 16u64;
+const FRAME_ALIGN_BYTES: u64 = 16u64;
+
+data VregAllocationState {
+    defined: [bool; 64];
+    last_use: [u64; 64];
+    assigned_preg: [u8; 64];
+    assigned_spill: [u16; 64];
+    pool_reg_codes: [u8; 16];
+    pool_is_callee_saved: [bool; 16];
+    pool_in_use_by_vreg: [u64; 16];
+    pool_len: u64;
+    callee_saved_mask: u32;
+    callee_saved_count: u64;
+    spill_slot_count: u64;
+    allocated_vregs: u64;
+    spilled_vregs: u64;
+    has_calls: bool;
+}
+
+data OperandBinding [copy] {
+    ok: bool;
+    preg: u8;
+    spill_slot: u16;
+}
+
+data AllocStepResult [copy] {
+    status: u32;
+    site: u64;
+}
+
+machine fail_bound_program(
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram,
+    code: u32,
+    site: u64
+) -> u32 {
+    out_program.admitted = false;
+    out_program.refusal_code = code;
+    out_program.refusal_site = site;
+    code
+}
+
+machine abi_matches_arch(
+    target_arch: u8,
+    abi: u8
+) -> bool {
+    match {
+        target_arch == |selected_ir|::SEL_ARCH_X86_64 -> abi == |frame_proto|::ABI_SYSV_AMD64 || abi == |frame_proto|::ABI_MICROSOFT_X64,
+        target_arch == |selected_ir|::SEL_ARCH_AARCH64 -> abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64,
+        _ -> false
+    }
+}
+
+machine param_preg_for_abi(
+    abi: u8,
+    param_index: u64
+) -> u8 {
+    match {
+        abi == |frame_proto|::ABI_SYSV_AMD64 ->
+            match param_index {
+                0u64 -> 7u8, // rdi
+                1u64 -> 6u8, // rsi
+                2u64 -> 2u8, // rdx
+                3u64 -> 1u8, // rcx
+                4u64 -> 8u8, // r8
+                5u64 -> 9u8, // r9
+                _ -> |bound_ir|::PHYS_REG_NONE
+            },
+        abi == |frame_proto|::ABI_MICROSOFT_X64 ->
+            match param_index {
+                0u64 -> 1u8, // rcx
+                1u64 -> 2u8, // rdx
+                2u64 -> 8u8, // r8
+                3u64 -> 9u8, // r9
+                _ -> |bound_ir|::PHYS_REG_NONE
+            },
+        abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 ->
+            match param_index < 8u64 {
+                true -> param_index as u8, // x0..x7
+                false -> |bound_ir|::PHYS_REG_NONE
+            },
+        _ -> |bound_ir|::PHYS_REG_NONE
+    }
+}
+
+machine init_vreg_state(
+    abi: u8,
+    state: @mutable VregAllocationState
+) {
+    clear_vregs(state, 0u64);
+    clear_pool(state, 0u64);
+    state.callee_saved_mask = 0u32;
+    state.callee_saved_count = 0u64;
+    state.spill_slot_count = 0u64;
+    state.allocated_vregs = 0u64;
+    state.spilled_vregs = 0u64;
+    state.has_calls = false;
+    match {
+        abi == |frame_proto|::ABI_SYSV_AMD64 -> {
+            // Volatiles first: rax(0), rcx(1), rdx(2), rsi(6), rdi(7), r8(8), r9(9), r10(10), r11(11)
+            // Callee-saved: rbx(3), r12(12), r13(13), r14(14), r15(15)
+            state.pool_reg_codes[0] = 0u8;
+            state.pool_reg_codes[1] = 1u8;
+            state.pool_reg_codes[2] = 2u8;
+            state.pool_reg_codes[3] = 6u8;
+            state.pool_reg_codes[4] = 7u8;
+            state.pool_reg_codes[5] = 8u8;
+            state.pool_reg_codes[6] = 9u8;
+            state.pool_reg_codes[7] = 10u8;
+            state.pool_reg_codes[8] = 11u8;
+            state.pool_reg_codes[9] = 3u8;
+            state.pool_is_callee_saved[9] = true;
+            state.pool_reg_codes[10] = 12u8;
+            state.pool_is_callee_saved[10] = true;
+            state.pool_reg_codes[11] = 13u8;
+            state.pool_is_callee_saved[11] = true;
+            state.pool_reg_codes[12] = 14u8;
+            state.pool_is_callee_saved[12] = true;
+            state.pool_reg_codes[13] = 15u8;
+            state.pool_is_callee_saved[13] = true;
+            state.pool_len = 14u64;
+        },
+        abi == |frame_proto|::ABI_MICROSOFT_X64 -> {
+            // Volatiles first: rax(0), rcx(1), rdx(2), r8(8), r9(9), r10(10), r11(11)
+            // Callee-saved: rbx(3), rsi(6), rdi(7), r12(12), r13(13), r14(14), r15(15)
+            state.pool_reg_codes[0] = 0u8;
+            state.pool_reg_codes[1] = 1u8;
+            state.pool_reg_codes[2] = 2u8;
+            state.pool_reg_codes[3] = 8u8;
+            state.pool_reg_codes[4] = 9u8;
+            state.pool_reg_codes[5] = 10u8;
+            state.pool_reg_codes[6] = 11u8;
+            state.pool_reg_codes[7] = 3u8;
+            state.pool_is_callee_saved[7] = true;
+            state.pool_reg_codes[8] = 6u8;
+            state.pool_is_callee_saved[8] = true;
+            state.pool_reg_codes[9] = 7u8;
+            state.pool_is_callee_saved[9] = true;
+            state.pool_reg_codes[10] = 12u8;
+            state.pool_is_callee_saved[10] = true;
+            state.pool_reg_codes[11] = 13u8;
+            state.pool_is_callee_saved[11] = true;
+            state.pool_reg_codes[12] = 14u8;
+            state.pool_is_callee_saved[12] = true;
+            state.pool_reg_codes[13] = 15u8;
+            state.pool_is_callee_saved[13] = true;
+            state.pool_len = 14u64;
+        },
+        _ -> {
+            // AAPCS64 / Darwin AAPCS64: x0..x15 volatile, x19..x22 callee-saved (trimmed to 16 pool slots).
+            state.pool_reg_codes[0] = 0u8;
+            state.pool_reg_codes[1] = 1u8;
+            state.pool_reg_codes[2] = 2u8;
+            state.pool_reg_codes[3] = 3u8;
+            state.pool_reg_codes[4] = 4u8;
+            state.pool_reg_codes[5] = 5u8;
+            state.pool_reg_codes[6] = 6u8;
+            state.pool_reg_codes[7] = 7u8;
+            state.pool_reg_codes[8] = 9u8;
+            state.pool_reg_codes[9] = 10u8;
+            state.pool_reg_codes[10] = 11u8;
+            state.pool_reg_codes[11] = 12u8;
+            state.pool_reg_codes[12] = 19u8;
+            state.pool_is_callee_saved[12] = true;
+            state.pool_reg_codes[13] = 20u8;
+            state.pool_is_callee_saved[13] = true;
+            state.pool_reg_codes[14] = 21u8;
+            state.pool_is_callee_saved[14] = true;
+            state.pool_reg_codes[15] = 22u8;
+            state.pool_is_callee_saved[15] = true;
+            state.pool_len = 16u64;
+        }
+    };
+
+    machine clear_vregs(
+        target: @mutable VregAllocationState,
+        vreg_index: u64
+    )
+        requires vreg_index <= MAX_TRACKED_VREGS
+        terminates by MAX_TRACKED_VREGS - vreg_index
+    {
+        transition vreg_index < MAX_TRACKED_VREGS {
+            true -> {
+                target.defined[vreg_index] = false;
+                target.last_use[vreg_index] = 0u64;
+                target.assigned_preg[vreg_index] = |bound_ir|::PHYS_REG_NONE;
+                target.assigned_spill[vreg_index] = |bound_ir|::SPILL_SLOT_NONE;
+                clear_vregs(target, vreg_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_pool(
+        target: @mutable VregAllocationState,
+        pool_index: u64
+    )
+        requires pool_index <= MAX_PHYS_POOL
+        terminates by MAX_PHYS_POOL - pool_index
+    {
+        transition pool_index < MAX_PHYS_POOL {
+            true -> {
+                target.pool_reg_codes[pool_index] = |bound_ir|::PHYS_REG_NONE;
+                target.pool_is_callee_saved[pool_index] = false;
+                target.pool_in_use_by_vreg[pool_index] = 0u64;
+                clear_pool(target, pool_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine mark_pool_reg_used(
+    state: @mutable VregAllocationState,
+    preg: u8,
+    owner_vreg: u64
+) {
+    let limit: u64 = match
+    state.pool_len <= MAX_PHYS_POOL {
+        true -> state.pool_len, false -> MAX_PHYS_POOL
+    }
+    ;
+    scan(state, preg, owner_vreg, 0u64, limit)
+
+    machine scan(
+        target: @mutable VregAllocationState,
+        wanted_preg: u8,
+        vreg_id: u64,
+        slot_index: u64,
+        limit: u64
+    )
+        requires slot_index <= limit && limit <= MAX_PHYS_POOL
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            true ->
+                match target.pool_reg_codes[slot_index] == wanted_preg {
+                    true -> {
+                        target.pool_in_use_by_vreg[slot_index] = vreg_id;
+                    },
+                    false -> scan(target, wanted_preg, vreg_id, slot_index + 1u64, limit)
+                },
+            false -> {}
+        }
+    }
+}
+
+machine record_vreg_last_use(
+    state: @mutable VregAllocationState,
+    vreg_id: u64,
+    use_point: u64
+) {
+    match vreg_id > 0u64 && vreg_id < MAX_TRACKED_VREGS {
+        true -> {
+            match use_point > state.last_use[vreg_id] {
+                true -> {
+                    state.last_use[vreg_id] = use_point;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    }
+}
+
+machine release_expired_regs(
+    state: @mutable VregAllocationState,
+    current_point: u64
+) {
+    let limit: u64 = match
+    state.pool_len <= MAX_PHYS_POOL {
+        true -> state.pool_len, false -> MAX_PHYS_POOL
+    }
+    ;
+    scan(state, current_point, 0u64, limit)
+
+    machine scan(
+        target: @mutable VregAllocationState,
+        point: u64,
+        slot_index: u64,
+        limit: u64
+    )
+        requires slot_index <= limit && limit <= MAX_PHYS_POOL
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            true -> {
+                let owner: u64 = target.pool_in_use_by_vreg[slot_index];
+                match owner > 0u64 && owner < MAX_TRACKED_VREGS && target.last_use[owner] < point {
+                    true -> {
+                        target.pool_in_use_by_vreg[slot_index] = 0u64;
+                    },
+                    false -> {}
+                };
+                scan(target, point, slot_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine resolve_operand_vreg(
+    state: @VregAllocationState,
+    vreg_id: u64
+) -> OperandBinding {
+    transition vreg_id == 0u64 {
+        true -> OperandBinding {
+                ok: true,
+                preg: |bound_ir|::PHYS_REG_NONE,
+                spill_slot: |bound_ir|::SPILL_SLOT_NONE
+            },
+        false -> {
+            transition vreg_id >= MAX_TRACKED_VREGS || !state.defined[vreg_id] {
+                true -> OperandBinding {
+                        ok: false,
+                        preg: |bound_ir|::PHYS_REG_NONE,
+                        spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                    },
+                false -> OperandBinding {
+                        ok: true,
+                        preg: state.assigned_preg[vreg_id],
+                        spill_slot: state.assigned_spill[vreg_id]
+                    }
+            }
+        }
+    }
+}
+
+machine allocate_destination_vreg(
+    state: @mutable VregAllocationState,
+    vreg_id: u64
+) -> OperandBinding {
+    transition vreg_id == 0u64 {
+        true -> OperandBinding {
+                ok: true,
+                preg: |bound_ir|::PHYS_REG_NONE,
+                spill_slot: |bound_ir|::SPILL_SLOT_NONE
+            },
+        false -> {
+            transition vreg_id >= MAX_TRACKED_VREGS {
+                true -> OperandBinding {
+                        ok: false,
+                        preg: |bound_ir|::PHYS_REG_NONE,
+                        spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                    },
+                false -> {
+                    // Reuse existing home if already defined.
+                    transition state.defined[vreg_id] {
+                        true -> OperandBinding {
+                                ok: true,
+                                preg: state.assigned_preg[vreg_id],
+                                spill_slot: state.assigned_spill[vreg_id]
+                            },
+                        false -> {
+                            let limit: u64 = match
+                            state.pool_len <= MAX_PHYS_POOL {
+                                true -> state.pool_len, false -> MAX_PHYS_POOL
+                            }
+                            ;
+                            let free_slot: u64 = find_free_pool_slot(state, 0u64, limit);
+                            match free_slot < limit {
+                                true -> {
+                                    let chosen_preg: u8 = state.pool_reg_codes[free_slot];
+                                    state.pool_in_use_by_vreg[free_slot] = vreg_id;
+                                    state.defined[vreg_id] = true;
+                                    state.assigned_preg[vreg_id] = chosen_preg;
+                                    state.assigned_spill[vreg_id] = |bound_ir|::SPILL_SLOT_NONE;
+                                    match state.allocated_vregs < 18446744073709551615u64 {
+                                        true -> {
+                                            state.allocated_vregs = state.allocated_vregs + 1u64;
+                                        },
+                                        false -> {}
+                                    };
+                                    match state.pool_is_callee_saved[free_slot] {
+                                        true -> {
+                                            let bit_pos: u32 = match chosen_preg < 32u8 {
+                                                true -> chosen_preg as u32,
+                                                false -> 0u32
+                                            };
+                                            let reg_bit: u32 = 1u32 << bit_pos;
+                                            match (state.callee_saved_mask & reg_bit) == 0u32 {
+                                                true -> {
+                                                    state.callee_saved_mask = state.callee_saved_mask | reg_bit;
+                                                    match state.callee_saved_count < 32u64 {
+                                                        true -> {
+                                                            state.callee_saved_count = state.callee_saved_count + 1u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                    OperandBinding {
+                                        ok: true,
+                                        preg: chosen_preg,
+                                        spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                    }
+                                },
+                                false -> {
+                                    // Fall back to an 8-byte stack spill slot.
+                                    transition state.spill_slot_count >= 1024u64 {
+                                        true -> OperandBinding {
+                                                ok: false,
+                                                preg: |bound_ir|::PHYS_REG_NONE,
+                                                spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                            },
+                                        false -> {
+                                            let next_slot: u16 = (state.spill_slot_count + 1u64) as u16;
+                                            state.spill_slot_count = state.spill_slot_count + 1u64;
+                                            state.defined[vreg_id] = true;
+                                            state.assigned_preg[vreg_id] = |bound_ir|::PHYS_REG_NONE;
+                                            state.assigned_spill[vreg_id] = next_slot;
+                                            match state.spilled_vregs < 18446744073709551615u64 {
+                                                true -> {
+                                                    state.spilled_vregs = state.spilled_vregs + 1u64;
+                                                },
+                                                false -> {}
+                                            };
+                                            OperandBinding {
+                                                ok: true,
+                                                preg: |bound_ir|::PHYS_REG_NONE,
+                                                spill_slot: next_slot
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_free_pool_slot(
+        target: @VregAllocationState,
+        slot_index: u64,
+        limit: u64
+    ) -> u64
+        requires slot_index <= limit && limit <= MAX_PHYS_POOL
+        terminates by limit - slot_index
+    {
+        transition slot_index < limit {
+            true ->
+                match target.pool_in_use_by_vreg[slot_index] == 0u64 {
+                    true -> slot_index,
+                    false -> find_free_pool_slot(target, slot_index + 1u64, limit)
+                },
+            false -> limit
+        }
+    }
+}
+
+machine prebind_parameters(
+    abi: u8,
+    param_count: u64,
+    param_index: u64,
+    state: @mutable VregAllocationState
+) -> bool
+    requires param_index <= param_count
+    terminates by param_count - param_index
+{
+    transition param_index < param_count {
+        false -> true,
+        true -> {
+            let vreg_id: u64 = param_index + 1u64;
+            transition vreg_id >= MAX_TRACKED_VREGS {
+                true -> false,
+                false -> {
+                    let abi_preg: u8 = param_preg_for_abi(abi, param_index);
+                    match abi_preg != |bound_ir|::PHYS_REG_NONE {
+                        true -> {
+                            state.defined[vreg_id] = true;
+                            state.assigned_preg[vreg_id] = abi_preg;
+                            state.assigned_spill[vreg_id] = |bound_ir|::SPILL_SLOT_NONE;
+                            mark_pool_reg_used(state, abi_preg, vreg_id);
+                            match state.allocated_vregs < 18446744073709551615u64 {
+                                true -> {
+                                    state.allocated_vregs = state.allocated_vregs + 1u64;
+                                },
+                                false -> {}
+                            };
+                            prebind_parameters(abi, param_count, param_index + 1u64, state)
+                        },
+                        false -> {
+                            transition state.spill_slot_count >= 1024u64 {
+                                true -> false,
+                                false -> {
+                                    let slot: u16 = (state.spill_slot_count + 1u64) as u16;
+                                    state.spill_slot_count = state.spill_slot_count + 1u64;
+                                    state.defined[vreg_id] = true;
+                                    state.assigned_preg[vreg_id] = |bound_ir|::PHYS_REG_NONE;
+                                    state.assigned_spill[vreg_id] = slot;
+                                    prebind_parameters(abi, param_count, param_index + 1u64, state)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// End-to-end Stage 03 allocation pass: `SelectedInstructionProgram` -> `BoundFramedMachineProgram`.
+public machine allocate_selected_instructions(
+    selected: @|selected_ir|::SelectedInstructionProgram,
+    abi: u8,
+    out_program: @mutable |bound_ir|::BoundFramedMachineProgram
+) -> u32 {
+    out_program.admitted = false;
+    out_program.refusal_code = |bound_ir|::ALLOC_OK;
+    out_program.refusal_site = 0u64;
+    out_program.target_arch = selected.target_arch;
+    out_program.abi = abi;
+    out_program.frame_protocol_codec = |frame_proto|::CODEC_NONE;
+    out_program.entry_machine_id = selected.entry_machine_id;
+    out_program.function_count = 0u64;
+    out_program.block_count = 0u64;
+    out_program.instruction_count = 0u64;
+    out_program.allocated_vreg_count = 0u64;
+    out_program.spilled_vreg_count = 0u64;
+    out_program.total_frame_bytes = 0u64;
+    out_program.callee_saved_count = 0u64;
+
+    transition !selected.admitted {
+        true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_NOT_ADMITTED, 0u64),
+        false -> {
+            let codec: u8 = |frame_proto|::frame_protocol_codec(abi);
+            transition selected.target_arch != |selected_ir|::SEL_ARCH_X86_64 && selected.target_arch != |selected_ir|::SEL_ARCH_AARCH64 {
+                true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_TARGET, selected.target_arch as u64),
+                false -> {
+                    transition codec == |frame_proto|::CODEC_NONE || !abi_matches_arch(selected.target_arch, abi) {
+                        true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_UNSUPPORTED_ABI, abi as u64),
+                        false -> {
+                            transition selected.function_count == 0u64 || selected.block_count == 0u64 {
+                                true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_EMPTY_PROGRAM, 0u64),
+                                false -> {
+                                    transition selected.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || selected.block_count > |bound_ir|::MAX_BOUND_BLOCKS
+                                            || selected.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+                                        true -> fail_bound_program(out_program, |bound_ir|::ALLOC_REFUSAL_CAPACITY, selected.function_count),
+                                        false -> {
+                                            out_program.frame_protocol_codec = codec;
+                                            mutable vstate: VregAllocationState;
+                                            let res: AllocStepResult = allocate_functions(
+                                                selected,
+                                                abi,
+                                                codec,
+                                                0u64,
+                                                selected.function_count,
+                                                @mutable vstate,
+                                                out_program
+                                            );
+                                            transition res.status != |bound_ir|::ALLOC_OK {
+                                                true -> fail_bound_program(out_program, res.status, res.site),
+                                                false -> {
+                                                    out_program.function_count = selected.function_count;
+                                                    out_program.block_count = selected.block_count;
+                                                    out_program.instruction_count = selected.instruction_count;
+                                                    out_program.admitted = true;
+                                                    |bound_ir|::ALLOC_OK
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_function_liveness(
+        src: @|selected_ir|::SelectedInstructionProgram,
+        bstart: u64,
+        boffset: u64,
+        blen: u64,
+        state: @mutable VregAllocationState
+    ) -> AllocStepResult
+        requires boffset <= blen && bstart <= |selected_ir|::MAX_SELECTED_BLOCKS && blen <= |selected_ir|::MAX_SELECTED_BLOCKS - bstart
+        terminates by blen - boffset
+    {
+        transition boffset < blen {
+            false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
+            true -> {
+                let bslot: u64 = bstart + boffset;
+                let blk: |selected_ir|::SelectedBlockEntry = src.blocks[bslot];
+                let istart: u64 = blk.instructions_start;
+                let ilen: u64 = blk.instructions_len;
+                transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && istart <= src.instruction_count
+                        && ilen <= src.instruction_count - istart {
+                    false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
+                    true -> {
+                        scan_block_uses(src, istart, 0u64, ilen, state);
+                        let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
+                        let term_point: u64 = istart + ilen + 1u64;
+                        record_vreg_last_use(state, term.condition_vreg, term_point);
+                        compute_function_liveness(src, bstart, boffset + 1u64, blen, state)
+                    }
+                }
+            }
+        }
+
+        machine scan_block_uses(
+            src_prog: @|selected_ir|::SelectedInstructionProgram,
+            istart: u64,
+            ioffset: u64,
+            ilen: u64,
+            vstate: @mutable VregAllocationState
+        )
+            requires ioffset <= ilen && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
+            terminates by ilen - ioffset
+        {
+            transition ioffset < ilen {
+                true -> {
+                    let islot: u64 = istart + ioffset;
+                    let inst: |selected_ir|::SelectedInstructionEntry = src_prog.instructions[islot];
+                    let point: u64 = islot +% 1u64;
+                    record_vreg_last_use(vstate, inst.source_left_vreg, point);
+                    record_vreg_last_use(vstate, inst.source_right_vreg, point);
+                    scan_block_uses(src_prog, istart, ioffset + 1u64, ilen, vstate)
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine allocate_block_instructions(
+        src: @|selected_ir|::SelectedInstructionProgram,
+        istart: u64,
+        ioffset: u64,
+        ilen: u64,
+        state: @mutable VregAllocationState,
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+    ) -> AllocStepResult
+        requires ioffset <= ilen && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
+        terminates by ilen - ioffset
+    {
+        transition ioffset < ilen {
+            false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
+            true -> {
+                let islot: u64 = istart + ioffset;
+                let inst: |selected_ir|::SelectedInstructionEntry = src.instructions[islot];
+                let point: u64 = islot +% 1u64;
+                let left_bind: OperandBinding = resolve_operand_vreg(state, inst.source_left_vreg);
+                transition !left_bind.ok {
+                    true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
+                    false -> {
+                        let right_bind: OperandBinding = resolve_operand_vreg(state, inst.source_right_vreg);
+                        transition !right_bind.ok {
+                            true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
+                            false -> {
+                                release_expired_regs(state, point);
+                                let dst_bind: OperandBinding = allocate_destination_vreg(state, inst.destination_vreg);
+                                transition !dst_bind.ok {
+                                    true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
+                                    false -> {
+                                        match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                                            true -> {
+                                                state.has_calls = true;
+                                            },
+                                            false -> {}
+                                        };
+                                        out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
+                                            opcode: inst.opcode,
+                                            register_class: inst.register_class,
+                                            destination_preg: dst_bind.preg,
+                                            source_left_preg: left_bind.preg,
+                                            source_right_preg: right_bind.preg,
+                                            destination_spill_slot: dst_bind.spill_slot,
+                                            source_left_spill_slot: left_bind.spill_slot,
+                                            source_right_spill_slot: right_bind.spill_slot,
+                                            immediate_value: inst.immediate_value,
+                                            auxiliary_kind: inst.auxiliary_kind,
+                                            shift_amount: inst.shift_amount,
+                                            memory_offset: inst.memory_offset,
+                                            memory_width_bytes: inst.memory_width_bytes,
+                                            logical_imm_encoded: inst.logical_imm_encoded,
+                                            logical_imm_bits: inst.logical_imm_bits,
+                                            call_target_id: inst.call_target_id,
+                                            call_arg_count: inst.call_arg_count,
+                                            reads_flags: inst.reads_flags,
+                                            writes_flags: inst.writes_flags
+                                        };
+                                        allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, out_prog)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine allocate_function_blocks(
+        src: @|selected_ir|::SelectedInstructionProgram,
+        bstart: u64,
+        boffset: u64,
+        blen: u64,
+        state: @mutable VregAllocationState,
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+    ) -> AllocStepResult
+        requires boffset <= blen && bstart <= |selected_ir|::MAX_SELECTED_BLOCKS && blen <= |selected_ir|::MAX_SELECTED_BLOCKS - bstart
+        terminates by blen - boffset
+    {
+        transition boffset < blen {
+            false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
+            true -> {
+                let bslot: u64 = bstart + boffset;
+                let blk: |selected_ir|::SelectedBlockEntry = src.blocks[bslot];
+                let istart: u64 = blk.instructions_start;
+                let ilen: u64 = blk.instructions_len;
+                transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
+                    false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
+                    true -> {
+                        let ires: AllocStepResult = allocate_block_instructions(src, istart, 0u64, ilen, state, out_prog);
+                        transition ires.status != |bound_ir|::ALLOC_OK {
+                            true -> ires,
+                            false -> {
+                                let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
+                                let cond_bind: OperandBinding = resolve_operand_vreg(state, term.condition_vreg);
+                                transition !cond_bind.ok {
+                                    true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: bslot },
+                                    false -> {
+                                        out_prog.blocks[bslot] = |bound_ir|::BoundBlockEntry {
+                                            block_id: blk.block_id,
+                                            instructions_start: blk.instructions_start,
+                                            instructions_len: blk.instructions_len
+                                        };
+                                        out_prog.terminators[bslot] = |bound_ir|::BoundTerminatorEntry {
+                                            terminator_kind: term.terminator_kind,
+                                            condition_preg: cond_bind.preg,
+                                            condition_spill_slot: cond_bind.spill_slot,
+                                            branch_condition_kind: term.branch_condition_kind,
+                                            taken_target_block: term.taken_target_block,
+                                            fallthrough_target_block: term.fallthrough_target_block,
+                                            inverted_condition_code: term.inverted_condition_code
+                                        };
+                                        allocate_function_blocks(src, bstart, boffset + 1u64, blen, state, out_prog)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine allocate_functions(
+        src: @|selected_ir|::SelectedInstructionProgram,
+        selected_abi: u8,
+        codec: u8,
+        func_index: u64,
+        limit: u64,
+        state: @mutable VregAllocationState,
+        out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+    ) -> AllocStepResult
+        requires func_index <= limit && limit <= |bound_ir|::MAX_BOUND_FUNCTIONS
+        terminates by limit - func_index
+    {
+        transition func_index < limit {
+            false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
+            true -> {
+                let func: |selected_ir|::SelectedFunctionEntry = src.functions[func_index];
+                transition func.blocks_len == 0u64 || func.blocks_start > src.block_count || func.blocks_len > src.block_count - func.blocks_start
+                        || func.blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func.blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func.blocks_start {
+                    true -> AllocStepResult {
+                            status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN,
+                            site: func_index
+                        },
+                    false -> {
+                        init_vreg_state(selected_abi, state);
+                        let p_ok: bool = prebind_parameters(selected_abi, func.parameter_count, 0u64, state);
+                        transition !p_ok {
+                            true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
+                            false -> {
+                                let live_res: AllocStepResult = compute_function_liveness(src, func.blocks_start, 0u64, func.blocks_len, state);
+                                transition live_res.status != |bound_ir|::ALLOC_OK {
+                                    true -> live_res,
+                                    false -> {
+                                        let blk_res: AllocStepResult = allocate_function_blocks(src, func.blocks_start, 0u64, func.blocks_len, state, out_prog);
+                                        transition blk_res.status != |bound_ir|::ALLOC_OK {
+                                            true -> blk_res,
+                                            false -> {
+                                                let spill_bytes: u64 = match
+                                                state.spill_slot_count <= 1024u64 {
+                                                    true -> state.spill_slot_count * 8u64, false -> 8192u64
+                                                }
+                                                ;
+                                                let callee_save_bytes: u64 = match
+                                                state.callee_saved_count <= 32u64 {
+                                                    true -> state.callee_saved_count * 8u64, false -> 256u64
+                                                }
+                                                ;
+                                                let link_save_bytes: u64 = match
+                                                state.has_calls && src.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                                    true -> 16u64, false -> 0u64
+                                                }
+                                                ;
+                                                let shadow_bytes: u64 = match
+                                                state.has_calls && selected_abi == |frame_proto|::ABI_MICROSOFT_X64 {
+                                                    true -> 32u64, false -> 0u64
+                                                }
+                                                ;
+                                                let raw_frame: u64 = spill_bytes + callee_save_bytes + link_save_bytes + shadow_bytes;
+                                                let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(raw_frame, FRAME_ALIGN_BYTES);
+                                                transition !aligned_res.ok {
+                                                    true -> AllocStepResult {
+                                                            status: |bound_ir|::ALLOC_REFUSAL_FRAME_ALIGNMENT,
+                                                            site: func_index
+                                                        },
+                                                    false -> {
+                                                        let custody: u8 = match {
+                                                            src.target_arch == |selected_ir|::SEL_ARCH_X86_64 -> |frame_proto|::CUSTODY_CALLER_STACK_SLOT,
+                                                            state.has_calls -> |frame_proto|::CUSTODY_SAVED_LINK_SLOT,
+                                                            _ -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER
+                                                        };
+                                                        out_prog.functions[func_index] = |bound_ir|::BoundFunctionEntry {
+                                                            machine_id: func.machine_id,
+                                                            entry_block_id: func.entry_block_id,
+                                                            parameter_count: func.parameter_count,
+                                                            blocks_start: func.blocks_start,
+                                                            blocks_len: func.blocks_len,
+                                                            frame_size_bytes: aligned_res.value,
+                                                            spill_slot_count: state.spill_slot_count,
+                                                            callee_saved_mask: state.callee_saved_mask,
+                                                            callee_saved_count: state.callee_saved_count,
+                                                            has_calls: state.has_calls,
+                                                            frame_protocol_codec: codec,
+                                                            return_custody_kind: custody
+                                                        };
+                                                        match out_prog.allocated_vreg_count <= 18446744073709551615u64 - state.allocated_vregs {
+                                                            true -> {
+                                                                out_prog.allocated_vreg_count = out_prog.allocated_vreg_count + state.allocated_vregs;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        match out_prog.spilled_vreg_count <= 18446744073709551615u64 - state.spilled_vregs {
+                                                            true -> {
+                                                                out_prog.spilled_vreg_count = out_prog.spilled_vreg_count + state.spilled_vregs;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        match out_prog.total_frame_bytes <= 18446744073709551615u64 - aligned_res.value {
+                                                            true -> {
+                                                                out_prog.total_frame_bytes = out_prog.total_frame_bytes + aligned_res.value;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        match out_prog.callee_saved_count <= 18446744073709551615u64 - state.callee_saved_count {
+                                                            true -> {
+                                                                out_prog.callee_saved_count = out_prog.callee_saved_count + state.callee_saved_count;
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                        allocate_functions(src, selected_abi, codec, func_index + 1u64, limit, state, out_prog)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
