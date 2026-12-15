@@ -206,7 +206,16 @@ Use a matching exit image as a positive control. Check that requesting the conso
 
 To test an accepted pair, list each copy of a provider identity by field. Include the semantic declaration, callable, evaluation header, published name, offered target and installed target. Alter one field at a time, preserving its length. Within that trial make the same edit to **every** retained image. Keep other copies of the field and the reports unchanged. A first-match string replacement can hit a different field entirely. Verify that the failing check identifies the intended disagreement. Repeat for a dormant offer and a changed Build with unchanged images.
 
-Run `--psi-mandatory` with the compiler for the coordinated substitutions. Use `--psi-workload` on the real root for both installations. Record the first unsupported field, publication agreement, direct and saved outcomes, then the precise theorem. A Build selection count gives no Product source or launch credit.
+Run `--psi-mandatory` with the compiler for the coordinated substitutions. For real roots sharing the same authorized host settings, give `--psi-workload` several distinct paths at once. This shares the checker build and host review. Each program still needs a fresh publication, direct installation and saved installation. From the proofs repository, after staging the reviewed console library and receiving lock, run
+
+```bash
+timeout 1800 python3 -B verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" \
+    samples/programs/basics/cli_mvp/main.omg \
+    samples/programs/algorithms/topological_order/main.omg \
+    samples/programs/arithmetic/led_mixer/main.omg </dev/null
+```
+
+A later success cannot cancel an earlier refusal. Keep the first unsupported field, publication agreement, direct and saved results and theorem for each root. A Build selection count gives no product source or launch credit. Split batches when the SDK, target or provider authority changes.
 
 ## Test a narrower service grant
 
