@@ -1,0 +1,10 @@
+data Cell { values: [u8; 2]; }
+
+machine main() -> u8 {
+    mutable c: Cell;
+    c.values[1] = 42;
+    let x: u8 = c.values[slot()];
+    x
+}
+
+machine slot() -> bool { true }

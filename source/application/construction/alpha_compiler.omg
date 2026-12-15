@@ -1287,6 +1287,7 @@ machine expr_end_index(
     |acor|::expect(st, |acor|::TK_RBRACK);
     let var_kind: u64 = packed / INDEX_RADIX;
     let fkind: u64 = packed % INDEX_RADIX;
+    |acor|::check_selector(st, var_kind == 3);
     match var_kind == 3 {
         true -> {
             |acor|::emit_slot_addr(st, 1, var_off);
@@ -1350,6 +1351,7 @@ machine expr_slice_mid(
     requires idx < |acor|::MAX_OPS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 17
 {
+    |acor|::check_selector(st, true);
     |acor|::emit_push(st, 0);
     |acor|::expect(st, |acor|::TK_DOTDOT);
     st.op_k[idx] = |acor|::OPK_SLICE_END;
@@ -1391,6 +1393,7 @@ machine expr_slice_end(
 {
     st.op_sp = idx;
     |acor|::expect(st, |acor|::TK_RBRACK);
+    |acor|::check_selector(st, true);
     |acor|::emit_pop(st, 1);
     |acor|::emit_rr(st, |acor|::OP_SUB, 0, 1);
     |acor|::emit_imm(st, 2, 4294967296);
@@ -2425,6 +2428,7 @@ machine compile_field_assign_ok(
             |acor|::expect(st, |acor|::TK_LBRACK);
             compile_expr(st);
             |acor|::expect(st, |acor|::TK_RBRACK);
+            |acor|::check_selector(st, false);
             match fkind != |acor|::ARRAY_U8 {
                 true -> {
                     |acor|::emit_rr(st, |acor|::OP_MUL, 0, |acor|::REG_WORD);
