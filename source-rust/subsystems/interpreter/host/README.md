@@ -35,7 +35,19 @@ have an installed provider or host binding. Other unbound slots retain
 fact `253` and cannot occur in a live body. A timer poll
 or wait requires zero descriptors and a nonnegative duration
 representable in nanoseconds. It refuses a busy clock.
-Other clock operations, `WasmThreads` wait/notify intrinsics, process
+The v6.4 host also checks Wasm wait sites. Notify completes locally. A
+wait needs unequal in-range constants on fresh storage at every site,
+including every incoming call to a forwarding provider. Unknown values,
+intervening writes and alternate entry paths fail this check. A matching
+word cannot earn fact `11` even when another call would return immediately.
+
+Caller-owned activation calls use fact `13`. A checked direct park
+returns control to the stepping caller. The checker pairs each crossing
+with its suspension site and plan and records local transfers as tag
+`127`, fact `14`. Scheduled workers, nested suspension and missing
+plans remain outside this profile.
+
+Other clock operations, process
 launching, GUI/network adapters, and external native sponsors remain
 unsupported by the serial check (fact `252`). The host contract requires descriptor waits to be external and
 forbids reentry. A numeric slot must be bound to the checked arithmetic

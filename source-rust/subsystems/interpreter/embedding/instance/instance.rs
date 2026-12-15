@@ -125,6 +125,10 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         }
     }
 
+    pub fn selected_entry_machine(&self) -> semantic_vocabulary::MachineId {
+        self.entry
+    }
+
     pub fn program(&self) -> &TerminalProgram<'artifact> {
         &self.program
     }
@@ -190,12 +194,14 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         {
             return None;
         }
+        let caller = std::cell::LazyCell::new(|| module.caller_owned_transfers(self.entry));
         terminal_codec::visit_synchronization_rows_at(module, entry, |owner, row| {
             let mut provider = None;
             let fact = match row {
                 Row::Other(0) => 0,
                 Row::Other(_) => 255,
                 Row::MayBlock => 1,
+                Row::CallerTransfer => 14,
                 Row::Atomic(_) => 9,
                 Row::CatalogCall => 10,
                 Row::BoundaryCall(id) | Row::ProcessExit(id) => {
@@ -206,6 +212,18 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         .is_some_and(|decl| decl.published_synchronous_entries.is_empty())
                     {
                         254
+                    } else if module.activation_operation(id).is_some() {
+                        if !exit
+                            && supply.is_none()
+                            && !self.bindings.contains_key(&id)
+                            && !execution.external_bindings.contains_key(&id)
+                            && !contains_sorted_boundary_id(&self.required_imports, id)
+                            && *caller
+                        {
+                            13
+                        } else {
+                            252
+                        }
                     } else if let Some(Supply::CheckedProvider(machine)) = supply {
                         provider = Some(machine);
                         if exit { 3 } else { 2 }
