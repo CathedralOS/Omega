@@ -1,4 +1,7 @@
 use entry_candidates.omg as installed;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {build_inputs_package_selection_and_generated}/installed_contracts.omg as embedded;
+use {compiler_source_to_psi}/source-syntax/entry_calling.omg as calling;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 use {backend_target}/target_profile.omg as targets;
@@ -139,11 +142,14 @@ public machine typed_parent_requirements(
     require_true(|installed|::project_installed_entry(primary, @storage.sources, @storage.bytes[..], 2, @mutable storage.workspace, @mutable surface) in |projection|::Result::NeedsImports);
     // Storage and Calling are imported. The physical requirement is local.
     require_true(surface.scope_count == 2 && surface.import_count == 2 && surface.imports[0].ordinal == 0 && surface.imports[1].ordinal == 2);
+    check_policy(surface.policy, 2);
+    let prior: |projection|::ImportedParent = surface.imports[1];
     require_true(surface.requirement_count == 1);
     require_true(parameter(@surface.types.pool, surface.requirements[0].machine_type, |typed|::TYPE_I32) == |typed|::TYPE_U64);
 
     require_true(|installed|::project_installed_entry(cli, @storage.sources, @storage.bytes[..], 3, @mutable storage.workspace, @mutable surface) in |projection|::Result::NeedsImports);
     require_true(surface.scope_count == 3 && surface.import_count == 1 && surface.imports[0].ordinal == 2);
+    check_policy(surface.policy, 3);
     require_true(surface.requirement_count == 2);
     let physical: |projection|::Requirement = surface.requirements[0];
     let arguments: |projection|::Requirement = surface.requirements[1];
@@ -154,8 +160,19 @@ public machine typed_parent_requirements(
     let inner: u32 = shared_slice_element(@surface.types.pool, outer);
     require_true(shared_slice_element(@surface.types.pool, inner) == |typed|::TYPE_U8);
 
+    // The independent satisfies clause does not select a policy.
+    // Two identical named declarations must also refuse.
+    let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64);
+    require_true(|calling|::select(source, @storage.workspace.page.roots, prior.reference, prior.ordinal, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    let provider: |parser|::Root = storage.workspace.page.roots.items[5];
+    storage.workspace.page.roots.items[5] = storage.workspace.page.roots.items[6];
+    require_true(|calling|::select(source, @storage.workspace.page.roots, surface.imports[0].reference, 2, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
+    storage.workspace.page.roots.items[5] = provider;
+    storage.workspace.page.roots.items[6] = provider;
+    require_true(|calling|::select(source, @storage.workspace.page.roots, surface.imports[0].reference, 2, |calling|::Policy::Absent) in |calling|::Policy::Invalid);
     storage.sources.files[0].is_selected = false;
     require_true(|installed|::project_installed_entry(cli, @storage.sources, @storage.bytes[..], 4, @mutable storage.workspace, @mutable surface) in |projection|::Result::Refused);
+    require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
 }
 
@@ -187,4 +204,23 @@ machine shared_slice_element(
     let slice: u32 = |typed|::type_data_a(pool, reference);
     require_true(|typed|::type_kind(pool, slice) == |typed|::TY_KIND_SLICE);
     |typed|::type_data_a(pool, slice)
+}
+
+machine check_policy(
+    policy: |calling|::Policy,
+    generation: u32
+)
+    crashes? Trap
+{
+    match policy {
+        |calling|::Policy::Named { ordinal, import_index, conformance_index, plan_index,.. } -> {
+            // The plan belongs to the named implementation. The next root
+            // independently satisfies CallingPolicy::plan.
+            require_true(ordinal == 2 && |calling|::valid_for(policy, generation) && !|calling|::valid_for(policy, 1));
+            require_true(import_index == 0 && conformance_index == 5 && plan_index == 0)
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
 }
