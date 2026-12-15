@@ -1,23 +1,8 @@
-// Stage 03 progress premise normalization and canonical ranking-view defaults
-// over flat zero-allocation tables.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/
-// 03_symbol-resolved-trees-to-typed-trees/src/lowerer/progress.rs` 1:1.
+// Progress update and premise rebinding from lowerer/progress.rs.
+// Machine ranking defaults use the Stage 03 type pool in type_syntax.omg.
 
 public const TERM_NONE: u8 = 0u8;
 public const TERM_TERMINATES: u8 = 1u8;
-
-public const RANK_VIEW_NULL: u8 = 0u8;
-public const RANK_VIEW_NAT_DESCENDING: u8 = 1u8;
-public const RANK_VIEW_SLICE_LENGTH: u8 = 2u8;
-
-public const TY_OTHER: u8 = 0u8;
-public const TY_CONSTRAINED: u8 = 1u8;
-public const TY_REFERENCE: u8 = 2u8;
-public const TY_SLICE: u8 = 3u8;
-public const TY_FIXED_ARRAY: u8 = 4u8;
-public const TY_NAMED_UNSIGNED_INT: u8 = 5u8;
-public const TY_NAMED_ADDRESS: u8 = 6u8;
-public const TY_GENERIC_UNSIGNED_FAMILY: u8 = 7u8;
 
 public const PREM_OK: u8 = 0u8;
 public const PREM_ERR_ROOT_NOT_IN_TELESCOPE: u8 = 1u8;
@@ -201,64 +186,6 @@ public machine rebind_inherited_premises(
                 }
             },
             _ -> PREM_OK
-        }
-    }
-}
-
-public data RankingTypeNode [copy] {
-    tag: u8;
-    inner_ref: u32;
-}
-
-// Resolves canonical default ranking view for a single subject expression
-// (mirrors `progress::canonical_subject_view`): peels Reference/Constrained
-// shells bounded by `types.length`.
-public machine canonical_subject_view(
-    subject_count: u64,
-    is_collection_length_measure: bool,
-    types: @[RankingTypeNode],
-    root_type: u32
-) -> u8 {
-    match subject_count != 1u64 {
-        true -> RANK_VIEW_NULL,
-        _ ->
-            match is_collection_length_measure {
-                true -> RANK_VIEW_NAT_DESCENDING,
-                _ -> peel(types, root_type, 0u64)
-            }
-    }
-
-    machine peel(
-        types: @[RankingTypeNode],
-        cur: u32,
-        steps: u64
-    ) -> u8
-        requires steps <= types.length
-        terminates by types.length - steps
-    {
-        transition steps < types.length {
-            true -> {
-                let idx: u64 = cur as u64;
-                match idx >= types.length {
-                    true -> RANK_VIEW_NULL,
-                    _ -> {
-                        let node: RankingTypeNode = types[idx];
-                        match node.tag == TY_CONSTRAINED || node.tag == TY_REFERENCE {
-                            true -> peel(types, node.inner_ref, steps + 1u64),
-                            _ ->
-                                match node.tag == TY_SLICE || node.tag == TY_FIXED_ARRAY {
-                                    true -> RANK_VIEW_SLICE_LENGTH,
-                                    _ ->
-                                        match node.tag == TY_NAMED_UNSIGNED_INT || node.tag == TY_NAMED_ADDRESS || node.tag == TY_GENERIC_UNSIGNED_FAMILY {
-                                            true -> RANK_VIEW_NAT_DESCENDING,
-                                            _ -> RANK_VIEW_NULL
-                                        }
-                                }
-                        }
-                    }
-                }
-            },
-            _ -> RANK_VIEW_NULL
         }
     }
 }

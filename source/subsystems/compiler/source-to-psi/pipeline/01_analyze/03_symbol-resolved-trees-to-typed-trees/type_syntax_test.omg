@@ -448,6 +448,45 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
     }
 }
 
+public machine test_cyclic_reference_has_no_ranking_default()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "walk");
+    let subject: u32 = |rside|::intern_name(@mutable resolved.names, "n");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 4);
+    let n: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, subject, false, 0, 5, 6);
+    resolved.expr_syms[0] = n;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(5, 6), .. };
+    tables.expressions.count = 1;
+    tables.expressions.expression_handles[0] = make_handle(0);
+    tables.expressions.handle_count = 1;
+    let declaration: |machines|::Machine = |machines|::Machine { ranking_subjects: make_span(0, 1), .. };
+    mutable parameters: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let reference: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0);
+    let slot: u64 = owner as u64;
+    let index: u64 = reference as u64;
+    transition slot > 0 && slot <= typed.ranking_expression_custody.length && index > 0 && index <= typed.pool.data_a.length {
+        false -> require_ok(false),
+        true -> {
+            typed.pool.data_a[index - 1] = reference;
+            |type_declarations|::set_sym_type(@mutable typed, n, reference);
+            |typer|::type_machine_body("walk n", @tables, @resolved, @parameters, @clauses, declaration, owner, @mutable typed);
+            require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == reference);
+            require_ok(typed.ranking_expression_custody[slot - 1].subjects.count == 1);
+            require_ok(typed.ranking_expression_custody[slot - 1].view in |rside|::RankingViewSelection::Unresolved);
+        }
+    }
+}
+
 public machine test_dispatch_subjects_are_expression_handles()
     satisfies TypeSyntaxTests::run
     crashes? Trap
