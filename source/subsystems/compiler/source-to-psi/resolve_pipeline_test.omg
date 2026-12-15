@@ -1612,6 +1612,21 @@ public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
     require_ok(workspace.lowered.insts[2].op == |lpir|::OP_MUL && workspace.lowered.insts[2].imm_u64 == 2);
 }
 
+public machine test_nested_crash_routes_belong_to_the_declaring_machine()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let child: @[u8] = "machine f() crashes? Trap { g(); machine g() crashes? Trap { crash Trap; } }";
+    require_ok(|envelope|::parse_through_check_text(child, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let missing_parent: @[u8] = "machine f() { g(); machine g() crashes? Trap { crash Trap; } }";
+    require_ok(|envelope|::parse_through_check_text(missing_parent, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let missing_child: @[u8] = "machine f() crashes? Trap { g(); machine g() { crash Trap; } }";
+    require_ok(|envelope|::parse_through_check_text(missing_child, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let parent: @[u8] = "machine f() crashes? Trap { g(); crash Trap; machine g() {} }";
+    require_ok(|envelope|::parse_through_check_text(parent, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
 public machine test_checks_explicit_crashes_and_callers_by_cause()
     satisfies ResolvePipelineTests::run
     crashes? Trap
