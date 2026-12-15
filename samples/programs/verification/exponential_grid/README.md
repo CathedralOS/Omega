@@ -1,20 +1,29 @@
 # Rounding the exponential on a fixed grid
 
 This sample checks every supported input against an independent mathematical reference.
-For integer indices 0 through 256, line index + 1 of [expected_stdout.txt](expected_stdout.txt)
+For integer indices 0 through 512, line index + 1 of [expected_stdout.txt](expected_stdout.txt)
 is exp(index / 256) rounded to the nearest billionth and stored as an integer in billionths.
-For example, the final line is 2718281828. The guarantee covers this grid only.
+For example, the final line is 7389056099. The guarantee covers this grid only.
 
-[arithmetic.omg](arithmetic.omg) evaluates the degree-16 Taylor polynomial backward using
-integer arithmetic scaled by 10^15. An independent forward sum rounds each term outward.
-Build checks that the interval falls strictly inside the result's rounding cell before
-selecting a product. The executable also checks each term by cross-multiplication and
+Use `{omega}/language/core/math/exponential.omg` and call `|exponential|::exp_q8_billionths(index)` with a u64. The caller must prove index <= 512. Input 256 represents 1 and returns 2718281828. Keep the result in billionths to preserve the guarantee.
+
+The [library implementation](../../../../source/library/core/math/exponential.omg) evaluates the degree-16 Taylor polynomial at index / 512 using
+integer arithmetic scaled by 10^15 and squares in base 10^9. The independent forward sum in [arithmetic.omg](arithmetic.omg) rounds each term outward and squares the endpoints in base 10^8.
+Build checks that the interval falls strictly inside the rounding cell for the original 257 inputs and the new endpoint before
+selecting a product. The executable checks all 513 intervals and checks each term by cross-multiplication and
 prints the results. Neither reads the expected output.
+
+[exponential_series.omg](exponential_series.omg) constructs rational partial sums for
+nonnegative x = factor / (factor + gap) with a positive denominator. At depth d
+the sampler includes terms through order d + 1. The two identities in
+`cauchy_bound` give the exact change for any number of further terms and a
+nonnegative witness that the change is at most 1 / (d + 1). The proof uses
+induction in Omega. It does not assume the convergence of the series.
 
 The upper sum counts term 16 twice. The proof machine `bounded` establishes by induction
 that the denominator equals the tail numerator plus a natural remainder. With factor
-equal to the index, initial gap 4352 − 2 × index, stride 256 and unit 1, the successive
-ratios are index / (256 × order) starting at order 17. Multiplying the resulting bound
+equal to the index, initial gap 8704 − 2 × index, stride 512 and unit 1, the successive
+ratios are index / (512 × order) starting at order 17. Multiplying the resulting bound
 by term 16 covers every finite continuation. Omega checks that identity and the
 rounding and term contracts separately.
 
@@ -31,6 +40,7 @@ With the repository toolchain installed, run the normal sample gate.
 
 ```sh
 sample=samples/programs/verification/exponential_grid
+timeout 30 omega --check --verify "$sample/exponential_series.omg" </dev/null
 timeout 1800 mbx xtask sample-gate --filter "$sample" --no-cache </dev/null
 ```
 

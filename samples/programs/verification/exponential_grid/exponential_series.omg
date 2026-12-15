@@ -1,0 +1,263 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+use {omega}/language/core/math/cauchy.omg;
+use {omega}/language/core/math/int.omg;
+use {omega}/language/core/math/rat.omg;
+
+// At each step the ratio is factor / (2 * factor + gap). Increasing
+// gap by stride advances the factorial. The base denominator is unit.
+// Keep unit symbolic for homogeneous identities and use one for samples.
+machine denominator(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (unit),
+        |nat|::Nat::Succ { prev } -> (|nat|::mul(|nat|::add(|nat|::add(factor, factor), gap), denominator(prev, factor, |nat|::add(gap, stride), stride, unit)))
+    }
+}
+
+machine tail(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (|nat|::Nat::Zero),
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::mul(
+                factor,
+                |nat|::add(denominator(prev, factor, |nat|::add(gap, stride), stride, unit), tail(prev, factor, |nat|::add(gap, stride), stride, unit))
+            ))
+    }
+}
+
+machine slack(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (unit),
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::add(
+                |nat|::mul(gap, denominator(prev, factor, |nat|::add(gap, stride), stride, unit)),
+                |nat|::mul(factor, slack(prev, factor, |nat|::add(gap, stride), stride, unit))
+            ))
+    }
+}
+
+public machine bounded(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(denominator(depth, factor, gap, stride, unit), |nat|::add(tail(depth, factor, gap, stride, unit), slack(depth, factor, gap, stride, unit)))
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> bounded(prev, factor, |nat|::add(gap, stride), stride, unit)
+    }
+    machine base() {
+    }
+}
+
+// The contribution after a prefix, on the longer sum's denominator.
+machine extra(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (tail(more, factor, gap, stride, unit)),
+        |nat|::Nat::Succ { prev } -> (|nat|::mul(factor, extra(prev, more, factor, |nat|::add(gap, stride), stride, unit)))
+    }
+}
+
+machine surplus(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (slack(more, factor, gap, stride, unit)),
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::add(
+                |nat|::mul(gap, denominator(|nat|::add(prev, more), factor, |nat|::add(gap, stride), stride, unit)),
+                |nat|::mul(
+                    factor,
+                    |nat|::add(
+                        |nat|::mul(prev, extra(prev, more, factor, |nat|::add(gap, stride), stride, unit)),
+                        |nat|::add(
+                            surplus(prev, more, factor, |nat|::add(gap, stride), stride, unit),
+                            surplus(prev, more, factor, |nat|::add(gap, stride), stride, unit)
+                        )
+                    )
+                )
+            ))
+    }
+}
+
+// The longer denominator is (depth + 1) * extra plus surplus.
+public machine modulus(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(denominator(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(|nat|::add(|nat|::mul(depth, extra(depth, more, factor, gap, stride, unit)), extra(depth, more, factor, gap, stride, unit)), surplus(depth, more, factor, gap, stride, unit)))
+{
+    transition depth {
+        |nat|::Nat::Zero -> bounded(more, factor, gap, stride, unit),
+        |nat|::Nat::Succ { prev } -> modulus(prev, more, factor, |nat|::add(gap, stride), stride, unit)
+    }
+}
+
+machine prefix(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> (|nat|::Nat::Zero),
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::mul(
+                factor,
+                |nat|::add(
+                    denominator(|nat|::add(prev, more), factor, |nat|::add(gap, stride), stride, unit),
+                    prefix(prev, more, factor, |nat|::add(gap, stride), stride, unit)
+                )
+            ))
+    }
+}
+
+// The prefix on the longer denominator has the same rational value
+// as the original short sum. The rest is exactly extra.
+public machine split_sum(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(tail(|nat|::add(depth, more), factor, gap, stride, unit), |nat|::add(prefix(depth, more, factor, gap, stride, unit), extra(depth, more, factor, gap, stride, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(prefix(depth, more, factor, gap, stride, unit), denominator(depth, factor, gap, stride, unit)), |nat|::mul(tail(depth, factor, gap, stride, unit), denominator(|nat|::add(depth, more), factor, gap, stride, unit)))
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> split_sum(prev, more, factor, |nat|::add(gap, stride), stride, unit)
+    }
+    machine base() {
+    }
+}
+
+machine sample_top(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ ->
+            (|nat|::add(
+                |nat|::mul(|nat|::add(factor, gap), denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)),
+                |nat|::mul(
+                    factor,
+                    |nat|::add(
+                        denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit),
+                        tail(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)
+                    )
+                )
+            ))
+    }
+}
+machine sample_bottom(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> (|nat|::mul(|nat|::add(factor, gap), denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)))
+    }
+}
+
+// For unit = 1 and factor + gap positive, the first equality expresses
+// the increment as factor * extra / longer denominator. The second
+// bounds it by 1 / (depth + 1) for every finite extension.
+public machine cauchy_bound(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(sample_bottom(|nat|::add(depth, more), factor, gap, unit), |nat|::add(|nat|::mul(factor, |nat|::add(|nat|::mul(depth, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))), |nat|::add(|nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)))))
+{
+    split_sum(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit);
+    modulus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit);
+}
+
+// A nonnegative argument factor / (factor + gap) in [0,1].
+public data Argument
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero)
+{
+    factor: |nat|::Nat;
+    gap: |nat|::Nat;
+}
+
+// Depth zero is 1 + x. Each further step adds the next Taylor term.
+public machine partial_sum(
+    argument: Argument,
+    depth: |nat|::Nat
+) -> |rat|::Rat {
+    let top: |nat|::Nat = sample_top(depth, argument.factor, argument.gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    let bottom: |nat|::Nat = sample_bottom(depth, argument.factor, argument.gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    transition {
+        _ -> |rat|::Rat {
+                num: |int|::IntPair { pos: top, neg: |nat|::Nat::Zero },
+                den: bottom
+            }
+    }
+}
+
+public machine approximants(
+    argument: Argument
+) -> |cauchy|::Sequence<Argument, partial_sum> {
+    |cauchy|::Sequence { state: argument }
+}

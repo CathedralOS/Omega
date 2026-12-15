@@ -9,7 +9,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     let valid: bool = |arithmetic|::complete(256, false);
-    transition valid {
+    let endpoint: bool = |arithmetic|::certified(512, false);
+    transition valid && endpoint {
         true -> publish(builder),
         _ -> refuse()
     }

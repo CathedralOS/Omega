@@ -1,0 +1,37 @@
+// exp(index / 256) in billionths, rounded to the nearest integer.
+// The domain is the 513-point grid on [0, 2]. See the exponential_grid
+// verification sample for the strict half-unit error proof.
+public machine exp_q8_billionths(
+    index: u64
+) -> u64
+    requires index <= 512
+    ensures result >= 1000000000, result <= 9000000000
+{
+    // Evaluate the degree-16 Taylor polynomial at index / 512.
+    let stage17: u64 = 1000000000000000;
+    let stage16: u64 = 1000000000000000 + stage17 * index / 8192;
+    let stage15: u64 = 1000000000000000 + stage16 * index / 7680;
+    let stage14: u64 = 1000000000000000 + stage15 * index / 7168;
+    let stage13: u64 = 1000000000000000 + stage14 * index / 6656;
+    let stage12: u64 = 1000000000000000 + stage13 * index / 6144;
+    let stage11: u64 = 1000000000000000 + stage12 * index / 5632;
+    let stage10: u64 = 1000000000000000 + stage11 * index / 5120;
+    let stage9: u64 = 1000000000000000 + stage10 * index / 4608;
+    let stage8: u64 = 1000000000000000 + stage9 * index / 4096;
+    let stage7: u64 = 1000000000000000 + stage8 * index / 3584;
+    let stage6: u64 = 1000000000000000 + stage7 * index / 3072;
+    let stage5: u64 = 1000000000000000 + stage6 * index / 2560;
+    let stage4: u64 = 1000000000000000 + stage5 * index / 2048;
+    let stage3: u64 = 1000000000000000 + stage4 * index / 1536;
+    let stage2: u64 = 1000000000000000 + stage3 * index / 1024;
+    let stage1: u64 = 1000000000000000 + stage2 * index / 512;
+    // Square in base 10^9. Compute floor(stage1^2 / 10^12) exactly
+    // without forming a product wider than u64.
+    let high: u64 = stage1 / 1000000000;
+    let low: u64 = stage1 % 1000000000;
+    let cross: u64 = 2 * high * low + low * low / 1000000000;
+    let squared: u64 = high * high * 1000000 + cross / 1000;
+    transition {
+        _ -> ((squared + 500000000) / 1000000000)
+    }
+}
