@@ -21,6 +21,31 @@ machine follows(
         && right.end <= length
 }
 
+machine named(
+    source: @[u8],
+    span: |rel|::SyntaxSpan
+) -> bool {
+    transition span.start <= span.end && span.end <= source.length {
+        false -> false,
+        true ->
+            span.start != span.end && !|keywords|::lexeme_equals(@source[span.start..span.end], "static") && !|keywords|::lexeme_equals(
+                @source[span.start..span.end],
+                "_"
+            )
+    }
+}
+
+machine matches(
+    source: @[u8],
+    left: |rel|::SyntaxSpan,
+    right: |rel|::SyntaxSpan
+) -> bool {
+    transition left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length {
+        true -> |keywords|::lexeme_equals(@source[left.start..left.end], @source[right.start..right.end]),
+        false -> false
+    }
+}
+
 public machine sole_binder(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -42,16 +67,9 @@ public machine sole_binder(
         start == 0 || start > tables.data_member_count || (members.count as u64) > tables.data_member_count - (start - 1) -> |ids|::ident_missing(),
         _ -> {
             let binder: |ids|::Identifier = tables.generics.lifetimes[first - 1];
-            let span: |rel|::SyntaxSpan = binder.source_span.span;
-            transition follows(definition.name, binder, source.length) && span.start < span.end && span.end <= source.length {
+            transition follows(definition.name, binder, source.length) && named(source, binder.source_span.span) {
                 false -> |ids|::ident_missing(),
-                true -> {
-                    let spelling: @[u8] = @source[span.start..span.end];
-                    match |keywords|::lexeme_equals(spelling, "static") || |keywords|::lexeme_equals(spelling, "_") {
-                        true -> |ids|::ident_missing(),
-                        false -> binder
-                    }
-                }
+                true -> binder
             }
         }
     }
@@ -63,9 +81,8 @@ public machine uses_binder(
     field: |decl|::DataField,
     binder: |ids|::Identifier
 ) -> bool {
-    let span: |rel|::SyntaxSpan = binder.source_span.span;
-    transition !field.is_erased && follows(binder, field.name, source.length) && span.start < span.end && span.end <= source.length {
-        true -> shared_slice(source, table, field.type_reference, @source[span.start..span.end], field.name, 2),
+    transition !field.is_erased && follows(binder, field.name, source.length) {
+        true -> shared_slice(source, table, field.type_reference, binder.source_span.span, field.name, 2),
         false -> false
     }
 }
@@ -76,7 +93,7 @@ machine shared_slice(
     source: @[u8],
     table: @|types|::TypeReferenceTable,
     handle: |rel|::PageHandle,
-    spelling: @[u8],
+    spelling: |rel|::SyntaxSpan,
     previous: |ids|::Identifier,
     remaining: u64
 ) -> bool
@@ -92,7 +109,7 @@ machine shared_slice(
                     let slice: u64 = referee.arena_index as u64;
                     transition {
                         access != |semantics|::REF_SHARED || !follows(previous, lifetime, source.length) -> false,
-                        span.start >= span.end || span.end > source.length || !|keywords|::lexeme_equals(spelling, @source[span.start..span.end]) -> false,
+                        !matches(source, spelling, span) -> false,
                         referee.generation != handle.generation || slice == 0 || slice > table.count || slice > table.nodes.length -> false,
                         _ -> {
                             transition table.nodes[slice - 1] {
