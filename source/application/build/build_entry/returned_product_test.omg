@@ -248,7 +248,12 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 @mutable b.vm
             );
             check(result.event in |engine|::RunEvent::CompleteUnit && result.root_id > 0);
-            exercise(@artifact[start..start + size], @b.identities[..summary.identity_count], @b.tables.structural_types[..6], @mutable b.vm, result.root_id);
+            let semantic: @[u8] = @artifact[start..start + size];
+            let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
+            mutable out: [u8; 32];
+            check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..3], @b.vm, 3, result.root_id, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
+            check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..4], @b.vm, 3, result.root_id, @mutable out[..]) in |product|::Destination::InvalidDirectories);
+            exercise(semantic, names, @b.tables.structural_types[..6], @mutable b.vm, result.root_id);
         },
         _ -> {
             crash Trap;
@@ -271,9 +276,6 @@ machine exercise(
     check(vm.field_map_count == 6 && vm.field_case_ids[0] == 4 && vm.field_case_ids[1] == 8 && vm.field_ids[2] == 7);
     let package_root: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, vm.field_identities[3] as u64);
     check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::MissingProjectRole);
-    check(types.length == 6);
-    check(|product|::complete_closed(semantic, ids, @types[..3], vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
-    check(|product|::complete_closed(semantic, ids, @types[..4], vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidDirectories);
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, vm.field_identities[2] as u64);
     let package: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, 4);
     let name: |storage|::PathKey = |storage|::path_append(package, |storage|::SEG_KIND_FIELD, vm.field_identities[0] as u64);
