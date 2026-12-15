@@ -417,12 +417,16 @@ machine check_selected(
             false -> BuildLocation::Unknown,
             true -> {
                 let symbol: u32 = workspace.lowered.machines[(id - 1) as u64].sym_id;
-                transition symbol > 0 && (symbol as u64) <= workspace.resolved.machine_name_spans.length {
+                let slot: u64 = match symbol > 0 {
+                    true -> (symbol - 1) as u64,
+                    false -> workspace.resolved.machine_name_spans.length
+                };
+                transition slot < workspace.resolved.machine_name_spans.length {
                     false -> BuildLocation::Unknown,
                     true -> {
                         BuildLocation::File {
-                            source_id: workspace.resolved.machine_name_spans[(symbol - 1) as u64].source_id,
-                            start: workspace.resolved.machine_name_spans[(symbol - 1) as u64].span.start
+                            source_id: workspace.resolved.machine_name_spans[slot].source_id,
+                            start: workspace.resolved.machine_name_spans[slot].span.start
                         }
                     }
                 }
