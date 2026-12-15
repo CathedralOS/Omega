@@ -1,0 +1,6 @@
+interface:
+  display_name: "Deadlocks"
+  short_description: "Trace Omega deadlocks and verify PSISYNC admission"
+  default_prompt: "Use $deadlocks to find the first missing link in Omega’s deadlock guarantee, check the smallest positive and negative cases, and report what is proved, enforced, and still trusted."
+policy:
+  allow_implicit_invocation: false
