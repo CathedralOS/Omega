@@ -3138,7 +3138,18 @@ pub(crate) fn normalize_baseline_addressing(
         if normalize_scalar {
             let mut if_converted = false;
             for _ in 0..4 {
-                if !if_convert::if_convert_diamonds(function, environment, &keys, gpr64_class) {
+                // Both addressing cleanup and an earlier conversion can
+                // invalidate the selector's register and block numbers.
+                let ranges = proved_value_ranges
+                    .filter(|_| !changed && !if_converted)
+                    .and_then(crate::aegraph::EntryRanges::selected);
+                if !if_convert::if_convert_diamonds_with_ranges(
+                    function,
+                    environment,
+                    &keys,
+                    gpr64_class,
+                    ranges,
+                ) {
                     break;
                 }
                 if_converted = true;

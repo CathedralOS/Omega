@@ -367,7 +367,7 @@ impl<'a> ImmediateConstants<'a> {
             let instruction = &block.instructions[instruction_index];
             if instruction
                 .result
-                .is_some_and(|result| required_values.mask_source(result.value).is_some())
+                .is_some_and(|result| required_values.bitwise_source(result.value).is_some())
             {
                 continue;
             }
@@ -1235,7 +1235,7 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::BitwiseAnd { left, right }
         | LegalizedScalarInstructionKind::BitwiseOr { left, right }
         | LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
-            if let Some(source) = builder.required_values.mask_source(result.value) {
+            if let Some(source) = builder.required_values.bitwise_source(result.value) {
                 let (_, input, _, input_type) = builder.resolve(source).ok_or_else(invalid)?;
                 if input_type != scalar_type {
                     return Err(invalid());

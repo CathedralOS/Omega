@@ -1414,6 +1414,67 @@ fn follow_arm_chain<'a>(
     Some((cur_idx, cur_edge, chain))
 }
 
+/// Evaluate a speculatable return arm under the *other* arm's guard.
+/// Only live-ins may use that block's ranges. An arm-local result has
+/// evidence from its own path, which need not hold on the other path.
+/// The caller has already checked single definitions and bounded arm size.
+fn return_source_on_path(
+    instructions: &[SelectedInstruction],
+    mut result: VirtualRegisterId,
+    path: SelectedBlockId,
+    ranges: &selected_instructions::SelectedValueRanges,
+) -> VirtualRegisterId {
+    use SelectedInstructionKind as Kind;
+    let definition = |register| {
+        instructions.iter().rev().find(|row| {
+            row.operands.iter().any(|operand| {
+                operand.access == RegisterOperandAccess::Def && operand.virtual_register == register
+            })
+        })
+    };
+    let is_zero = |register| {
+        let (source, shift) = match definition(register) {
+            None => (register, 0),
+            Some(row) => {
+                let Kind::ShiftRightU64Immediate { shift } = row.kind else {
+                    return false;
+                };
+                let [input, output] = row.operands.as_slice() else {
+                    return false;
+                };
+                if shift >= 64
+                    || output.virtual_register != register
+                    || definition(input.virtual_register).is_some()
+                {
+                    return false;
+                }
+                (input.virtual_register, shift)
+            }
+        };
+        ranges
+            .range_at_block(source, path)
+            .is_some_and(|range| range.min >= 0 && range.max < (1i128 << shift))
+    };
+    for row in instructions.iter().rev() {
+        match (row.kind, row.operands.as_slice()) {
+            (Kind::CopyI64, [input, output]) if output.virtual_register == result => {
+                result = input.virtual_register;
+            }
+            (Kind::BitwiseOrI64 | Kind::BitwiseXorI64, [left, right, output])
+                if output.virtual_register == result =>
+            {
+                if is_zero(left.virtual_register) {
+                    result = right.virtual_register;
+                } else if is_zero(right.virtual_register) {
+                    result = left.virtual_register;
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
 /// Runs one pass of diamond/triangle if-conversion to `SelectI64`.
 /// Returns `true` if at least one conditional branch was converted.
 pub(super) fn if_convert_diamonds(
@@ -1421,6 +1482,16 @@ pub(super) fn if_convert_diamonds(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
+) -> bool {
+    if_convert_diamonds_with_ranges(function, environment, keys, gpr64_class, None)
+}
+
+pub(super) fn if_convert_diamonds_with_ranges(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    ranges: Option<&selected_instructions::SelectedValueRanges>,
 ) -> bool {
     let Some(select_key) = keys.select_i64 else {
         return false;
@@ -1824,6 +1895,8 @@ pub(super) fn if_convert_diamonds(
             );
             merge_provenance_data(&mut ret_inst.provenance, merged_prov);
 
+            let true_path = taken.block;
+            let false_path = fallthrough.block;
             let mut moved_then = Vec::with_capacity(then_inst_total);
             for &idx in &full_then {
                 moved_then.extend(std::mem::take(&mut function.blocks[idx].instructions));
@@ -1835,8 +1908,24 @@ pub(super) fn if_convert_diamonds(
 
             let mut select_insts = Vec::new();
             if let Some((true_arg, false_arg, scalar_type)) = ret_val_pair {
-                if true_arg == false_arg {
-                    ret_inst.operands[0].virtual_register = true_arg;
+                // A candidate already computes the right value on its own
+                // path. It can replace the select if both arms reduce to
+                // the same source on the remaining path.
+                let common = ranges
+                    .filter(|ranges| !changed && !ranges.block_entries.is_empty())
+                    .and_then(|ranges| {
+                        [(true_path, false_arg), (false_path, true_arg)]
+                            .into_iter()
+                            .find_map(|(path, candidate)| {
+                                let left =
+                                    return_source_on_path(&moved_then, true_arg, path, ranges);
+                                let right =
+                                    return_source_on_path(&moved_else, false_arg, path, ranges);
+                                (left == right).then_some(candidate)
+                            })
+                    });
+                if let Some(source) = common.or((true_arg == false_arg).then_some(true_arg)) {
+                    ret_inst.operands[0].virtual_register = source;
                 } else {
                     let sel_inst_id = SelectedInstructionId(next_inst_id);
                     next_inst_id += 1;
@@ -1929,7 +2018,23 @@ pub(super) fn if_convert_diamonds(
                     .unwrap_or_default();
                 header.instructions.extend(moved_then);
                 header.instructions.extend(moved_else);
-                header.instructions.extend(trailing_flag_group);
+                // A lone pure comparison has no remaining consumer when
+                // this return needs no select. Preserve its work on return.
+                if select_insts.is_empty()
+                    && let [compare] = trailing_flag_group.as_slice()
+                    && ret_inst.implicit_uses.iter().all(|unit| {
+                        !compare.implicit_defs.contains(unit) && !compare.clobbers.contains(unit)
+                    })
+                    && compare.implicit_uses.is_empty()
+                    && compare.provenance.edges.is_empty()
+                    && compare.provenance.obligations.is_empty()
+                    && !origin_vregs_by_inst.contains_key(&compare.id)
+                    && !mem_access_insts.contains(&compare.id)
+                {
+                    merge_provenance_data(&mut ret_inst.provenance, compare.provenance.clone());
+                } else {
+                    header.instructions.extend(trailing_flag_group);
+                }
                 header.instructions.extend(select_insts);
             }
 

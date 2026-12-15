@@ -73,6 +73,9 @@ pub fn optimize_selected_instructions(
         &selections,
     )
     .map_err(SelectedInstructionOptimizationError::StructuralRewrite)?;
+    // SIMD inlining can renumber registers before if-conversion reads
+    // the selector's block and register IDs.
+    invalidate_selected_value_ranges_since(&mut program.plan, &initial_plan);
     crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
         &mut program,
         &register_environment,

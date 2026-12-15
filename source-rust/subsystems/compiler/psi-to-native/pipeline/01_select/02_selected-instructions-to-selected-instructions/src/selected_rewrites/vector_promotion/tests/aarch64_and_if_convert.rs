@@ -5995,6 +5995,72 @@ fn if_convert_collapses_return_diamond_flag_chain_and_total_imm_shift_across_tar
             "{target:?}: hoisted shift must preserve its proof obligation"
         );
 
+        // On the zero edge, (input >> 8) | input equals input. The result
+        // of that shift is zero only where originally defined. Its own
+        // interval cannot justify using the shifted expression elsewhere.
+        for upper in [255, 256] {
+            use operation_evidence::value_ranges::ValueRange;
+            let mut guarded = build_obligated_return_diamond(true);
+            guarded.virtual_registers.push(mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionResult {
+                    instruction: SelectedInstructionId(3),
+                    source_value: ValueId::new(3).unwrap(),
+                },
+            ));
+            guarded.blocks[1].instructions.push(mk_inst(
+                3,
+                SelectedInstructionKind::BitwiseOrI64,
+                keys.subtract_i64,
+                env.constraint(keys.subtract_i64).unwrap(),
+                &[
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(2),
+                ],
+            ));
+            let SelectedTerminator::Return { instruction, .. } = &mut guarded.blocks[1].terminator
+            else {
+                unreachable!()
+            };
+            instruction.operands[0].virtual_register = VirtualRegisterId(2);
+            let ranges = selected_instructions::SelectedValueRanges {
+                register_ranges: [(VirtualRegisterId(1), ValueRange::new(0, 0).unwrap())].into(),
+                block_offsets: [0, 0, 1, 1].into(),
+                block_entries: [(VirtualRegisterId(0), ValueRange::new(0, upper).unwrap())].into(),
+            };
+            ranges.verify_for_function(&guarded).unwrap();
+            assert!(super::if_convert::if_convert_diamonds_with_ranges(
+                &mut guarded,
+                &env,
+                &keys,
+                gpr_class,
+                Some(&ranges)
+            ));
+            let header = &guarded.blocks[0];
+            assert_eq!(
+                header
+                    .instructions
+                    .iter()
+                    .any(|row| row.kind.is_pure_flag_setter()),
+                upper == 256
+            );
+            let SelectedTerminator::Return { instruction, .. } = &header.terminator else {
+                unreachable!()
+            };
+            assert_eq!(
+                instruction.operands[0].virtual_register == VirtualRegisterId(0),
+                upper == 255
+            );
+            assert_eq!(
+                header
+                    .instructions
+                    .iter()
+                    .any(|row| matches!(row.kind, SelectedInstructionKind::SelectI64 { .. })),
+                upper == 256
+            );
+        }
+
         let mut add_fn = build_obligated_return_diamond(false);
         assert!(
             !super::if_convert::if_convert_diamonds(&mut add_fn, &env, &keys, gpr_class),

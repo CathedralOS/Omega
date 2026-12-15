@@ -11,20 +11,20 @@ const DENSE_VALUE_LIMIT: usize = 65_536;
 pub(crate) struct RequiredValues {
     words: Vec<u64>,
     overflow: Vec<ValueId>,
-    mask_sources: Vec<(ValueId, ValueId)>,
+    bitwise_sources: Vec<(ValueId, ValueId)>,
 }
 
 impl RequiredValues {
     #[inline]
-    pub(crate) fn mask_source(&self, result: ValueId) -> Option<ValueId> {
-        if self.mask_sources.is_empty() {
+    pub(crate) fn bitwise_source(&self, result: ValueId) -> Option<ValueId> {
+        if self.bitwise_sources.is_empty() {
             return None;
         }
         let index = self
-            .mask_sources
+            .bitwise_sources
             .binary_search_by_key(&result, |&(value, _)| value)
             .ok()?;
-        Some(self.mask_sources[index].1)
+        Some(self.bitwise_sources[index].1)
     }
 
     #[inline]
@@ -175,7 +175,7 @@ pub(crate) fn required_values_with_ranges(
     >,
     ranges: &ScopedValueRanges,
 ) -> RequiredValues {
-    let mut mask_sources = Vec::new();
+    let mut bitwise_sources = Vec::new();
     let mut pending = pinned.to_vec();
     let mut incoming: Vec<(ValueId, ValueId)> = Vec::new();
     for block in &function.blocks {
@@ -209,8 +209,8 @@ pub(crate) fn required_values_with_ranges(
                 {
                     continue;
                 }
-                if let Some(source) = ranges.unchanged_mask_operand(instruction) {
-                    mask_sources.push((result.value, source));
+                if let Some(source) = ranges.unchanged_bitwise_operand(instruction) {
+                    bitwise_sources.push((result.value, source));
                     incoming.push((result.value, source));
                     continue;
                 }
@@ -299,14 +299,14 @@ pub(crate) fn required_values_with_ranges(
             }
         }
     }
-    if !mask_sources.is_sorted_by_key(|&(value, _)| value) {
-        mask_sources.sort_unstable_by_key(|&(value, _)| value);
+    if !bitwise_sources.is_sorted_by_key(|&(value, _)| value) {
+        bitwise_sources.sort_unstable_by_key(|&(value, _)| value);
     }
     if pending.is_empty() {
         return RequiredValues {
             words: Vec::new(),
             overflow: Vec::new(),
-            mask_sources,
+            bitwise_sources,
         };
     }
     if !incoming.is_sorted_by_key(|(parameter, _)| *parameter) {
@@ -328,7 +328,7 @@ pub(crate) fn required_values_with_ranges(
     let mut required = RequiredValues {
         words: max_dense.map_or_else(Vec::new, |max| vec![0u64; (max >> 6) + 1]),
         overflow: Vec::new(),
-        mask_sources,
+        bitwise_sources,
     };
     if incoming.is_empty() {
         for value in pending {
