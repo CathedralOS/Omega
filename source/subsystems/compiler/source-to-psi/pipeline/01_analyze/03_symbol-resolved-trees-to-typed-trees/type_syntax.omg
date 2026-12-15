@@ -4988,6 +4988,17 @@ machine identity_fact(
         }
     }
 
+    machine plain_declaration(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> bool {
+        let index: u64 = symbol as u64;
+        transition index > 0 && index <= resolved.data_lifetime_count.length && index <= resolved.type_parameters.length {
+            true -> resolved.data_lifetime_count[index - 1] == 0 && resolved.type_parameters[index - 1].count == 0,
+            false -> false
+        }
+    }
+
     machine check_call(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -5013,11 +5024,7 @@ machine identity_fact(
                 // erase a higher application to its base declaration.
                 let owner: u32 = resolved.static_syms[argument - 1];
                 let kind: u8 = lookup_symbol_kind(resolved, owner);
-                let id: u64 = owner as u64;
-                let plain_data: bool = match kind == |rside|::KIND_DATA && id > 0 && id <= resolved.type_parameters.length && id <= resolved.data_lifetime_count.length {
-                    true -> resolved.type_parameters[id - 1].count == 0 && resolved.data_lifetime_count[id - 1] == 0,
-                    false -> false
-                };
+                let plain_data: bool = kind == |rside|::KIND_DATA && plain_declaration(resolved, owner);
                 let carrier: u32 = match tables.expressions.static_arguments[argument - 1] {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (plain_data
