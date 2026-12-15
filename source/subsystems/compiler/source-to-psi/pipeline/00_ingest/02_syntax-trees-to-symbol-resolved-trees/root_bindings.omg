@@ -1,0 +1,99 @@
+// statements/root_bindings.rs and lowering/bodies/statement/statement.rs.
+// Path operands stay on the immutable expression page. The resolver visits
+// only the builder and, for descriptions, the implementation expression.
+use {syntax_trees_text}/expressions/values.omg as expressions;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_display_and_root_bindings}/root_binding_rules.omg as grammar;
+use {stage02_body_lowering}/statement_lowering.omg as dispatch;
+
+public data Binding [copy] {
+    case Ordinary;
+    case Invalid(span: |rel|::SyntaxSpan);
+    case Selected(builder: |rel|::PageHandle, implementation: |rel|::PageHandle, path: bool, description: bool);
+}
+
+public machine select(
+    table: @|expressions|::ExpressionTable,
+    call: |expressions|::TableCallExpression,
+    target_is_bind: bool,
+    owner_is_build: bool,
+    record_owner: bool,
+    discarded: bool,
+    block_value: bool
+) -> Binding {
+    let candidate: |grammar|::CallCandidate = |grammar|::CallCandidate {
+        target_is_static: call.target_is_static,
+        has_receiver: call.receiver.arena_index != 0,
+        machine_arg_count: call.machine_arguments.count as u64,
+        evidence_arg_count: call.evidence_arguments.count as u64,
+        arg_count: call.arguments.count as u64,
+        target_is_bind: target_is_bind,
+        receiver_is_plain_build_ident: owner_is_build
+    };
+    let plan: |dispatch|::CallDispatchPlan = |dispatch|::classify_call_statement_lowering(|dispatch|::CallDispatchInput {
+        discards_result: discarded,
+        is_root_binding_candidate: |grammar|::is_root_binding_candidate(candidate),
+        has_build_record_owner: record_owner,
+        ..
+    });
+    let at: u64 = call.arguments.start.arena_index as u64;
+    let end: u64 = at + 2;
+    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    transition {
+        plan.kind != |dispatch|::CALL_LOWER_ROOT_BINDING -> Binding::Ordinary,
+        block_value || at == 0 || call.arguments.count != 3 || end > (table.handle_count as u64) || end > table.expression_handles.length ->
+            Binding::Invalid { span: span },
+        _ -> {
+            let slot: |rel|::PageHandle = table.expression_handles[at];
+            let implementation: |rel|::PageHandle = table.expression_handles[at + 1];
+            let checked: |grammar|::RootBindingValidation = |grammar|::validate_root_binding_declaration(
+                candidate,
+                operand(table, slot),
+                operand(table, implementation)
+            );
+            transition checked.status {
+                0 -> Binding::Selected {
+                        builder: table.expression_handles[at - 1],
+                        implementation: implementation,
+                        path: checked.uses_path_impl,
+                        description: checked.uses_described_impl
+                    },
+                2 -> Binding::Invalid { span: location(table, slot, span) },
+                3 -> Binding::Invalid { span: location(table, implementation, span) },
+                _ -> Binding::Invalid { span: span }
+            }
+        }
+    }
+}
+
+machine location(
+    table: @|expressions|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    fallback: |rel|::SyntaxSpan
+) -> |rel|::SyntaxSpan {
+    let at: u64 = handle.arena_index as u64;
+    transition at > 0 && at <= table.count && at <= table.spans.length && table.spans[at - 1].span.start < table.spans[at - 1].span.end {
+        true -> table.spans[at - 1].span,
+        false -> fallback
+    }
+}
+
+machine operand(
+    table: @|expressions|::ExpressionTable,
+    handle: |rel|::PageHandle
+) -> u8 {
+    let at: u64 = handle.arena_index as u64;
+    transition at > 0 && at <= table.count && at <= table.nodes.length {
+        false -> 3,
+        true ->
+            match table.nodes[at - 1] {
+                |expressions|::ExpressionNode::Name { members, application,.. } ->
+                    match {
+                        |expressions|::has_application(application) || application.member.arena_index != 0 -> 3,
+                        members.count == 1 -> 0,
+                        _ -> 2
+                    },
+                _ -> 4
+            }
+    }
+}
