@@ -339,5 +339,83 @@ public machine test_import_bindings_and_pending_resolution()
         }
     ];
     let r4: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @mixed_imports[..], @mutable out_b[..]);
-    require_true(r4.status == |ib|::RETAIN_ERR_CONFLICTING_OCCURRENCE);
+    require_true(r4.status == |ib|::RETAIN_ERR_CONFLICTING_OCCURRENCE && r4.count == 0u64);
+
+    // 5. Negative twins: unknown scope, unsorted slices, and zero partial mutation on error.
+    let p_bad_scope: |ib|::PendingResolveResult = |ib|::resolve_pending_package_import(99u8, true, 10u64, false, 0u64, @same_handoffs[0..0]);
+    require_true(p_bad_scope.status == |ib|::RESOLVE_ERR_MISSING);
+
+    let unsorted_resolved: [|ib|::SourceOrdinalKey; 2] = [
+        |ib|::SourceOrdinalKey { source_id: 2u64, ordinal: 1u64 },
+        |ib|::SourceOrdinalKey { source_id: 1u64, ordinal: 0u64 }
+    ];
+    let sentinel_row: |ib|::PendingBuildImportRow = |ib|::PendingBuildImportRow { source_id: 777u64, target_id: 888u64 };
+    mutable pend_sentinel: [|ib|::PendingBuildImportRow; 1] = [sentinel_row];
+    let pc_unsorted: |ib|::PendingCollectResult = |ib|::collect_pending_build_imports(@unsorted_resolved[..], @cands[..], @mutable pend_sentinel[..]);
+    require_true(pc_unsorted.overflow && pc_unsorted.count == 0u64 && pend_sentinel[0u64].source_id == 777u64);
+
+    // Capacity overflow in collect_pending_build_imports leaves out_rows untouched.
+    let two_distinct_cands: [|ib|::BuildImportCandidate; 2] = [
+        |ib|::BuildImportCandidate {
+            source_id: 1u64,
+            source_is_selected: true,
+            ordinal: 1u64,
+            requires_build_binding: true,
+            target_id: 201u64
+        },
+        |ib|::BuildImportCandidate {
+            source_id: 1u64,
+            source_is_selected: true,
+            ordinal: 2u64,
+            requires_build_binding: true,
+            target_id: 202u64
+        }
+    ];
+    let pc_ovf: |ib|::PendingCollectResult = |ib|::collect_pending_build_imports(@resolved_keys[..], @two_distinct_cands[..], @mutable pend_sentinel[..]);
+    require_true(pc_ovf.overflow && pc_ovf.count == 0u64 && pend_sentinel[0u64].source_id == 777u64);
+
+    // Unsorted sources, unsorted imports, unknown scope, and mid-stream failure leave out_bindings untouched.
+    let sentinel_binding: |ib|::RetainedImportBinding = |ib|::RetainedImportBinding {
+        importer_source_id: 999u64,
+        declaration_source_id: 999u64,
+        alias_id: 999u64,
+        has_dependency_custody: false,
+        package_alias_id: 0u64,
+        package_identity: 0u64
+    };
+    mutable out_sentinel: [|ib|::RetainedImportBinding; 2] = [sentinel_binding, sentinel_binding];
+    let sources_unsorted: [|ib|::SelectedSourceEntry; 2] = [sources_ok[2u64], sources_ok[0u64]];
+    let r_us: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_unsorted[..], @dup_imports[0..1], @mutable out_sentinel[..]);
+    require_true(r_us.status == |ib|::RETAIN_ERR_MISSING_SELECTED_SOURCE && r_us.count == 0u64 && out_sentinel[0u64].importer_source_id == 999u64);
+
+    let imports_unsorted: [|ib|::ResolvedImportRow; 2] = [
+        |ib|::ResolvedImportRow {
+            importer_source_id: 20u64,
+            importer_scope: |fi|::SCOPE_PRODUCT,
+            ordinal: 0u64,
+            target_file_id: 2u64,
+            alias_id: 7u64,
+            has_package_alias: false,
+            package_alias_id: 0u64
+        },
+        |ib|::ResolvedImportRow {
+            importer_source_id: 10u64,
+            importer_scope: |fi|::SCOPE_PRODUCT,
+            ordinal: 0u64,
+            target_file_id: 2u64,
+            alias_id: 7u64,
+            has_package_alias: false,
+            package_alias_id: 0u64
+        }
+    ];
+    let r_ui: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @imports_unsorted[..], @mutable out_sentinel[..]);
+    require_true(r_ui.status == |ib|::RETAIN_ERR_CONFLICTING_OCCURRENCE && r_ui.count == 0u64 && out_sentinel[0u64].importer_source_id == 999u64);
+
+    // Mid-stream error after a valid first import must not mutate out_sentinel[0].
+    let r_atomic: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @mixed_imports[..], @mutable out_sentinel[..]);
+    require_true(r_atomic.status == |ib|::RETAIN_ERR_CONFLICTING_OCCURRENCE && r_atomic.count == 0u64 && out_sentinel[0u64].importer_source_id == 999u64);
+
+    let bad_scope_imp: [|ib|::ResolvedImportRow; 1] = [|ib|::ResolvedImportRow { importer_source_id: 10u64, importer_scope: 99u8, ordinal: 0u64, target_file_id: 2u64, alias_id: 7u64, has_package_alias: false, package_alias_id: 0u64 }];
+    let r_bs: |ib|::RetainBindingsResult = |ib|::retain_import_bindings(@sources_ok[..], @bad_scope_imp[..], @mutable out_sentinel[..]);
+    require_true(r_bs.status == |ib|::RETAIN_ERR_MISSING_SELECTED_SOURCE && r_bs.count == 0u64 && out_sentinel[0u64].importer_source_id == 999u64);
 }

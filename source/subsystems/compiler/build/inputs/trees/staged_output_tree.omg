@@ -236,13 +236,74 @@ machine rfind_slash(
     }
 }
 
+machine entries_are_strictly_sorted(
+    entries: @[TreeEntryRef],
+    paths: @[u8]
+) -> bool {
+    transition entries.length == 0 {
+        true -> true,
+        _ -> {
+            let e0: TreeEntryRef = entries[0];
+            transition e0.path_start <= paths.length && e0.path_len <= paths.length - e0.path_start {
+                false -> false,
+                true -> scan(entries, paths, 1)
+            }
+        }
+    }
+
+    machine scan(
+        es: @[TreeEntryRef],
+        ps: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx >= 1
+        requires idx <= es.length
+        terminates by es.length - idx
+    {
+        transition idx < es.length {
+            false -> true,
+            true -> {
+                let a: TreeEntryRef = es[idx - 1];
+                let b: TreeEntryRef = es[idx];
+                let aps: u64 = a.path_start;
+                let apl: u64 = a.path_len;
+                let bps: u64 = b.path_start;
+                let bpl: u64 = b.path_len;
+                transition aps <= ps.length {
+                    false -> false,
+                    true -> {
+                        transition apl <= ps.length - aps {
+                            false -> false,
+                            true -> {
+                                transition bps <= ps.length {
+                                    false -> false,
+                                    true -> {
+                                        transition bpl <= ps.length - bps {
+                                            false -> false,
+                                            true ->
+                                                match cmp_bytes(@ps[aps..aps + apl], @ps[bps..bps + bpl]) < 0i8 {
+                                                    true -> scan(es, ps, idx + 1),
+                                                    _ -> false
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // O(log n) binary search over a strictly sorted entry slice with O(1) endpoint fast paths.
 public machine lookup_entry(
     entries: @[TreeEntryRef],
     paths: @[u8],
     relative_path: @[u8]
 ) -> LookupResult {
-    match entries.length == 0 {
+    match entries.length == 0 || !entries_are_strictly_sorted(entries, paths) {
         true -> LookupResult { found: false, index: 0 },
         _ -> {
             let first: TreeEntryRef = entries[0];
