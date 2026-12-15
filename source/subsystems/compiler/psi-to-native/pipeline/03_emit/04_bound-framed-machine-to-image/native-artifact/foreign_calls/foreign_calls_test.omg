@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -116,4 +115,37 @@ public machine test_aarch64_invocation_and_structural_lane()
     assert_true(|fc|::validate_structural_parameter_lane(@arg_ok[..], @caller_slots[..], @order[..], 2u64, true, 8u64, 8u64) == |fc|::LANE_UNSUPPORTED);
     assert_true(|fc|::validate_structural_parameter_lane(@arg_owned[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |fc|::LANE_UNSUPPORTED);
     assert_true(|fc|::validate_structural_parameter_lane(@arg_bad_word[..], @caller_slots[..], @order[..], 2u64, false, 8u64, 8u64) == |fc|::LANE_ERR);
+}
+
+public machine test_fail_closed_spans_and_structural_lane()
+    satisfies ForeignCallsTests::run
+    crashes? Trap
+{
+    let unsorted_spans: [|fc|::ByteSpan; 2] = [
+        |fc|::ByteSpan { offset: 6u64, byte_count: 4u64 },
+        |fc|::ByteSpan { offset: 0u64, byte_count: 4u64 }
+    ];
+    let overlapping_spans: [|fc|::ByteSpan; 2] = [
+        |fc|::ByteSpan { offset: 0u64, byte_count: 5u64 },
+        |fc|::ByteSpan { offset: 4u64, byte_count: 4u64 }
+    ];
+    let bytes: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let no_muts: [|fc|::MutableRange; 0] = [];
+
+    // Unsorted/overlapping spans fail closed: contain -> false, verify -> false, intersect -> true.
+    assert_true(!|fc|::intervals_contain_span(@unsorted_spans[..], 0u64, 4u64));
+    assert_true(!|fc|::intervals_contain_span(@overlapping_spans[..], 0u64, 4u64));
+    assert_true(|fc|::intervals_intersect_span(@unsorted_spans[..], 20u64, 2u64));
+    assert_true(|fc|::intervals_intersect_span(@overlapping_spans[..], 20u64, 2u64));
+    assert_true(!|fc|::verify_covered_bytes(@unsorted_spans[..], @bytes[..], @bytes[..], @bytes[..], @no_muts[..]));
+    assert_true(!|fc|::verify_covered_bytes(@overlapping_spans[..], @bytes[..], @bytes[..], @bytes[..], @no_muts[..]));
+
+    // Unknown param_order tag and zero pointer geometry fail closed with LANE_ERR.
+    let caller_slots: [u64; 1] = [20u64];
+    let bad_order: [u64; 2] = [9u64, |fc|::PARAM_STRUCTURAL];
+    let ok_order: [u64; 1] = [|fc|::PARAM_STRUCTURAL];
+    let arg_ok: [|fc|::StructuralArgCheck; 1] = [|fc|::StructuralArgCheck { slot_id: 20u64, access: |fc|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |fc|::ACCESS_SHARED_BORROW, decl_multiplicity: |fc|::MULT_UNRESTRICTED, operand_word_size: 8u64, operand_shape_size: 8u64, operand_shape_align: 8u64 }];
+    let arg_zero_ptr: [|fc|::StructuralArgCheck; 1] = [|fc|::StructuralArgCheck { slot_id: 20u64, access: |fc|::ACCESS_SHARED_BORROW, has_nonempty_field_only_segments: true, decl_position: 0u64, decl_access: |fc|::ACCESS_SHARED_BORROW, decl_multiplicity: |fc|::MULT_UNRESTRICTED, operand_word_size: 0u64, operand_shape_size: 0u64, operand_shape_align: 0u64 }];
+    assert_true(|fc|::validate_structural_parameter_lane(@arg_ok[..], @caller_slots[..], @bad_order[..], 2u64, false, 8u64, 8u64) == |fc|::LANE_ERR);
+    assert_true(|fc|::validate_structural_parameter_lane(@arg_zero_ptr[..], @caller_slots[..], @ok_order[..], 1u64, false, 0u64, 0u64) == |fc|::LANE_ERR);
 }
