@@ -17,6 +17,7 @@ use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -688,6 +689,164 @@ public machine index_domain_declaration(
                         false -> {}
                     };
                     sym
+                }
+            }
+        }
+    }
+}
+
+// names/symbol_table/children/mathematical.rs keeps a mathematical let
+// separate from runtime machines. Its generic binders precede the parameters.
+public machine index_mathematical_definition(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |math|::Definition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let parent: u32 = resolved.active_module;
+    let name: u32 = intern_identifier(source, @tables.type_references.generated_names, definition.name, resolved);
+    let span: |rel|::SyntaxSpan = definition.name.source_span.span;
+    let types: |rel|::PageHandleSpan = definition.type_parameters;
+    let params: |rel|::PageHandleSpan = definition.parameters;
+    transition {
+        !is_ok(resolved) || name == 0 -> SYMBOL_NONE,
+        !valid_span(types, tables.generics.type_count, tables.generics.types.length) || !valid_span(params, tables.mathematics.used.parameters, tables.mathematics.parameters.length) -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            SYMBOL_NONE
+        },
+        _ -> {
+            let owner: u32 = insert_symbol_raw(
+                resolved,
+                |rside|::KIND_MATHEMATICAL_DEFINITION,
+                parent,
+                name,
+                definition.is_public,
+                decl_index,
+                span.start,
+                span.end
+            );
+            transition owner == SYMBOL_NONE {
+                true -> SYMBOL_NONE,
+                false -> {
+                    index_generic_parameters(source, tables, |decl|::GenericParameters { type_parameters: types,.. }, owner, resolved);
+                    parameters(source, tables, owner, params, resolved, 0);
+                    owner
+                }
+            }
+        }
+    }
+
+    machine valid_span(
+        span: |rel|::PageHandleSpan,
+        used: u32,
+        capacity: u64
+    ) -> bool {
+        span.count == 0 || (span.start.arena_index != 0 && (used as u64) <= capacity && (span.start.arena_index as u64) + (span.count as u64) <= (used as u64) + 1)
+    }
+
+    machine parameters(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        owner: u32,
+        span: |rel|::PageHandleSpan,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        i: u32
+    )
+        requires i <= span.count
+        terminates by span.count - i
+    {
+        let index: u64 = (span.start.arena_index as u64) + (i as u64);
+        let slot: u64 = match index == 0 {
+            true -> tables.mathematics.parameters.length,
+            false -> index - 1
+        };
+        transition {
+            i == span.count || !is_ok(resolved) -> {},
+            slot >= tables.mathematics.parameters.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
+                let identifier: |ids|::Identifier = tables.mathematics.parameters[slot].name;
+                let name: u32 = intern_identifier(source, @tables.type_references.generated_names, identifier, resolved);
+                let at: |rel|::SyntaxSpan = identifier.source_span.span;
+                match name != 0 && is_ok(resolved) {
+                    true -> {
+                        _ = insert_symbol_raw(resolved, KIND_PARAMETER, owner, name, false, i, at.start, at.end);
+                    },
+                    false -> {}
+                };
+                parameters(source, tables, owner, span, resolved, i + 1)
+            }
+        }
+    }
+}
+
+// Ordinary annotations refer to the same type nodes as other declarations.
+// Dependent binders require their own enter/leave walk.
+public machine resolve_mathematical_definition(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    params: @|machines|::ParameterPage,
+    definition: |math|::Definition,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    annotations(source, tables, signatures, params, definition, owner, resolved, 0);
+
+    machine annotations(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        params: @|machines|::ParameterPage,
+        definition: |math|::Definition,
+        owner: u32,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        i: u32
+    )
+        requires i <= definition.parameters.count
+        terminates by definition.parameters.count - i
+    {
+        let span: |rel|::SyntaxSpan = definition.name.source_span.span;
+        let index: u64 = (definition.parameters.start.arena_index as u64) + (i as u64);
+        let slot: u64 = match index == 0 {
+            true -> tables.mathematics.parameters.length,
+            false -> index - 1
+        };
+        transition {
+            !is_ok(resolved) -> {},
+            i < definition.parameters.count && (slot >= tables.mathematics.parameters.length || slot >= tables.mathematics.used.parameters as u64) ->
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+            _ -> {
+                let h: |rel|::PageHandle = match i < definition.parameters.count && slot < tables.mathematics.parameters.length {
+                    true -> tables.mathematics.parameters[slot].annotation,
+                    false -> definition.result
+                };
+                let at: u64 = h.arena_index as u64;
+                transition {
+                    at == 0 || at > tables.mathematics.types.length || h.arena_index > tables.mathematics.used.types ->
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                    _ -> {
+                        let node: |math|::TypeNode = tables.mathematics.types[at - 1];
+                        match node {
+                            |math|::TypeNode::Ordinary { reference } -> {
+                                _ = resolve_type_reference(source, tables, signatures, params, reference, owner, resolved);
+                            },
+                            _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, owner, 0)
+                        };
+                        transition {
+                            !is_ok(resolved) -> {},
+                            i < definition.parameters.count -> annotations(source, tables, signatures, params, definition, owner, resolved, i + 1),
+                            _ -> {
+                                match definition.body {
+                                    |math|::Body::Assumption -> {},
+                                    |math|::Body::Definition { term } -> {
+                                        _ = resolve_expression(source, tables, signatures, params, term, owner, resolved);
+                                    },
+                                    _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, owner, 0)
+                                };
+                            }
+                        }
+                    }
                 }
             }
         }

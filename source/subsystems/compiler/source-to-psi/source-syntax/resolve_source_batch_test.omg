@@ -1,3 +1,5 @@
+use source-syntax/source_syntax.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 use source_to_psi_envelope.omg as envelope;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -169,4 +171,52 @@ public machine test_named_constraint_uses_its_carrier_across_pages()
             crash Trap;
         }
     };
+}
+
+public machine test_mathematical_symbols_use_their_own_binders()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public let same<T>(x: T): T = x; let other(x: u64): u64 = x;";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    let name: u32 = |side|::lookup_name_id(@symbols.names, "same");
+    let same: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MATHEMATICAL);
+    let other: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "other"), |side|::NS_MATHEMATICAL);
+    check(same != 0 && other != 0 && same != other);
+    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) == 0);
+    let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
+    let a: u32 = |side|::lookup_lexical(@symbols, same, x, |side|::NS_VALUE);
+    let b: u32 = |side|::lookup_lexical(@symbols, other, x, |side|::NS_VALUE);
+    check(a != 0 && b != 0 && a != b);
+    check(symbols.expr_syms[0] == a && symbols.expr_syms[1] == b);
+    let generic: u32 = |side|::lookup_lexical(@symbols, same, |side|::lookup_name_id(@symbols.names, "T"), |side|::NS_TYPE);
+    check(generic != 0 && symbols.type_syms[0] == generic && symbols.type_syms[1] == generic);
+    check(|side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, x, |side|::NS_VALUE) == 0);
+
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS && typed.refusal.span_start == 11);
+}
+
+public machine test_mathematical_names_and_handles_fail_closed()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let source: @[u8] = "let first(x: u64): u64 = x; let second(y: u64): u64 = x;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    file.roots.tables.mathematics.used.parameters = 0;
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+    let absent: @[u8] = "let same(x: Missing): u64 = x;";
+    check(|syntax|::parse_text(absent, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(absent, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
 }

@@ -87,6 +87,7 @@ public const TYPE_REFUSAL_PACKAGE_FIELD: u8 = 23u8;
 public const TYPE_REFUSAL_PACKAGE_OPENING: u8 = 24u8;
 public const TYPE_REFUSAL_PACKAGE_ESCAPE: u8 = 25u8;
 public const TYPE_REFUSAL_DOMAIN_CONSTRAINT: u8 = 26u8;
+public const TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 27u8;
 
 public data TypePool {
     kind: [u8; MAX_TYPES];
