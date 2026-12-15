@@ -106,18 +106,8 @@ pub(crate) fn parse_positional_pattern<'tokens, 'source>(
             }
             let position = u32::try_from(rows.inserted().len())
                 .map_err(|_| input.error_here("a positional pattern has too many components"))?;
-            let written = input
-                .first_source_span()
-                .ok_or_else(|| input.error_here("expected a positional pattern component or `)`"))?;
-            let (action, rest) = component(input, rows.inserted())?;
-            rows.insert(TableMatchField {
-                component: language_core::PatternComponent::Fields,
-                selector: language_core::PatternSelector::Position(position),
-                // No field is named here. An empty name keeps every lookup by
-                // name from taking the binding's spelling for a field.
-                member: Identifier::new("", written),
-                action,
-            });
+            let (field, rest) = component(input, position, rows.inserted())?;
+            rows.insert(field);
             input = match rest.take_comma()? {
                 Some(next) => {
                     separated = true;
@@ -149,8 +139,12 @@ pub(crate) fn parse_positional_pattern<'tokens, 'source>(
 /// One component: `_` waives its field and a name binds it.
 fn component<'tokens, 'source>(
     input: Input<'tokens, 'source>,
+    position: u32,
     earlier: &[TableMatchField],
-) -> ParseResult<'tokens, 'source, MatchFieldAction> {
+) -> ParseResult<'tokens, 'source, TableMatchField> {
+    if input.is_empty() {
+        return Err(input.error_here("expected a positional pattern component or `)`"));
+    }
     let refused = || {
         input.error_here(
             "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value",
@@ -160,19 +154,32 @@ fn component<'tokens, 'source>(
         return Err(refused());
     }
     let (binding, rest) = input.take_identifier()?;
-    let binding_name = binding.as_str(&input);
-    match binding_name {
-        "_" => return Ok((MatchFieldAction::Waive, rest)),
+    let written = binding.source_span();
+    let action = match binding.as_str(&input) {
+        "_" => MatchFieldAction::Waive,
         "true" | "false" => return Err(refused()),
-        _ => {}
-    }
-    if !rest.at_punctuation(PunctuationKind::Comma)
-        && !rest.at_punctuation(PunctuationKind::RightParen)
-    {
-        return Err(refused());
-    }
-    crate::patterns::fields::check_pattern_binding(input, earlier, binding_name)?;
-    Ok((MatchFieldAction::Bind(binding), rest))
+        name => {
+            if !rest.at_punctuation(PunctuationKind::Comma)
+                && !rest.at_punctuation(PunctuationKind::RightParen)
+            {
+                return Err(refused());
+            }
+            if !earlier.is_empty() {
+                crate::patterns::fields::check_pattern_binding(input, earlier, name)?;
+            }
+            MatchFieldAction::Bind(binding)
+        }
+    };
+    Ok((
+        TableMatchField {
+            component: language_core::PatternComponent::Fields,
+            selector: language_core::PatternSelector::Position(position),
+            // The position keeps the written extent without taking the binding's name.
+            member: Identifier::new("", written),
+            action,
+        },
+        rest,
+    ))
 }
 
 #[cfg(test)]
@@ -183,7 +190,7 @@ mod tests {
 
     #[test]
     fn positional_rows_roll_back_only_the_refused_pattern() {
-        let tokens = Lexer::new("(a,)(a,a)(a,)").tokenize().unwrap();
+        let tokens = Lexer::new("(item,)(item,item)(item,)").tokenize().unwrap();
         let source_id = SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
         let input = Input::new(source_id, &tokens, &mut syntax);
@@ -192,7 +199,7 @@ mod tests {
             panic!("a repeated binding must reject the pattern");
         };
         assert!(error.message.contains("introduced more than once"));
-        assert_eq!(error.source_span.span.start, 7);
+        assert_eq!(error.source_span.span.start, 13);
         let (last, _) = parse_positional_pattern(&mut syntax, duplicate.restarted_from(5)).unwrap();
         assert_eq!(
             first.rows.start().arena_index() + 1,
@@ -201,7 +208,13 @@ mod tests {
         let first_row = syntax.expressions.match_field(first.rows.start());
         let last_row = syntax.expressions.match_field(last.rows.start());
         assert_eq!(first_row.member.source_span().span.start, 1);
-        assert_eq!(last_row.member.source_span().span.start, 10);
+        assert_eq!(last_row.member.source_span().span.start, 19);
+        assert_eq!(first_row.member.as_str(&syntax), "");
+        let MatchFieldAction::Bind(binding) = &first_row.action else {
+            panic!("expected a positional binding");
+        };
+        assert_eq!(binding.as_str(&syntax), "item");
+        assert_eq!(binding.source_span(), first_row.member.source_span());
     }
 
     #[test]

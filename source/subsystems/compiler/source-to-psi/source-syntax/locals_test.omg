@@ -243,6 +243,32 @@ public machine test_failed_proof_output_sequence_restores_selector_page()
     check(file.roots.tables.statements.selectors[127].binding.source_span.span.start == 14);
 }
 
+public machine test_positional_pattern_retries_in_the_last_free_field()
+    satisfies LocalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let capacity: u64 = file.roots.tables.expressions.match_fields.length;
+    let last: u32 = (capacity - 1) as u32;
+    file.roots.tables.expressions.match_field_count = last;
+    let pair: @[u8] = "let (first, second) = pair; }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(pair, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    check(|sequence|::parse_statements(pair, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.match_field_count == last && file.roots.tables.statements.count == 0);
+
+    let single: @[u8] = "let (item,) = record; }";
+    let retry: |lexer|::LexResult = |lexer|::lex_unit_reusing(single, @mutable file.tokens);
+    check(retry.status == |lexer|::OK);
+    let opening: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    check(|sequence|::parse_statements(single, @file.tokens, opening, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    let marker: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[0]);
+    check((file.roots.tables.expressions.match_field_count as u64) == capacity);
+    check((marker.pattern_fields.start.arena_index as u64) == capacity && marker.pattern_fields.count == 1);
+    check(binding(file.roots.tables.statements.statements[1]).name.source_span.span.end == 9);
+}
+
 public machine test_positional_binding_captures_computed_subject_once()
     satisfies LocalTests::run
     crashes? Trap
