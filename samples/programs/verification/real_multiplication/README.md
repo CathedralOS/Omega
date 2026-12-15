@@ -21,14 +21,17 @@ of n, so neither theorem needs a separate nonzero premise.
 
 [The consumer](product.omg) checks the proofs and projects a sequence
 into `Real` given evidence that the supplied output is the product
-sequence. This interface takes representatives. A lift to multiplication
-of two opaque quotient values remains separate.
+sequence. [The quotient consumer](real.omg) calls `|real|::multiply` on two
+opaque real numbers. The quotient operation constructs the output internally
+and uses the pointwise comparison to prove independence of representatives.
+This replaces the old bodyless `Real::multiply` declaration.
 
 From the repository root with Omega on PATH, run
 
 ```sh
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
 timeout 240 omega --check --verify samples/programs/verification/real_multiplication/product.omg </dev/null
+timeout 300 omega --check --verify samples/programs/verification/real_multiplication/real.omg </dev/null
 ```
 
 To check rejection in a copy, replace the last call's `output` argument
