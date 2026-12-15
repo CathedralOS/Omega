@@ -361,3 +361,77 @@ public machine test_pending_coordinate_queue_join_and_min_pop()
     let p4: |ccf|::PendingCoordinatePop = |ccf|::pending_coordinate_queue_pop_min(@mutable pending);
     assert_true(!p4.present && pending.occupied_count == 0u64);
 }
+
+public machine test_flat_sync_tables_fail_closed_on_unsorted_and_overflow()
+    satisfies PrivateCellControlAndEffectsTests::run
+    crashes? Trap
+{
+    // Unsorted visited or pending tables fail closed without mutating frontier lengths.
+    mutable fr_bad_v: |fst|::DescendingFrontier;
+    fr_bad_v.visited[0u64] = 20u64;
+    fr_bad_v.visited[1u64] = 10u64;
+    fr_bad_v.visited_len = 2u64;
+    assert_true(|fst|::frontier_queue(@mutable fr_bad_v, 30u64, 1u64) == |fst|::FRONTIER_FULL);
+    assert_true(fr_bad_v.pending_len == 0u64);
+
+    mutable fr_bad_p: |fst|::DescendingFrontier;
+    fr_bad_p.pending[0u64] = |fst|::FrontierEntry { coord: 10u64, payload_mask: 1u64 };
+    fr_bad_p.pending[1u64] = |fst|::FrontierEntry { coord: 20u64, payload_mask: 2u64 };
+    fr_bad_p.pending_len = 2u64;
+    assert_true(|fst|::frontier_queue(@mutable fr_bad_p, 30u64, 4u64) == |fst|::FRONTIER_FULL);
+    assert_true(fr_bad_p.pending_len == 2u64);
+    let bad_pop: |fst|::FrontierPop = |fst|::frontier_pop_first(@mutable fr_bad_p);
+    assert_true(!bad_pop.found && fr_bad_p.pending_len == 2u64);
+
+    // Visited table full with a fresh pending coordinate fails closed without dropping the pending item.
+    mutable fr_full_v: |fst|::DescendingFrontier;
+    fr_full_v.visited[0u64] = 1u64;
+    fr_full_v.visited[1u64] = 2u64;
+    fr_full_v.visited[2u64] = 3u64;
+    fr_full_v.visited[3u64] = 4u64;
+    fr_full_v.visited[4u64] = 5u64;
+    fr_full_v.visited[5u64] = 6u64;
+    fr_full_v.visited[6u64] = 7u64;
+    fr_full_v.visited[7u64] = 8u64;
+    fr_full_v.visited[8u64] = 9u64;
+    fr_full_v.visited[9u64] = 10u64;
+    fr_full_v.visited[10u64] = 11u64;
+    fr_full_v.visited[11u64] = 12u64;
+    fr_full_v.visited[12u64] = 13u64;
+    fr_full_v.visited[13u64] = 14u64;
+    fr_full_v.visited[14u64] = 15u64;
+    fr_full_v.visited[15u64] = 16u64;
+    fr_full_v.visited_len = |fst|::FS_MAX_ROWS;
+    fr_full_v.pending[0u64] = |fst|::FrontierEntry { coord: 99u64, payload_mask: 7u64 };
+    fr_full_v.pending_len = 1u64;
+    let ovf_pop: |fst|::FrontierPop = |fst|::frontier_pop_first(@mutable fr_full_v);
+    assert_true(!ovf_pop.found && fr_full_v.pending_len == 1u64 && fr_full_v.visited_len == |fst|::FS_MAX_ROWS);
+
+    // stable_words_record fails closed on count overflow instead of saturating.
+    mutable sw: |fst|::FlatStableWords;
+    let key: |fst|::StableWordKey = |fst|::StableWordKey {
+        home_id: 3u64,
+        scalar_ty: 1u64,
+        has_mask: false,
+        mask_val: 0u64
+    };
+    assert_true(|fst|::stable_words_record(@mutable sw, key) == 0u64);
+    sw.counts[0u64] = 1000000u64;
+    assert_true(|fst|::stable_words_record(@mutable sw, key) == |fst|::FS_MAX_ROWS);
+    assert_true(sw.counts[0u64] == 1000000u64);
+
+    // Unsorted FlatIncomingTable and count overflow fail closed without mutating the table.
+    mutable inc_bad: |fst|::FlatIncomingTable;
+    inc_bad.rows[0u64] = |fst|::IncomingRow { block_id: 20u64, indegree: 1u64 };
+    inc_bad.rows[1u64] = |fst|::IncomingRow { block_id: 10u64, indegree: 1u64 };
+    inc_bad.len = 2u64;
+    assert_true(!|fst|::incoming_add_edge(@mutable inc_bad, 30u64));
+    assert_true(!|fst|::incoming_release_edge(@mutable inc_bad, 10u64));
+    assert_true(inc_bad.len == 2u64 && inc_bad.rows[1u64].indegree == 1u64);
+
+    mutable inc_ovf: |fst|::FlatIncomingTable;
+    assert_true(|fst|::incoming_add_edge(@mutable inc_ovf, 5u64));
+    inc_ovf.rows[0u64].indegree = 1000000u64;
+    assert_true(!|fst|::incoming_add_edge(@mutable inc_ovf, 5u64));
+    assert_true(inc_ovf.rows[0u64].indegree == 1000000u64);
+}
