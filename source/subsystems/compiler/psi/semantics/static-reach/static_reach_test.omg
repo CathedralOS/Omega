@@ -455,3 +455,48 @@ public machine test_validate_callback_arguments()
     let wrong_req_actuals: [|sr|::CallbackActualSpec; 1] = [|sr|::CallbackActualSpec { owner_machine: 1u64, parameter_slot: 0u64, requirement_id: 99u64, selected_machine: 2u64 }];
     require_true(|sr|::validate_callback_arguments(@dense_machines[..], 3u64, true, @catalog[..], 2u64, @wrong_req_actuals[..], 1u64) == |sr|::VALIDATE_ARGS_MISMATCHED_REQUIREMENT);
 }
+
+public machine test_substitute_and_derive_fail_closed()
+    satisfies StaticReachTests::run
+    crashes? Trap
+{
+    let pub_reach: [|sr|::ReachTerm; 1] = [|sr|::ReachTerm { concrete: 0u64, params: |sr|::bit_u64(0u64) }];
+    let pub_ops: [|sr|::OpTerm; 1] = [|sr|::OpTerm { concrete: false, params: |sr|::bit_u64(0u64) }];
+    let bad_selected: [|sr|::ReachArg; 1] = [|sr|::ReachArg { requirement: 0u64, selected: 99u64, nested_start: 0u64, nested_len: 0u64 }];
+
+    // Out-of-bounds arg.selected must widen to maximal ceiling instead of dropping the parameter.
+    let reach_oob: |sr|::ReachTerm = |sr|::substitute_reach(@pub_reach[..], pub_reach[0], @bad_selected[..], 0u64, 1u64);
+    require_true(reach_oob.concrete == |sr|::REACH_CEILING_MASK && reach_oob.params == |sr|::REACH_CEILING_MASK);
+    let op_oob: |sr|::OpTerm = |sr|::substitute_operational(@pub_ops[..], pub_ops[0], @bad_selected[..], 0u64, 1u64);
+    require_true(op_oob.concrete);
+
+    // Malformed args slice range must also widen conservatively.
+    let reach_bad_span: |sr|::ReachTerm = |sr|::substitute_reach(@pub_reach[..], pub_reach[0], @bad_selected[..], 5u64, 1u64);
+    require_true(reach_bad_span.concrete == |sr|::REACH_CEILING_MASK && reach_bad_span.params == |sr|::REACH_CEILING_MASK);
+    let op_bad_span: |sr|::OpTerm = |sr|::substitute_operational(@pub_ops[..], pub_ops[0], @bad_selected[..], 5u64, 1u64);
+    require_true(op_bad_span.concrete);
+
+    // Out-of-bounds callee in derive_static_reach must widen reach and operational axes conservatively.
+    let zero_r: |sr|::ReachTerm = |sr|::ReachTerm { concrete: 0u64, params: 0u64 };
+    let zero_op: |sr|::OpTerm = |sr|::OpTerm { concrete: false, params: 0u64 };
+    let machines: [|sr|::MachineStaticDesc; 1] = [|sr|::MachineStaticDesc { reach_fixed: false, op_fixed: false, init_reach: zero_r, init_suspend: zero_op, init_block: zero_op, init_trap: zero_op, init_abort: zero_op, init_diverge: zero_op, decl_suspend: |sr|::DECL_NONE, decl_block: |sr|::DECL_NONE, decl_trap: |sr|::DECL_NONE, decl_abort: |sr|::DECL_NONE, decl_diverge: |sr|::DECL_NONE, contrib_start: 0u64, contrib_len: 1u64 }];
+    let contribs: [|sr|::ContribDesc; 1] = [|sr|::ContribDesc { kind: |sr|::CONTRIB_CALL, callee: 42u64, fixed_reach: 0u64, fixed_op_mask: 0u32, args_start: 0u64, args_len: 0u64 }];
+    mutable out_reach: [|sr|::ReachTerm; 1] = [zero_r];
+    mutable out_suspend: [|sr|::OpTerm; 1] = [zero_op];
+    mutable out_block: [|sr|::OpTerm; 1] = [zero_op];
+    mutable out_trap: [|sr|::OpTerm; 1] = [zero_op];
+    mutable out_abort: [|sr|::OpTerm; 1] = [zero_op];
+    mutable out_diverge: [|sr|::OpTerm; 1] = [zero_op];
+    |sr|::derive_static_reach(
+        @machines[..],
+        @contribs[..],
+        @bad_selected[..],
+        @mutable out_reach[..],
+        @mutable out_suspend[..],
+        @mutable out_block[..],
+        @mutable out_trap[..],
+        @mutable out_abort[..],
+        @mutable out_diverge[..]
+    );
+    require_true(out_reach[0].concrete == |sr|::REACH_CEILING_MASK && out_suspend[0].concrete && out_block[0].concrete);
+}
