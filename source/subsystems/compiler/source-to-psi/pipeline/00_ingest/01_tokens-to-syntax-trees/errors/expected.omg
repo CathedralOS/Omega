@@ -29,6 +29,12 @@ public data DomainError [copy] {
     case SubjectBinder;
     case EmptyBody;
     case RetiredEstablished;
+    case UnknownClassification(name: |spans|::SyntaxSpan);
+    case DuplicateClassification;
+    case LateClassification;
+    case ExpectedBy;
+    case CleanupApplication;
+    case PolicyApplication;
     case ExpectedEnd;
 }
 
@@ -509,6 +515,11 @@ machine expected_name(
 ) -> @[u8] {
     match reason {
         Reason::Identifier -> "identifier",
+        Reason::Domain { issue } ->
+            match issue {
+                DomainError::ExpectedBy -> "`by`",
+                _ -> "token"
+            },
         Reason::Conformance { .. } -> "`satisfies`",
         Reason::Member { issue } ->
             match issue {
@@ -856,6 +867,17 @@ public machine error_message(
                         0,
                         "the `established by` domain clause is retired; use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or `access |layout|::IssuedByAny<N, [...]>;`"
                     ),
+                DomainError::UnknownClassification { name } -> {
+                    let start: u64 = |src|::append_bytes(out, 0, "unknown compiler-owned domain classification `");
+                    let end: u64 = append_name(source, name, start, out);
+                    |src|::append_bytes(out, end, "`; expected `ProgressProfile`")
+                },
+                DomainError::DuplicateClassification -> |src|::append_bytes(out, 0, "a domain may select at most one compiler-owned classification"),
+                DomainError::LateClassification ->
+                    |src|::append_bytes(out, 0, "a domain classification must appear immediately after the domain head, before `requires`"),
+                DomainError::ExpectedBy -> expected_token(source, error, out),
+                DomainError::CleanupApplication -> |src|::append_bytes(out, 0, "dropped by requires a complete static machine application"),
+                DomainError::PolicyApplication -> |src|::append_bytes(out, 0, "access requires a complete policy application"),
                 DomainError::ExpectedEnd -> |src|::append_bytes(out, 0, "expected `;` to end the domain declaration or an `access` clause")
             },
         Reason::Data { issue } -> data_message(source, issue, out),

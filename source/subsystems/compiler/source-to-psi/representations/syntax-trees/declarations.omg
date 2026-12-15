@@ -46,14 +46,23 @@ public data GenericParameterPage {
     type_count: u32;
 }
 
+public data DomainClassification [copy] {
+    case Absent;
+    case ProgressProfile;
+}
+
 // domains.rs exposes the carrier only for a fixed target. The normalized
 // name keeps the final segment's source span for diagnostics.
 public data DomainDefinition [copy] {
+    classification: DomainClassification;
     generics: GenericParameters;
     name: |ids|::Identifier;
     carrier: |ids|::Identifier;
     target_type: |spans|::PageHandle;
     index_arguments: |spans|::PageHandleSpan;
+    // Optional StaticMachineArgument::Name roots on the expression page.
+    cleanup_selection: |spans|::PageHandle;
+    access_policy: |spans|::PageHandle;
     // Each written requires clause has at least one entry in the file's ClausePage.
     requires_facts: |spans|::PageHandleSpan;
     is_public: bool;

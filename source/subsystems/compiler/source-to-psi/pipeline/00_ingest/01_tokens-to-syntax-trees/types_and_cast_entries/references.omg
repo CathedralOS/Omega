@@ -18,6 +18,7 @@ use static_names.omg as names;
 use arguments.omg as args;
 use casts.omg;
 use {source_parser_expressions}/membership.omg;
+use {source_parser_expressions}/paths.omg;
 
 const APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
 const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
@@ -90,11 +91,27 @@ data CallFallback [copy] {
     case Bracket(probe: Probe);
 }
 
+// Suspended lists resume either a call or a declaration selection.
+// Both own the same operand grammar and bracket retry.
+data StaticTarget [copy] {
+    case Call(call: |expressions|::StaticTypeCall);
+    case Symbol(path: |spans|::PageHandleSpan, separator: |input|::ParserCursor, operand: |generic|::TypeOperand);
+}
+
+machine static_operand(
+    target: StaticTarget
+) -> |generic|::TypeOperand {
+    match target {
+        StaticTarget::Call { call } -> call.operand,
+        StaticTarget::Symbol { operand,.. } -> operand
+    }
+}
+
 data TypeFrame [copy] {
     case Constant(probe: Probe);
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
-    case StaticType(base: u64, call: |expressions|::StaticTypeCall, fallback: CallFallback);
+    case StaticType(base: u64, target: StaticTarget, fallback: CallFallback);
     case ZeroValue(base: u64, level: u64);
     case AppliedRequirement(base: u64, level: u64, head_end: u64, target: |ids|::Identifier, after_member: |input|::ParserCursor);
     case Borrow(access: u8, lifetime: |ids|::Identifier, allows_some: bool);
@@ -111,6 +128,7 @@ data Step [copy] {
     case Cast(action: |casts|::Action);
     case Domain(base: |spans|::PageHandle, first: u64, rest: |input|::ParserCursor);
     case Enter(frame: TypeFrame, rest: |input|::ParserCursor);
+    case Static(target: StaticTarget);
     case Selection(post_check: |args|::NamedPostCheck, position: |generic|::SelectionPosition);
     case Emit(node: |types|::TypeReferenceNode, rest: |input|::ParserCursor);
     case Stop(result: TypeResult);
@@ -680,20 +698,10 @@ machine unwind(
                     }
             }
         },
-        TypeFrame::StaticType { base, call,.. } -> {
+        TypeFrame::StaticType { base, target,.. } -> {
             expressions.base = base;
-            Step::Expression {
-                next: |expressions|::resume_static_operand(
-                    source,
-                    stream,
-                    @mutable tables.expressions,
-                    expressions,
-                    call,
-                    |values|::StaticMachineArgument::TypeReference { type_reference: current },
-                    current.generation,
-                    cursor
-                )
-            }
+            let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::TypeReference { type_reference: current };
+            resume_operand(source, stream, @mutable tables.expressions, expressions, target, argument, current.generation, cursor)
         },
         TypeFrame::ZeroValue { base, level } -> {
             expressions.base = base;
@@ -884,6 +892,109 @@ public machine parse_domain_argument_handles(
     }
 }
 
+// declarations/domains.rs::parse_static_selection. A declaration owns
+// one path with an optional application, never an invocation or a suffix.
+public machine parse_static_selection(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> TypeResult {
+    parse(source, stream, cursor, generation, Start::Symbol, tables)
+}
+
+machine begin_symbol(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable |generic|::Pending
+) -> Step {
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
+        |paths|::PathResult::Expected { expected as code, site } -> expected(site, code),
+        |paths|::PathResult::Full -> Step::Stop { result: TypeResult::Incomplete },
+        |paths|::PathResult::Parsed { members, rest,.. } -> {
+            let result: |generic|::Result = match |input|::cursor_code(stream, rest) == LESS {
+                true -> |generic|::parse_static_argument_list(source, stream, rest, generation, pending, table, |generic|::SelectionPosition::Declaration, true),
+                false -> |generic|::Result::Uninvoked {
+                        application: |values|::StaticSymbolApplication { .. },
+                        after: rest,
+                        end: 0
+                    }
+            };
+            symbol_step(table, generation, members, rest, result)
+        }
+    }
+}
+
+machine invalid_arguments(
+    separator: |input|::ParserCursor
+) -> Step {
+    Step::Stop {
+        result: TypeResult::Refused {
+            error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
+            site: separator
+        }
+    }
+}
+
+machine symbol_step(
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    path: |spans|::PageHandleSpan,
+    separator: |input|::ParserCursor,
+    result: |generic|::Result
+) -> Step {
+    transition result {
+        |generic|::Result::Uninvoked { application, after,.. } -> {
+            let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: path, application: application };
+            let handle: |spans|::PageHandle = |values|::insert_static_argument(table, generation, root);
+            transition handle.arena_index == 0 {
+                true -> Step::Stop { result: TypeResult::Incomplete },
+                false -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: after } }
+            }
+        },
+        |generic|::Result::TypeArgument { operand } -> Step::Static {
+                target: StaticTarget::Symbol { path: path, separator: separator, operand: operand }
+            },
+        |generic|::Result::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
+        _ -> invalid_arguments(separator)
+    }
+}
+
+machine resume_operand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    expressions: @mutable |expressions|::ExpressionStack,
+    target: StaticTarget,
+    argument: |values|::StaticMachineArgument,
+    generation: u32,
+    rest: |input|::ParserCursor
+) -> Step {
+    transition target {
+        StaticTarget::Call { call } ->
+            Step::Expression {
+                next: |expressions|::resume_static_operand(source, stream, table, expressions, call, argument, generation, rest)
+            },
+        StaticTarget::Symbol { path, separator, operand } -> {
+            let next: |generic|::Result = |generic|::finish_operand(
+                source,
+                stream,
+                @mutable expressions.static_lists,
+                table,
+                operand,
+                argument,
+                generation,
+                rest
+            );
+            symbol_step(table, generation, path, separator, next)
+        }
+    }
+}
+
 public machine parse_type_reference_handle(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -928,6 +1039,7 @@ public machine expression_result(
 }
 
 data Start [copy] {
+    case Symbol;
     case Type(position: TypePosition);
     case Expression(goal: |expressions|::Goal);
 }
@@ -1025,6 +1137,7 @@ machine parse(
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
     let values_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
     let first: Step = match start {
+        Start::Symbol -> begin_symbol(source, stream, cursor, generation, @mutable tables.expressions, @mutable stack.expressions.static_lists),
         Start::Type { position } ->
             match position {
                 TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
@@ -1148,24 +1261,13 @@ machine finish_call_value(
                         |values|::ExpressionNode::Integer { value, digits,.. } -> {
                             let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits };
                             transition stack.frames[depth - 1] {
-                                TypeFrame::StaticType { base, call,.. } -> {
+                                TypeFrame::StaticType { base, target,.. } -> {
                                     mutable after: |input|::ParserCursor = rest;
                                     after.constant_position = probe.cursor.constant_position;
                                     rewind_probe(stack, tables, probe);
                                     stack.depth = depth - 1;
                                     stack.expressions.base = base;
-                                    Step::Expression {
-                                        next: |expressions|::resume_static_operand(
-                                            source,
-                                            stream,
-                                            @mutable tables.expressions,
-                                            @mutable stack.expressions,
-                                            call,
-                                            argument,
-                                            generation,
-                                            after
-                                        )
-                                    }
+                                    resume_operand(source, stream, @mutable tables.expressions, @mutable stack.expressions, target, argument, generation, after)
                                 },
                                 _ -> Step::Stop { result: TypeResult::Incomplete }
                             }
@@ -1384,25 +1486,7 @@ machine advance_type(
                     }
                 },
                 |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
-                |expressions|::Step::StaticType { call } -> {
-                    let base: u64 = stack.expressions.base;
-                    transition call.depth < stack.expressions.frames.length {
-                        false -> Step::Stop { result: TypeResult::Incomplete },
-                        true -> {
-                            stack.expressions.base = call.depth + 1;
-                            let fallback: CallFallback = match |input|::cursor_code(stream, call.operand.cursor) == |input|::PUNCT_LEFT_BRACKET {
-                                true -> CallFallback::Bracket {
-                                        probe: begin_probe(stack, tables, Embedded::CallValue, call.operand.cursor)
-                                    },
-                                false -> CallFallback::None
-                            };
-                            Step::Enter {
-                                frame: TypeFrame::StaticType { base: base, call: call, fallback: fallback },
-                                rest: call.operand.cursor
-                            }
-                        }
-                    }
-                },
+                |expressions|::Step::StaticType { call } -> Step::Static { target: StaticTarget::Call { call: call } },
                 |expressions|::Step::ZeroValue { cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level < stack.expressions.frames.length {
@@ -1453,6 +1537,30 @@ machine advance_type(
                     }
             }
         },
+        Step::Static { target } -> {
+            let base: u64 = stack.expressions.base;
+            let level: u64 = match target {
+                StaticTarget::Call { call } -> call.depth,
+                StaticTarget::Symbol { .. } -> base
+            };
+            let operand: |generic|::TypeOperand = static_operand(target);
+            transition level < stack.expressions.frames.length {
+                false -> Step::Stop { result: TypeResult::Incomplete },
+                true -> {
+                    stack.expressions.base = level + 1;
+                    let fallback: CallFallback = match |input|::cursor_code(stream, operand.cursor) == |input|::PUNCT_LEFT_BRACKET {
+                        true -> CallFallback::Bracket {
+                                probe: begin_probe(stack, tables, Embedded::CallValue, operand.cursor)
+                            },
+                        false -> CallFallback::None
+                    };
+                    Step::Enter {
+                        frame: TypeFrame::StaticType { base: base, target: target, fallback: fallback },
+                        rest: operand.cursor
+                    }
+                }
+            }
+        },
         Step::Evaluate { request, cursor } -> evaluate(stack, tables, request, cursor),
         Step::Cast { action } -> cast_step(stream, generation, tables, stack, action),
         Step::Domain { base, first, rest } -> next_domain_constraint(stream, rest, base, first, @mutable tables.type_references, @mutable stack.pending),
@@ -1488,8 +1596,9 @@ machine advance_type(
                             }
                         },
                         TypeFrame::SelectedReceiver { .. } -> begin_requirement_type(source, stream, rest, generation, @mutable tables.type_references, start),
-                        TypeFrame::StaticType { call,.. } -> {
-                            transition call.operand.as_value {
+                        TypeFrame::StaticType { target,.. } -> {
+                            let operand: |generic|::TypeOperand = static_operand(target);
+                            transition operand.as_value {
                                 true -> Step::Evaluate { request: Embedded::CallValue, cursor: rest },
                                 false -> enter_type(source, stream, rest, generation, tables, start, false)
                             }
@@ -1601,12 +1710,12 @@ machine run(
                 true -> {
                     let pending: TypeFrame = stack.frames[depth - 1];
                     let next: Step = match pending {
-                        TypeFrame::StaticType { base, call, fallback } -> {
+                        TypeFrame::StaticType { base, target, fallback } -> {
                             match fallback {
                                 CallFallback::Bracket { probe } -> {
                                     // Retry once. Keep the enclosing call beneath the
                                     // expression probe so a value resumes the same list.
-                                    let parent: TypeFrame = TypeFrame::StaticType { base: base, call: call, fallback: CallFallback::None };
+                                    let parent: TypeFrame = TypeFrame::StaticType { base: base, target: target, fallback: CallFallback::None };
                                     let start: |input|::ParserCursor = probe.cursor;
                                     rewind_probe(stack, tables, probe);
                                     stack.frames[depth - 1] = parent;
@@ -1615,14 +1724,15 @@ machine run(
                                 CallFallback::None -> {
                                     // The explicit list is a probe. Report a rejected operand
                                     // at the original separator, as for an invalid name list.
-                                    let separator: |input|::ParserCursor = call.separator;
                                     stack.depth = depth - 1;
                                     stack.expressions.base = base;
-                                    Step::Stop {
-                                        result: TypeResult::Refused {
-                                            error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
-                                            site: separator
-                                        }
+                                    match target {
+                                        StaticTarget::Call { call } -> invalid_arguments(call.separator),
+                                        StaticTarget::Symbol { separator, operand,.. } ->
+                                            match operand.as_value {
+                                                true -> invalid_arguments(separator),
+                                                false -> step
+                                            }
                                     }
                                 }
                             }
