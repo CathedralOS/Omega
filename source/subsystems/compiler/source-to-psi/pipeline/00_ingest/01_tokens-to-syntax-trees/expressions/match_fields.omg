@@ -168,34 +168,61 @@ public machine publish(
     let head: |rel|::PageHandle = frame.decomposition.head;
     let end: u64 = pending.used;
     let base: u32 = table.match_field_count;
-    transition first <= end && end <= pending.items.length && end - first <= 4294967295u64 - (base as u64) {
+    let used: u64 = base as u64;
+    transition first <= end && end <= pending.items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used
+            && end - first <= 4294967295u64 - used {
         false -> false,
         true -> {
+            let expression_count: u64 = table.count;
+            let bound: u64 = bindings.bound;
+            let duplicate: |tokens|::TokenSpan = frame.duplicate;
             let saved: |rel|::PageHandle = |arms|::save_subject(table, frame.subjects.start, head);
-            frame.decomposition.fields = |values|::appended_span(base, head.generation, end - first);
-            pending.used = first;
-            saved.arena_index != 0 && copy_fields(source, table, bindings, frame, saved, @pending.items[first..end])
+            transition saved.arena_index != 0 && copy_fields(
+                    source,
+                    @mutable table.match_fields[used..],
+                    bindings,
+                    frame,
+                    saved,
+                    base,
+                    @pending.items[first..end]
+                ) {
+                false -> {
+                    // Only the unused page suffix was written. Discard the
+                    // saved subject and any names introduced by this suffix.
+                    table.count = expression_count;
+                    bindings.bound = bound;
+                    frame.duplicate = duplicate;
+                    false
+                },
+                true -> {
+                    frame.decomposition.fields = |values|::appended_span(base, head.generation, end - first);
+                    table.match_field_count = (used + (end - first)) as u32;
+                    pending.used = first;
+                    true
+                }
+            }
         }
     }
 }
 
 machine copy_fields(
     source: @[u8],
-    table: @mutable |values|::ExpressionTable,
+    output: @mutable [|values|::TableMatchField],
     bindings: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
     saved: |rel|::PageHandle,
+    base: u32,
     items: @[|values|::TableMatchField]
 ) -> bool
+    requires items.length <= output.length
     terminates by items.length
 {
-    let index: u32 = table.match_field_count;
     transition {
         items.length == 0 -> true,
-        (index as u64) >= table.match_fields.length || index == 4294967295u32 -> false,
+        base == 4294967295u32 -> false,
         _ -> {
-            table.match_fields[index as u64] = items[0];
-            table.match_field_count = index + 1u32;
+            let member_id: u32 = base + 1u32;
+            output[0] = items[0];
             let action: |values|::MatchFieldAction = items[0].action;
             let ok: bool = match action {
                 |values|::MatchFieldAction::Bind { binding } -> {
@@ -205,14 +232,14 @@ machine copy_fields(
                         bindings,
                         frame,
                         saved,
-                        index + 1u32,
+                        member_id,
                         |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
                     )
                 },
                 _ -> true
             };
             transition ok {
-                true -> copy_fields(source, table, bindings, frame, saved, @items[1..]),
+                true -> copy_fields(source, @mutable output[1..], bindings, frame, saved, member_id, @items[1..]),
                 false -> false
             }
         }
