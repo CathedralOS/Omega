@@ -1691,6 +1691,27 @@ machine compile_blk_end(
     }
 }
 
+// Follow the result through nested matches. A value destined for a
+// local initializer has no obligation to satisfy the machine guarantee.
+machine match_returns(
+    st: @|acor|::CompilerState,
+    depth: u64
+) -> bool
+    terminates by depth
+{
+    transition depth > 0 && depth <= |acor|::MAX_BLKS {
+        true -> {
+            let k: u64 = st.blk_k[depth - 1];
+            transition {
+                k == MACHINE_BODY || (k >= GUARD_ARM && k <= LAST_ARM) -> true,
+                k == MATCH_TRUE || k == MATCH_FALSE || k == MATCH_INTEGER || k == MATCH_ELSE -> match_returns(st, depth - 1),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
 machine compile_blk_pop(
     st: @mutable |acor|::CompilerState,
     idx: u64,
@@ -1713,6 +1734,12 @@ machine compile_blk_pop(
                 _ -> p2
             };
             check_match_result(st, slot);
+            // The fallback reaches the enclosing check. The first value
+            // is lost at the join, so check it here before the fallback.
+            match st.err == 0 && st.guarantee_start != 0 && k != MATCH_ELSE && slot != 0 && match_returns(st, idx) {
+                true -> |acor|::check_byte_return(st),
+                _ -> {}
+            };
         },
         _ -> {}
     };

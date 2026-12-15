@@ -1172,6 +1172,39 @@ def verify_byte_guarantees(binary: Path, gen2: Path) -> None:
         value = 255 if body == "255" else 40 if body.endswith(" 40") else 42
         check_resolution(binary, gen2, packet, status, value if not status else None, source)
 
+    # The first match arm can violate a promise even when the fallback
+    # satisfies it. A match feeding a local binding is not a return.
+    for body, status in (
+        ("match true { true -> { 43 }, _ -> { 42 } }", 247),
+        ("match false { true -> 43, _ -> 42 }", 247),
+        ("match true { false -> 43, _ -> 42 }", 247),
+        ("match true { true -> 42, _ -> 43 }", 247),
+        ("match true { true -> 41 + 2, _ -> 42 }", 247),
+        ("match false { true -> 1, _ -> 42 }", 0),
+        ("match true { true -> { match false { true -> 43, _ -> 42 } }, _ -> 42 }", 247),
+        ("match true { true -> 42, _ -> { match true { true -> 43, _ -> 42 } } }", 247),
+        ("transition true { true -> { match false { true -> 43, _ -> 42 } }, _ -> 42 }", 247),
+        ("let x: u8 = match true { true -> 43, _ -> 44 }; 42", 0),
+        ("let x: u8 = match true { true -> { match true { true -> 43, _ -> 44 } }, _ -> 45 }; 42", 0),
+        ("let x: u8 = match false { true -> 45, _ -> { match false { true -> 43, _ -> 44 } } }; 42", 0),
+        ("match true { true -> { let x: u8 = 43; }, _ -> {} }; 42", 0),
+        ("match true { true -> { let x: u8 = match true { true -> 43, _ -> 44 }; 42 }, _ -> 41 }", 0),
+    ):
+        source = f"machine main() -> u8 ensures result <= 42 {{ {body} }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
+
+    for body, status in (
+        ("match 7u8 { |api|::N -> 43, _ -> 42 }", 247),
+        ("match 7u8 { |api|::N -> { match false { true -> 43, _ -> 42 } }, _ -> 42 }", 247),
+        ("match 7u8 { |api|::N -> 42, _ -> 1 }", 0),
+        ("let a: u8 = match 7u8 { |api|::N -> { match true { true -> 43, _ -> 44 } }, _ -> 43 }; 42", 0),
+    ):
+        source = f"use api.omg; machine main() -> u8 ensures result <= 42 {{ {body} }}"
+        units = [(0, "main.omg", source.encode()), (0, "api.omg", b"const N: u8 = 7;")]
+        packet = encode_packet([("app", 0)], [], units, 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
+
 
 def verify_file_constants(native: Path, rebuilt: Path) -> None:
     """Keep private and public constants attached to their declaring files."""
