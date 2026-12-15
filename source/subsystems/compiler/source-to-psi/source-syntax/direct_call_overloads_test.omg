@@ -269,6 +269,27 @@ public machine test_boundary_requirement_retains_its_argument_and_result()
     check(workspace.lowered.machine_count == 1);
 }
 
+public machine test_boundary_calls_preserve_record_results_in_psi()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Ticket { code: u64; } boundary trait Device { machine issue(index: u64) -> Ticket reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { let t: Ticket = Device::issue(index); t.code }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.boundary_machine_count == 1 && publication.input.service_count == 1);
+    check(publication.input.struct_op_result_count == 1 && publication.input.struct_op_count == 2);
+    check(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
+    check(publication.input.struct_op_results[0].place_id == publication.input.struct_ops[1].id_a);
+}
+
 public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

@@ -2119,7 +2119,7 @@ machine publish_selected(
                             false -> state.next_value_id
                         };
                         let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
-                        let unsupported: bool = (!unit && !is_value_scalar(carrier)) || (opcode == |lowered_ir|::OP_BOUNDARY_CALL && result_shape.storage != 0);
+                        let unsupported: bool = !unit && !is_value_scalar(carrier);
                         let emitted: |call_arguments|::Emitted = match {
                             unsupported -> |call_arguments|::Emitted { .. },
                             opcode == |lowered_ir|::OP_CALL ->
@@ -2137,23 +2137,21 @@ machine publish_selected(
                                     @mutable workspace.input
                                 ),
                             _ ->
-                                |call_arguments|::Emitted {
-                                    ok: |boundary_calls|::emit(
-                                        resolved,
-                                        typed,
-                                        program,
-                                        inst_slot,
-                                        state.next_op_id,
-                                        output,
-                                        @workspace.val_remap[..],
-                                        @workspace.val_types[..],
-                                        @workspace.value_places[..],
-                                        @verdict.moved_into_argument[..],
-                                        @mutable workspace.boundaries,
-                                        @mutable workspace.input
-                                    ),
-                                    ..
-                                }
+                                |boundary_calls|::emit(
+                                    resolved,
+                                    typed,
+                                    program,
+                                    inst_slot,
+                                    state.next_op_id,
+                                    output,
+                                    result_shape,
+                                    @workspace.val_remap[..],
+                                    @workspace.val_types[..],
+                                    @workspace.value_places[..],
+                                    @verdict.moved_into_argument[..],
+                                    @mutable workspace.boundaries,
+                                    @mutable workspace.input
+                                )
                         };
                         transition {
                             unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),

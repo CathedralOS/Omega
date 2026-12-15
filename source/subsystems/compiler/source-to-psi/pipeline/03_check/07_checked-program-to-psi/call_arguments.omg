@@ -201,17 +201,22 @@ public machine finish(
     start: u64,
     op: u64,
     id: u64,
-    result: |scalar|::ScalarValue
-) -> bool {
+    result: |scalar|::ScalarValue,
+    storage_id: u64
+) -> Emitted {
     let target: u64 = input.op_count;
     let index: u64 = input.struct_op_count;
     let count: u64 = input.struct_arg_count -| rows.first_struct;
     let unit: bool = result.id == 0;
     let boundary: bool = rows.formals in Formals::Requirement;
     transition {
-        id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> false,
-        rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > 16 -> false,
-        (boundary || count != 0) && index >= input.struct_ops.length -> false,
+        id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> Emitted { .. },
+        rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > 16 -> Emitted { .. },
+        (boundary || count != 0) && index >= input.struct_ops.length -> Emitted { .. },
+        storage_id != 0 -> {
+            let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct, boundary);
+            Emitted { ok: place != 0, place: place }
+        },
         _ -> {
             mutable call: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
                 id: op,
@@ -256,7 +261,7 @@ public machine finish(
             };
             input.ops[target] = call;
             input.op_count = target + 1;
-            true
+            Emitted { ok: true, .. }
         }
     }
 }
@@ -304,11 +309,7 @@ public machine direct(
             transition {
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
                 !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
-                storage_id == 0 -> Emitted { ok: finish(input, rows, start, op, id, result), .. },
-                _ -> {
-                    let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct);
-                    Emitted { ok: place != 0, place: place }
-                }
+                _ -> finish(input, rows, start, op, id, result, storage_id)
             }
         }
     }

@@ -2162,6 +2162,59 @@ machine record_pair(
     borrow
 }
 
+public machine test_boundary_calls_bind_each_structural_result_to_its_own_home(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    let borrow: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_MUTABLE);
+    let ty: u32 = |typed_table|::type_data_a(@typed.pool, borrow);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "Factory");
+    require_ok(owner > 0 && (owner as u64) <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let app: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "make", first, ty);
+    require_ok(app > 0 && |lowered_ir|::append_arg(@mutable program, 3));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, ty, app, 0, 1);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_BOUNDARY_CALL, ty, app, 0, 1);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(publication.result.ok && publication.result.written > 0);
+    require_ok(|closed_module|::closed_requires_host_trust(@publication.closed_module) && !publication.closed_module.prep_ok);
+    require_ok(bufs.workspace.input.boundary_machine_count == 1 && bufs.workspace.input.struct_op_result_count == 2);
+    let outcome: |calling|::BoundaryCallResultWire = bufs.workspace.input.boundary_machines[0].result;
+    require_ok(outcome.tag == |declaration|::CALL_RESULT_STRUCTURAL && outcome.structural_type == bufs.workspace.input.struct_op_results[0].structural_type);
+    require_ok(outcome.multiplicity == bufs.workspace.input.struct_op_results[1].multiplicity);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_BOUNDARY_CALL && bufs.workspace.input.struct_ops[1].id_a == 1);
+    require_ok(bufs.workspace.val_remap[3] == 0 && bufs.workspace.val_remap[4] == 0);
+    require_ok(bufs.workspace.value_places[3].id != 0 && bufs.workspace.value_places[3].id != bufs.workspace.value_places[4].id);
+    bufs.workspace.input.struct_ops[1].result_idx = 0;
+    require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.second_bytes[..]).ok);
+    bufs.workspace.input.struct_ops[1].result_idx = 1;
+    bufs.workspace.input.boundary_machines[0].result.structural_type = match outcome.structural_type == 1 {
+        true -> 2,
+        false -> 1
+    };
+    require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.second_bytes[..]).ok);
+}
+
 public machine test_owned_record_arguments_preserve_boundary_access(
     bufs: @mutable CanonicalPsiartTestBufs
 )
