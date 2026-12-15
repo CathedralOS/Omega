@@ -621,14 +621,17 @@ impl Corpus {
         let mut nontrivial = 0;
         let mut missed = 0;
         let mut affine_comparisons = 0;
+        let mut subtraction_pairs = 0;
         let mut cover_counts = [(0usize, 0usize); 8];
         let mut widths = [(0usize, 0usize); 4];
         let mut peak_rows = 0;
         for group in self.visits.chunk_by(|left, right| left.key == right.key) {
             let key = &group[0].key;
             let mut graph = graph(key);
-            affine_comparisons += identity::check(&graph, arch)
+            let (comparisons, pairs) = identity::check(&graph, arch)
                 .unwrap_or_else(|reason| panic!("{arch} {reason}: {key}"));
+            affine_comparisons += comparisons;
+            subtraction_pairs += pairs * group.len();
             let alternative = graph.classes.iter().any(|choices| choices.len() > 1);
             nontrivial += usize::from(alternative);
             let best = solve(&graph, 100_000);
@@ -724,7 +727,9 @@ impl Corpus {
             "DAG width {arch} choices (keys,visits) independent={:?} forest={:?} two={:?} unsupported={:?} peak_rows={peak_rows}",
             widths[0], widths[1], widths[2], widths[3]
         );
-        eprintln!("DAG identity {arch} affine_comparisons={affine_comparisons}");
+        eprintln!(
+            "DAG identity {arch} affine_comparisons={affine_comparisons} subtraction_pairs={subtraction_pairs}"
+        );
         report.finish(&format!("proposal {arch}"), self.uncaptured, enforce);
         regions.finish(&format!("relaxed {arch}"), self.uncaptured, false);
         certified.finish(&format!("region {arch}"), self.uncaptured, enforce);

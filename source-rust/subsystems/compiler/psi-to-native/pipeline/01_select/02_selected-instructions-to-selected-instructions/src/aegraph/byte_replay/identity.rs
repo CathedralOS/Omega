@@ -224,7 +224,20 @@ fn immediate(
     Ok(Some(Affine::new(constants, *source, factor, offset)))
 }
 
-pub(super) fn check(graph: &Graph, arch: &str) -> Result<usize, &'static str> {
+// Derive the expected pair from the register subtraction. Looking only
+// at immediates that survived serialization would miss a deleted choice.
+fn paired_magnitude(arch: &str, magnitude: u64) -> bool {
+    match arch {
+        "x86_64" => (1..=0x7fff_ffff).contains(&magnitude),
+        "arm64" => {
+            (1..=4095).contains(&magnitude)
+                || (magnitude & 4095 == 0 && (1..=4095).contains(&(magnitude >> 12)))
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn check(graph: &Graph, arch: &str) -> Result<(usize, usize), &'static str> {
     let mut constants = vec![None; graph.classes.len()];
     for (choices, slot) in graph.classes.iter().zip(&mut constants) {
         for choice in choices {
@@ -236,12 +249,43 @@ pub(super) fn check(graph: &Graph, arch: &str) -> Result<usize, &'static str> {
         }
     }
     let mut compared = 0;
+    let mut pairs = 0;
+    let mut available = Vec::new();
     let mut expressions = Vec::new();
     for choices in &graph.classes {
         expressions.clear();
+        available.clear();
+        for choice in choices {
+            if let [source] = choice.children.as_slice()
+                && choice.bytes.is_some()
+                && (opcode(choice).starts_with("AddImm(") || opcode(choice).starts_with("SubImm("))
+            {
+                available.push((*source, opcode(choice)));
+            }
+        }
+        available.sort_unstable();
         for choice in choices {
             if let Some(affine) = expression(choice, &constants, arch)? {
                 expressions.push(affine);
+                if opcode(choice) == "Sub(_,_)"
+                    && let [source, literal] = choice.children.as_slice()
+                    && constants[*source].is_none()
+                    && let Some(magnitude) = constants[*literal]
+                    && paired_magnitude(arch, magnitude)
+                {
+                    for required in [
+                        format!("SubImm(_,{magnitude})"),
+                        format!("AddImm(_,-{magnitude})"),
+                    ] {
+                        if available
+                            .binary_search(&(*source, required.as_str()))
+                            .is_err()
+                        {
+                            return Err("missing subtraction alternative for original source");
+                        }
+                    }
+                    pairs += 1;
+                }
             }
         }
         // Different sources can be related through another class. No claim
@@ -256,13 +300,44 @@ pub(super) fn check(graph: &Graph, arch: &str) -> Result<usize, &'static str> {
             }
         }
     }
-    Ok(compared)
+    Ok((compared, pairs))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::graph;
     use super::check;
+
+    #[test]
+    fn removing_a_subtraction_choice_cannot_improve_the_score() {
+        for (arch, magnitude, eligible) in [
+            ("x86_64", 1u64, true),
+            ("x86_64", 2147483647, true),
+            ("x86_64", 2147483648, false),
+            ("arm64", 0, false),
+            ("arm64", 4095, true),
+            ("arm64", 4096, true),
+            ("arm64", 4097, false),
+            ("arm64", 4095 << 12, true),
+            ("arm64", 4096 << 12, false),
+        ] {
+            let inspect = |forms: &str| {
+                let key =
+                    format!("0 Sub(_,_)~1@4,1,2{forms}|input~0@0|Const({magnitude})~1@4|input~0@0");
+                check(&graph(&key), arch)
+            };
+            assert_eq!(inspect("").is_err(), eligible);
+            if eligible {
+                let add = format!(";AddImm(_,-{magnitude})~1@4,1");
+                let subtract = format!(";SubImm(_,{magnitude})~1@4,1");
+                assert_eq!(inspect(&format!("{add}{subtract}")).unwrap().1, 1);
+                assert!(inspect(&add).is_err());
+                assert!(inspect(&subtract).is_err());
+                assert!(inspect(&format!("{subtract}{}", add.replace("@4,1", "@4,3"))).is_err());
+                assert!(inspect(&format!("{add}{}", subtract.replace("@4,1", "@?,1"))).is_err());
+            }
+        }
+    }
 
     #[test]
     fn conflicting_literals_are_not_a_choice_even_when_both_cost_five_bytes() {
@@ -292,7 +367,7 @@ mod tests {
     #[test]
     fn check_shifted_operation_shape_price_and_product_coefficient() {
         let correct = "0 Mul(_,_)~3@4,1,2;ShiftedAlu{op:Subtract,dir:Left,lhs:_,rhs:_,shift:3}~1@4,1,1|input~0@0|Const(18446744073709551609)~1@4";
-        assert_eq!(check(&graph(correct), "arm64"), Ok(1));
+        assert_eq!(check(&graph(correct), "arm64"), Ok((1, 0)));
         assert!(check(&graph(correct), "x86_64").is_err());
         for (field, wrong) in [
             ("Subtract", "Add"),
