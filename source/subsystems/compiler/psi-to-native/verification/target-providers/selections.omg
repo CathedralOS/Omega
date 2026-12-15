@@ -211,6 +211,8 @@ machine receiver_has_req(
     }
 }
 
+const EXPECTED_APP_NOT_FOUND: u64 = 18446744073709551615u64;
+
 machine find_declaring_receiver_app_loop(
     receivers: @[|si|::ReceiverApplicationSpec],
     receiver_reqs: @[u64],
@@ -244,7 +246,7 @@ machine find_declaring_receiver_app_loop(
         _ ->
             match found {
                 true -> best_app,
-                _ -> 0u64
+                _ -> EXPECTED_APP_NOT_FOUND
             }
     }
 }
@@ -460,7 +462,7 @@ machine resolve_expected_app(
     req_id: u64
 ) -> u64 {
     transition plan.receivers_start > receivers.length || plan.receivers_len > receivers.length - plan.receivers_start {
-        true -> 0u64,
+        true -> EXPECTED_APP_NOT_FOUND,
         _ -> find_declaring_receiver_app_loop(receivers, receiver_reqs, plan.receivers_start, plan.receivers_len, req_id, 0u64, false, 0u64)
     }
 }
@@ -508,7 +510,10 @@ machine project_plan_rows_loop(
                 _ -> {
                     let expected_app: u64 = resolve_expected_app(plan, receivers, receiver_reqs, row.declared_requirement_identity);
                     let p_start: u64 = $out_pos_count;
-                    let m_st: u8 = match_row_candidates_loop(plan, row, expected_app, candidates, 0u64, p_start, out_positions, out_pos_count);
+                    let m_st: u8 = match expected_app == EXPECTED_APP_NOT_FOUND {
+                        true -> SEL_OK,
+                        _ -> match_row_candidates_loop(plan, row, expected_app, candidates, 0u64, p_start, out_positions, out_pos_count)
+                    };
                     transition m_st != SEL_OK {
                         true -> m_st,
                         _ -> {
@@ -587,7 +592,8 @@ public machine selected_provider_candidate_rows(
     transition !plan.has_provider_declaration || plan.provider_declaration_id == 0u64 {
         true -> SEL_ERR_NO_SELECTING_DECL,
         _ -> {
-            transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
+            transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start || plan.receivers_start > receivers.length
+                    || plan.receivers_len > receivers.length - plan.receivers_start {
                 true -> SEL_ERR_CAPACITY,
                 _ ->
                     project_plan_rows_loop(
@@ -910,85 +916,90 @@ machine selected_checked_invocation_rows_loop(
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
-            let has_checked: bool = plan_has_checked_adapter(plan, rows);
-            transition !has_checked {
-                true ->
-                    selected_checked_invocation_rows_loop(
-                        plans,
-                        rows,
-                        receivers,
-                        receiver_reqs,
-                        candidates,
-                        req_groups,
-                        req_instances,
-                        callables,
-                        headers,
-                        pi + 1u64,
-                        scratch,
-                        out_inv_rows,
-                        out_inv_row_count,
-                        out_cands,
-                        out_cand_count
-                    ),
+            transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
+                true -> SEL_ERR_CAPACITY,
                 _ -> {
-                    mutable proj_row_count: u64 = 0u64;
-                    mutable proj_pos_count: u64 = 0u64;
-                    let proj_st: u8 = selected_provider_candidate_rows(
-                        plan,
-                        rows,
-                        receivers,
-                        receiver_reqs,
-                        candidates,
-                        req_groups,
-                        req_instances,
-                        @mutable scratch.proj_rows[..],
-                        @mutable proj_row_count,
-                        @mutable scratch.proj_positions[..],
-                        @mutable proj_pos_count
-                    );
-                    transition proj_st != SEL_OK {
-                        true -> proj_st,
+                    let has_checked: bool = plan_has_checked_adapter(plan, rows);
+                    transition !has_checked {
+                        true ->
+                            selected_checked_invocation_rows_loop(
+                                plans,
+                                rows,
+                                receivers,
+                                receiver_reqs,
+                                candidates,
+                                req_groups,
+                                req_instances,
+                                callables,
+                                headers,
+                                pi + 1u64,
+                                scratch,
+                                out_inv_rows,
+                                out_inv_row_count,
+                                out_cands,
+                                out_cand_count
+                            ),
                         _ -> {
-                            transition proj_row_count > scratch.proj_rows.length {
-                                true -> SEL_ERR_CAPACITY,
+                            mutable proj_row_count: u64 = 0u64;
+                            mutable proj_pos_count: u64 = 0u64;
+                            let proj_st: u8 = selected_provider_candidate_rows(
+                                plan,
+                                rows,
+                                receivers,
+                                receiver_reqs,
+                                candidates,
+                                req_groups,
+                                req_instances,
+                                @mutable scratch.proj_rows[..],
+                                @mutable proj_row_count,
+                                @mutable scratch.proj_positions[..],
+                                @mutable proj_pos_count
+                            );
+                            transition proj_st != SEL_OK {
+                                true -> proj_st,
                                 _ -> {
-                                    let inv_st: u8 = build_invocation_rows_for_proj_loop(
-                                        pi,
-                                        plan,
-                                        rows,
-                                        candidates,
-                                        callables,
-                                        headers,
-                                        @scratch.proj_rows[..],
-                                        0u64,
-                                        proj_row_count,
-                                        0u64,
-                                        @scratch.proj_positions[..],
-                                        out_inv_rows,
-                                        out_inv_row_count,
-                                        out_cands,
-                                        out_cand_count
-                                    );
-                                    transition inv_st != SEL_OK {
-                                        true -> inv_st,
-                                        _ ->
-                                            selected_checked_invocation_rows_loop(
-                                                plans,
+                                    transition proj_row_count > scratch.proj_rows.length {
+                                        true -> SEL_ERR_CAPACITY,
+                                        _ -> {
+                                            let inv_st: u8 = build_invocation_rows_for_proj_loop(
+                                                pi,
+                                                plan,
                                                 rows,
-                                                receivers,
-                                                receiver_reqs,
                                                 candidates,
-                                                req_groups,
-                                                req_instances,
                                                 callables,
                                                 headers,
-                                                pi + 1u64,
-                                                scratch,
+                                                @scratch.proj_rows[..],
+                                                0u64,
+                                                proj_row_count,
+                                                0u64,
+                                                @scratch.proj_positions[..],
                                                 out_inv_rows,
                                                 out_inv_row_count,
                                                 out_cands,
                                                 out_cand_count
-                                            )
+                                            );
+                                            transition inv_st != SEL_OK {
+                                                true -> inv_st,
+                                                _ ->
+                                                    selected_checked_invocation_rows_loop(
+                                                        plans,
+                                                        rows,
+                                                        receivers,
+                                                        receiver_reqs,
+                                                        candidates,
+                                                        req_groups,
+                                                        req_instances,
+                                                        callables,
+                                                        headers,
+                                                        pi + 1u64,
+                                                        scratch,
+                                                        out_inv_rows,
+                                                        out_inv_row_count,
+                                                        out_cands,
+                                                        out_cand_count
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1017,7 +1028,9 @@ public machine selected_checked_invocation_rows(
     out_cands: @mutable [SelectedCheckedInvocationCandidate],
     out_cand_count: @mutable u64
 ) -> u8 {
-    selected_checked_invocation_rows_loop(
+    $out_inv_row_count = 0u64;
+    $out_cand_count = 0u64;
+    let st: u8 = selected_checked_invocation_rows_loop(
         plans,
         rows,
         receivers,
@@ -1033,7 +1046,15 @@ public machine selected_checked_invocation_rows(
         out_inv_row_count,
         out_cands,
         out_cand_count
-    )
+    );
+    transition st != SEL_OK {
+        true -> {
+            $out_inv_row_count = 0u64;
+            $out_cand_count = 0u64;
+            st
+        },
+        _ -> st
+    }
 }
 
 public machine installation_eq(
@@ -1125,8 +1146,7 @@ machine shift_installations_right(
             arr[pos] = arr[pos - 1u64];
             shift_installations_right(arr, pos - 1u64, target)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1245,73 +1265,78 @@ machine collect_roster_plans_loop(
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
-            let has_checked: bool = plan_has_checked_adapter(plan, rows);
-            transition !has_checked {
-                true ->
-                    collect_roster_plans_loop(
-                        plans,
-                        rows,
-                        receivers,
-                        receiver_reqs,
-                        candidates,
-                        req_groups,
-                        req_instances,
-                        require_non_empty,
-                        pi + 1u64,
-                        scratch,
-                        out_installs,
-                        out_count
-                    ),
+            transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
+                true -> SEL_ERR_CAPACITY,
                 _ -> {
-                    mutable proj_row_count: u64 = 0u64;
-                    mutable proj_pos_count: u64 = 0u64;
-                    let st: u8 = selected_provider_candidate_rows(
-                        plan,
-                        rows,
-                        receivers,
-                        receiver_reqs,
-                        candidates,
-                        req_groups,
-                        req_instances,
-                        @mutable scratch.proj_rows[..],
-                        @mutable proj_row_count,
-                        @mutable scratch.proj_positions[..],
-                        @mutable proj_pos_count
-                    );
-                    transition st != SEL_OK {
-                        true -> st,
+                    let has_checked: bool = plan_has_checked_adapter(plan, rows);
+                    transition !has_checked {
+                        true ->
+                            collect_roster_plans_loop(
+                                plans,
+                                rows,
+                                receivers,
+                                receiver_reqs,
+                                candidates,
+                                req_groups,
+                                req_instances,
+                                require_non_empty,
+                                pi + 1u64,
+                                scratch,
+                                out_installs,
+                                out_count
+                            ),
                         _ -> {
-                            transition proj_row_count > scratch.proj_rows.length {
-                                true -> SEL_ERR_CAPACITY,
+                            mutable proj_row_count: u64 = 0u64;
+                            mutable proj_pos_count: u64 = 0u64;
+                            let st: u8 = selected_provider_candidate_rows(
+                                plan,
+                                rows,
+                                receivers,
+                                receiver_reqs,
+                                candidates,
+                                req_groups,
+                                req_instances,
+                                @mutable scratch.proj_rows[..],
+                                @mutable proj_row_count,
+                                @mutable scratch.proj_positions[..],
+                                @mutable proj_pos_count
+                            );
+                            transition st != SEL_OK {
+                                true -> st,
                                 _ -> {
-                                    let r_st: u8 = roster_proj_rows_loop(
-                                        plan,
-                                        candidates,
-                                        @scratch.proj_rows[..],
-                                        proj_row_count,
-                                        0u64,
-                                        @scratch.proj_positions[..],
-                                        require_non_empty,
-                                        out_installs,
-                                        out_count
-                                    );
-                                    transition r_st != SEL_OK {
-                                        true -> r_st,
-                                        _ ->
-                                            collect_roster_plans_loop(
-                                                plans,
-                                                rows,
-                                                receivers,
-                                                receiver_reqs,
+                                    transition proj_row_count > scratch.proj_rows.length {
+                                        true -> SEL_ERR_CAPACITY,
+                                        _ -> {
+                                            let r_st: u8 = roster_proj_rows_loop(
+                                                plan,
                                                 candidates,
-                                                req_groups,
-                                                req_instances,
+                                                @scratch.proj_rows[..],
+                                                proj_row_count,
+                                                0u64,
+                                                @scratch.proj_positions[..],
                                                 require_non_empty,
-                                                pi + 1u64,
-                                                scratch,
                                                 out_installs,
                                                 out_count
-                                            )
+                                            );
+                                            transition r_st != SEL_OK {
+                                                true -> r_st,
+                                                _ ->
+                                                    collect_roster_plans_loop(
+                                                        plans,
+                                                        rows,
+                                                        receivers,
+                                                        receiver_reqs,
+                                                        candidates,
+                                                        req_groups,
+                                                        req_instances,
+                                                        require_non_empty,
+                                                        pi + 1u64,
+                                                        scratch,
+                                                        out_installs,
+                                                        out_count
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1337,7 +1362,27 @@ public machine checked_candidate_roster(
     out_count: @mutable u64
 ) -> u8 {
     $out_count = 0u64;
-    collect_roster_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, true, 0u64, scratch, out_installs, out_count)
+    let st: u8 = collect_roster_plans_loop(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        true,
+        0u64,
+        scratch,
+        out_installs,
+        out_count
+    );
+    transition st != SEL_OK {
+        true -> {
+            $out_count = 0u64;
+            st
+        },
+        _ -> st
+    }
 }
 
 public machine selected_checked_installations(
@@ -1353,7 +1398,27 @@ public machine selected_checked_installations(
     out_count: @mutable u64
 ) -> u8 {
     $out_count = 0u64;
-    collect_roster_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, false, 0u64, scratch, out_installs, out_count)
+    let st: u8 = collect_roster_plans_loop(
+        plans,
+        rows,
+        receivers,
+        receiver_reqs,
+        candidates,
+        req_groups,
+        req_instances,
+        false,
+        0u64,
+        scratch,
+        out_installs,
+        out_count
+    );
+    transition st != SEL_OK {
+        true -> {
+            $out_count = 0u64;
+            st
+        },
+        _ -> st
+    }
 }
 
 machine close_specs_positions_loop(
@@ -1483,71 +1548,76 @@ machine close_specs_plans_loop(
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
-            let has_checked: bool = plan_has_checked_adapter(plan, rows);
-            transition !has_checked {
-                true ->
-                    close_specs_plans_loop(
-                        plans,
-                        rows,
-                        receivers,
-                        receiver_reqs,
-                        candidates,
-                        req_groups,
-                        req_instances,
-                        pi + 1u64,
-                        scratch,
-                        out_specs,
-                        out_count
-                    ),
+            transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
+                true -> SEL_ERR_CAPACITY,
                 _ -> {
-                    mutable proj_row_count: u64 = 0u64;
-                    mutable proj_pos_count: u64 = 0u64;
-                    let st: u8 = selected_provider_candidate_rows(
-                        plan,
-                        rows,
-                        receivers,
-                        receiver_reqs,
-                        candidates,
-                        req_groups,
-                        req_instances,
-                        @mutable scratch.proj_rows[..],
-                        @mutable proj_row_count,
-                        @mutable scratch.proj_positions[..],
-                        @mutable proj_pos_count
-                    );
-                    transition st != SEL_OK {
-                        true -> st,
+                    let has_checked: bool = plan_has_checked_adapter(plan, rows);
+                    transition !has_checked {
+                        true ->
+                            close_specs_plans_loop(
+                                plans,
+                                rows,
+                                receivers,
+                                receiver_reqs,
+                                candidates,
+                                req_groups,
+                                req_instances,
+                                pi + 1u64,
+                                scratch,
+                                out_specs,
+                                out_count
+                            ),
                         _ -> {
-                            transition proj_row_count > scratch.proj_rows.length {
-                                true -> SEL_ERR_CAPACITY,
+                            mutable proj_row_count: u64 = 0u64;
+                            mutable proj_pos_count: u64 = 0u64;
+                            let st: u8 = selected_provider_candidate_rows(
+                                plan,
+                                rows,
+                                receivers,
+                                receiver_reqs,
+                                candidates,
+                                req_groups,
+                                req_instances,
+                                @mutable scratch.proj_rows[..],
+                                @mutable proj_row_count,
+                                @mutable scratch.proj_positions[..],
+                                @mutable proj_pos_count
+                            );
+                            transition st != SEL_OK {
+                                true -> st,
                                 _ -> {
-                                    let r_st: u8 = close_specs_proj_rows_loop(
-                                        plan,
-                                        rows,
-                                        candidates,
-                                        @scratch.proj_rows[..],
-                                        proj_row_count,
-                                        0u64,
-                                        @scratch.proj_positions[..],
-                                        out_specs,
-                                        out_count
-                                    );
-                                    transition r_st != SEL_OK {
-                                        true -> r_st,
-                                        _ ->
-                                            close_specs_plans_loop(
-                                                plans,
+                                    transition proj_row_count > scratch.proj_rows.length {
+                                        true -> SEL_ERR_CAPACITY,
+                                        _ -> {
+                                            let r_st: u8 = close_specs_proj_rows_loop(
+                                                plan,
                                                 rows,
-                                                receivers,
-                                                receiver_reqs,
                                                 candidates,
-                                                req_groups,
-                                                req_instances,
-                                                pi + 1u64,
-                                                scratch,
+                                                @scratch.proj_rows[..],
+                                                proj_row_count,
+                                                0u64,
+                                                @scratch.proj_positions[..],
                                                 out_specs,
                                                 out_count
-                                            )
+                                            );
+                                            transition r_st != SEL_OK {
+                                                true -> r_st,
+                                                _ ->
+                                                    close_specs_plans_loop(
+                                                        plans,
+                                                        rows,
+                                                        receivers,
+                                                        receiver_reqs,
+                                                        candidates,
+                                                        req_groups,
+                                                        req_instances,
+                                                        pi + 1u64,
+                                                        scratch,
+                                                        out_specs,
+                                                        out_count
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1573,5 +1643,12 @@ public machine close_checked_provider_specializations(
     out_count: @mutable u64
 ) -> u8 {
     $out_count = 0u64;
-    close_specs_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, 0u64, scratch, out_specs, out_count)
+    let st: u8 = close_specs_plans_loop(plans, rows, receivers, receiver_reqs, candidates, req_groups, req_instances, 0u64, scratch, out_specs, out_count);
+    transition st != SEL_OK {
+        true -> {
+            $out_count = 0u64;
+            st
+        },
+        _ -> st
+    }
 }
