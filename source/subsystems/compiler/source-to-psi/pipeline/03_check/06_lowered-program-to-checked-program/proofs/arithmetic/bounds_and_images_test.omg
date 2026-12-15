@@ -883,3 +883,51 @@ public machine test_arithmetic_images_correlated_capacity_offset_and_composed()
     );
     assert_condition(comp_ok.proved && comp_ok.proof_kind == |bounds_prover|::PROOF_KIND_MATH_COMPOSED);
 }
+
+public machine test_positive_strict_difference_lower_bound()
+    satisfies BoundsAndImagesTests::run
+    crashes? Trap
+{
+    let unsigned_64: |bounds_prover|::IntegerCarrierSpec = |bounds_prover|::carrier_unsigned(64u64);
+
+    // Values: 0: lo (u64 in [0, 10]), 1: hi (u64 in [0, 10]), 2: strict_diff = hi - lo, 3: weak_diff = hi - lo.
+    // Independent intervals of lo and hi overlap ([0, 10] and [0, 10]), so independent subtraction
+    // only proves diff >= 0. With `lo < hi`, `#17904` keeps `1 <= strict_diff` so downstream ops
+    // (e.g., `strict_diff - 1` or division by `strict_diff`) know `strict_diff >= 1`.
+    mutable carriers: [|bounds_prover|::IntegerCarrierSpec; 4];
+    carriers[0u64] = unsigned_64;
+    carriers[1u64] = unsigned_64;
+    carriers[2u64] = unsigned_64;
+    carriers[3u64] = unsigned_64;
+
+    mutable nodes: [|bounds_prover|::ArithTermNode; 8];
+    nodes[0u64] = make_value_term(0u64, unsigned_64); // lo
+    nodes[1u64] = make_value_term(1u64, unsigned_64); // hi
+    nodes[2u64] = make_value_term(2u64, unsigned_64); // strict_diff
+    nodes[3u64] = make_value_term(3u64, unsigned_64); // weak_diff
+    nodes[4u64] = make_literal_term(|bounds_prover|::exact_from_u64(10u64), unsigned_64);
+    nodes[5u64] = make_binary_term(|bounds_prover|::TERM_EXACT_SUB, unsigned_64, 1u64, 0u64); // hi - lo
+
+    // Case 1: `lo < hi` with `strict_diff == hi - lo` settles `strict_diff >= 1`.
+    mutable slots_strict: [|bounds_prover|::ValueBoundSlot; 4];
+    |bounds_prover|::init_value_bound_slots(@carriers[..], 4u64, @mutable slots_strict[..]);
+    mutable facts_strict: [|bounds_prover|::BoundFact; 4];
+    facts_strict[0u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 4u64); // lo <= 10
+    facts_strict[1u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 1u64, 4u64); // hi <= 10
+    facts_strict[2u64] = make_relation_fact(|bounds_prover|::FACT_LESS_THAN, false, 0u64, 1u64); // lo < hi
+    facts_strict[3u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, true, 2u64, 5u64); // strict_diff == hi - lo
+    |bounds_prover|::settle_value_bounds(@nodes[..], 6u64, @facts_strict[..], 4u64, @mutable slots_strict[..], 4u64);
+    assert_condition(slots_strict[2u64].has_lower && |bounds_prover|::exact_equals(slots_strict[2u64].lower, |bounds_prover|::exact_one()));
+    assert_condition(slots_strict[2u64].has_upper && |bounds_prover|::exact_equals(slots_strict[2u64].upper, |bounds_prover|::exact_from_u64(10u64)));
+
+    // Case 2 (negative twin): non-strict `lo <= hi` must NOT prove `weak_diff >= 1` (stays >= 0).
+    mutable slots_weak: [|bounds_prover|::ValueBoundSlot; 4];
+    |bounds_prover|::init_value_bound_slots(@carriers[..], 4u64, @mutable slots_weak[..]);
+    mutable facts_weak: [|bounds_prover|::BoundFact; 4];
+    facts_weak[0u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 4u64);
+    facts_weak[1u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 1u64, 4u64);
+    facts_weak[2u64] = make_relation_fact(|bounds_prover|::FACT_LESS_OR_EQUAL, false, 0u64, 1u64); // lo <= hi (non-strict!)
+    facts_weak[3u64] = make_relation_fact(|bounds_prover|::FACT_EQUAL, true, 3u64, 5u64); // weak_diff == hi - lo
+    |bounds_prover|::settle_value_bounds(@nodes[..], 6u64, @facts_weak[..], 4u64, @mutable slots_weak[..], 4u64);
+    assert_condition(slots_weak[3u64].has_lower && |bounds_prover|::exact_equals(slots_weak[3u64].lower, |bounds_prover|::exact_zero()));
+}
