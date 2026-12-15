@@ -10,6 +10,7 @@ use {psi_artifact_codec}/canonical_publish.omg as codec;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/access_and_calling_catalog.omg as calling;
 use call_arguments.omg as args;
+use machine_results.omg;
 use {psi_declaration_encoding}/tags.omg;
 use storage_types.omg as storage;
 
@@ -92,13 +93,14 @@ public machine emit(
     slot: u64,
     op: u64,
     result: |scalar|::ScalarValue,
+    shape: |machine_results|::Shape,
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
     moves: @[u32],
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool
+) -> |args|::Emitted
     requires slot < program.insts.length
 {
     let inst: |ir|::LoweredInst = program.insts[slot];
@@ -109,10 +111,11 @@ public machine emit(
     let target: u64 = input.op_count;
     let index: u64 = input.struct_op_count;
     transition {
-        inst.selection != 0 || application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> false,
-        inst.type_id != |types|::type_data_c(@typed.pool, signature) || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) -> false,
-        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> false,
-        target >= input.ops.length || index >= input.struct_ops.length -> false,
+        inst.selection != 0 || application == 0 || application > typed.boundary_applications.length || signature == |types|::TYPE_NONE -> |args|::Emitted { .. },
+        inst.type_id != |types|::type_data_c(@typed.pool, signature) || inst.imm_u64 != (|types|::type_data_b(@typed.pool, signature) as u64) ->
+            |args|::Emitted { .. },
+        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> |args|::Emitted { .. },
+        target >= input.ops.length || index >= input.struct_ops.length -> |args|::Emitted { .. },
         _ -> {
             let row: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
             let owner: u32 = owner_of(resolved, typed, row);
@@ -130,18 +133,25 @@ public machine emit(
             };
             let order: u64 = input.boundary_param_order_count;
             let scalars: u64 = input.boundary_scalar_param_count;
-            let outcome: |calling|::BoundaryCallResultWire = match inst.type_id == |types|::TYPE_UNIT {
-                true -> |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
-                false -> |codec|::boundary_call_result_scalar(result.scalar_type)
+            let outcome: |calling|::BoundaryCallResultWire = match {
+                shape.storage != 0 ->
+                    |calling|::BoundaryCallResultWire {
+                        tag: |tags|::CALL_RESULT_STRUCTURAL,
+                        structural_type: shape.storage,
+                        multiplicity: shape.multiplicity,
+                        ..
+                    },
+                inst.type_id == |types|::TYPE_UNIT -> |calling|::BoundaryCallResultWire { tag: |tags|::CALL_RESULT_UNIT, .. },
+                _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             transition {
-                owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> false,
+                owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> |args|::Emitted { .. },
                 _ -> {
                     let id: u64 = match old == 0 {
                         false -> old,
                         true -> declare(resolved, owner, row.symbol, inst.arg_a, outcome, order, scalars, rows.first_param, catalog, input)
                     };
-                    |args|::finish(input, rows, start, op, id, result)
+                    |args|::finish(input, rows, start, op, id, result, shape.storage)
                 }
             }
         }

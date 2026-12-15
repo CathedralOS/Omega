@@ -885,6 +885,12 @@ machine emit_projection(
     }
 }
 
+machine calls_machine(
+    opcode: u8
+) -> bool {
+    opcode == |lowered_ir|::OP_CALL || opcode == |lowered_ir|::OP_BOUNDARY_CALL
+}
+
 machine establishes_storage(
     op: u8
 ) -> bool {
@@ -1073,7 +1079,7 @@ machine emit_place(
                             let record: bool = |projection|::nominal(@typed.pool, local.type_id);
                             let producer: u8 = program.insts[source].op;
                             let fresh: bool = match {
-                                record -> b == slot && (establishes_storage(producer) || producer == |lowered_ir|::OP_CALL),
+                                record -> b == slot && (establishes_storage(producer) || calls_machine(producer)),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
@@ -2120,7 +2126,7 @@ machine publish_selected(
                             }
                         }
                     },
-                    opcode == |lowered_ir|::OP_BOUNDARY_CALL || opcode == |lowered_ir|::OP_CALL -> {
+                    calls_machine(opcode) -> {
                         let result_shape: |machine_results|::Shape = |machine_results|::describe(
                             resolved,
                             typed,
@@ -2136,7 +2142,7 @@ machine publish_selected(
                             false -> state.next_value_id
                         };
                         let output: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: value, scalar_type: carrier };
-                        let unsupported: bool = (!unit && !is_value_scalar(carrier)) || (opcode == |lowered_ir|::OP_BOUNDARY_CALL && result_shape.storage != 0);
+                        let unsupported: bool = !unit && !is_value_scalar(carrier);
                         let emitted: |call_arguments|::Emitted = match {
                             unsupported -> |call_arguments|::Emitted { .. },
                             opcode == |lowered_ir|::OP_CALL ->
@@ -2154,23 +2160,21 @@ machine publish_selected(
                                     @mutable workspace.input
                                 ),
                             _ ->
-                                |call_arguments|::Emitted {
-                                    ok: |boundary_calls|::emit(
-                                        resolved,
-                                        typed,
-                                        program,
-                                        inst_slot,
-                                        state.next_op_id,
-                                        output,
-                                        @workspace.val_remap[..],
-                                        @workspace.val_types[..],
-                                        @workspace.value_places[..],
-                                        @verdict.moved_into_argument[..],
-                                        @mutable workspace.boundaries,
-                                        @mutable workspace.input
-                                    ),
-                                    ..
-                                }
+                                |boundary_calls|::emit(
+                                    resolved,
+                                    typed,
+                                    program,
+                                    inst_slot,
+                                    state.next_op_id,
+                                    output,
+                                    result_shape,
+                                    @workspace.val_remap[..],
+                                    @workspace.val_types[..],
+                                    @workspace.value_places[..],
+                                    @verdict.moved_into_argument[..],
+                                    @mutable workspace.boundaries,
+                                    @mutable workspace.input
+                                )
                         };
                         transition {
                             unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
