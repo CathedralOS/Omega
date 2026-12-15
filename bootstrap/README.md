@@ -5,8 +5,9 @@ Follow the program each stage can build or run.
 [Alpha VM](alpha/) → [Beta assembler](beta/) → [Gamma](gamma/) → [Delta](delta/) → [Epsilon](epsilon/) → [Omega bootstrap compiler](omega/) → [Omega CLI](../source/application/)
 
 **The last step is open.** The bootstrap compiler can compile a subset of
-Omega. The goal is for the regular CLI to compile its own sources for Alpha
-using the same frontend and Psi pipeline as its other targets.
+Omega. The regular CLI can compile [standalone scalar programs for Alpha](../source/subsystems/compiler/psi-to-alpha/README.md)
+through its shared frontend and Psi pipeline. Building the CLI itself for
+Alpha remains open.
 
 | Start here | Follow |
 | --- | --- |

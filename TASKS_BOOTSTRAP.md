@@ -39,8 +39,10 @@ implementing them. Keep working while a question is open.
 - **OMEGA-COMPILER-CONSTRUCTION.** (new-scope) Finish the Omega-written compiler
   through source checking, portable lowering and target emission, judged by its
   own sources and end-to-end program behavior. The Rust compiler is a
-  comparator, not a hidden construction stage. Implement `alpha_bootstrap` emission from the shared Psi pipeline
-  under [the product compiler](source/subsystems/compiler/). Exercise the same
+  comparator, not a hidden construction stage. Extend the shared
+  [Psi to Alpha backend](source/subsystems/compiler/psi-to-alpha/) beyond
+  standalone scalar applications to package builds, aggregate values and the
+  runtime services used by the product compiler. Exercise the same
   accepted and rejected sources on Alpha and the hosted targets.
 - **INDEPENDENT-CONSTRUCTION.** (new-scope) Develop the standalone route from the
   [native Gamma backend](bootstrap/gamma/compiler/linux_x86_64/native.gamma) and

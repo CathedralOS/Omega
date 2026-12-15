@@ -1,0 +1,80 @@
+// Alpha operands follow bootstrap/alpha/SEMANTICS.md. Offsets are absolute
+// byte positions in the raw tape. The seed supplies its own length header.
+public const HALT: u8 = 0;
+public const IMM: u8 = 1;
+public const MOV: u8 = 2;
+public const ADD: u8 = 3;
+public const SUB: u8 = 4;
+public const MUL: u8 = 5;
+public const MOD: u8 = 7;
+public const LOAD: u8 = 10;
+public const STORE: u8 = 11;
+public const JMP: u8 = 12;
+public const JZ: u8 = 13;
+public const JLT: u8 = 15;
+public const JEQ: u8 = 16;
+public const CALL: u8 = 19;
+public const RET: u8 = 20;
+public const TRAP: u8 = 255;
+public const MAX_BYTES: u64 = 16777212;
+
+// The first traversal validates the entire program and assigns every
+// block its address. Only the second traversal can touch caller storage.
+public data Tape {
+    writing: bool;
+    length: u64;
+    labels: [u64; 512];
+}
+
+public machine byte(
+    t: @mutable Tape,
+    out: @mutable [u8],
+    value: u8
+) {
+    let at: u64 = t.length;
+    match t.writing && at < out.length {
+        true -> {
+            out[at] = value;
+        },
+        false -> {}
+    };
+    t.length = at +% 1;
+}
+
+public machine word(
+    t: @mutable Tape,
+    out: @mutable [u8],
+    bits: u64
+) {
+    byte(t, out, (bits & 255u64) as u8);
+    byte(t, out, ((bits >> 8u64) & 255u64) as u8);
+    byte(t, out, ((bits >> 16u64) & 255u64) as u8);
+    byte(t, out, ((bits >> 24u64) & 255u64) as u8);
+    byte(t, out, ((bits >> 32u64) & 255u64) as u8);
+    byte(t, out, ((bits >> 40u64) & 255u64) as u8);
+    byte(t, out, ((bits >> 48u64) & 255u64) as u8);
+    byte(t, out, ((bits >> 56u64) & 255u64) as u8);
+}
+
+public machine immediate(
+    t: @mutable Tape,
+    out: @mutable [u8],
+    dst: u8,
+    bits: u64
+) {
+    byte(t, out, IMM);
+    byte(t, out, dst);
+    word(t, out, bits);
+}
+
+public machine pair(
+    t: @mutable Tape,
+    out: @mutable [u8],
+    opcode: u8,
+    a: u8,
+    b: u8
+) {
+    byte(t, out, opcode);
+    byte(t, out, a);
+    byte(t, out, b);
+}

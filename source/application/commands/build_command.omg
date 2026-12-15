@@ -863,9 +863,10 @@ machine publish_product(
                 true -> failure("error: saved Psi verification failed"),
                 false -> failure("omega: could not publish the selected program entry to checked Psi")
             },
-        |executable|::Outcome::ImageBufferTooSmall -> failure("omega: native executable exceeds the output buffer capacity"),
+        |executable|::Outcome::UnsupportedAlpha -> failure("omega: selected program is outside the supported Alpha scalar subset"),
+        |executable|::Outcome::ImageBufferTooSmall -> failure("omega: target output exceeds the output buffer capacity"),
         |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
-        |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
+        |executable|::Outcome::IdentityMismatch -> failure("omega: target output does not match the published program"),
         |executable|::Outcome::Portable { length, manifest } -> {
             transition |executable|::retain_portable(@mutable project.portable, @project.emission, length, manifest) {
                 true -> true,
@@ -875,7 +876,7 @@ machine publish_product(
         |executable|::Outcome::Ready { length } ->
             match length > 0 && length <= project.image.length {
                 true -> blocks? |output|::publish(directory, @project.image[..length], from_saved),
-                false -> failure("omega: invalid native image length")
+                false -> failure("omega: invalid target output length")
             }
     }
 }

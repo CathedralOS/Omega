@@ -1,0 +1,139 @@
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use registers.omg as regs;
+use tape.omg;
+
+// Values stay sign- or zero-extended between instructions. Alpha's signed
+// remainder may be negative. First reduce it into [0, 2^width), then move
+// the high half into the negative range for a signed carrier.
+machine reduce(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst: u8,
+    ty: |scalar|::ScalarType
+) -> bool {
+    transition {
+        ty.width == 64 -> true,
+        ty.width == 0 || ty.width >= 63 -> false,
+        _ -> {
+            let modulus: u64 = 1u64 <<% (ty.width as u64);
+            |tape|::immediate(t, out, 3, modulus);
+            |tape|::pair(t, out, |tape|::MOD, dst, 3);
+            |tape|::immediate(t, out, 4, 18446744073709551615u64);
+            skip_if_less(t, out, 4, dst);
+            |tape|::pair(t, out, |tape|::ADD, dst, 3);
+            match ty.signed {
+                true -> {
+                    |tape|::immediate(t, out, 4, modulus >> 1u64);
+                    skip_if_less(t, out, dst, 4);
+                    |tape|::pair(t, out, |tape|::SUB, dst, 3);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine skip_if_less(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    left: u8,
+    right: u8
+) {
+    |tape|::pair(t, out, |tape|::JLT, left, right);
+    let next: u64 = t.length +% 8 +% 3;
+    |tape|::word(t, out, next);
+}
+
+machine compare(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    frame: @|regs|::Frame,
+    kind: u8,
+    dst: u8,
+    left: u8,
+    right: u8
+) -> bool {
+    let a: u64 = (left -% |regs|::FIRST) as u64;
+    let b: u64 = (right -% |regs|::FIRST) as u64;
+    transition {
+        a >= frame.values.length || b >= frame.values.length -> false,
+        frame.values[a].scalar_type.signed != frame.values[b].scalar_type.signed -> false,
+        _ -> {
+            let equal: bool = kind == |scalar|::INTEGER_EQUAL || kind == |scalar|::BOOLEAN_EQUAL;
+            let invert: bool = kind == |scalar|::INTEGER_LESS_OR_EQUAL;
+            mutable x: u8 = left;
+            mutable y: u8 = right;
+            // Bias both unsigned words by 2^63 for Alpha's signed JLT.
+            match !equal && !frame.values[a].scalar_type.signed {
+                true -> {
+                    |tape|::immediate(t, out, 3, 9223372036854775808u64);
+                    |tape|::pair(t, out, |tape|::MOV, 4, left);
+                    |tape|::pair(t, out, |tape|::ADD, 4, 3);
+                    |tape|::pair(t, out, |tape|::MOV, 5, right);
+                    |tape|::pair(t, out, |tape|::ADD, 5, 3);
+                    x = 4;
+                    y = 5;
+                },
+                false -> {}
+            };
+            let taken: u64 = match invert {
+                true -> 0,
+                false -> 1
+            };
+            |tape|::immediate(t, out, dst, taken);
+            match {
+                equal -> |tape|::pair(t, out, |tape|::JEQ, x, y),
+                invert -> |tape|::pair(t, out, |tape|::JLT, y, x),
+                _ -> |tape|::pair(t, out, |tape|::JLT, x, y)
+            };
+            let next: u64 = t.length +% 8 +% 10;
+            |tape|::word(t, out, next);
+            |tape|::immediate(t, out, dst, 1u64 -% taken);
+            true
+        }
+    }
+}
+
+public machine emit(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    frame: @|regs|::Frame,
+    op: @|scalar|::ScalarOperation
+) -> bool {
+    let dst: u8 = |regs|::register(frame, op.result.id);
+    let left: u8 = |regs|::register(frame, op.left);
+    let right: u8 = |regs|::register(frame, op.right);
+    let kind: u8 = op.kind;
+    transition {
+        dst == 0 -> false,
+        kind == |scalar|::INTEGER_CONSTANT || kind == |scalar|::BOOLEAN_CONSTANT -> {
+            |tape|::immediate(t, out, dst, op.constant);
+            true
+        },
+        left == 0 -> false,
+        kind == |scalar|::INTEGER_WIDEN -> {
+            |tape|::pair(t, out, |tape|::MOV, dst, left);
+            true
+        },
+        kind == |scalar|::BOOLEAN_NOT -> {
+            |tape|::immediate(t, out, dst, 1);
+            |tape|::pair(t, out, |tape|::SUB, dst, left);
+            true
+        },
+        right == 0 -> false,
+        kind == |scalar|::BOOLEAN_EQUAL || kind == |scalar|::INTEGER_EQUAL || kind == |scalar|::INTEGER_LESS_THAN || kind == |scalar|::INTEGER_LESS_OR_EQUAL ->
+            compare(t, out, frame, kind, dst, left, right),
+        kind == |scalar|::WRAPPING_INTEGER_ADD || kind == |scalar|::WRAPPING_INTEGER_SUBTRACT || kind == |scalar|::WRAPPING_INTEGER_MULTIPLY -> {
+            let opcode: u8 = match {
+                kind == |scalar|::WRAPPING_INTEGER_ADD -> |tape|::ADD,
+                kind == |scalar|::WRAPPING_INTEGER_SUBTRACT -> |tape|::SUB,
+                _ -> |tape|::MUL
+            };
+            |tape|::pair(t, out, |tape|::MOV, dst, left);
+            |tape|::pair(t, out, opcode, dst, right);
+            reduce(t, out, dst, op.result.scalar_type)
+        },
+        _ -> false
+    }
+}

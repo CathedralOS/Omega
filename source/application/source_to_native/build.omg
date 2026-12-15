@@ -56,6 +56,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi-to-native/driver/canonical_native_pipeline" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../subsystems/compiler/psi-to-alpha" }));
     _ = builder.tests.group::<|tests|::SourceToNativeTests::run, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|contract_tests|::EntryCandidateTests::run, |contract_tests|::with_workspace>();
 }
