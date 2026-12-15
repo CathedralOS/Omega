@@ -355,6 +355,23 @@ public machine test_loop_pressure_liveness_worklist_backedges_and_params()
     require_true(live_out[0u64] == 59u64 && live_out[1u64] == 58u64 && live_out[2u64] == 58u64);
     require_true(live_in[0u64] == 58u64 && live_in[1u64] == 59u64 && live_in[2u64] == 56u64);
     require_true(peak == 5u64);
+
+    // Exact-sized dirty scratch reuse produces the exact same fixed point without stack 64-arrays.
+    mutable pred_masks: [u64; 3] = [0xFFFFu64, 0xFFFFu64, 0xFFFFu64];
+    mutable worklist: [u64; 3] = [2u64, 2u64, 2u64];
+    mutable in_worklist: [bool; 3] = [true, true, true];
+    let peak_scratch: u64 = |licm|::compute_loop_peak_live_bits_with_scratch(
+        @blocks[..],
+        3u64,
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable pred_masks[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(live_out[0u64] == 59u64 && live_out[1u64] == 58u64 && live_out[2u64] == 58u64);
+    require_true(live_in[0u64] == 58u64 && live_in[1u64] == 59u64 && live_in[2u64] == 56u64);
+    require_true(peak_scratch == 5u64);
 }
 
 public machine test_unknown_pointer_writes_and_untracked_copy_escape()
