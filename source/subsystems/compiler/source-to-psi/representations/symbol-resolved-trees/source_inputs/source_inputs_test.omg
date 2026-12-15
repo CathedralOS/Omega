@@ -1,3 +1,5 @@
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source_inputs.omg as si;
 
 public trait SourceInputsTests {
@@ -206,4 +208,63 @@ public machine test_finalize_kept_packages_and_two_pointer_filter()
     require_true(filtered_count == 2u64);
     require_true(filtered[0u64].package_identity == 10u64 && filtered[0u64].edge_tag == 2u64);
     require_true(filtered[1u64].package_identity == 30u64 && filtered[1u64].edge_tag == 4u64);
+}
+
+public machine test_selected_file_scope_and_stratum_matrix()
+    satisfies SourceInputsTests::run
+    crashes? Trap
+{
+    let product: u8 = |provenance|::DEP_SCOPE_PRODUCT;
+    let build: u8 = |provenance|::DEP_SCOPE_BUILD;
+    compare_visibility(product, product, true, true, true);
+    compare_visibility(product, build, false, false, false);
+    compare_visibility(build, product, false, false, false);
+    compare_visibility(build, build, true, false, true);
+    compare_visibility(9, 9, false, false, false);
+}
+
+machine compare_visibility(
+    importer: u8,
+    target: u8,
+    base: bool,
+    current: bool,
+    dependency: bool
+)
+    crashes? Trap
+{
+    let source: |custody|::SourceFile = |custody|::SourceFile { dependency_scope: importer, .. };
+    mutable file: |custody|::SourceFile = |custody|::SourceFile { dependency_scope: target, .. };
+    file.source_id.index = 1;
+    file.resolution_stratum = |custody|::STRATUM_BASE;
+    require_true(|si|::file_visibility(source, file, "").visible == base);
+    file.resolution_stratum = |custody|::STRATUM_CURRENT_ACTIVATION_EXT;
+    require_true(|si|::file_visibility(source, file, "").visible == current);
+    file.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
+    require_true(|si|::file_visibility(source, file, "").visible == dependency);
+    file.resolution_stratum = 9;
+    require_true(!|si|::file_visibility(source, file, "").visible);
+}
+
+public machine test_selected_file_private_access_uses_whole_package_identity()
+    satisfies SourceInputsTests::run
+    crashes? Trap
+{
+    mutable source: |custody|::SourceFile = |custody|::SourceFile { package_root: |custody|::TextSpan { start: 0, len: 3 }, .. };
+    mutable file: |custody|::SourceFile = source;
+    file.source_id.index = 1;
+    file.package_root.start = 3;
+    require_true(|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    file.package_root.start = 6;
+    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    file.package_root.start = 3;
+    file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    source.has_package_identity = true;
+    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    file.has_package_identity = true;
+    file.package_root.start = 6;
+    file.package_identity.digest[31] = 1;
+    require_true(!|si|::file_visibility(source, file, "oneonetwo").same_instance);
+    source.package_identity.digest[31] = 1;
+    require_true(|si|::file_visibility(source, file, "oneonetwo").same_instance);
 }

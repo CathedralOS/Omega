@@ -3,6 +3,7 @@
 use {source_admission}/custody.omg;
 use source-syntax/foundation_import.omg as foundation;
 use source-syntax/parse_source_batch.omg as batch;
+use {symbol_resolved_trees_source_inputs}/source_inputs.omg as file_inputs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
@@ -315,7 +316,7 @@ machine visit_page(
 // belong to separate namespace passes and publish module_scope == NONE.
 public machine resolve_imported_with_entry(
     entry: @[u8],
-    entry_id: u64,
+    entry_file: |custody|::SourceFile,
     roots: @|parser|::ParsedRootItems,
     bytes: @[u8],
     additional: @[|batch|::ParsedSource],
@@ -325,6 +326,7 @@ public machine resolve_imported_with_entry(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult {
+    let entry_id: u64 = entry_file.source_id.index;
     |stage02_resolve|::init_side_table(resolved);
     transition {
         additional.length > bindings.length || imports.length > resolved.file_aliases.length -> ModuleResult::Capacity,
@@ -333,7 +335,7 @@ public machine resolve_imported_with_entry(
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
             allocate_scopes(bytes, additional, root_count, imports, bindings, resolved, 0);
-            let configured: ModuleResult = register(entry, entry_id, roots, bytes, additional, imports, bindings, resolved, 0);
+            let configured: ModuleResult = register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, 0);
             transition configured in ModuleResult::Complete {
                 false -> configured,
                 true -> {
@@ -449,7 +451,7 @@ public machine resolve_imported_with_entry(
 
     machine register(
         entry: @[u8],
-        entry_id: u64,
+        entry_file: |custody|::SourceFile,
         roots: @|parser|::ParsedRootItems,
         bytes: @[u8],
         pages: @[|batch|::ParsedSource],
@@ -472,7 +474,7 @@ public machine resolve_imported_with_entry(
                     target >= pages.length || bindings[target].module_scope <= |rside|::ROOT_SYMBOL -> ModuleResult::InvalidPage { index: target },
                     _ -> {
                         let name: u32 = match {
-                            row.importer_source_id == entry_id -> alias_name(entry, roots, row, resolved),
+                            row.importer_source_id == entry_file.source_id.index -> alias_name(entry, roots, row, resolved),
                             at < pages.length -> {
                                 let start: u64 = pages[at].file.source.start;
                                 let len: u64 = pages[at].file.source.len;
@@ -487,13 +489,22 @@ public machine resolve_imported_with_entry(
                         transition {
                             name == 0 || duplicate(resolved, row.importer_source_id, name, 0) -> ModuleResult::InvalidPage { index: at },
                             _ -> {
+                                let importer: |custody|::SourceFile = match at < pages.length {
+                                    true -> pages[at].file,
+                                    false -> entry_file
+                                };
+                                let access: |file_inputs|::FileVisibility = |file_inputs|::file_visibility(importer, pages[target].file, bytes);
                                 resolved.file_aliases[i] = |rside|::FileAlias {
                                     importer: row.importer_source_id,
                                     name: name,
-                                    scope: bindings[target].module_scope
+                                    scope: match access.visible {
+                                        true -> bindings[target].module_scope,
+                                        false -> |rside|::SYMBOL_NONE
+                                    },
+                                    same_instance: access.same_instance
                                 };
                                 resolved.file_alias_count = i + 1;
-                                register(entry, entry_id, roots, bytes, pages, imports, bindings, resolved, i + 1)
+                                register(entry, entry_file, roots, bytes, pages, imports, bindings, resolved, i + 1)
                             }
                         }
                     }

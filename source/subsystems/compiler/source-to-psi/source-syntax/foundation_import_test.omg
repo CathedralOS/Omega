@@ -70,7 +70,7 @@ public machine test_only_the_installed_foundation_supplies_kernel_names()
     check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
     check(|resolve_batch|::resolve_imported_with_entry(
         entry,
-        0,
+        files[0],
         @pages[0].parsed.roots,
         bytes,
         @pages[1..],
@@ -86,7 +86,7 @@ public machine test_only_the_installed_foundation_supplies_kernel_names()
     pages[1].file.origin = |custody|::SOURCE_ORIGIN_USER;
     match |resolve_batch|::resolve_imported_with_entry(
             entry,
-            0,
+            files[0],
             @pages[0].parsed.roots,
             bytes,
             @pages[1..],

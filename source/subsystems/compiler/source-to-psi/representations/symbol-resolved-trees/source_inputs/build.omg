@@ -1,8 +1,12 @@
+use {omega}/build/dependency.omg;
 use source_inputs_test.omg as sitest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "symbol_resolved_trees_source_inputs" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source-files/custody" }));
     _ = builder.tests.group::<|sitest|::SourceInputsTests::run>();
 }

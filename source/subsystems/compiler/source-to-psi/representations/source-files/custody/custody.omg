@@ -192,7 +192,7 @@ machine bytes_eq(
     }
 }
 
-machine text_span_eq(
+public machine text_span_eq(
     a_span: TextSpan,
     a_buf: @[u8],
     b_span: TextSpan,
