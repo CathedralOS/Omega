@@ -297,6 +297,113 @@ machine ordinals_strictly_increasing_loop(
     }
 }
 
+machine has_dup_instruction_id_loop(
+    origins: @[PhysicalPortWrite],
+    limit: u64,
+    idx: u64,
+    target_inst: u64
+) -> bool
+    requires limit <= origins.length && idx <= limit
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match origins[idx].instruction_id == target_inst {
+                true -> true,
+                false -> has_dup_instruction_id_loop(origins, limit, idx + 1u64, target_inst)
+            }
+    }
+}
+
+machine has_dup_ordinal_inner_loop(
+    origins: @[PhysicalPortWrite],
+    limit: u64,
+    idx: u64,
+    target_ord: u64
+) -> bool
+    requires limit <= origins.length && idx <= limit
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match origins[idx].operation_ordinal == target_ord {
+                true -> true,
+                false -> has_dup_ordinal_inner_loop(origins, limit, idx + 1u64, target_ord)
+            }
+    }
+}
+
+machine has_dup_ordinal_loop(
+    origins: @[PhysicalPortWrite],
+    index: u64
+) -> bool
+    requires index <= origins.length
+    terminates by origins.length - index
+{
+    match index >= origins.length {
+        true -> false,
+        false ->
+            match has_dup_ordinal_inner_loop(origins, index, 0u64, origins[index].operation_ordinal) {
+                true -> true,
+                false -> has_dup_ordinal_loop(origins, index + 1u64)
+            }
+    }
+}
+
+machine validate_origins_loop(
+    machine_id: u64,
+    section_offset: u64,
+    origins: @[PhysicalPortWrite],
+    spans: @[PortWriteSpan],
+    index: u64
+) -> u64
+    requires index <= origins.length
+    terminates by origins.length - index
+{
+    match index >= origins.length {
+        true -> STATUS_OK,
+        false -> {
+            let inst: PhysicalPortWrite = origins[index];
+            match inst.machine_id != machine_id {
+                true -> ERR_OWNER_MISMATCH,
+                false ->
+                    match has_dup_instruction_id_loop(origins, index, 0u64, inst.instruction_id) {
+                        true -> ERR_DUPLICATE_SPAN,
+                        false -> {
+                            let found: SearchResult = binary_search_span_loop(spans, inst.instruction_id, 0u64, spans.length);
+                            match !found.found {
+                                true -> ERR_MISSING_SPAN,
+                                false ->
+                                    match found.index >= spans.length {
+                                        true -> ERR_MISSING_SPAN,
+                                        false -> {
+                                            let span: PortWriteSpan = spans[found.index];
+                                            match !span.is_port_write_variant_0 || !span.single_provenance_op || span.provenance_operation_id != inst.operation_id {
+                                                true -> ERR_SPAN_MISMATCH,
+                                                false ->
+                                                    match span.code_offset > MAX_U64 - section_offset {
+                                                        true -> ERR_OVERFLOW,
+                                                        false -> {
+                                                            let text_offset: u64 = section_offset + span.code_offset;
+                                                            match span.byte_count > MAX_U64 - text_offset {
+                                                                true -> ERR_OVERFLOW,
+                                                                false -> validate_origins_loop(machine_id, section_offset, origins, spans, index + 1u64)
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine validate_and_place_port_effects(
     machine_id: u64,
     section_offset: u64,
@@ -314,26 +421,36 @@ public machine validate_and_place_port_effects(
             match out_effects.length < origins.length {
                 true -> PortEffectsResult { status: ERR_OUT_CAPACITY, count: 0u64 },
                 false -> {
-                    let place_status: u64 = place_origins_loop(machine_id, section_offset, origins, sorted_spans, 0u64, out_effects);
-                    match place_status != STATUS_OK {
-                        true -> PortEffectsResult { status: place_status, count: 0u64 },
+                    let valid_status: u64 = validate_origins_loop(machine_id, section_offset, origins, sorted_spans, 0u64);
+                    match valid_status != STATUS_OK {
+                        true -> PortEffectsResult { status: valid_status, count: 0u64 },
                         false ->
                             match origins.length != sorted_spans.length {
                                 true -> PortEffectsResult { status: ERR_UNOWNED_SPAN, count: 0u64 },
                                 false ->
-                                    match origins.length <= 1u64 {
-                                        true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
-                                        false ->
-                                            match ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
-                                                true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
-                                                false -> {
-                                                    sort_effects_heapsort(out_effects, origins.length);
-                                                    match !ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
-                                                        true -> PortEffectsResult { status: ERR_DUPLICATE_ORDINAL, count: 0u64 },
-                                                        false -> PortEffectsResult { status: STATUS_OK, count: origins.length }
+                                    match has_dup_ordinal_loop(origins, 0u64) {
+                                        true -> PortEffectsResult { status: ERR_DUPLICATE_ORDINAL, count: 0u64 },
+                                        false -> {
+                                            let place_status: u64 = place_origins_loop(machine_id, section_offset, origins, sorted_spans, 0u64, out_effects);
+                                            match place_status != STATUS_OK {
+                                                true -> PortEffectsResult { status: place_status, count: 0u64 },
+                                                false ->
+                                                    match origins.length <= 1u64 {
+                                                        true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
+                                                        false ->
+                                                            match ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
+                                                                true -> PortEffectsResult { status: STATUS_OK, count: origins.length },
+                                                                false -> {
+                                                                    sort_effects_heapsort(out_effects, origins.length);
+                                                                    match !ordinals_strictly_increasing_loop(@out_effects, origins.length, 1u64) {
+                                                                        true -> PortEffectsResult { status: ERR_DUPLICATE_ORDINAL, count: 0u64 },
+                                                                        false -> PortEffectsResult { status: STATUS_OK, count: origins.length }
+                                                                    }
+                                                                }
+                                                            }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                             }
                     }
@@ -405,7 +522,7 @@ public machine validate_native_code_layout_selections(
                 false -> STATUS_OK
             },
         false ->
-            match !filtered_matches_pool_loop(all_addresses, pool_addresses, 0u64, 0u64) || pool_data_start != descriptor_prefix {
+            match !filtered_matches_pool_loop(all_addresses, pool_addresses, 0u64, 0u64) || pool_data_start != descriptor_prefix || descriptor_prefix > data_bytes_len {
                 true -> ERR_METADATA_MISMATCH,
                 false ->
                     match pool_addresses.length > 0u64 && !has_selections {

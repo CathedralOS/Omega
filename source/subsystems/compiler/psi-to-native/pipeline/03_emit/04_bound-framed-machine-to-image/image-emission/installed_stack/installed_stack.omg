@@ -56,42 +56,75 @@ public machine resolve_instruction_effects(
     branch_kind: u64,
     branch_trap: u64
 ) -> EffectsResolution {
-    let has_branch: bool = branch_kind == BRANCH_CONDITIONAL || branch_kind == BRANCH_JUMP;
-    match has_encoded && !has_branch {
+    match branch_kind > BRANCH_JUMP {
         true -> EffectsResolution {
-                status: STATUS_OK,
-                source_kind: SOURCE_ENCODED,
-                trap_behavior: encoded_trap
+                status: ERR_MISSING_EFFECTS,
+                source_kind: 0u64,
+                trap_behavior: 0u64
             },
-        false ->
-            match !has_encoded && branch_kind == BRANCH_CONDITIONAL {
-                true -> EffectsResolution {
-                        status: STATUS_OK,
-                        source_kind: SOURCE_CONDITIONAL_BRANCH,
-                        trap_behavior: branch_trap
+        false -> {
+            let has_branch: bool = branch_kind == BRANCH_CONDITIONAL || branch_kind == BRANCH_JUMP;
+            match has_encoded && !has_branch {
+                true ->
+                    match encoded_trap > TRAP_HOSTED_OR_EXPLICIT {
+                        true -> EffectsResolution {
+                                status: ERR_RETAINED_TRAP,
+                                source_kind: 0u64,
+                                trap_behavior: 0u64
+                            },
+                        false -> EffectsResolution {
+                                status: STATUS_OK,
+                                source_kind: SOURCE_ENCODED,
+                                trap_behavior: encoded_trap
+                            }
                     },
                 false ->
-                    match !has_encoded && branch_kind == BRANCH_JUMP {
-                        true -> EffectsResolution {
-                                status: STATUS_OK,
-                                source_kind: SOURCE_JUMP_BRANCH,
-                                trap_behavior: branch_trap
-                            },
-                        false ->
-                            match has_encoded && has_branch {
+                    match !has_encoded && branch_kind == BRANCH_CONDITIONAL {
+                        true ->
+                            match branch_trap > TRAP_HOSTED_OR_EXPLICIT {
                                 true -> EffectsResolution {
-                                        status: ERR_COMPETING_EFFECTS,
+                                        status: ERR_RETAINED_TRAP,
                                         source_kind: 0u64,
                                         trap_behavior: 0u64
                                     },
                                 false -> EffectsResolution {
-                                        status: ERR_MISSING_EFFECTS,
-                                        source_kind: 0u64,
-                                        trap_behavior: 0u64
+                                        status: STATUS_OK,
+                                        source_kind: SOURCE_CONDITIONAL_BRANCH,
+                                        trap_behavior: branch_trap
+                                    }
+                            },
+                        false ->
+                            match !has_encoded && branch_kind == BRANCH_JUMP {
+                                true ->
+                                    match branch_trap > TRAP_HOSTED_OR_EXPLICIT {
+                                        true -> EffectsResolution {
+                                                status: ERR_RETAINED_TRAP,
+                                                source_kind: 0u64,
+                                                trap_behavior: 0u64
+                                            },
+                                        false -> EffectsResolution {
+                                                status: STATUS_OK,
+                                                source_kind: SOURCE_JUMP_BRANCH,
+                                                trap_behavior: branch_trap
+                                            }
+                                    },
+                                false ->
+                                    match has_encoded && has_branch {
+                                        true -> EffectsResolution {
+                                                status: ERR_COMPETING_EFFECTS,
+                                                source_kind: 0u64,
+                                                trap_behavior: 0u64
+                                            },
+                                        false -> EffectsResolution {
+                                                status: ERR_MISSING_EFFECTS,
+                                                source_kind: 0u64,
+                                                trap_behavior: 0u64
+                                            }
                                     }
                             }
                     }
             }
+        }
     }
 }
 
@@ -169,33 +202,42 @@ public machine check_installed_fault_surface(
     trap_behavior: u64,
     is_relative_branch: bool
 ) -> u64 {
-    let call_status: u64 = match op_kind == OP_CALL {
-        false -> STATUS_OK,
-        true ->
-            match !call_has_machine {
-                true -> ERR_DYNAMIC_CALL,
-                false ->
-                    match binary_search_u64_loop(sorted_machines, call_target_machine, 0u64, sorted_machines.length) {
-                        false -> ERR_CALLEE_OUTSIDE_CLOSURE,
-                        true -> STATUS_OK
+    match op_kind > OP_CALL {
+        true -> ERR_UNDISCHARGED_FAULT,
+        false -> {
+            let call_status: u64 = match op_kind == OP_CALL {
+                false -> STATUS_OK,
+                true ->
+                    match !call_has_machine {
+                        true -> ERR_DYNAMIC_CALL,
+                        false ->
+                            match !check_unique_strictly_sorted(sorted_machines) {
+                                true -> ERR_CALLEE_OUTSIDE_CLOSURE,
+                                false ->
+                                    match binary_search_u64_loop(sorted_machines, call_target_machine, 0u64, sorted_machines.length) {
+                                        false -> ERR_CALLEE_OUTSIDE_CLOSURE,
+                                        true -> STATUS_OK
+                                    }
+                            }
                     }
-            }
-    };
-    match call_status != STATUS_OK {
-        true -> call_status,
-        false ->
-            match trap_behavior == TRAP_NEVER {
-                true -> STATUS_OK,
+            };
+            match call_status != STATUS_OK {
+                true -> call_status,
                 false ->
-                    match trap_behavior == TRAP_MAY_ARCHITECTURAL_FAULT {
-                        false -> ERR_RETAINED_TRAP,
-                        true ->
-                            match op_kind == OP_MEMORY_OR_STACK || op_kind == OP_PRIVILEGED || op_kind == OP_CALL || is_relative_branch {
-                                true -> STATUS_OK,
-                                false -> ERR_UNDISCHARGED_FAULT
+                    match trap_behavior == TRAP_NEVER {
+                        true -> STATUS_OK,
+                        false ->
+                            match trap_behavior == TRAP_MAY_ARCHITECTURAL_FAULT {
+                                false -> ERR_RETAINED_TRAP,
+                                true ->
+                                    match op_kind == OP_MEMORY_OR_STACK || op_kind == OP_PRIVILEGED || op_kind == OP_CALL || is_relative_branch {
+                                        true -> STATUS_OK,
+                                        false -> ERR_UNDISCHARGED_FAULT
+                                    }
                             }
                     }
             }
+        }
     }
 }
 
