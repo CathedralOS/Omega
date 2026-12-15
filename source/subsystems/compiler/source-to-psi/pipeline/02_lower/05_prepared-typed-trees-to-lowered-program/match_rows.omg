@@ -53,7 +53,7 @@ public machine captured(
         false -> |rel|::PageHandle { .. },
         true -> {
             let entry: |exprs|::MatchSubjectCapture = table.subjects[at - 1];
-            match (entry.purpose in |exprs|::SubjectCapturePurpose::Match) && valid(table, entry.subject, generation) {
+            match valid(table, entry.subject, generation) {
                 true -> entry.subject,
                 false -> |rel|::PageHandle { .. }
             }
@@ -138,17 +138,32 @@ public machine subject_at(
     let first: u32 = subjects.start.arena_index;
     let generation: u32 = subjects.start.generation;
     let at: u64 = slot(subjects.start, offset);
+    let subject: |rel|::PageHandle = |trees|::subject_at(tables, dispatch.terminal, at);
     transition {
         first == 0 || offset >= subjects.count || offset > 4294967295u32 - first -> |rel|::PageHandle { .. },
-        !dispatch.terminal -> captured(@tables.expressions, |rel|::PageHandle { arena_index: first + offset, generation: generation }, generation),
-        at < tables.statements.dispatches.used.subjects as u64 && at < tables.statements.dispatches.subjects.length -> {
-            let value: |rel|::PageHandle = tables.statements.dispatches.subjects[at];
-            match valid(@tables.expressions, value, generation) {
-                true -> value,
-                false -> |rel|::PageHandle { .. }
-            }
-        },
+        !valid(@tables.expressions, subject, generation) -> |rel|::PageHandle { .. },
+        dispatch.terminal -> subject,
+        at < tables.expressions.subjects.length && (tables.expressions.subjects[at].purpose in |exprs|::SubjectCapturePurpose::Match) -> subject,
         _ -> |rel|::PageHandle { .. }
+    }
+}
+
+// Transition subjects are expression handles. A destructure also has a
+// capture for the guard and target. Both must name the same operand.
+machine captures_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    pattern: u64,
+    subject: |rel|::PageHandle
+) -> bool {
+    transition pattern < tables.statements.dispatches.patterns.length {
+        false -> false,
+        true -> {
+            let capture: |rel|::PageHandle = tables.statements.dispatches.patterns[pattern].capture;
+            let index: u64 = capture.arena_index as u64;
+            let saved: |rel|::PageHandle = captured(@tables.expressions, capture, subject.generation);
+            index > 0 && index <= tables.expressions.subjects.length && (tables.expressions.subjects[index - 1].purpose in |exprs|::SubjectCapturePurpose::Transition)
+                && saved.arena_index == subject.arena_index
+        }
     }
 }
 
@@ -241,38 +256,28 @@ machine components(
 {
     let generation: u32 = dispatch.subjects.start.generation;
     let id: u64 = slot(patterns.start, offset);
+    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, dispatch.terminal, id);
     transition {
         offset >= patterns.count || row.refusal != 0 -> {},
-        dispatch.terminal && (id >= tables.statements.dispatches.used.patterns as u64 || id >= tables.statements.dispatches.patterns.length) -> {
-            row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
-        },
-        !dispatch.terminal && (id >= tables.expressions.pattern_count as u64 || id >= tables.expressions.patterns.length) -> {
+        patterns.start.arena_index == 0 || !entry.found -> {
             row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
         },
         _ -> {
             let subject: |rel|::PageHandle = subject_at(tables, dispatch, offset);
-            let part: |exprs|::MatchPattern = match dispatch.terminal {
-                true -> tables.statements.dispatches.patterns[id].pattern,
-                false -> tables.expressions.patterns[id]
-            };
-            match part {
+            match entry.pattern {
                 |exprs|::MatchPattern::Wildcard -> {},
-                |exprs|::MatchPattern::Value { value } -> {
-                    let at: u64 = subject.arena_index as u64;
-                    match {
-                        dispatch.terminal && (at == 0 || at > typed.expr_types.length || typed.expr_types[at - 1] != |types|::TYPE_BOOL || boolean_pattern(@tables.expressions, value) == 0) -> {
-                            row.refusal = |ir|::LOWER_REFUSAL_INVALID_TRANSITION;
-                        },
-                        _ -> select_head(@tables.expressions, resolved, typed, subject, offset, value, false, row)
-                    };
-                },
+                |exprs|::MatchPattern::Value { value } -> select_head(@tables.expressions, resolved, typed, subject, offset, value, false, row),
                 |exprs|::MatchPattern::Destructure { pattern } -> {
                     let tested: bool = pattern.condition.arena_index != 0;
+                    let guarded: bool = pattern.guard.arena_index != 0;
                     match {
-                        dispatch.terminal || pattern.proof_selectors.count != 0 || pattern.guard.arena_index != 0 -> {
+                        pattern.proof_selectors.count != 0 -> {
                             row.refusal = |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR;
                         },
-                        tested && !valid(@tables.expressions, pattern.condition, generation) -> {
+                        subject.arena_index == 0 || (dispatch.terminal && !captures_subject(tables, id, subject)) -> {
+                            row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
+                        },
+                        (tested && !valid(@tables.expressions, pattern.condition, generation)) || (guarded && !valid(@tables.expressions, pattern.guard, generation)) -> {
                             row.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
                         },
                         !valid_fields(@tables.expressions, pattern.fields, generation, pattern.fields.count, tested) -> {
@@ -282,6 +287,10 @@ machine components(
                             select_head(@tables.expressions, resolved, typed, subject, offset, pattern.head, true, row);
                             match tested {
                                 true -> append(row, Selector::Predicate { condition: pattern.condition }),
+                                false -> {}
+                            };
+                            match guarded {
+                                true -> append(row, Selector::Predicate { condition: pattern.guard }),
                                 false -> {}
                             };
                         }
