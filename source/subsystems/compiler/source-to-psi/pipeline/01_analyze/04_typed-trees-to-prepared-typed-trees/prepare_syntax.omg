@@ -21,6 +21,7 @@
 //   - `requirement_applications`: callable-parameter binding and unique
 //     implementation row selection.
 
+use ranking_arithmetic.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
 use {compiler_foundation}/declaration-identity/builtin.omg;
@@ -66,6 +67,7 @@ const WORK_RANK_INPUT: u8 = 5u8;
 data PrepWorkItem [copy] {
     kind: u8;
     require_const: bool;
+    explicit_cast: bool;
     handle: |rel|::PageHandle;
     // Only the root of an initializer or closed argument has a destination.
     destination_symbol: u32;
@@ -2326,14 +2328,13 @@ machine push_patterns(
     }
 }
 
-// Only anonymous numeric trees need folding. Do not schedule runtime
-// calls or treat a typed ranking operation as a constant initializer.
-// Reuse the ordinary expression finisher so the result travels with
-// the same prepared page as the machine body.
+// An explicit integer cast owns only its immediate anonymous operand.
+// Continue through typed operations without propagating that permission.
 machine expand_rank_input(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
     handle: |rel|::PageHandle,
+    explicit_cast: bool,
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
@@ -2348,35 +2349,32 @@ machine expand_rank_input(
                     push_work(stack, WORK_RANK_INPUT, expression.end, false, prepared);
                     push_work(stack, WORK_RANK_INPUT, expression.start, false, prepared);
                 },
-                |exprs|::ExpressionNode::Binary { expression } -> {
+                |exprs|::ExpressionNode::Binary { expression } ->
                     match anonymous {
-                        true -> {
-                            let arithmetic: bool = match expression.operator {
-                                |exprs|::BinaryOperator::Add -> true,
-                                |exprs|::BinaryOperator::Subtract -> true,
-                                |exprs|::BinaryOperator::Multiply -> true,
-                                |exprs|::BinaryOperator::Divide -> true,
-                                _ -> false
-                            };
-                            match arithmetic && expression.policy == |numeric|::ARITH_EXACT {
-                                true -> push_work(stack, WORK_EXPR_FINISH, handle, true, prepared),
-                                false -> {
-                                    let span: |rel|::SyntaxSpan = tables.expressions.spans[index - 1].span;
-                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span.start, span.end, 0);
-                                }
-                            };
-                        },
-                        false -> {}
-                    };
-                    push_work(stack, WORK_RANK_INPUT, expression.right, false, prepared);
-                    push_work(stack, WORK_RANK_INPUT, expression.left, false, prepared);
-                },
+                        true -> |ranking_arithmetic|::prepare(@tables.expressions, typed, handle, explicit_cast, prepared),
+                        false -> {
+                            push_work(stack, WORK_RANK_INPUT, expression.right, false, prepared);
+                            push_work(stack, WORK_RANK_INPUT, expression.left, false, prepared);
+                        }
+                    },
                 |exprs|::ExpressionNode::Integer { .. } ->
                     match anonymous {
                         true -> push_work(stack, WORK_EXPR_FINISH, handle, true, prepared),
                         false -> {}
                     },
-                |exprs|::ExpressionNode::Cast { expression } -> push_work(stack, WORK_RANK_INPUT, expression.value, false, prepared),
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let integer: bool = |tside|::type_kind(@typed.pool, typed.expr_types[index - 1]) == |tside|::TY_KIND_INT;
+                    push_item(
+                        stack,
+                        PrepWorkItem {
+                            kind: WORK_RANK_INPUT,
+                            handle: expression.value,
+                            explicit_cast: integer && expression.form.tag == |semantics|::CAST_FORM_VALUE,
+                            ..
+                        },
+                        prepared
+                    );
+                },
                 |exprs|::ExpressionNode::Unary { expression } -> push_work(stack, WORK_RANK_INPUT, expression.operand, false, prepared),
                 _ -> {}
             };
@@ -2495,7 +2493,7 @@ machine drain_prep_worklist(
                                 }
                             };
                         },
-                        work.kind == WORK_RANK_INPUT -> expand_rank_input(tables, typed, work.handle, stack, prepared),
+                        work.kind == WORK_RANK_INPUT -> expand_rank_input(tables, typed, work.handle, work.explicit_cast, stack, prepared),
                         work.kind == WORK_EXPR_FINISH -> finish_prep_expr(caller, tables, resolved, typed, work, indexed_predicate, prepared),
                         work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, stack, prepared),
                         work.kind == WORK_STMT -> {
