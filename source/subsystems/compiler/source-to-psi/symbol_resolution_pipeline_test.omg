@@ -75,6 +75,23 @@ public machine test_end_to_end_generics_and_match_scoping_positive()
     require_ok(outcome in |envelope|::SymbolUnitOutcome::Complete);
 }
 
+public machine test_callable_alias_signature_scope()
+    satisfies SymbolResolutionTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::SymbolUnitWorkspace;
+    let source: @[u8] = "trait Task { machine run(); } data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> K; data Next = Visit<u64>;";
+    let outcome: |envelope|::SymbolUnitOutcome = |envelope|::parse_and_resolve_symbol_unit(source, @mutable workspace);
+    require_ok(
+        match outcome {
+            |envelope|::SymbolUnitOutcome::Complete { type_binding_count,.. } -> type_binding_count >= 5u64,
+            _ -> false
+        }
+    );
+    expect_refused("data F = machine(arg: Missing) -> u64;", |envelope|::STAGE02_UNIT_DIAG_UNRESOLVED_TYPE, @mutable workspace);
+    expect_refused("data F = machine<T>() -> T; data G = machine() -> T;", |envelope|::STAGE02_UNIT_DIAG_UNRESOLVED_TYPE, @mutable workspace);
+}
+
 public machine test_end_to_end_duplicate_declaration_and_member_refusals()
     satisfies SymbolResolutionTests::run
     crashes? Trap

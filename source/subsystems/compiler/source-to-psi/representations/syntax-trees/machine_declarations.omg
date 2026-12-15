@@ -10,6 +10,7 @@ use types.omg;
 
 // Contract keyword sites share one source-ordered page per parsed file.
 public data ClauseKind [copy] {
+    case Stack;
     case TerminatesQuestion;
     case TerminatesBy;
     case ReachesNone;
@@ -78,6 +79,7 @@ public data Machine [copy] {
     satisfies_clause: |spans|::PageHandle;
     is_public: bool;
     bodyless: bool;
+    admitted_same_stack_bytes: u64;
     statements: |spans|::PageHandleSpan;
     nested_machines: |spans|::PageHandleSpan;
     terminates_guarantee: bool;

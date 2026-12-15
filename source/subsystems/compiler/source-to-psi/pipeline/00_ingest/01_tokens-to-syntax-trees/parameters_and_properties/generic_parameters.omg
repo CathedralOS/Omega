@@ -24,6 +24,7 @@ public data Syntax [copy] {
     case MachineDeclaration;
     case TraitRequirements;
     case RequirementSignature;
+    case CallableSignature;
 }
 
 public data Issue [copy] {

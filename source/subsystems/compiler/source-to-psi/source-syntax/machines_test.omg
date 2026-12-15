@@ -993,3 +993,27 @@ public machine test_realization_refusals_rewind_the_declaration()
     check(file.roots.count == 0 && file.roots.clauses.realization_count == 0 && file.roots.tables.type_references.count == 0);
     check(file.roots.tables.type_references.argument_count == 0 && file.roots.qualifiers.used == 0);
 }
+
+public machine test_stack_demands_share_the_signature_clause_cursor()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "boundary machine read() stack 0x40 bytes reaches none; boundary trait T { machine get() reaches none stack 32 bytes; }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.admitted_same_stack_bytes == 64 && declaration.clauses.count == 2u32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.signatures.items[0].admitted_same_stack_bytes == 32);
+    check(|syntax|::parse_text("machine f() stack 8 bytes {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() stack 8 bytes;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("trait T { machine f() stack 8 bytes; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f() stack 0 bytes;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("boundary machine f() stack 4 bytes stack 8 bytes;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.clauses.used == 0);
+}

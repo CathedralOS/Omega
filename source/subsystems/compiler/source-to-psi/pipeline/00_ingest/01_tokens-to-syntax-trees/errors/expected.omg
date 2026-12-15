@@ -41,6 +41,9 @@ public data DomainError [copy] {
 public data DataError [copy] {
     case ReservedSlice;
     case AliasSome;
+    case CallableParameters;
+    case CallableTerminator;
+    case CallableBound;
     case OpaquePredicate;
     case Property(property_error: |props|::PropertyError);
     case LinearQuotient;
@@ -785,6 +788,10 @@ machine data_message(
         DataError::LinearQuotient ->
             |src|::append_bytes(out, 0, "a quotient data declaration cannot declare linear multiplicity; the initial quotient surface excludes custody"),
         DataError::OpaquePredicate -> |src|::append_bytes(out, 0, "opaque `boundary data` has no visible fields for default-domain predicates"),
+        DataError::CallableParameters -> |src|::append_bytes(out, 0, "expected the parameter list of a callable alias"),
+        DataError::CallableTerminator -> |src|::append_bytes(out, 0, "expected `;` after the callable alias signature"),
+        DataError::CallableBound ->
+            |src|::append_bytes(out, 0, "`reaches <= Bound` is installation-selected and cannot appear on a structural machine parameter"),
         DataError::AliasSome -> |src|::append_bytes(out, 0, "a transparent type alias cannot introduce a `some` binder"),
         DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
         DataError::Mixed ->
@@ -1295,6 +1302,25 @@ machine clause_message(
         },
         |clauses|::Issue::RetiredVia ->
             |src|::append_bytes(out, 0, "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`"),
+        |clauses|::Issue::StackDuplicate -> |src|::append_bytes(out, 0, "duplicate `stack N bytes` clause"),
+        |clauses|::Issue::StackZero -> |src|::append_bytes(out, 0, "`stack` demand must be a positive byte count; zero does not admit a foreign leaf"),
+        |clauses|::Issue::StackLarge -> |src|::append_bytes(out, 0, "integer literal exceeds i64; this position needs a parse-time number"),
+        |clauses|::Issue::StackOnBody -> |src|::append_bytes(out, 0, "`stack N bytes` admits demand only on a bodyless boundary requirement"),
+        |clauses|::Issue::StackOnRequirement -> |src|::append_bytes(out, 0, "`stack N bytes` requires a bodyless foreign boundary requirement"),
+        |clauses|::Issue::StackOnOrdinary ->
+            |src|::append_bytes(out, 0, "`stack N bytes` is allowed only on a `boundary machine` or `boundary trait` requirement"),
+        |clauses|::Issue::SignatureRank ->
+            |src|::append_bytes(
+                out,
+                0,
+                "`terminates by ...` is not allowed on a bodyless requirement; termination is the default and the implementation supplies the proof"
+            ),
+        |clauses|::Issue::SignatureTermination ->
+            |src|::append_bytes(
+                out,
+                0,
+                "bare `terminates` is retired: termination is the uniform default — omit it to promise termination or write `terminates?` to opt out"
+            ),
         |clauses|::Issue::BareTermination ->
             |src|::append_bytes(
                 out,

@@ -82,6 +82,10 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
     // Source text: "Point x u64 BadType"
     //               0..5  6 8..11 12..19
     let source: @[u8] = "Point x u64 BadType";
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0;
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
 
@@ -120,7 +124,7 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
     let point_sym: u32 = |resolver|::index_data_definition(source, @tables, point_def, 0u32, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved) && point_sym != |resolver|::SYMBOL_NONE);
 
-    |resolver|::resolve_data_types(source, @tables, point_def, point_sym, @mutable resolved);
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, point_def, point_sym, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));
     let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
     let u64_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_TYPE);
@@ -145,7 +149,15 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
         }
     };
     tables.type_references.count = 2u64;
-    let bad_sym: u32 = |resolver|::resolve_type_reference(source, @tables, make_handle(1u64), |resolver|::ROOT_SYMBOL, @mutable resolved_bad);
+    let bad_sym: u32 = |resolver|::resolve_type_reference(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(1u64),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved_bad
+    );
     require_ok(bad_sym == |resolver|::SYMBOL_NONE);
     require_ok(resolved_bad.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
     require_ok(resolved_bad.refusal.span_start == 12u64 && resolved_bad.refusal.span_end == 19u64);
@@ -158,6 +170,8 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     // Source text: "add lhs u64 sum missing"
     //               0..3 4..7 8..11 12..15 16..23
     let source: @[u8] = "add lhs u64 sum missing";
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0;
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     mutable parameters: |machines|::ParameterPage;
@@ -237,7 +251,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     );
     require_ok(|resolver|::is_ok(@resolved) && add_sym != |resolver|::SYMBOL_NONE);
 
-    |resolver|::resolve_machine_body(source, @tables, @parameters, @members[0..1], add_machine, add_sym, @mutable resolved);
+    |resolver|::resolve_machine_body(source, @tables, @signatures, @parameters, @members[0..1], add_machine, add_sym, @mutable resolved);
     require_ok(|resolver|::is_ok(@resolved));
     require_ok(resolved.expr_syms[0] != |resolver|::SYMBOL_NONE);
     require_ok(resolved.expr_syms[1] != |resolver|::SYMBOL_NONE);
@@ -250,7 +264,7 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
         application: |exprs|::StaticSymbolApplication { .. }
     };
     tables.expressions.count = 3u64;
-    let missing_sym: u32 = |resolver|::resolve_expression(source, @tables, make_handle(2u64), add_sym, @mutable resolved);
+    let missing_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2u64), add_sym, @mutable resolved);
     require_ok(missing_sym == |resolver|::SYMBOL_NONE);
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
     require_ok(resolved.refusal.span_start == 16u64 && resolved.refusal.span_end == 23u64);
