@@ -1573,6 +1573,24 @@ public machine test_defaulted_record_field_access()
     require_ok(!(|envelope|::parse_through_check_text(immutable, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_checked_application_publishes_division_and_remainder()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { let n: u64 = 23u64; let d: u64 = 7u64; let a: u64 = n / d; let b: u64 = n % d; let c: u64 = n /% d; let e: u64 = n %% d; let f: u64 = n /| d; let g: u64 = n %| d; let h: u64 = n /! d; let i: u64 = n %! d; }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.publication.input.evidence_seal_count == 6);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 1);
+
+    let invalid: @[u8] = "machine main() { let n: u64 = 23u64; let d: u64 = 0u64; let a: u64 = n / d; }";
+    require_ok(!(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 // Rust publishes tags 27 through 32 with machine-local obligations 1 through 6.
 public machine test_source_publishes_division_obligations()
     satisfies ResolvePipelineTests::run
