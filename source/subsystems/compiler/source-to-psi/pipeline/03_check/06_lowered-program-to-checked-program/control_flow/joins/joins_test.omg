@@ -503,3 +503,69 @@ public machine test_dominance_entry_rows_append_and_collect()
     assert_true(count_succ == 4u64);
     assert_true(out_dom_succ[0u64] == 1u64 && out_dom_succ[1u64] == 30u64 && out_dom_succ[2u64] == 10u64 && out_dom_succ[3u64] == 20u64);
 }
+
+public machine test_normalize_connective_fails_closed_to_truth_on_overflow_and_bad_nodes()
+    satisfies JoinsScopeTests::run
+    crashes? Trap
+{
+    let nodes: [|sc|::PropNode; 3] = [
+        |sc|::PropNode {
+            kind: |sc|::PROP_SCALAR_FACT,
+            tag: 1u64,
+            val0: 10u64,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_SCALAR_FACT,
+            tag: 2u64,
+            val0: 11u64,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 0u64
+        },
+        |sc|::PropNode {
+            kind: |sc|::PROP_DISJUNCTION,
+            tag: 0u64,
+            val0: |sc|::INVALID_ID,
+            val1: |sc|::INVALID_ID,
+            has_place: false,
+            place_root: 0u64,
+            child_start: 0u64,
+            child_end: 99u64
+        }
+    ];
+    let children: [u64; 1] = [0u64];
+
+    // Disjunction with output buffer too small must return PROP_TRUTH, never silently drop arms.
+    let pair: [u64; 2] = [0u64, 1u64];
+    mutable tiny_flat: [u64; 1] = [0u64];
+    let overflow_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @pair[..], false, @mutable tiny_flat[..]);
+    assert_true(overflow_res.kind == |sc|::PROP_TRUTH && overflow_res.child_count == 0u64);
+
+    // Single invalid node ID in a disjunction must return PROP_TRUTH, never PROP_FALSEHOOD.
+    let bad_single: [u64; 1] = [99u64];
+    mutable flat: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let bad_single_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @bad_single[..], false, @mutable flat[..]);
+    assert_true(bad_single_res.kind == |sc|::PROP_TRUTH && bad_single_res.child_count == 0u64);
+
+    // Invalid node ID inside multi-part disjunction must return PROP_TRUTH, never narrow to the valid arm.
+    let mixed_bad: [u64; 2] = [0u64, 99u64];
+    let mixed_bad_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @mixed_bad[..], false, @mutable flat[..]);
+    assert_true(mixed_bad_res.kind == |sc|::PROP_TRUTH && mixed_bad_res.child_count == 0u64);
+
+    // Nested disjunction with out-of-bounds child span must return PROP_TRUTH.
+    let bad_span: [u64; 1] = [2u64];
+    let bad_span_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @bad_span[..], false, @mutable flat[..]);
+    assert_true(bad_span_res.kind == |sc|::PROP_TRUTH && bad_span_res.child_count == 0u64);
+
+    // More than 64 input parts overflowing the internal stack must return PROP_TRUTH.
+    mutable many_parts: [u64; 65];
+    let many_res: |sc|::ConnectiveResult = |sc|::normalize_connective(@nodes[..], @children[..], @many_parts[..], false, @mutable flat[..]);
+    assert_true(many_res.kind == |sc|::PROP_TRUTH && many_res.child_count == 0u64);
+}
