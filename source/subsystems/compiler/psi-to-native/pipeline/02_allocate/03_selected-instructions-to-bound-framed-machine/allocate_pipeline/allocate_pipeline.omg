@@ -924,6 +924,30 @@ public machine allocate_selected_instructions(
                     match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         true -> {
                             vstate.last_call = point;
+                            match inst.call_arg_count > 0u64 {
+                                true -> {
+                                    record_vreg_last_use(vstate, inst.call_arg_0_vreg, point);
+                                },
+                                false -> {}
+                            };
+                            match inst.call_arg_count > 1u64 {
+                                true -> {
+                                    record_vreg_last_use(vstate, inst.call_arg_1_vreg, point);
+                                },
+                                false -> {}
+                            };
+                            match inst.call_arg_count > 2u64 {
+                                true -> {
+                                    record_vreg_last_use(vstate, inst.call_arg_2_vreg, point);
+                                },
+                                false -> {}
+                            };
+                            match inst.call_arg_count > 3u64 {
+                                true -> {
+                                    record_vreg_last_use(vstate, inst.call_arg_3_vreg, point);
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -959,39 +983,85 @@ public machine allocate_selected_instructions(
                         transition !right_bind.ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                             false -> {
-                                release_expired_regs(state, point);
-                                let dst_bind: OperandBinding = allocate_destination_vreg(state, inst.destination_vreg);
-                                transition !dst_bind.ok {
+                                let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                                let arg0_bind: OperandBinding = match is_call_op && inst.call_arg_count > 0u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_0_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                let arg1_bind: OperandBinding = match is_call_op && inst.call_arg_count > 1u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_1_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                let arg2_bind: OperandBinding = match is_call_op && inst.call_arg_count > 2u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_2_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                let arg3_bind: OperandBinding = match is_call_op && inst.call_arg_count > 3u64 {
+                                    true -> resolve_operand_vreg(state, inst.call_arg_3_vreg),
+                                    false -> OperandBinding {
+                                            ok: true,
+                                            preg: |bound_ir|::PHYS_REG_NONE,
+                                            spill_slot: |bound_ir|::SPILL_SLOT_NONE
+                                        }
+                                };
+                                transition !arg0_bind.ok || !arg1_bind.ok || !arg2_bind.ok || !arg3_bind.ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
-                                        match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
-                                            true -> {
-                                                state.has_calls = true;
-                                            },
-                                            false -> {}
-                                        };
-                                        out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
-                                            opcode: inst.opcode,
-                                            register_class: inst.register_class,
-                                            destination_preg: dst_bind.preg,
-                                            source_left_preg: left_bind.preg,
-                                            source_right_preg: right_bind.preg,
-                                            destination_spill_slot: dst_bind.spill_slot,
-                                            source_left_spill_slot: left_bind.spill_slot,
-                                            source_right_spill_slot: right_bind.spill_slot,
-                                            immediate_value: inst.immediate_value,
-                                            auxiliary_kind: inst.auxiliary_kind,
-                                            shift_amount: inst.shift_amount,
-                                            memory_offset: inst.memory_offset,
-                                            memory_width_bytes: inst.memory_width_bytes,
-                                            logical_imm_encoded: inst.logical_imm_encoded,
-                                            logical_imm_bits: inst.logical_imm_bits,
-                                            call_target_id: inst.call_target_id,
-                                            call_arg_count: inst.call_arg_count,
-                                            reads_flags: inst.reads_flags,
-                                            writes_flags: inst.writes_flags
-                                        };
-                                        allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, out_prog)
+                                        release_expired_regs(state, point);
+                                        let dst_bind: OperandBinding = allocate_destination_vreg(state, inst.destination_vreg);
+                                        transition !dst_bind.ok {
+                                            true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
+                                            false -> {
+                                                match is_call_op {
+                                                    true -> {
+                                                        state.has_calls = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                out_prog.instructions[islot] = |bound_ir|::BoundInstructionEntry {
+                                                    opcode: inst.opcode,
+                                                    register_class: inst.register_class,
+                                                    destination_preg: dst_bind.preg,
+                                                    source_left_preg: left_bind.preg,
+                                                    source_right_preg: right_bind.preg,
+                                                    destination_spill_slot: dst_bind.spill_slot,
+                                                    source_left_spill_slot: left_bind.spill_slot,
+                                                    source_right_spill_slot: right_bind.spill_slot,
+                                                    immediate_value: inst.immediate_value,
+                                                    auxiliary_kind: inst.auxiliary_kind,
+                                                    shift_amount: inst.shift_amount,
+                                                    memory_offset: inst.memory_offset,
+                                                    memory_width_bytes: inst.memory_width_bytes,
+                                                    logical_imm_encoded: inst.logical_imm_encoded,
+                                                    logical_imm_bits: inst.logical_imm_bits,
+                                                    call_target_id: inst.call_target_id,
+                                                    call_arg_count: inst.call_arg_count,
+                                                    call_arg_0_preg: arg0_bind.preg,
+                                                    call_arg_1_preg: arg1_bind.preg,
+                                                    call_arg_2_preg: arg2_bind.preg,
+                                                    call_arg_3_preg: arg3_bind.preg,
+                                                    call_arg_0_spill_slot: arg0_bind.spill_slot,
+                                                    call_arg_1_spill_slot: arg1_bind.spill_slot,
+                                                    call_arg_2_spill_slot: arg2_bind.spill_slot,
+                                                    call_arg_3_spill_slot: arg3_bind.spill_slot,
+                                                    reads_flags: inst.reads_flags,
+                                                    writes_flags: inst.writes_flags
+                                                };
+                                                allocate_block_instructions(src, istart, ioffset + 1u64, ilen, state, out_prog)
+                                            }
+                                        }
                                     }
                                 }
                             }
