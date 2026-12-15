@@ -1,0 +1,282 @@
+use math/cauchy.omg;
+use math/real.omg;
+use math/real_addition.omg as sequences;
+use math/rat.omg;
+use math/nat.omg;
+use math/nat_metric.omg as metric;
+use proof/foundation.omg as proof;
+
+machine next(
+    index: |nat|::Nat
+) -> |nat|::Nat {
+    |nat|::Nat::Succ { prev: index }
+}
+
+machine magnitude(
+    value: |rat|::Rat
+) -> |nat|::Nat {
+    |metric|::nat_gap(value.num.pos, value.num.neg)
+}
+
+machine first_size(
+    input: |cauchy|::Samples
+) -> |nat|::Nat {
+    magnitude(|cauchy|::sample(input, |nat|::one()))
+}
+
+machine largest(
+    pair: |sequences|::PackedPair
+) -> |nat|::Nat {
+    |metric|::nat_max(first_size(pair.left), first_size(pair.right))
+}
+
+// Each positive sample is within two of its first sample. Its positive
+// denominator makes the first numerator's magnitude a sufficient bound.
+public machine bound(
+    pair: |sequences|::PackedPair
+) -> |nat|::Nat {
+    next(next(largest(pair)))
+}
+
+machine bounded(
+    input: |cauchy|::Samples,
+    ceiling: |nat|::Nat,
+    index: |nat|::Nat
+)
+    requires |real|::Positive(input), |real|::Regularity(input), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(first_size(input), ceiling), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(|cauchy|::sample(input, next(index)), next(next(ceiling))), |nat|::zero())
+{
+    let first: |rat|::Rat = |cauchy|::sample(input, |nat|::one());
+    let value: |rat|::Rat = |cauchy|::sample(input, next(index));
+    |real|::positive_at(input, |nat|::one());
+    |real|::regular_at(input, index, |nat|::zero());
+    _ = |nat|::le_one_succ(index);
+    |rat|::regular_bounded_at(value, first, next(index));
+    widen(value, first_size(input), ceiling);
+}
+
+machine widen(
+    value: |rat|::Rat,
+    size: |nat|::Nat,
+    ceiling: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(size, ceiling), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, |nat|::add(size, |nat|::two())), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, next(next(ceiling))), |nat|::zero())
+{
+    grow(size, ceiling);
+    _ = |metric|::mul_le_mul_right(|nat|::add(size, |nat|::two()), next(next(ceiling)), value.den);
+    _ = |metric|::le_trans(magnitude(value), |nat|::mul(|nat|::add(size, |nat|::two()), value.den), |nat|::mul(next(next(ceiling)), value.den));
+}
+
+machine grow(
+    size: |nat|::Nat,
+    ceiling: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(size, ceiling), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(size, |nat|::two()), next(next(ceiling))), |nat|::zero())
+{
+    _ = |metric|::add_le_add_right(size, ceiling, |nat|::two());
+    extra_two(ceiling);
+    _ = |metric|::le_trans(|nat|::add(size, |nat|::two()), |nat|::add(ceiling, |nat|::two()), next(next(ceiling)));
+}
+
+machine extra_two(
+    value: |nat|::Nat
+)
+    terminates by value
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::add(value, |nat|::two()), next(next(value))), |nat|::zero())
+{
+    transition value {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> step(prev)
+    }
+    machine base() {
+        _ = |nat|::sub_self(|nat|::two());
+    }
+    machine step(
+        previous_value: |nat|::Nat
+    ) {
+        _ = |nat|::succ_sub_succ(|nat|::add(previous_value, |nat|::two()), next(next(previous_value)));
+        extra_two(previous_value);
+    }
+}
+
+// To spend half the error allowance on each factor, read both at 2 K n.
+public machine precision(
+    pair: |sequences|::PackedPair,
+    index: |nat|::Nat
+) -> |nat|::Nat {
+    |sequences|::twice(|nat|::mul(bound(pair), index))
+}
+
+public let multiplied(pair: |sequences|::PackedPair, index: |nat|::Nat): |rat|::Rat = |rat|::rat_mul(
+    |cauchy|::sample(pair.left, precision(pair, index)),
+    |cauchy|::sample(pair.right, precision(pair, index))
+);
+
+public machine positive(
+    pair: |sequences|::PackedPair,
+    index: |nat|::Nat
+)
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(|sequences|::source(multiplied(pair)), index).den), |nat|::zero())
+{
+    let position: |nat|::Nat = precision(pair, index);
+    |real|::positive_at(pair.left, position);
+    |real|::positive_at(pair.right, position);
+    |metric|::one_le_mul(|cauchy|::sample(pair.left, position).den, |cauchy|::sample(pair.right, position).den);
+}
+
+// Unfold multiplication by a successor twice to expose the predecessor
+// required by Regularity, even when both first samples are zero.
+machine previous(
+    pair: |sequences|::PackedPair,
+    index: |nat|::Nat
+) -> |nat|::Nat {
+    let inner: |nat|::Nat = |nat|::add(index, |nat|::mul(next(largest(pair)), next(index)));
+    transition {
+        _ -> (|nat|::add(inner, |nat|::mul(|nat|::one(), next(inner))))
+    }
+}
+
+public machine regular(
+    pair: |sequences|::PackedPair,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(|sequences|::source(multiplied(pair)), next(first)), |cauchy|::sample(|sequences|::source(multiplied(pair)), next(second)), |nat|::add(next(first), next(second)), |nat|::mul(next(first), next(second))), |nat|::zero())
+{
+    let earlier: |nat|::Nat = previous(pair, first);
+    let later: |nat|::Nat = previous(pair, second);
+    _ = |metric|::le_max_left(first_size(pair.left), first_size(pair.right));
+    _ = |metric|::le_max_right(first_size(pair.left), first_size(pair.right));
+    bounded(pair.left, largest(pair), earlier);
+    bounded(pair.right, largest(pair), later);
+    |real|::regular_at(pair.left, earlier, later);
+    |real|::regular_at(pair.right, earlier, later);
+    _ = |nat|::le_one_succ(first);
+    _ = |nat|::le_one_succ(second);
+    _ = |nat|::le_one_succ(next(largest(pair)));
+    |rat|::regular_mul_at(
+        |cauchy|::sample(pair.left, next(earlier)),
+        |cauchy|::sample(pair.left, next(later)),
+        |cauchy|::sample(pair.right, next(earlier)),
+        |cauchy|::sample(pair.right, next(later)),
+        bound(pair),
+        next(first),
+        next(second)
+    );
+}
+
+public machine valid(
+    pair: |sequences|::PackedPair,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right)
+    ensures |real|::Positive(|sequences|::source(multiplied(pair))), |real|::Regularity(|sequences|::source(multiplied(pair)))
+{
+    positive(pair, first);
+    regular(pair, first, second);
+}
+
+// Use one positive index at which both pairs can be compared, even when
+// changing representatives changes the magnitude bound.
+public machine common(
+    first: |sequences|::PackedPair,
+    second: |sequences|::PackedPair,
+    index: |nat|::Nat
+) -> |nat|::Nat {
+    |nat|::mul(|nat|::five(), |nat|::mul(|nat|::add(bound(first), bound(second)), next(index)))
+}
+
+machine before_common(
+    first: |sequences|::PackedPair,
+    second: |sequences|::PackedPair,
+    index: |nat|::Nat
+) -> |nat|::Nat {
+    let rest: |nat|::Nat = |nat|::add(next(largest(first)), bound(second));
+    let inner: |nat|::Nat = |nat|::add(index, |nat|::mul(rest, next(index)));
+    transition {
+        _ -> (|nat|::add(inner, |nat|::mul(|nat|::four(), next(inner))))
+    }
+}
+
+machine enlarge(
+    value: |rat|::Rat,
+    original: |nat|::Nat,
+    larger: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(original, larger), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, original), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_bounded(value, larger), |nat|::zero())
+{
+    _ = |metric|::mul_le_mul_right(original, larger, value.den);
+    _ = |metric|::le_trans(magnitude(value), |nat|::mul(original, value.den), |nat|::mul(larger, value.den));
+}
+
+public machine related(
+    first: |sequences|::PackedPair,
+    second: |sequences|::PackedPair,
+    index: |nat|::Nat
+)
+    requires |real|::Positive(first.left), |real|::Positive(first.right), |real|::Positive(second.left), |real|::Positive(second.right), |real|::Regularity(first.left), |real|::Regularity(first.right), |real|::Regularity(second.left), |real|::Regularity(second.right), |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(first.left, second.left, common(first, second, index)), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(first.right, second.right, common(first, second, index)), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|sequences|::distance_excess(|sequences|::source(multiplied(first)), |sequences|::source(multiplied(second)), next(index)), |nat|::zero())
+{
+    let start: |nat|::Nat = previous(first, index);
+    let middle: |nat|::Nat = before_common(first, second, index);
+    let finish: |nat|::Nat = previous(second, index);
+    let position: |nat|::Nat = common(first, second, index);
+    let combined: |nat|::Nat = |nat|::add(bound(first), bound(second));
+    _ = |nat|::le_one_succ(next(largest(first)));
+    _ = |nat|::le_one_succ(next(largest(second)));
+    _ = |nat|::le_one_succ(index);
+    |real|::positive_at(first.left, position);
+    |real|::positive_at(first.right, position);
+    |real|::positive_at(second.left, position);
+    |real|::positive_at(second.right, position);
+    _ = |metric|::le_max_left(first_size(first.left), first_size(first.right));
+    _ = |metric|::le_max_right(first_size(first.left), first_size(first.right));
+    _ = |metric|::le_max_left(first_size(second.left), first_size(second.right));
+    _ = |metric|::le_max_right(first_size(second.left), first_size(second.right));
+    bounded(first.left, largest(first), start);
+    bounded(first.right, largest(first), middle);
+    bounded(first.left, largest(first), middle);
+    bounded(second.right, largest(second), middle);
+    bounded(second.left, largest(second), middle);
+    bounded(second.right, largest(second), finish);
+    _ = |metric|::le_add_right_self(bound(first), bound(second));
+    _ = |nat|::sub_zero_left(bound(first));
+    _ = |metric|::add_le_add_right(|nat|::zero(), bound(first), bound(second));
+    enlarge(|cauchy|::sample(first.left, position), bound(first), combined);
+    enlarge(|cauchy|::sample(second.right, position), bound(second), combined);
+    |real|::regular_at(first.left, start, middle);
+    |real|::regular_at(first.right, start, middle);
+    |real|::regular_at(second.left, middle, finish);
+    |real|::regular_at(second.right, middle, finish);
+    |rat|::related_mul_at(
+        |cauchy|::sample(first.left, next(start)),
+        |cauchy|::sample(first.right, next(start)),
+        |cauchy|::sample(first.left, position),
+        |cauchy|::sample(first.right, position),
+        |cauchy|::sample(second.left, position),
+        |cauchy|::sample(second.right, position),
+        |cauchy|::sample(second.left, next(finish)),
+        |cauchy|::sample(second.right, next(finish)),
+        bound(first),
+        bound(second),
+        next(index)
+    );
+}
+
+public machine product(
+    pair: |sequences|::PackedPair,
+    output: |cauchy|::Samples
+) -> |real|::Real
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right), |proof|::Identity::<|cauchy|::Samples>(output, |sequences|::source(multiplied(pair)))
+{
+    valid(pair, |nat|::zero(), |nat|::zero());
+    transition {
+        _ -> (|real|::project(output))
+    }
+}
