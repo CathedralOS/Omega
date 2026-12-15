@@ -1,6 +1,6 @@
-// End-to-end Stage 00 -> Stage 01 -> Stage 02 integration tests.
-// Exercises `source_to_psi_envelope::parse_and_resolve_text` on real Omega source.
-
+// Source text through resolution, checking and canonical publication.
+use {checked_program}/checked_program_verdict.omg as checked;
+use {omega_source_text}/source_text.omg as text;
 use {omega_source}/source.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use source_to_psi_envelope.omg as envelope;
@@ -1364,11 +1364,13 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
 {
     mutable workspace: |envelope|::Stage06Workspace;
 
-    // Positive: full valid program admitted through Stage 00 -> 06.
-    let valid_src: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    // Wrapping addition is defined for every pair of input words. The
+    // exact version below must stop before publication.
+    let valid_src: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a +% b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     require_ok(|envelope|::parse_through_check_text(valid_src, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted);
     require_ok(workspace.verdict.checked_machine_count == 2u32);
+    require_ok(workspace.verdict.checked_block_count == 2);
     require_ok(workspace.verdict.checked_inst_count == 10u32);
 
     // Negative 1: mutating an immutable local binding fails closed in Stage 06.
@@ -1386,25 +1388,26 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
     };
 }
 
-public machine test_full_source_to_psi_publication_pipeline()
+public machine test_canonical_publication_refuses_unproved_lowered_records()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
     let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
-    mutable workspace: |envelope|::Stage07Workspace;
-    require_ok(|envelope|::parse_and_publish_psi_text(source, @mutable workspace) in |envelope|::ParseAndPublishResult::Complete);
-    require_ok(|envelope|::verify_published_artifact(@workspace));
-    require_ok(workspace.artifact.machine_count == 2u32);
-    require_ok(workspace.artifact.block_count == 2u32);
-    require_ok(workspace.artifact.inst_count == 10u32);
-    require_ok(workspace.artifact.custody_hash != 0u64);
-    require_ok(workspace.artifact.bytes[0] == 80u8 && workspace.artifact.bytes[7] == 0u8);
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
 
-    // Determinism check: publishing the same source again yields the exact same custody hash and byte length.
-    let first_hash: u64 = workspace.artifact.custody_hash;
-    let first_len: u32 = workspace.artifact.byte_len;
-    require_ok(|envelope|::parse_and_publish_psi_text(source, @mutable workspace) in |envelope|::ParseAndPublishResult::Complete);
-    require_ok(workspace.artifact.custody_hash == first_hash && workspace.artifact.byte_len == first_len);
+    // Both machines lower, but the unguarded addition fails checking.
+    // Serializing the lowered rows cannot publish this program.
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(workspace.lowered.machine_count == 2 && workspace.lowered.block_count == 2 && workspace.lowered.inst_count == 10);
+    require_ok(!workspace.verdict.admitted && workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(!result.ok && result.written == 0);
 }
 
 public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
@@ -1424,8 +1427,21 @@ public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
     );
     require_ok(res.ok && res.written > 0u64 && res.written <= 16384u64);
     require_ok(res.machine_count == 2u64 && res.entry_machine_id == 2u64);
-    // Decode the published canonical PSIART v4 bytes through `{psi_artifact_codec}/scalar_inspection.omg`!
     require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@out_bytes[0u64..res.written]) == 2u64);
+
+    // Reuse every stage and compare the complete sealed artifacts.
+    mutable again: [u8; 16384];
+    let second: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable pub_ws,
+        @mutable again[..]
+    );
+    require_ok(second.ok && second.written == res.written);
+    let span: |text|::SourceByteRange = |text|::SourceByteRange { start: 0, end: res.written };
+    require_ok(|text|::source_bytes_eq(@out_bytes[..], span, @again[..], span));
+    again[24] = again[24] ^ 1u8;
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@again[..second.written]) == 0);
 }
 
 public machine test_canonical_publication_requires_exact_arithmetic_proofs()
@@ -1442,21 +1458,21 @@ public machine test_canonical_publication_requires_exact_arithmetic_proofs()
         @mutable publication,
         @mutable bytes[..]
     );
-    require_ok(workspace.verdict.admitted && !add.ok && add.written == 0);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && !add.ok && add.written == 0);
     let subtract: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
         "public machine helper(x: u64) -> u64 { x - 1u64 } public machine main() -> u64 { helper(19u64) }",
         @mutable workspace,
         @mutable publication,
         @mutable bytes[..]
     );
-    require_ok(workspace.verdict.admitted && !subtract.ok && subtract.written == 0);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && !subtract.ok && subtract.written == 0);
     let multiply: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
         "public machine helper(x: u64) -> u64 { x * 2u64 } public machine main() -> u64 { helper(19u64) }",
         @mutable workspace,
         @mutable publication,
         @mutable bytes[..]
     );
-    require_ok(workspace.verdict.admitted && !multiply.ok && multiply.written == 0);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && !multiply.ok && multiply.written == 0);
 }
 
 // Reuse workspace across a successful core binding and refusal twins.
@@ -1950,7 +1966,8 @@ public machine test_match_publication_still_requires_exact_arithmetic_proofs()
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let source: @[u8] = "machine choose(x: u64, y: u64) -> u64 { match x { 0u64 -> 1u64, _ -> y + 1u64 } } machine main() { let result: u64 = choose(42u64, 41u64); }";
-    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(!result.ok && result.written == 0);
 }
@@ -2222,7 +2239,8 @@ public machine test_match_argument_bounds_include_every_arrival()
     let overflow_first_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 255u8, _ -> 22u8 }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(overflow_first_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     let open_case: @[u8] = "machine choose(flag: bool, x: u8) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> x }; value + 1u8 }";
-    require_ok(|envelope|::parse_through_check_text(open_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(open_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     check_sum(@workspace, false, 23);
     let nested_case: @[u8] = "machine choose(flag: bool, other: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> match other { true -> 22u8, _ -> 33u8 } }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(nested_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -2341,7 +2359,8 @@ public machine test_boolean_guards_do_not_invert_unrelated_facts()
     let unknown: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition (x == 0u64) == flag { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(|envelope|::parse_through_check_text(equal, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    require_ok(|envelope|::parse_through_check_text(unknown, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(unknown, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     require_ok(workspace.verdict.discharged_obligations == 0);
 }
 

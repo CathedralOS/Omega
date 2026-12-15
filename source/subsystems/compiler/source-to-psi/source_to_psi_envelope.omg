@@ -33,13 +33,11 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
-use {published_target_program}/published_psi_artifact.omg as pubpsi;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as stage03_type;
 use source-syntax/prepare_source_batch.omg as prepare_batch;
 use source-syntax/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
-use {checked_program_to_psi}/publish_psi.omg as stage07_publish;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 
 public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
@@ -466,94 +464,6 @@ public machine check_parsed_text(
 
 public const STAGE06_REFUSAL_IMMUTABLE_STORE: u8 = |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE;
 public const STAGE06_REFUSAL_DIV_BY_ZERO: u8 = |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO;
-
-public data ParseAndPublishResult [copy] {
-    case Complete;
-    case ParseFailed(result: |syntax|::ParseResult);
-    case ResolveRefused(refusal: |rside|::ResolveRefusal);
-    case TypeRefused(refusal: |tside|::TypeRefusal);
-    case PrepareRefused(refusal: |pside|::PrepareRefusal);
-    case LowerRefused(refusal: |lpir|::LowerRefusal);
-    case CheckRefused(refusal: |cverdict|::CheckRefusal);
-    case PublishRefused(refusal: |pubpsi|::PublishRefusal);
-}
-
-public data Stage07Workspace {
-    parsed: |syntax|::ParsedText;
-    resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
-    prepared: |pside|::PreparedSyntaxSideTable;
-    lowered: |lpir|::LoweredProgram;
-    verdict: |cverdict|::CheckedProgramVerdict;
-    artifact: |pubpsi|::PublishedPsiArtifact;
-}
-
-// Complete 8-stage `source-to-psi` frontend pipeline (Stage 00 -> Stage 07):
-// lex -> parse -> resolve -> typecheck -> prepare -> lower -> check -> publish `PSITERM\0`.
-public machine parse_and_publish_psi_text(
-    source: @[u8],
-    workspace: @mutable Stage07Workspace
-) -> ParseAndPublishResult
-    crashes? Trap
-{
-    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
-    transition parse_result {
-        |syntax|::ParseResult::Complete -> {
-            resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-            transition |rside|::is_ok(@workspace.resolved) {
-                false -> ParseAndPublishResult::ResolveRefused { refusal: workspace.resolved.refusal },
-                true -> {
-                    type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
-                    transition |tside|::is_ok(@workspace.typed) {
-                        false -> ParseAndPublishResult::TypeRefused { refusal: workspace.typed.refusal },
-                        true -> {
-                            |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
-                            transition |pside|::is_ok(@workspace.prepared) {
-                                false -> ParseAndPublishResult::PrepareRefused { refusal: workspace.prepared.refusal },
-                                true -> {
-                                    |lower_batch|::lower_prepared_file(
-                                        source,
-                                        @workspace.parsed,
-                                        @workspace.resolved,
-                                        @workspace.typed,
-                                        @workspace.prepared,
-                                        @mutable workspace.lowered
-                                    );
-                                    transition |lpir|::is_ok(@workspace.lowered) {
-                                        false -> ParseAndPublishResult::LowerRefused { refusal: workspace.lowered.refusal },
-                                        true -> {
-                                            transition check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) {
-                                                false -> ParseAndPublishResult::CheckRefused { refusal: workspace.verdict.refusal },
-                                                true -> {
-                                                    |stage07_publish|::publish_checked_program(
-                                                        @workspace.lowered,
-                                                        @workspace.verdict,
-                                                        @mutable workspace.artifact
-                                                    );
-                                                    transition |stage07_publish|::is_published(@workspace.artifact) {
-                                                        true -> ParseAndPublishResult::Complete,
-                                                        false -> ParseAndPublishResult::PublishRefused { refusal: workspace.artifact.refusal }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> ParseAndPublishResult::ParseFailed { result: parse_result }
-    }
-}
-
-public machine verify_published_artifact(
-    workspace: @Stage07Workspace
-) -> bool {
-    |pubpsi|::verify_published_psi_bytes(@workspace.artifact)
-}
 
 public data CanonicalPsiartWorkspace = |stage07_canonical|::CanonicalPsiPublishWorkspace;
 public data CanonicalPsiartResult = |stage07_canonical|::CanonicalPsiPublishResult;
