@@ -777,3 +777,36 @@ public machine test_checks_explicit_crashes_and_callers_by_cause()
     let guaranteed: @[u8] = "machine f() crashes Trap {}";
     require_ok(|envelope|::parse_through_check_text(guaranteed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
+
+public machine test_application_publishes_checked_terminal_branches()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let forward: @[u8] = "machine main() crashes? Trap { let x: u64 = 40; transition x +% 2 == 42 { true -> {}, false -> { crash Trap; } } }";
+    let flipped: @[u8] = "machine main() crashes? Abort { let x: u64 = 40; transition x == 41 { false -> {}, true -> { crash Abort; } } }";
+    check(forward, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(flipped, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    let no_contract: @[u8] = "machine main() { let x: u64 = 40; transition x == 41 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(no_contract, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let unsupported: @[u8] = "machine main() requires true {}";
+    require_ok(|envelope|::parse_through_check_text(unsupported, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let refused: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!refused.ok && refused.written == 0);
+
+    machine check(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        require_ok(workspace.lowered.blocks[0].terminator_kind == |lpir|::TERM_BRANCH);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(result.ok && result.written > 0);
+    }
+}
