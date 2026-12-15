@@ -222,6 +222,25 @@ pub(crate) struct BlockUsePositions {
 }
 
 impl BlockUsePositions {
+    /// A shared operand reads the register loaded at the first unpinned
+    /// use since the previous clobber. A clobber closes its span *after*
+    /// that instruction's uses. Pinned and dedicated loads stand alone.
+    fn reload_index(&self, index: usize, shared: bool, closes: &[usize]) -> usize {
+        if !shared
+            || self.pinned.binary_search(&index).is_ok()
+            || self.dedicated.binary_search(&index).is_ok()
+        {
+            return index;
+        }
+        let first = closes[..closes.partition_point(|&close| close < index)]
+            .last()
+            .map_or(0, |close| {
+                self.unpinned.partition_point(|point| point <= close)
+            });
+        // Callers visit the union of pinned, dedicated and unpinned uses.
+        self.unpinned[first]
+    }
+
     pub(crate) fn record_use(
         &mut self,
         instruction_index: usize,
@@ -589,6 +608,13 @@ impl ShareableScratch {
     }
 }
 
+struct WindowUse {
+    block: usize,
+    index: usize,
+    window: Option<usize>,
+    reload: usize,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn assign(
     function: &SelectedFunction,
@@ -645,7 +671,11 @@ pub(crate) fn assign(
                     .chain(&positions.dedicated)
                 {
                     if index < block.instructions.len()
-                        && loads_before(uses, shared_reload, span_closes, block_index, index)
+                        && positions.reload_index(
+                            index,
+                            shared_reload[block_index],
+                            span_closes.block_slice(block_index),
+                        ) == index
                     {
                         any_emitted_load = true;
                         break;
@@ -750,7 +780,7 @@ pub(crate) fn assign(
         Some(first)
     }
     let mut parent: Vec<usize> = (0..definitions.len()).collect();
-    let mut window_of_position: Vec<(usize, usize, Option<usize>, bool)> = Vec::new();
+    let mut window_uses = Vec::new();
     let mut window_of_end: Vec<Option<usize>> = vec![None; block_count];
     let mut state = entries.scratch();
     let mut sampled: Vec<usize> = Vec::new();
@@ -790,8 +820,16 @@ pub(crate) fn assign(
                 reaching::replace(&mut state, anchored_slice[anchor_pos].1);
                 anchor_pos += 1;
             }
-            let is_emitted = loads_before(uses, shared_reload, span_closes, block_index, index);
-            window_of_position.push((block_index, index, merge(&mut parent, &state), is_emitted));
+            window_uses.push(WindowUse {
+                block: block_index,
+                index,
+                window: merge(&mut parent, &state),
+                reload: positions.reload_index(
+                    index,
+                    shared_reload[block_index],
+                    span_closes.block_slice(block_index),
+                ),
+            });
             while anchor_pos < anchored_slice.len() && anchored_slice[anchor_pos].0 == index {
                 reaching::replace(&mut state, anchored_slice[anchor_pos].1);
                 anchor_pos += 1;
@@ -809,8 +847,8 @@ pub(crate) fn assign(
             window_of_end[block_index] = merge(&mut parent, &state);
         }
     }
-    for (_, _, mapped, _) in &mut window_of_position {
-        *mapped = mapped.map(|definition| find(&mut parent, definition));
+    for usage in &mut window_uses {
+        usage.window = usage.window.map(|definition| find(&mut parent, definition));
     }
     for mapped in &mut window_of_end {
         *mapped = mapped.map(|definition| find(&mut parent, definition));
@@ -851,7 +889,7 @@ pub(crate) fn assign(
         def_write[window] = slot + 1;
     }
 
-    // Pre-bucket `window_of_position` and `window_of_end` into flat CSR arrays per
+    // Pre-bucket `window_uses` and `window_of_end` into flat CSR arrays per
     // window so per-window processing is O(W + U + B) instead of O(W * (U + B)).
     let resolve_window = |mapped: Option<usize>| -> usize {
         mapped
@@ -860,8 +898,8 @@ pub(crate) fn assign(
             .unwrap_or(windowless)
     };
     let mut window_pos_counts = vec![0usize; window_count];
-    for &(_, _, mapped, _) in &window_of_position {
-        window_pos_counts[resolve_window(mapped)] += 1;
+    for usage in &window_uses {
+        window_pos_counts[resolve_window(usage.window)] += 1;
     }
     let mut window_pos_offsets = Vec::with_capacity(window_count + 1);
     let mut pos_cursor = 0usize;
@@ -872,10 +910,10 @@ pub(crate) fn assign(
     window_pos_offsets.push(pos_cursor);
     let mut window_pos_items = vec![(0usize, 0usize, false); pos_cursor];
     let mut pos_write = window_pos_offsets[..window_count].to_vec();
-    for &(block_index, index, mapped, is_emitted) in &window_of_position {
-        let member = resolve_window(mapped);
+    for usage in &window_uses {
+        let member = resolve_window(usage.window);
         let slot = pos_write[member];
-        window_pos_items[slot] = (block_index, index, is_emitted);
+        window_pos_items[slot] = (usage.block, usage.index, usage.reload == usage.index);
         pos_write[member] = slot + 1;
     }
 
@@ -1114,10 +1152,10 @@ pub(crate) fn assign(
             .unwrap_or(windowless);
         *store = window_slot[window];
     }
-    for &(block_index, index, mapped, _) in &window_of_position {
-        let window = resolve_window(mapped);
-        let slot = window_slot[window];
-        let entries = &mut assignment.loads[block_index].instructions;
+    for usage in &window_uses {
+        let index = usage.index;
+        let slot = window_slot[resolve_window(usage.window)];
+        let entries = &mut assignment.loads[usage.block].instructions;
         if let Some((last_idx, last_slot)) = entries.last_mut()
             && *last_idx == index
         {
@@ -1140,7 +1178,7 @@ pub(crate) fn assign(
             &anchored,
             shared_reload,
             span_closes,
-            &window_of_position,
+            &window_uses,
             classified,
             &mut assignment,
         );
@@ -1786,38 +1824,6 @@ fn shareable(
         }
     }
     true
-}
-
-fn loads_before(
-    uses: &[BlockUsePositions],
-    shared_reload: &[bool],
-    span_closes: &super::derivation::SparseBlockLists<usize>,
-    block_index: usize,
-    index: usize,
-) -> bool {
-    let positions = &uses[block_index];
-    if positions.pinned.binary_search(&index).is_ok()
-        || positions.dedicated.binary_search(&index).is_ok()
-    {
-        return true;
-    }
-    let Ok(unpinned_position) = positions.unpinned.binary_search(&index) else {
-        return false;
-    };
-    if !shared_reload[block_index] {
-        return true;
-    }
-    let Some(&previous) = positions.unpinned[..unpinned_position]
-        .iter()
-        .rev()
-        .find(|&&point| point < index)
-    else {
-        return true;
-    };
-    let closes = span_closes.block_slice(block_index);
-    closes[closes.partition_point(|&c| c < previous)..]
-        .first()
-        .is_some_and(|&c| c < index)
 }
 
 pub(crate) fn bits_transport<'source>(
@@ -2603,7 +2609,7 @@ fn plan_same_slot_elisions(
     anchored: &SparseBlockTable<(usize, usize)>,
     shared_reload: &[bool],
     span_closes: &super::derivation::SparseBlockLists<usize>,
-    window_of_position: &[(usize, usize, Option<usize>, bool)],
+    window_uses: &[WindowUse],
     classified: &mut RawCandidateSlots,
     assignment: &mut Assignment,
 ) {
@@ -2634,11 +2640,13 @@ fn plan_same_slot_elisions(
         .any(|def| def.register == victim && matches!(def.position, StoragePosition::BlockStart));
 
     // Direction A: `victim -> Copy* -> Store64(target)` where `victim` reloads from `target`.
-    for &(block_index, use_pos, _, is_emitted) in window_of_position {
+    for usage in window_uses {
+        let block_index = usage.block;
+        let use_pos = usage.index;
         if block_has_settlements(block_index) {
             continue;
         }
-        if shared_reload[block_index] && is_emitted {
+        if shared_reload[block_index] && usage.reload == use_pos {
             let closes = span_closes.block_slice(block_index);
             let next_close = closes[closes.partition_point(|&c| c < use_pos)..]
                 .first()
@@ -2656,7 +2664,10 @@ fn plan_same_slot_elisions(
                 continue;
             }
         }
-        let load_slot = assignment.load_slot(block_index, use_pos);
+        // A shared register can outlive its slot's contents. Removing
+        // the store is valid only if the slot still holds the value read
+        // by the actual reload, including writes before this use.
+        let load_slot = assignment.load_slot(block_index, usage.reload);
         let Some(slot_idx) = classified.slot_index(load_slot) else {
             continue;
         };
@@ -2684,14 +2695,16 @@ fn plan_same_slot_elisions(
                 .block_accesses(block_index)
                 .iter()
                 .any(|&(idx, ev)| {
-                    matches!(ev, Event::ExistingStore) && idx > use_pos && idx < chain.store_pos
+                    matches!(ev, Event::ExistingStore)
+                        && idx >= usage.reload
+                        && idx < chain.store_pos
                 });
         let intervening_new_store =
             anchored
                 .block_slice(block_index)
                 .iter()
                 .any(|&(idx, def_idx)| {
-                    idx >= use_pos
+                    idx >= usage.reload
                         && idx < chain.store_pos
                         && assignment.stores[def_idx] == load_slot
                 });

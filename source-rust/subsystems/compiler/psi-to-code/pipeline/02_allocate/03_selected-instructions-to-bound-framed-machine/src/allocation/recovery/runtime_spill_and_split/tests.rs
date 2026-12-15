@@ -6323,7 +6323,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
         let v_other_reload = VirtualRegisterId(3);
         let existing_slot = LocalStorageSlotId::Spill { register: v_other };
 
-        let build = |store_before_later_use: bool| -> SelectedProgram {
+        let build = |store_before_later_use: bool, restore_slot: bool| -> SelectedProgram {
             let mut b0_insts = vec![
                 make_inst(
                     0,
@@ -6363,7 +6363,26 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
                 copy_row,
                 &[v_victim, v_copy_dst],
             );
-            if store_before_later_use {
+            if restore_slot {
+                // Separate the first use from its definition. The compare opens
+                // a shared reload and the copy and store use that register.
+                b0_insts.swap(1, 2);
+                b0_insts.push(later_victim_use);
+                let restore = make_inst(
+                    8,
+                    SelectedInstructionKind::Store64 {
+                        slot: FrameStorageSlotId::Local(existing_slot),
+                        byte_offset: 0,
+                    },
+                    store64_row,
+                    &[v_victim],
+                );
+                if store_before_later_use {
+                    b0_insts.extend([store_other, restore]);
+                } else {
+                    b0_insts.extend([restore, store_other]);
+                }
+            } else if store_before_later_use {
                 b0_insts.push(store_other);
                 b0_insts.push(later_victim_use);
             } else {
@@ -6498,7 +6517,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
         // Negative twin: existing_slot is overwritten between the retained immediate
         // use (CompareI64Zero) and the later reloaded use (CopyI64). Spilling v_victim
         // must NOT reuse existing_slot.
-        let interfering = build(true);
+        let interfering = build(true, false);
         let (spilled_interfering, _) = spill_selected_runtime_value_with_crossing_status(
             &interfering,
             0,
@@ -6532,7 +6551,7 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
 
         // Positive twin: when existing_slot is written AFTER v_victim's later reload,
         // v_victim can still safely reuse existing_slot.
-        let disjoint = build(false);
+        let disjoint = build(false, false);
         let (spilled_disjoint, _) = spill_selected_runtime_value_with_crossing_status(
             &disjoint,
             0,
@@ -6563,6 +6582,39 @@ fn runtime_spill_retained_immediate_use_does_not_alias_slot_overwritten_before_l
             "{target:?}: disjoint v_victim reload should still reuse existing_slot, got {:?}",
             b0_disjoint.instructions
         );
+
+        // A register can keep 42 across a write of 99 to its slot. The
+        // successor must see whichever value was stored last.
+        for overwritten in [true, false] {
+            let program = build(overwritten, true);
+            let (spilled, _) = spill_selected_runtime_value_with_crossing_status(
+                &program,
+                0,
+                v_victim,
+                &environment,
+                budget(),
+                RuntimeSpillSpanPolicy::UnitWriteBounded,
+                &dominance(&program),
+            )
+            .expect("shared reload spill succeeds");
+            assign(&environment, &spilled).expect("shared spill remains allocatable");
+            let block = &spilled.transformed().functions[0].blocks[0];
+            assert!(
+                block.instructions.iter().any(|inst| matches!(inst.kind,
+                    SelectedInstructionKind::Load64Frame {
+                        slot: FrameStorageSlotId::Local(slot), ..
+                    } if slot == existing_slot)),
+                "{target:?}: disjoint reload should reuse the existing slot"
+            );
+            assert_eq!(
+                block
+                    .instructions
+                    .iter()
+                    .any(|inst| inst.id == SelectedInstructionId(8)),
+                overwritten,
+                "{target:?}: restore only after an intervening write"
+            );
+        }
     }
 }
 
