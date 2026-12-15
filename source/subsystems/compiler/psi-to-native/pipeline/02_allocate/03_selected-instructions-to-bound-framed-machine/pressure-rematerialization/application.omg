@@ -107,6 +107,97 @@ machine rewrite_one_use(
     }
 }
 
+machine has_duplicate_use_before(
+    future_uses: @[|cs|::FutureUseRow],
+    idx: u64,
+    end_pos: u64,
+    instr_id: u64,
+    operand_slot: u64
+) -> bool
+    requires idx <= end_pos && end_pos <= future_uses.length
+    terminates by end_pos - idx
+{
+    match idx < end_pos {
+        false -> false,
+        true -> {
+            let prev: |cs|::FutureUseRow = future_uses[idx];
+            match prev.instruction_id == instr_id && prev.operand_slot == operand_slot {
+                true -> true,
+                false -> has_duplicate_use_before(future_uses, idx + 1u64, end_pos, instr_id, operand_slot)
+            }
+        }
+    }
+}
+
+machine validate_all_uses_step(
+    body: @[BlockInstructionRow],
+    body_len: u64,
+    terminator: @[BlockInstructionRow],
+    future_uses: @[|cs|::FutureUseRow],
+    off: u64,
+    len: u64,
+    step: u64,
+    block_id: u64,
+    victim_vreg: u64,
+    first_pos: u64
+) -> bool
+    requires body_len <= body.length && off <= future_uses.length && len <= future_uses.length - off && step <= len
+    terminates by len - step
+{
+    match step < len {
+        false -> true,
+        true -> {
+            let fu: |cs|::FutureUseRow = future_uses[off + step];
+            match fu.block_id != block_id || has_duplicate_use_before(future_uses, off, off + step, fu.instruction_id, fu.operand_slot) {
+                true -> false,
+                false -> {
+                    let pos: u64 = find_body_instr_step(body, body_len, fu.instruction_id, 0u64);
+                    let row_ok: bool = match pos < body_len {
+                        true -> {
+                            let row: BlockInstructionRow = body[pos];
+                            pos >= first_pos && row.operand_slot == fu.operand_slot && row.operand_vreg == victim_vreg && row.is_use && !row.has_fixed_view
+                        },
+                        false ->
+                            match terminator.length > 0u64 {
+                                false -> false,
+                                true -> {
+                                    let t: BlockInstructionRow = terminator[0u64];
+                                    t.instruction_id == fu.instruction_id && t.operand_slot == fu.operand_slot && t.operand_vreg == victim_vreg
+                                        && t.is_use && !t.has_fixed_view
+                                }
+                            }
+                    };
+                    match row_ok {
+                        false -> false,
+                        true -> validate_all_uses_step(body, body_len, terminator, future_uses, off, len, step + 1u64, block_id, victim_vreg, first_pos)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine settlements_can_shift_step(
+    settlements: @[BoundarySettlementRow],
+    block_id: u64,
+    insertion_index: u64,
+    idx: u64
+) -> bool
+    requires idx <= settlements.length
+    terminates by settlements.length - idx
+{
+    match idx < settlements.length {
+        false -> true,
+        true -> {
+            let s: BoundarySettlementRow = settlements[idx];
+            match s.block_id == block_id && s.instruction_index >= insertion_index && s.instruction_index == |cs|::U64_MAX {
+                true -> false,
+                false -> settlements_can_shift_step(settlements, block_id, insertion_index, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine rewrite_all_uses_step(
     body: @mutable [BlockInstructionRow],
     body_len: u64,
@@ -118,10 +209,10 @@ machine rewrite_all_uses_step(
     victim_vreg: u64,
     fresh_vreg: u64
 ) -> bool
-    requires step <= len
+    requires off <= future_uses.length && len <= future_uses.length - off && step <= len
     terminates by len - step
 {
-    match step < len && off <= future_uses.length && step < future_uses.length - off {
+    match step < len {
         false -> true,
         true -> {
             let fu: |cs|::FutureUseRow = future_uses[off + step];
@@ -153,13 +244,11 @@ machine shift_settlements_step(
                         instruction_index: |cs|::sat_add_u64(s.instruction_index, 1u64)
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             shift_settlements_step(settlements, block_id, insertion_index, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -175,8 +264,7 @@ machine shift_body_right_step(
             body[cur] = body[cur - 1u64];
             shift_body_right_step(body, insert_at, cur - 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -197,28 +285,17 @@ public machine apply_rematerialization_action(
                 rewritten_terminator: false
             },
         false ->
-            match body_len >= body.length {
+            match action.rewrites_len > future_uses.length - action.rewrites_off {
                 true -> ApplyResult {
-                        status: APPLY_ERR_CAPACITY,
+                        status: APPLY_ERR_DECISION_MISMATCH,
                         new_body_len: body_len,
                         inserted_at: 0u64,
                         rewritten_terminator: false
                     },
-                false -> {
-                    let rewrites_ok: bool = rewrite_all_uses_step(
-                        body,
-                        body_len,
-                        terminator,
-                        future_uses,
-                        action.rewrites_off,
-                        action.rewrites_len,
-                        0u64,
-                        action.victim_vreg,
-                        action.fresh_vreg_id
-                    );
-                    match !rewrites_ok {
+                false ->
+                    match body_len >= body.length {
                         true -> ApplyResult {
-                                status: APPLY_ERR_DECISION_MISMATCH,
+                                status: APPLY_ERR_CAPACITY,
                                 new_body_len: body_len,
                                 inserted_at: 0u64,
                                 rewritten_terminator: false
@@ -231,7 +308,19 @@ public machine apply_rematerialization_action(
                                 false -> true,
                                 true -> terminator.length > 0u64 && terminator[0u64].instruction_id == first.instruction_id
                             };
-                            match !term_ok {
+                            let uses_valid: bool = term_ok && validate_all_uses_step(
+                                body,
+                                body_len,
+                                terminator,
+                                future_uses,
+                                action.rewrites_off,
+                                action.rewrites_len,
+                                0u64,
+                                action.block_id,
+                                action.victim_vreg,
+                                first_pos
+                            );
+                            match !uses_valid {
                                 true ->
                                     ApplyResult {
                                         status: APPLY_ERR_DECISION_MISMATCH,
@@ -240,39 +329,71 @@ public machine apply_rematerialization_action(
                                         rewritten_terminator: false
                                     },
                                 false -> {
-                                    shift_settlements_step(settlements, action.block_id, first_pos, 0u64);
-                                    shift_body_right_step(body, first_pos, body_len);
-                                    match first_pos < body.length {
-                                        true -> {
-                                            body[first_pos] = BlockInstructionRow {
-                                                instruction_id: action.fresh_instr_id,
-                                                is_materialize_i64: true,
-                                                imm_value: action.imm_value,
-                                                operand_slot: 0u64,
-                                                operand_vreg: action.fresh_vreg_id,
-                                                is_use: false,
-                                                has_fixed_view: false
-                                            };
-                                            ApplyResult {
-                                                status: APPLY_OK,
-                                                new_body_len: body_len + 1u64,
-                                                inserted_at: first_pos,
-                                                rewritten_terminator: at_term
-                                            }
-                                        },
-                                        false ->
+                                    match !settlements_can_shift_step(settlements, action.block_id, first_pos, 0u64) {
+                                        true ->
                                             ApplyResult {
                                                 status: APPLY_ERR_CAPACITY,
                                                 new_body_len: body_len,
                                                 inserted_at: 0u64,
                                                 rewritten_terminator: false
+                                            },
+                                        false -> {
+                                            let rewrites_ok: bool = rewrite_all_uses_step(
+                                                body,
+                                                body_len,
+                                                terminator,
+                                                future_uses,
+                                                action.rewrites_off,
+                                                action.rewrites_len,
+                                                0u64,
+                                                action.victim_vreg,
+                                                action.fresh_vreg_id
+                                            );
+                                            match !rewrites_ok {
+                                                true ->
+                                                    ApplyResult {
+                                                        status: APPLY_ERR_DECISION_MISMATCH,
+                                                        new_body_len: body_len,
+                                                        inserted_at: 0u64,
+                                                        rewritten_terminator: false
+                                                    },
+                                                false -> {
+                                                    shift_settlements_step(settlements, action.block_id, first_pos, 0u64);
+                                                    shift_body_right_step(body, first_pos, body_len);
+                                                    match first_pos < body.length {
+                                                        true -> {
+                                                            body[first_pos] = BlockInstructionRow {
+                                                                instruction_id: action.fresh_instr_id,
+                                                                is_materialize_i64: true,
+                                                                imm_value: action.imm_value,
+                                                                operand_slot: 0u64,
+                                                                operand_vreg: action.fresh_vreg_id,
+                                                                is_use: false,
+                                                                has_fixed_view: false
+                                                            };
+                                                            ApplyResult {
+                                                                status: APPLY_OK,
+                                                                new_body_len: body_len + 1u64,
+                                                                inserted_at: first_pos,
+                                                                rewritten_terminator: at_term
+                                                            }
+                                                        },
+                                                        false ->
+                                                            ApplyResult {
+                                                                status: APPLY_ERR_CAPACITY,
+                                                                new_body_len: body_len,
+                                                                inserted_at: 0u64,
+                                                                rewritten_terminator: false
+                                                            }
+                                                    }
+                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
     }
 }
