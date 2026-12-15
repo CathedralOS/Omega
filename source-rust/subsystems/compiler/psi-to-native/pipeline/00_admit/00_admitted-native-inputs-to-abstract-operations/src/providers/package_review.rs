@@ -147,7 +147,9 @@ fn numeric(
         .iter()
         .filter(|leaf| leaf.target_realization.is_some())
         .collect();
-    if retained.len() > 1 {
+    if retained.len() > 1
+        && !retained.is_sorted_by(|left, right| left.callable_identity <= right.callable_identity)
+    {
         retained
             .sort_unstable_by(|left, right| left.callable_identity.cmp(&right.callable_identity));
     }
@@ -174,7 +176,11 @@ fn numeric(
         )?);
     }
     if leaves.len() > 1 {
-        leaves.sort_unstable_by(|left, right| left.callable_identity.cmp(&right.callable_identity));
+        if !leaves.is_sorted_by(|left, right| left.callable_identity <= right.callable_identity) {
+            leaves.sort_unstable_by(|left, right| {
+                left.callable_identity.cmp(&right.callable_identity)
+            });
+        }
         if leaves
             .windows(2)
             .any(|pair| pair[0].callable_identity == pair[1].callable_identity)
