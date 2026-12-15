@@ -1,4 +1,13 @@
 // Tests for Stage 07 (`07_checked-program-to-psi`) source entry and selections passes.
+use {compiler_foundation}/declaration-scope/declaration_scope.omg as scope;
+use {compiler_foundation}/source-provenance/source_provenance.omg as source;
+use {psi_artifact_authorization}/authorization.omg;
+use {psi_artifact_authorization}/selection_questions.omg as selections;
+use {psi_publication_records}/published_entry.omg as publication;
+use {psi_publication_records}/machine_provenance.omg as provenance;
+use {omega_record_storage}/limits.omg;
+use {omega_record_storage}/writer.omg;
+use {omega_record_storage}/reader.omg;
 use entry.omg as ent;
 use selections.omg as sel;
 
@@ -18,151 +27,269 @@ machine fail_if(
         true -> {
             crash Trap;
         },
+        false -> {}
+    }
+}
+
+public data EntryBuffers {
+    artifact: |authorization|::TerminalArtifactIdentity;
+    module_view: |selections|::SelectionModuleView;
+    packet: |selections|::SelectionPacket;
+    owners: |selections|::ProductSchemaCustody;
+    metadata: |publication|::PublishedEntryMetadata;
+    decoded: |publication|::PublishedEntryMetadata;
+    bytes: [u8; 1024];
+}
+
+public trait EntryTests {
+    machine run(
+        buffers: @mutable EntryBuffers
+    )
+        crashes? Trap;
+}
+
+public data EntryTest = machine(buffers: @mutable EntryBuffers) crashes? Trap;
+
+public machine with_entry_buffers<const Test: EntryTest>()
+    crashes? Trap
+{
+    mutable buffers: EntryBuffers;
+    buffers.artifact.vocabulary_marker = 143;
+    buffers.artifact.program_fingerprint[0] = 7;
+    buffers.artifact.artifact_digest[31] = 9;
+    |selections|::module_view_init(@mutable buffers.module_view, false);
+    |selections|::packet_init(@mutable buffers.packet);
+    |publication|::pub_init(@mutable buffers.metadata, false);
+    let declaration: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, "pkg::Entry");
+    buffers.module_view.schema_reqs[0] = |selections|::SchemaRequestInfo {
+        identity_index: 2416,
+        identity_text: declaration,
+        is_entry: true,
+        ..
+    };
+    buffers.module_view.schema_req_count = 1;
+    let selected: |selections|::TextSpan = |selections|::packet_push_bytes(@mutable buffers.packet, "pkg::Entry");
+    let package: |source|::PackageKeyIdentity = |source|::PackageKeyIdentity {
+        digest: "\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01"
+    };
+    buffers.packet.decls[0] = |selections|::SelectionDeclaration {
+        id: 1,
+        identity: selected,
+        purpose: |selections|::PURPOSE_PRODUCT,
+        custody: |scope|::custody_package(package),
+        ..
+    };
+    buffers.packet.decl_count = 1;
+    Test(@mutable buffers);
+}
+
+machine prepare_owners(
+    buffers: @mutable EntryBuffers
+) {
+    |selections|::product_schema_custody_build(buffers.artifact, @buffers.module_view, @buffers.packet, @mutable buffers.owners);
+}
+
+machine issue(
+    buffers: @mutable EntryBuffers,
+    state: u8,
+    reason: @[u8]
+) -> bool {
+    |ent|::issue_entry_metadata(@buffers.artifact, @buffers.module_view, @buffers.owners, state, reason, @mutable buffers.metadata)
+}
+
+machine same_bytes(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        left.length != right.length -> false,
+        index == left.length -> true,
+        index < right.length && left[index] == right[index] -> same_bytes(left, right, index + 1),
+        _ -> false
+    }
+}
+
+machine round_trip(
+    buffers: @mutable EntryBuffers
+) -> u64
+    crashes? Trap
+{
+    mutable output: |writer|::RecordWriter;
+    mutable input: |reader|::RecordReader;
+    let constraints: |limits|::RecordLimits = |limits|::record_limits_default();
+    |writer|::rw_init(@mutable output, constraints);
+    fail_if(|publication|::pub_write(@buffers.metadata, @mutable output, @mutable buffers.bytes[..]).code != |limits|::REC_OK);
+    let size: u64 = output.pos;
+    transition size <= buffers.bytes.length {
+        true -> {
+            fail_if(|reader|::rr_init(@mutable input, size, constraints).code != |limits|::REC_OK);
+            fail_if(|publication|::pub_read(@mutable input, @buffers.bytes[..size], @mutable buffers.decoded).code != |limits|::REC_OK);
+            fail_if(|reader|::rr_finish(@input, @buffers.bytes[..size]).code != |limits|::REC_OK);
+            size
+        },
         false -> {
+            crash Trap;
         }
     }
 }
 
-public machine test_issue_entry_metadata_ok_and_dedup()
-    satisfies Stage07SourceTests::run
+public machine issue_package_record(
+    buffers: @mutable EntryBuffers
+)
+    satisfies EntryTests::run
     crashes? Trap
 {
-    let contracts: [|ent|::EntryContract; 4] = [
-        |ent|::EntryContract { schema_declaration: 10u64 },
-        |ent|::EntryContract { schema_declaration: 10u64 },
-        |ent|::EntryContract { schema_declaration: 20u64 },
-        |ent|::EntryContract { schema_declaration: 30u64 }
-    ];
-    let present: [u64; 2] = [10u64, 30u64];
-    let calling_reqs: [|ent|::CallingPolicyRequest; 5] = [
-        |ent|::CallingPolicyRequest { is_ok: true, declaration: 50u64 },
-        |ent|::CallingPolicyRequest { is_ok: false, declaration: 99u64 },
-        |ent|::CallingPolicyRequest { is_ok: true, declaration: 10u64 },
-        |ent|::CallingPolicyRequest { is_ok: true, declaration: 50u64 },
-        |ent|::CallingPolicyRequest { is_ok: true, declaration: 30u64 }
-    ];
-    let owner_rows: [|ent|::OwnerRequesterRow; 3] = [
-        |ent|::OwnerRequesterRow {
-            declaration: 10u64,
-            has_entry_requester: true,
-            entry_requester: 101u64,
-            has_calling_requester: true,
-            calling_requester: 201u64
-        },
-        |ent|::OwnerRequesterRow {
-            declaration: 30u64,
-            has_entry_requester: false,
-            entry_requester: 0u64,
-            has_calling_requester: true,
-            calling_requester: 203u64
-        },
-        |ent|::OwnerRequesterRow {
-            declaration: 50u64,
-            has_entry_requester: false,
-            entry_requester: 0u64,
-            has_calling_requester: false,
-            calling_requester: 0u64
-        }
-    ];
-    let z_entry: |ent|::EntryCustodyOut = |ent|::EntryCustodyOut { declaration: 0u64, status: 0u64, requester: 0u64 };
-    mutable out_entries: [|ent|::EntryCustodyOut; 4] = [z_entry, z_entry, z_entry, z_entry];
-    mutable scratch_decls: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let z_call: |ent|::CallingCustodyOut = |ent|::CallingCustodyOut { declaration: 0u64, ok: false, requester: 0u64 };
-    mutable out_calling: [|ent|::CallingCustodyOut; 5] = [z_call, z_call, z_call, z_call, z_call];
-
-    let res: |ent|::IssueEntryMetadataResult = |ent|::issue_entry_metadata(
-        @contracts[..],
-        4u64,
-        @present[..],
-        2u64,
-        @calling_reqs[..],
-        5u64,
-        |ent|::OWNERS_OK,
-        @owner_rows[..],
-        3u64,
-        @mutable out_entries[..],
-        @mutable scratch_decls[..],
-        @mutable out_calling[..]
-    );
-
-    fail_if(res.entry_count != 3u64);
-    fail_if(out_entries[0u64].declaration != 10u64);
-    fail_if(out_entries[0u64].status != |ent|::ENTRY_CUSTODY_OK);
-    fail_if(out_entries[0u64].requester != 101u64);
-    fail_if(out_entries[1u64].declaration != 20u64);
-    fail_if(out_entries[1u64].status != |ent|::ENTRY_CUSTODY_LOST_IDENTITY);
-    fail_if(out_entries[2u64].declaration != 30u64);
-    fail_if(out_entries[2u64].status != |ent|::ENTRY_CUSTODY_LOOKUP_ERR);
-
-    fail_if(res.calling_status != |ent|::CALLING_CUSTODY_OK);
-    fail_if(res.calling_count != 3u64);
-    fail_if(out_calling[0u64].declaration != 10u64 || !out_calling[0u64].ok || out_calling[0u64].requester != 201u64);
-    fail_if(out_calling[1u64].declaration != 30u64 || !out_calling[1u64].ok || out_calling[1u64].requester != 203u64);
-    fail_if(out_calling[2u64].declaration != 50u64 || out_calling[2u64].ok);
+    // Rust codegen_heavy owner row, with empty machine provenance and calling
+    // lists, as in the publication codec's package-custody fixture.
+    let expected: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
+    prepare_owners(buffers);
+    fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
+    fail_if(round_trip(buffers) != expected.length);
+    fail_if(!same_bytes(expected, @buffers.bytes[..46], 0));
 }
 
-public machine test_issue_entry_metadata_error_fast_paths()
-    satisfies Stage07SourceTests::run
+public machine linux_entry_and_policy_record(
+    buffers: @mutable EntryBuffers
+)
+    satisfies EntryTests::run
     crashes? Trap
 {
-    let contracts: [|ent|::EntryContract; 2] = [
-        |ent|::EntryContract { schema_declaration: 7u64 },
-        |ent|::EntryContract { schema_declaration: 8u64 }
-    ];
-    let present: [u64; 1] = [7u64];
-    let calling_reqs: [|ent|::CallingPolicyRequest; 2] = [
-        |ent|::CallingPolicyRequest { is_ok: true, declaration: 99u64 },
-        |ent|::CallingPolicyRequest { is_ok: true, declaration: 11u64 }
-    ];
-    let owner_rows: [|ent|::OwnerRequesterRow; 1] = [|ent|::OwnerRequesterRow { declaration: 7u64, has_entry_requester: true, entry_requester: 5u64, has_calling_requester: true, calling_requester: 6u64 }];
-    let z_entry: |ent|::EntryCustodyOut = |ent|::EntryCustodyOut { declaration: 0u64, status: 0u64, requester: 0u64 };
-    mutable out_entries: [|ent|::EntryCustodyOut; 2] = [z_entry, z_entry];
-    mutable scratch_decls: [u64; 2] = [777u64, 888u64];
-    let z_call: |ent|::CallingCustodyOut = |ent|::CallingCustodyOut { declaration: 0u64, ok: false, requester: 0u64 };
-    mutable out_calling: [|ent|::CallingCustodyOut; 2] = [z_call, z_call];
+    // Rust --emit-psi --target linux_x86_64 with a ProgramEntry binding.
+    // Compare the published record after machine provenance. Its one schema
+    // declaration owns both the program entry and its calling policy.
+    let expected: @[u8] = "\0\x01$\x02\0\0\0\x04\0\x01$\x02\0\0\0\x04\x01$\x02\0\0\x1etargets/linux_x86_64/entry.omg\x0d\x01\0\0d\0\0\0";
+    let name: @[u8] = "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application";
+    let declaration: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, name);
+    buffers.module_view.schema_reqs[0] = |selections|::SchemaRequestInfo {
+        identity_index: 548,
+        identity_text: declaration,
+        is_entry: true,
+        is_calling_policy: true
+    };
+    let selected: |selections|::TextSpan = |selections|::packet_push_bytes(@mutable buffers.packet, name);
+    buffers.packet.decls[0].identity = selected;
+    buffers.packet.decls[0].custody = |scope|::custody_kind(|scope|::CUSTODY_TOOLCHAIN_CONTRACT);
+    let path: |provenance|::TextSpan = |publication|::pub_push_bytes(@mutable buffers.metadata, "targets/linux_x86_64/entry.omg");
+    let location: |publication|::CallingRelationshipLocation = |publication|::CallingRelationshipLocation { path: path, line: 269, column: 100 };
+    fail_if(!|publication|::pub_push_calling_location(@mutable buffers.metadata, |publication|::CallingLocationRow { declaration: 548, location: location }));
+    prepare_owners(buffers);
+    fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
+    fail_if(round_trip(buffers) != 62);
+    fail_if(!same_bytes(expected, @buffers.bytes[2..62], 0));
+}
 
-    let none_res: |ent|::IssueEntryMetadataResult = |ent|::issue_entry_metadata(
-        @contracts[..],
-        2u64,
-        @present[..],
-        1u64,
-        @calling_reqs[..],
-        2u64,
-        |ent|::OWNERS_NONE,
-        @owner_rows[..],
-        1u64,
-        @mutable out_entries[..],
-        @mutable scratch_decls[..],
-        @mutable out_calling[..]
-    );
-    fail_if(none_res.entry_count != 2u64);
-    fail_if(out_entries[0u64].status != |ent|::ENTRY_CUSTODY_NO_OWNER);
-    fail_if(out_entries[1u64].status != |ent|::ENTRY_CUSTODY_NO_OWNER);
-    fail_if(none_res.calling_status != |ent|::CALLING_CUSTODY_NO_OWNER);
-    fail_if(none_res.calling_count != 0u64);
-    // Calling scratch must stay untouched on the OWNERS_NONE fast path.
-    fail_if(scratch_decls[0u64] != 777u64);
+public machine shared_schema_and_calling_owners(
+    buffers: @mutable EntryBuffers
+)
+    satisfies EntryTests::run
+    crashes? Trap
+{
+    let missing: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, "pkg::Missing");
+    buffers.module_view.schema_reqs[1] = |selections|::SchemaRequestInfo {
+        identity_index: 20,
+        identity_text: missing,
+        is_entry: true,
+        is_calling_policy: true
+    };
+    buffers.module_view.schema_reqs[2] = buffers.module_view.schema_reqs[0];
+    buffers.module_view.schema_reqs[2].is_calling_policy = true;
+    buffers.module_view.schema_reqs[3] = buffers.module_view.schema_reqs[2];
+    buffers.module_view.schema_req_count = 4;
+    let path: |provenance|::TextSpan = |publication|::pub_push_bytes(@mutable buffers.metadata, "entry.omg");
+    let location: |publication|::CallingRelationshipLocation = |publication|::CallingRelationshipLocation { path: path, line: 22, column: 5 };
+    fail_if(!|publication|::pub_push_calling_location(@mutable buffers.metadata, |publication|::CallingLocationRow { declaration: 2416, location: location }));
+    prepare_owners(buffers);
+    fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
+    _ = round_trip(buffers);
+    let declarations: [u32; 2] = [20, 2416];
+    let machines: [u64; 0] = [];
+    fail_if(!|publication|::pub_validate_declarations(@buffers.decoded, @declarations[..], @declarations[..], @machines[..]));
+    fail_if(!|publication|::pub_entry_schema_custody(@buffers.decoded, 2416).is_ok);
+    fail_if(!|publication|::pub_calling_schema_custody(@buffers.decoded, 2416).is_ok);
+    fail_if(|publication|::pub_calling_relationship_location(@buffers.decoded, 2416).location.line != 22);
+    fail_if(buffers.decoded.entry_custody[0].is_ok || buffers.decoded.calling_custody[0].is_ok);
+    fail_if(buffers.decoded.entry_custody[0].err_msg.len == 0 || buffers.decoded.calling_custody[0].err_msg.len == 0);
+}
 
-    let err_res: |ent|::IssueEntryMetadataResult = |ent|::issue_entry_metadata(
-        @contracts[..],
-        2u64,
-        @present[..],
-        1u64,
-        @calling_reqs[..],
-        2u64,
-        |ent|::OWNERS_ERR,
-        @owner_rows[..],
-        1u64,
-        @mutable out_entries[..],
-        @mutable scratch_decls[..],
-        @mutable out_calling[..]
-    );
-    fail_if(err_res.entry_count != 2u64);
-    fail_if(out_entries[0u64].status != |ent|::ENTRY_CUSTODY_OWNER_ERR);
-    fail_if(out_entries[1u64].status != |ent|::ENTRY_CUSTODY_LOST_IDENTITY);
-    fail_if(err_res.calling_status != |ent|::CALLING_CUSTODY_OWNER_ERR);
-    fail_if(err_res.calling_count != 0u64);
-    fail_if(scratch_decls[0u64] != 777u64);
+machine has_message(
+    metadata: @|publication|::PublishedEntryMetadata,
+    message: |provenance|::TextSpan,
+    expected: @[u8]
+) -> bool {
+    let start: u64 = message.start as u64;
+    let size: u64 = message.len as u64;
+    transition start <= metadata.pool.length && size <= metadata.pool.length - start {
+        true -> same_bytes(expected, @metadata.pool[start..start + size], 0),
+        false -> false
+    }
+}
+
+public machine foreign_and_conflicting_owners(
+    buffers: @mutable EntryBuffers
+)
+    satisfies EntryTests::run
+    crashes? Trap
+{
+    prepare_owners(buffers);
+    buffers.artifact.artifact_digest[31] = 10;
+    fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
+    _ = round_trip(buffers);
+    let foreign: @[u8] = "source declaration custody belongs to another program or invocation";
+    fail_if(buffers.decoded.entry_custody[0].is_ok || !has_message(@buffers.decoded, buffers.decoded.entry_custody[0].err_msg, foreign));
+    |publication|::pub_init(@mutable buffers.metadata, false);
+    buffers.packet.decls[1] = buffers.packet.decls[0];
+    buffers.packet.decls[1].id = 2;
+    buffers.packet.decls[1].custody.package.digest[31] = 2;
+    buffers.packet.decl_count = 2;
+    prepare_owners(buffers);
+    fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
+    _ = round_trip(buffers);
+    let conflict: @[u8] = "selected declaration has conflicting source package custody";
+    fail_if(buffers.decoded.entry_custody[0].is_ok || !has_message(@buffers.decoded, buffers.decoded.entry_custody[0].err_msg, conflict));
+}
+
+public machine absent_and_refused_owners(
+    buffers: @mutable EntryBuffers
+)
+    satisfies EntryTests::run
+    crashes? Trap
+{
+    buffers.module_view.schema_reqs[0].is_calling_policy = true;
+    buffers.module_view.schema_reqs[1] = |selections|::SchemaRequestInfo { identity_index: 3000, is_entry: true, .. };
+    buffers.module_view.schema_req_count = 2;
+    fail_if(!issue(buffers, |ent|::OWNERS_NONE, ""));
+    _ = round_trip(buffers);
+    fail_if(buffers.decoded.entry_custody_count != 2 || buffers.decoded.calling_custody_ok || buffers.decoded.calling_custody_count != 0);
+    fail_if(buffers.decoded.entry_custody[0].is_ok || buffers.decoded.entry_custody[1].is_ok);
+    |publication|::pub_init(@mutable buffers.metadata, false);
+    fail_if(!issue(buffers, |ent|::OWNERS_ERR, "owner refused"));
+    _ = round_trip(buffers);
+    fail_if(!has_message(@buffers.decoded, buffers.decoded.entry_custody[0].err_msg, "owner refused"));
+    fail_if(!has_message(@buffers.decoded, buffers.decoded.entry_custody[1].err_msg, "entry schema lost its canonical declaration identity"));
+    fail_if(buffers.decoded.calling_custody_ok || !has_message(@buffers.decoded, buffers.decoded.calling_custody_err, "owner refused"));
+}
+
+public machine capacity_refuses_incomplete_metadata(
+    buffers: @mutable EntryBuffers
+)
+    satisfies EntryTests::run
+    crashes? Trap
+{
+    buffers.module_view.schema_req_count = 33;
+    fail_if(issue(buffers, |ent|::OWNERS_OK, ""));
+    buffers.module_view.schema_req_count = 1;
+    // The entry refusal fits. The subsequent global calling refusal does not.
+    buffers.metadata.pool_len = |publication|::PUB_MAX_BYTES - 64;
+    fail_if(issue(buffers, |ent|::OWNERS_NONE, ""));
+    fail_if(buffers.metadata.entry_custody_count != 0 || buffers.metadata.calling_custody_count != 0);
+    fail_if(!buffers.metadata.calling_custody_ok || buffers.metadata.pool_len != |publication|::PUB_MAX_BYTES - 64);
+    prepare_owners(buffers);
+    fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
+    fail_if(issue(buffers, |ent|::OWNERS_OK, ""));
 }
 
 public machine test_admit_captured_execution_single_and_multi_call()

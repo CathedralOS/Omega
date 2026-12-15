@@ -1,8 +1,14 @@
+use {omega}/build/dependency.omg;
 use source_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage07_source" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/artifact/authorization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/artifact/publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/record-storage" }));
+    _ = builder.tests.group::<|test|::EntryTests::run, |test|::with_entry_buffers>();
     _ = builder.tests.group::<|test|::Stage07SourceTests::run>();
 }
