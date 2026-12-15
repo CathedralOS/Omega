@@ -188,6 +188,15 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     crashes? Trap
 {
     mutable names: |side|::NamePool = |side|::NamePool { .. };
+    // A pool with the builtin function roster must still admit the last
+    // source name in the original 1,536-name, 20 KiB budget.
+    names.count = 126 + 1535;
+    names.byte_len = 2336 + 20476;
+    let source_id: u32 = |side|::intern_name(@mutable names, "tail");
+    require_true(source_id == 126 + 1536 && names.byte_len == 2336 + 20480);
+    require_true(|side|::name_equals(@names, source_id, "tail"));
+
+    names = |side|::NamePool { .. };
     names.byte_len = (|side|::MAX_NAME_BYTES - 2) as u32;
     require_true(|side|::intern_name(@mutable names, "ab") == 1);
     require_true(|side|::intern_name(@mutable names, "c") == 0);
