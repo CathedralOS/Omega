@@ -609,6 +609,12 @@ public machine index_data_definition(
             transition data_sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
                 true -> {
+                    match (data_sym as u64) <= resolved.data_lifetime_count.length {
+                        true -> {
+                            resolved.data_lifetime_count[(data_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
+                        },
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, data_sym, 0)
+                    };
                     index_generic_parameters(source, tables, definition.generics, data_sym, resolved);
                     index_data_members(source, tables, definition.members, data_sym, resolved);
                     data_sym
