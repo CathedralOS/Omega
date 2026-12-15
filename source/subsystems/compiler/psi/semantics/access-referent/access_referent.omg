@@ -103,7 +103,7 @@ data FieldMatch [copy] {
 
 data CarrierScan [copy] {
     has_identity: bool;
-    found_param_carrier: bool;
+    param_hits: u64;
     param_carrier_identity: u64;
 }
 
@@ -166,40 +166,6 @@ machine lookup_unique_type(
                             _ -> LookupResult { found: false, index: 0u64 }
                         },
                     _ -> scan(declarations, type_id, idx + 1u64, hits, first_idx)
-                }
-        }
-    }
-}
-
-/// First-match structural type lookup: O(1) when dense, linear scan when sparse.
-machine lookup_first_type(
-    declarations: @[StructuralTypeRow],
-    dense: bool,
-    type_id: u64
-) -> LookupResult {
-    match dense {
-        true ->
-            match type_id >= 1u64 && type_id - 1u64 < declarations.length {
-                true -> LookupResult { found: true, index: type_id - 1u64 },
-                _ -> LookupResult { found: false, index: 0u64 }
-            },
-        _ -> scan_first(declarations, type_id, 0u64)
-    }
-
-    machine scan_first(
-        declarations: @[StructuralTypeRow],
-        type_id: u64,
-        idx: u64
-    ) -> LookupResult
-        requires idx <= declarations.length
-        terminates by declarations.length - idx
-    {
-        transition idx < declarations.length {
-            false -> LookupResult { found: false, index: 0u64 },
-            true ->
-                match declarations[idx].id == type_id {
-                    true -> LookupResult { found: true, index: idx },
-                    _ -> scan_first(declarations, type_id, idx + 1u64)
                 }
         }
     }
@@ -354,17 +320,23 @@ public machine validate_access_view_referent(
     machine find_domain(
         domains: @[DomainRow],
         domain_id: u64,
-        idx: u64
+        idx: u64,
+        hits: u64,
+        first_idx: u64
     ) -> LookupResult
         requires idx <= domains.length
         terminates by domains.length - idx
     {
         transition idx < domains.length {
-            false -> LookupResult { found: false, index: 0u64 },
+            false -> LookupResult { found: hits == 1u64, index: first_idx },
             true ->
                 match domains[idx].id == domain_id {
-                    true -> LookupResult { found: true, index: idx },
-                    _ -> find_domain(domains, domain_id, idx + 1u64)
+                    true ->
+                        match hits == 0u64 {
+                            true -> find_domain(domains, domain_id, idx + 1u64, 1u64, idx),
+                            _ -> LookupResult { found: false, index: 0u64 }
+                        },
+                    _ -> find_domain(domains, domain_id, idx + 1u64, hits, first_idx)
                 }
         }
     }
@@ -381,7 +353,7 @@ public machine validate_access_view_referent(
         transition idx < quals.length {
             false -> ERR_OK,
             true -> {
-                let d: LookupResult = find_domain(domains, quals[idx], 0u64);
+                let d: LookupResult = find_domain(domains, quals[idx], 0u64, 0u64, 0u64);
                 match !d.found || d.index >= domains.length {
                     true -> ERR_QUALIFICATION_UNDECLARED,
                     _ ->
@@ -424,7 +396,7 @@ public machine validate_access_view_input_parameter(
                                 0u64,
                                 CarrierScan {
                                     has_identity: false,
-                                    found_param_carrier: false,
+                                    param_hits: 0u64,
                                     param_carrier_identity: 0u64
                                 }
                             );
@@ -437,14 +409,15 @@ public machine validate_access_view_input_parameter(
                                             match !has_param {
                                                 true -> INPUT_PARAMETER_MISSING,
                                                 _ ->
-                                                    match !scanned.found_param_carrier {
+                                                    match scanned.param_hits != 1u64 {
                                                         true -> INPUT_CARRIER_IDENTITY_MISSING,
                                                         _ ->
                                                             match scanned.param_carrier_identity != row.row_carrier_identity {
                                                                 true -> INPUT_CARRIER_MISMATCH,
                                                                 _ -> {
                                                                     let p: ParameterRow = parameters[row.runtime_position];
-                                                                    match p.access != row.row_access || row.row_access == ACCESS_OWNED {
+                                                                    let valid_row_access: bool = row.row_access == ACCESS_SHARED_BORROW || row.row_access == ACCESS_MUTABLE_BORROW;
+                                                                    match !valid_row_access || p.access != row.row_access {
                                                                         true -> INPUT_ACCESS_MISMATCH,
                                                                         _ -> INPUT_OK
                                                                     }
@@ -475,21 +448,25 @@ public machine validate_access_view_input_parameter(
             true -> {
                 let c: StructuralTypeRow = declarations[idx];
                 let next_has_id: bool = acc.has_identity || c.identity == carrier_identity;
-                let match_param: bool = need_param && !acc.found_param_carrier && c.id == target_type;
-                let next_found_param: bool = acc.found_param_carrier || match_param;
-                let next_param_id: u64 = match match_param {
+                let match_param: bool = need_param && c.id == target_type;
+                let next_param_hits: u64 = match match_param {
+                    true ->
+                        match acc.param_hits == 0u64 {
+                            true -> 1u64,
+                            _ -> 2u64
+                        },
+                    _ -> acc.param_hits
+                };
+                let next_param_id: u64 = match match_param && acc.param_hits == 0u64 {
                     true -> c.identity,
                     _ -> acc.param_carrier_identity
                 };
                 let next_acc: CarrierScan = CarrierScan {
                     has_identity: next_has_id,
-                    found_param_carrier: next_found_param,
+                    param_hits: next_param_hits,
                     param_carrier_identity: next_param_id
                 };
-                match next_has_id && (!need_param || next_found_param) {
-                    true -> next_acc,
-                    _ -> scan_carriers(declarations, carrier_identity, need_param, target_type, idx + 1u64, next_acc)
-                }
+                scan_carriers(declarations, carrier_identity, need_param, target_type, idx + 1u64, next_acc)
             }
         }
     }
@@ -550,27 +527,31 @@ public machine resolve_ram_region_resident(
     {
         transition depth < MAX_ARRAY_DEPTH {
             false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
-            true -> {
-                let row: LookupResult = lookup_first_type(declarations, dense, cur_type);
-                match !row.found || row.index >= declarations.length {
+            true ->
+                match cur_type == 0u64 {
                     true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
                     _ -> {
-                        let d: StructuralTypeRow = declarations[row.index];
-                        match d.shape_kind == SHAPE_FIXED_ARRAY && d.array_len != 0u64 {
-                            true -> walk(declarations, dense, d.element_or_referent, is_stable, depth + 1u64),
-                            _ ->
-                                match d.shape_kind == SHAPE_SCALAR {
-                                    true -> ResidentResolution { kind: RESIDENT_SCALAR, leaf_type: cur_type, depth: depth },
+                        let row: LookupResult = lookup_unique_type(declarations, dense, cur_type);
+                        match !row.found || row.index >= declarations.length {
+                            true -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
+                            _ -> {
+                                let d: StructuralTypeRow = declarations[row.index];
+                                match d.shape_kind == SHAPE_FIXED_ARRAY && d.array_len != 0u64 {
+                                    true -> walk(declarations, dense, d.element_or_referent, is_stable, depth + 1u64),
                                     _ ->
-                                        match (d.shape_kind == SHAPE_RECORD || d.shape_kind == SHAPE_SUM) && is_stable {
-                                            true -> ResidentResolution { kind: RESIDENT_STRUCTURAL, leaf_type: cur_type, depth: depth },
-                                            _ -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth }
+                                        match d.shape_kind == SHAPE_SCALAR {
+                                            true -> ResidentResolution { kind: RESIDENT_SCALAR, leaf_type: cur_type, depth: depth },
+                                            _ ->
+                                                match (d.shape_kind == SHAPE_RECORD || d.shape_kind == SHAPE_SUM) && is_stable {
+                                                    true -> ResidentResolution { kind: RESIDENT_STRUCTURAL, leaf_type: cur_type, depth: depth },
+                                                    _ -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth }
+                                                }
                                         }
                                 }
+                            }
                         }
                     }
                 }
-            }
         }
     }
 }

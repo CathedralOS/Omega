@@ -498,28 +498,40 @@ public machine collect_reach_beyond_owning_supply(
     }
 }
 
-machine find_boundary_step(
+machine find_boundary_unique_step(
     declarations: @[BoundaryMachineDeclaration],
     declaration_index: u64,
     declaration_count: u64,
-    target_id: u64
+    target_id: u64,
+    found_count: u64,
+    first_index: u64
 ) -> u64
     requires declaration_index <= declaration_count
     requires declaration_count <= declarations.length
     terminates by declaration_count - declaration_index
 {
     transition declaration_index == declaration_count {
-        true -> declaration_count,
+        true -> {
+            transition found_count == 1u64 {
+                true -> first_index,
+                false -> declaration_count
+            }
+        },
         false -> {
             transition declarations[declaration_index].id == target_id {
-                true -> declaration_index,
-                false -> find_boundary_step(declarations, declaration_index + 1u64, declaration_count, target_id)
+                false -> find_boundary_unique_step(declarations, declaration_index + 1u64, declaration_count, target_id, found_count, first_index),
+                true -> {
+                    transition found_count == 0u64 {
+                        true -> find_boundary_unique_step(declarations, declaration_index + 1u64, declaration_count, target_id, 1u64, declaration_index),
+                        false -> declaration_count
+                    }
+                }
             }
         }
     }
 }
 
-// Mirrors `find_boundary_machine` (returns `declaration_count` when not found).
+// Mirrors `find_boundary_machine` (returns `declaration_count` when missing or duplicated).
 public machine find_boundary_machine(
     declarations: @[BoundaryMachineDeclaration],
     declaration_count: u64,
@@ -527,20 +539,7 @@ public machine find_boundary_machine(
 ) -> u64
     requires declaration_count <= declarations.length
 {
-    match target_id > 0u64 {
-        true -> {
-            let probe: u64 = target_id - 1u64;
-            transition probe < declaration_count {
-                true ->
-                    match declarations[probe].id == target_id && (probe == 0u64 || declarations[probe - 1u64].id < target_id) {
-                        true -> probe,
-                        false -> find_boundary_step(declarations, 0u64, declaration_count, target_id)
-                    },
-                false -> find_boundary_step(declarations, 0u64, declaration_count, target_id)
-            }
-        },
-        false -> find_boundary_step(declarations, 0u64, declaration_count, target_id)
-    }
+    find_boundary_unique_step(declarations, 0u64, declaration_count, target_id, 0u64, declaration_count)
 }
 
 // --- FNV-1a streaming helpers mirroring `wire::fnv1a::Fnv1a` ---
@@ -638,17 +637,27 @@ public data RootIntroductionSchema [copy] {
     magnitude_node: u64;
 }
 
+data HashResult [copy] {
+    ok: bool;
+    hash: u64;
+}
+
 machine hash_text_span(
     hash: u64,
     text_buf: @[u8],
     span: TextSpan
-) -> u64 {
-    transition span.start <= text_buf.length {
-        false -> hash,
+) -> HashResult {
+    let start: u64 = span.start;
+    let len: u64 = span.len;
+    transition start <= text_buf.length {
+        false -> HashResult { ok: false, hash: 0u64 },
         true -> {
-            transition span.len <= text_buf.length - span.start {
-                false -> hash,
-                true -> fnv1a_string_framed(hash, text_buf, span.start, span.len)
+            transition len <= text_buf.length - start {
+                false -> HashResult { ok: false, hash: 0u64 },
+                true -> HashResult {
+                        ok: true,
+                        hash: fnv1a_string_framed(hash, text_buf, start, len)
+                    }
             }
         }
     }
@@ -660,16 +669,19 @@ machine hash_segments_step(
     segments: @[TextSpan],
     segment_index: u64,
     end: u64
-) -> u64
+) -> HashResult
     requires segment_index <= end
     requires end <= segments.length
     terminates by end - segment_index
 {
     transition segment_index == end {
-        true -> hash,
+        true -> HashResult { ok: true, hash: hash },
         false -> {
-            let next_hash: u64 = hash_text_span(hash, text_buf, segments[segment_index]);
-            hash_segments_step(next_hash, text_buf, segments, segment_index + 1u64, end)
+            let next_res: HashResult = hash_text_span(hash, text_buf, segments[segment_index]);
+            transition next_res.ok {
+                false -> HashResult { ok: false, hash: 0u64 },
+                true -> hash_segments_step(next_res.hash, text_buf, segments, segment_index + 1u64, end)
+            }
         }
     }
 }
@@ -680,12 +692,12 @@ machine hash_segment_slice(
     segments: @[TextSpan],
     segment_start: u64,
     segment_length: u64
-) -> u64 {
+) -> HashResult {
     transition segment_start <= segments.length {
-        false -> hash,
+        false -> HashResult { ok: false, hash: 0u64 },
         true -> {
             transition segment_length <= segments.length - segment_start {
-                false -> hash,
+                false -> HashResult { ok: false, hash: 0u64 },
                 true -> hash_segments_step(hash, text_buf, segments, segment_start, segment_start + segment_length)
             }
         }
@@ -719,7 +731,7 @@ machine hash_scalar_leaf_hash(
     text_buf: @[u8],
     segments: @[TextSpan],
     decoded: DecodedScalarNode
-) -> u64 {
+) -> HashResult {
     transition decoded.tag == 3u8 {
         true -> hash_text_span(fnv1a_byte(hash, 3u8), text_buf, TextSpan { start: decoded.a, len: decoded.b }),
         false -> {
@@ -738,24 +750,29 @@ machine hash_scalar_loop(
     pending: @mutable [u64],
     stack_depth: u64,
     budget: u64
-) -> u64
+) -> HashResult
     requires stack_depth <= pending.length
     terminates by budget
 {
     transition budget == 0u64 || current >= nodes.length {
-        true -> hash,
+        true -> HashResult { ok: false, hash: 0u64 },
         false -> {
             let next_budget: u64 = budget - 1u64;
             let decoded: DecodedScalarNode = decode_scalar_node(nodes[current]);
             transition decoded.tag <= 3u8 {
                 true -> {
-                    let h2: u64 = hash_scalar_leaf_hash(hash, text_buf, segments, decoded);
-                    transition stack_depth == 0u64 {
-                        true -> h2,
-                        false -> {
-                            let next_depth: u64 = stack_depth - 1u64;
-                            let next_node: u64 = pending[next_depth];
-                            hash_scalar_loop(h2, text_buf, segments, nodes, next_node, pending, next_depth, next_budget)
+                    let leaf_res: HashResult = hash_scalar_leaf_hash(hash, text_buf, segments, decoded);
+                    transition leaf_res.ok {
+                        false -> HashResult { ok: false, hash: 0u64 },
+                        true -> {
+                            transition stack_depth == 0u64 {
+                                true -> leaf_res,
+                                false -> {
+                                    let next_depth: u64 = stack_depth - 1u64;
+                                    let next_node: u64 = pending[next_depth];
+                                    hash_scalar_loop(leaf_res.hash, text_buf, segments, nodes, next_node, pending, next_depth, next_budget)
+                                }
+                            }
                         }
                     }
                 },
@@ -765,7 +782,7 @@ machine hash_scalar_loop(
                         false -> {
                             let h1: u64 = fnv1a_byte(hash, decoded.tag);
                             transition stack_depth < pending.length {
-                                false -> h1,
+                                false -> HashResult { ok: false, hash: 0u64 },
                                 true -> {
                                     pending[stack_depth] = decoded.b;
                                     hash_scalar_loop(h1, text_buf, segments, nodes, decoded.a, pending, stack_depth + 1u64, next_budget)
@@ -786,7 +803,7 @@ machine hash_scalar_node(
     nodes: @[ScalarNodeKind],
     node_index: u64,
     pending: @mutable [u64]
-) -> u64 {
+) -> HashResult {
     hash_scalar_loop(hash, text_buf, segments, nodes, node_index, pending, 0u64, 64u64)
 }
 
@@ -799,18 +816,26 @@ machine hash_intervals_step(
     interval_index: u64,
     end: u64,
     pending: @mutable [u64]
-) -> u64
+) -> HashResult
     requires interval_index <= end
     requires end <= intervals.length
     terminates by end - interval_index
 {
     transition interval_index == end {
-        true -> hash,
+        true -> HashResult { ok: true, hash: hash },
         false -> {
             let member: IntervalMember = intervals[interval_index];
-            let h1: u64 = hash_scalar_node(hash, text_buf, segments, nodes, member.start_node, pending);
-            let h2: u64 = hash_scalar_node(h1, text_buf, segments, nodes, member.end_node, pending);
-            hash_intervals_step(h2, text_buf, segments, nodes, intervals, interval_index + 1u64, end, pending)
+            let r1: HashResult = hash_scalar_node(hash, text_buf, segments, nodes, member.start_node, pending);
+            transition r1.ok {
+                false -> HashResult { ok: false, hash: 0u64 },
+                true -> {
+                    let r2: HashResult = hash_scalar_node(r1.hash, text_buf, segments, nodes, member.end_node, pending);
+                    transition r2.ok {
+                        false -> HashResult { ok: false, hash: 0u64 },
+                        true -> hash_intervals_step(r2.hash, text_buf, segments, nodes, intervals, interval_index + 1u64, end, pending)
+                    }
+                }
+            }
         }
     }
 }
@@ -822,36 +847,34 @@ machine hash_capacity_body(
     segments: @[TextSpan],
     nodes: @[ScalarNodeKind],
     intervals: @[IntervalMember]
-) -> u64 {
+) -> HashResult {
     mutable pending: [u64; 32];
     transition schema.capacity_kind == CAPACITY_INTERVAL_SET {
         true -> {
             let hi: u64 = fnv1a_u64_le(fnv1a_byte(h8, 1u8), schema.interval_len);
-            transition schema.interval_start <= intervals.length {
-                false -> hi,
+            let istart: u64 = schema.interval_start;
+            let ilen: u64 = schema.interval_len;
+            transition istart <= intervals.length {
+                false -> HashResult { ok: false, hash: 0u64 },
                 true -> {
-                    transition schema.interval_len <= intervals.length - schema.interval_start {
-                        false -> hi,
-                        true ->
-                            hash_intervals_step(
-                                hi,
-                                text_buf,
-                                segments,
-                                nodes,
-                                intervals,
-                                schema.interval_start,
-                                schema.interval_start + schema.interval_len,
-                                @mutable pending[..]
-                            )
+                    transition ilen <= intervals.length - istart {
+                        false -> HashResult { ok: false, hash: 0u64 },
+                        true -> hash_intervals_step(hi, text_buf, segments, nodes, intervals, istart, istart + ilen, @mutable pending[..])
                     }
                 }
             }
         },
-        false -> hash_scalar_node(fnv1a_byte(h8, 2u8), text_buf, segments, nodes, schema.magnitude_node, @mutable pending[..])
+        false -> {
+            transition schema.capacity_kind == CAPACITY_COUNTED_QUANTITY {
+                false -> HashResult { ok: false, hash: 0u64 },
+                true -> hash_scalar_node(fnv1a_byte(h8, 2u8), text_buf, segments, nodes, schema.magnitude_node, @mutable pending[..])
+            }
+        }
     }
 }
 
 // Mirrors `program_local_root_introduction_compatibility_report_identity`.
+// Returns `0u64` on corrupt spans, out-of-bounds indices, unknown kinds, or traversal overflow.
 public machine root_introduction_compatibility_report_identity(
     domain_tag: @[u8],
     text_buf: @[u8],
@@ -863,18 +886,49 @@ public machine root_introduction_compatibility_report_identity(
     nodes: @[ScalarNodeKind],
     intervals: @[IntervalMember]
 ) -> u64 {
-    let h0: u64 = fnv1a_bytes_step(FNV1A_OFFSET_BASIS, domain_tag, 0u64, domain_tag.length);
-    let h1: u64 = hash_text_span(h0, text_buf, requirement_identity);
-    let h2: u64 = hash_text_span(h1, text_buf, qualification_identity);
-    let h3: u64 = hash_text_span(h2, text_buf, carrier_identity);
-    let h4: u64 = fnv1a_u32_le(h3, schema.argument_index);
-    let h5: u64 = fnv1a_u32_le(h4, schema.source_parameter_position);
-    let h6: u64 = fnv1a_u64_le(h5, schema.projection_report_fingerprint);
-    let h7: u64 = fnv1a_byte(h6, schema.algebra_kind);
-    let h8: u64 = hash_text_span(h7, text_buf, schema.algebra_parameter);
-    let h9: u64 = hash_capacity_body(h8, text_buf, schema, segments, nodes, intervals);
-    transition h9 == 0u64 {
-        true -> 1u64,
-        false -> h9
+    let valid_algebra: bool = schema.algebra_kind == ALGEBRA_INTERVAL_SET || schema.algebra_kind == ALGEBRA_COUNTED_QUANTITY;
+    transition valid_algebra {
+        false -> 0u64,
+        true -> {
+            let h0: u64 = fnv1a_bytes_step(FNV1A_OFFSET_BASIS, domain_tag, 0u64, domain_tag.length);
+            let r1: HashResult = hash_text_span(h0, text_buf, requirement_identity);
+            transition r1.ok {
+                false -> 0u64,
+                true -> {
+                    let r2: HashResult = hash_text_span(r1.hash, text_buf, qualification_identity);
+                    transition r2.ok {
+                        false -> 0u64,
+                        true -> {
+                            let r3: HashResult = hash_text_span(r2.hash, text_buf, carrier_identity);
+                            transition r3.ok {
+                                false -> 0u64,
+                                true -> {
+                                    let h4: u64 = fnv1a_u32_le(r3.hash, schema.argument_index);
+                                    let h5: u64 = fnv1a_u32_le(h4, schema.source_parameter_position);
+                                    let h6: u64 = fnv1a_u64_le(h5, schema.projection_report_fingerprint);
+                                    let h7: u64 = fnv1a_byte(h6, schema.algebra_kind);
+                                    let r8: HashResult = hash_text_span(h7, text_buf, schema.algebra_parameter);
+                                    transition r8.ok {
+                                        false -> 0u64,
+                                        true -> {
+                                            let r9: HashResult = hash_capacity_body(r8.hash, text_buf, schema, segments, nodes, intervals);
+                                            transition r9.ok {
+                                                false -> 0u64,
+                                                true -> {
+                                                    transition r9.hash == 0u64 {
+                                                        true -> 1u64,
+                                                        false -> r9.hash
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
