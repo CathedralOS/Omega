@@ -1964,6 +1964,52 @@ public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
     require_ok(workspace.lowered.insts[2].op == |lpir|::OP_MUL && workspace.lowered.insts[2].imm_u64 == 2);
 }
 
+public machine test_application_publishes_evaluated_scalar_constants()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "const OFFSET: u64 = BASE + 2u64; public const BASE: u64 = 40u64; const READY: bool = OFFSET == 42u64; const LOW: i8 = ~127i8; machine main() crashes? Trap { transition READY && read() == 42u64 && LOW == ~127i8 { true -> {}, false -> { crash Trap; } } machine read() -> u64 { OFFSET } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+    let cyclic: @[u8] = "const FIRST: u64 = SECOND; const SECOND: u64 = FIRST; machine main() {}";
+    require_ok(|envelope|::parse_through_check_text(cyclic, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!stale.ok && stale.written == 0);
+}
+
+public machine test_constant_casts_check_each_destination_before_widening()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let valid: @[u8] = "const LIMIT: u16 = (255u16 as u8) as u16; machine main() { let value: u16 = LIMIT; }";
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    refuse("const BAD: u16 = (256u16 as u8) as u16; machine main() {}", @mutable workspace);
+    refuse("const BAD: i16 = (128i16 as i8) as i16; machine main() {}", @mutable workspace);
+    refuse("const BAD: i16 = (-1i16 as u8) as i16; machine main() {}", @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_through_check_text(source, workspace) {
+            |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW),
+            _ -> require_ok(false)
+        };
+    }
+}
+
 public machine test_nested_application_helpers_keep_their_lexical_names()
     satisfies ResolvePipelineTests::run
     crashes? Trap

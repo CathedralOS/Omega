@@ -469,6 +469,7 @@ machine direct_application(
                 |parser|::Root::Domain { declaration } ->
                     // An executable test does not establish a qualification on a stored value.
                     roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
+                |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
                 |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
                 _ -> false
             };
@@ -477,6 +478,24 @@ machine direct_application(
                 false -> false
             }
         }
+    }
+}
+
+// Constant reads lower to ordinary scalar instructions. Require a completed
+// evaluation of every declaration, including constants with no runtime reads.
+machine supported_constant(
+    workspace: @Stage06Workspace,
+    declaration: u32
+) -> bool {
+    let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, declaration, |rside|::KIND_CONSTANT);
+    let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
+    let value: |pside|::ConstValue = |pside|::get_sym_const(@workspace.prepared, symbol);
+    transition {
+        |pside|::get_const_eval_state(@workspace.prepared, symbol) != |pside|::CONST_STATE_EVALUATED -> false,
+        value.kind == |pside|::CONST_BOOL -> carrier == |tside|::TYPE_BOOL,
+        value.kind == |pside|::CONST_UINT -> integer_scalar(carrier),
+        value.kind == |pside|::CONST_INT -> signed_scalar(carrier),
+        _ -> false
     }
 }
 
