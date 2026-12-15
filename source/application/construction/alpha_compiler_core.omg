@@ -65,10 +65,10 @@ const ABOVE_BYTE_U32: u64 = 12;
 // Keep a separate fact for untyped computations and immutable i32 locals.
 const COMPUTED_INTEGER: u64 = 13;
 const BOUNDED_INTEGER: u64 = 14;
-public const NEGATABLE_I32: u64 = 15;
+public const NEGATABLE_I32: u64 = 54;
 const MINIMUM_I32: u64 = 47;
 const FOLDED_WIDE: u64 = 48;
-const WIDE_LITERAL: u64 = 26;
+const WIDE_LITERAL: u64 = 49;
 const ABOVE_BYTE_U64: u64 = 27;
 const ABOVE_I32_U32: u64 = 28;
 const ABOVE_I32_U64: u64 = 29;
@@ -84,34 +84,39 @@ public const EXPR_EXIT_CALL: u64 = 33;
 // observations retains the more specific one.
 const RECORD_PARAMETER: u64 = 32;
 const PARAMETER_LIMIT: u64 = RECORD_PARAMETER + MAX_DATAS;
-const ANY_SCALAR: u64 = 16;
-const EXPR_INTEGER: u64 = 17;
+const ANY_SCALAR: u64 = 15;
+const EXPR_INTEGER: u64 = 16;
+// Bare magnitudes from 256 through 65535 can bind to u16. Keep
+// this constraint between a byte and a wider literal across calls.
+const SHORT_LITERAL: u64 = 17;
 const WIDE_INTEGER: u64 = 18;
 const UNSIGNED_WIDE: u64 = 19;
 // Use the same concrete tags for slots, expressions, parameters and results.
 public const SCALAR_U8: u64 = 20;
-public const SCALAR_I32: u64 = 21;
-public const SCALAR_U32: u64 = 22;
-public const SCALAR_U64: u64 = 23;
-public const SCALAR_BOOL: u64 = 24;
-public const SCALAR_ADDRESS: u64 = 25;
+public const SCALAR_U16: u64 = 21;
+public const SCALAR_I32: u64 = 22;
+public const SCALAR_U32: u64 = 23;
+public const SCALAR_U64: u64 = 24;
+public const SCALAR_BOOL: u64 = 25;
+public const SCALAR_ADDRESS: u64 = 26;
 // A known reference or aggregate parameter must not unify with a scalar.
 // This tag is only used in the parameter shape.
-public const INDIRECT_PARAMETER: u64 = 26;
+public const INDIRECT_PARAMETER: u64 = 27;
 // A name outside the scalar table may be a narrower integer carrier.
 // It permits an untyped magnitude, but cannot equal a known scalar.
-public const UNKNOWN_PARAMETER: u64 = 27;
-const SIGNED_MAGNITUDE: u64 = 28;
-const WIDE_MAGNITUDE: u64 = 29;
+public const UNKNOWN_PARAMETER: u64 = 28;
+const SIGNED_MAGNITUDE: u64 = 29;
+const WIDE_MAGNITUDE: u64 = 30;
 // Array tags follow the scalar order. The size component of a parsed
 // type holds the storage size before field alignment.
 public const ARRAY_U8: u64 = 34;
-public const ARRAY_BOOL: u64 = 38;
+const ARRAY_U16: u64 = 35;
+public const ARRAY_BOOL: u64 = 39;
 // A byte-sized positive value excludes zero even after a change of carrier.
-const POSITIVE_BYTE_U8: u64 = 39;
-const POSITIVE_BYTE_I32: u64 = 40;
-const POSITIVE_BYTE_U32: u64 = 41;
-const POSITIVE_BYTE_U64: u64 = 42;
+const POSITIVE_BYTE_U8: u64 = 50;
+const POSITIVE_BYTE_I32: u64 = 51;
+const POSITIVE_BYTE_U32: u64 = 52;
+const POSITIVE_BYTE_U64: u64 = 53;
 // Only a directly written zero can take a minus without becoming signed.
 const NON_LITERAL_ZERO: u64 = 43;
 // Untyped quotient or remainder in [0,255], without an exact value.
@@ -294,7 +299,8 @@ public data CompilerState {
     f_count: u64;
     // During declaration scanning an unresolved field holds its packed
     // spelling, like c_span. Before loan layout it becomes a record index
-    // or MAX_DATAS for a scalar.
+    // or MAX_DATAS for a scalar. A u16 array stores its positive
+    // element count above MAX_DATAS and cannot name a child.
     f_child: [u64; 256];
     data_size: u64;
     m_head: [u64; 256];
@@ -1481,8 +1487,7 @@ public machine integer_operand(
     base: u64
 ) {
     let literal: u64 = integer_kind(st.tok_val);
-    // Only byte arithmetic tracks literal bounds through each operation.
-    let suffix: u64 = integer_suffix(st, SCALAR_U8);
+    let suffix: u64 = integer_suffix(st, SCALAR_U16);
     let negative: bool = st.op_sp > base && op_top_k(st) == OPK_NEG;
     transition {
         suffix == 0 -> {
@@ -1517,6 +1522,7 @@ public machine integer_kind(
         value > 2147483648 -> UNSIGNED_WIDE,
         value == 2147483648 -> EXPR_I32_BOUNDARY,
         value < 256 -> LITERAL_BYTE + value,
+        value <= 65535 -> SHORT_LITERAL,
         _ -> WIDE_LITERAL
     }
 }
@@ -1529,7 +1535,7 @@ machine integer_range(
 ) -> u64 {
     transition {
         kind >= FOLDED_BYTE && kind < FOLDED_BYTE + 256 -> kind - FOLDED_BYTE + LITERAL_BYTE,
-        kind == FOLDED_WIDE -> WIDE_LITERAL,
+        kind == FOLDED_WIDE || kind == SHORT_LITERAL -> WIDE_LITERAL,
         _ -> kind
     }
 }
@@ -1537,8 +1543,8 @@ machine integer_range(
 public machine address_operand(
     kind: u64
 ) -> bool {
-    kind == SCALAR_ADDRESS || (kind >= LITERAL_BYTE && kind < TYPED_BYTE) || kind == WIDE_LITERAL || kind == EXPR_I32_BOUNDARY || kind == UNSIGNED_WIDE
-        || kind == EXPR_U64_ONLY
+    kind == SCALAR_ADDRESS || (kind >= LITERAL_BYTE && kind < TYPED_BYTE) || kind == SHORT_LITERAL || kind == WIDE_LITERAL || kind == EXPR_I32_BOUNDARY
+        || kind == UNSIGNED_WIDE || kind == EXPR_U64_ONLY
 }
 
 machine small_literal(
@@ -2470,7 +2476,7 @@ public machine negated_kind(
     transition {
         kind == LITERAL_BYTE -> NON_LITERAL_ZERO,
         kind == EXPR_I32_BOUNDARY -> MINIMUM_I32,
-        (kind > LITERAL_BYTE + 1 && kind < TYPED_BYTE) || kind == WIDE_LITERAL || kind == ABOVE_BYTE_I32 -> BELOW_MINUS_ONE_I32,
+        (kind > LITERAL_BYTE + 1 && kind < TYPED_BYTE) || kind == SHORT_LITERAL || kind == WIDE_LITERAL || kind == ABOVE_BYTE_I32 -> BELOW_MINUS_ONE_I32,
         kind == LITERAL_BYTE + 1 || kind == POSITIVE_BYTE_I32 -> NEGATIVE_I32,
         can_negate(kind) -> NEGATED_I32,
         _ -> 0
@@ -2510,7 +2516,9 @@ public machine remember_integer_initializer(
                 },
                 _ -> {}
             };
-            match slot >= SCALAR_U8 && slot <= SCALAR_U64 && st.v_mutable[index] == 0 {
+            // No narrower range is tracked for u16. A call initializer
+            // carries EXPR_CALL until its result constraint is checked.
+            match slot >= SCALAR_U8 && slot <= SCALAR_U64 && slot != SCALAR_U16 && st.v_mutable[index] == 0 {
                 true -> {
                     st.v_kind[index] = cast_kind(slot, st.last_expr_kind);
                 },
@@ -3580,7 +3588,13 @@ machine add_field_ok(
     };
     match kind != 0 {
         true -> {
-            st.f_child[idx] = st.last_dtype;
+            // A u16 array occupies whole words and has no child record.
+            // Keep its extent for the constant-index check below.
+            let child: u64 = match kind == ARRAY_U16 && bytes <= MAX_RECORD_BYTES {
+                true -> MAX_DATAS + bytes / 8,
+                _ -> st.last_dtype
+            };
+            st.f_child[idx] = child;
         },
         _ -> {}
     };
@@ -3870,11 +3884,30 @@ public machine field_path(
                     }
                 },
                 fuel < MAX_DATAS && (!linear || kind < SCALAR_U8 || kind > SCALAR_ADDRESS) -> field_error(st, ERR_UNSUPPORTED),
+                kind == ARRAY_U16 && child >= MAX_DATAS -> subword_field(st, base + off, child - MAX_DATAS),
                 st.tok_kind == TK_DOT -> field_error(st, ERR_RESOLUTION),
                 _ -> kind * TYPE_STRIDE + (base + off)
             }
         },
         _ -> field_error(st, ERR_RESOLUTION)
+    }
+}
+
+machine subword_field(
+    st: @mutable CompilerState,
+    off: u64,
+    count: u64
+) -> u64
+    requires off <= MAX_RECORD_BYTES
+{
+    expect(st, TK_LBRACK);
+    let index: u64 = st.tok_val;
+    expect(st, TK_INT);
+    expect(st, TK_RBRACK);
+    transition {
+        index != normalized_limb(index) || index >= count -> field_error(st, ERR_CHECKING),
+        index >(MAX_RECORD_BYTES - off) / 8 -> field_error(st, ERR_CAPACITY),
+        _ -> SCALAR_U16 * TYPE_STRIDE + (off + index * 8)
     }
 }
 
@@ -4382,6 +4415,7 @@ public machine scalar_shape(
 ) -> u64 {
     let kind: u64 = integer_range(source);
     transition {
+        source == SHORT_LITERAL -> SHORT_LITERAL,
         small_literal(kind) || kind == BOUNDED_BYTE -> EXPR_INTEGER,
         // A signed negation bound does not prove that an untyped result
         // fits a byte. Require the same evidence at calls and bindings.
@@ -4409,7 +4443,7 @@ machine accepts_shape(
     required: u64,
     supplied: u64
 ) -> bool {
-    let integer: bool = supplied >= WIDE_INTEGER && supplied <= SCALAR_U64;
+    let integer: bool = supplied >= SHORT_LITERAL && supplied <= SCALAR_U64;
     let wide: bool = supplied == UNSIGNED_WIDE || (supplied >= SCALAR_I32 && supplied <= SCALAR_U64);
     let unsigned: bool = supplied == SCALAR_U32 || supplied == SCALAR_U64;
     transition {
@@ -4417,6 +4451,7 @@ machine accepts_shape(
         required == ANY_SCALAR && supplied >= ANY_SCALAR && supplied < RECORD_PARAMETER -> true,
         required == UNKNOWN_PARAMETER -> supplied >= EXPR_INTEGER && supplied <= UNSIGNED_WIDE,
         required == EXPR_INTEGER -> integer,
+        required == SHORT_LITERAL -> supplied == SCALAR_U16 || supplied == WIDE_INTEGER || wide,
         required == WIDE_INTEGER -> wide,
         required == UNSIGNED_WIDE -> unsigned,
         _ -> false
@@ -5761,7 +5796,7 @@ public machine parse_type_and_size(
         _ -> {
             match st.tok_kind == TK_LBRACK {
                 true -> {
-                    res = parse_array_type(st);
+                    res = parse_array_type(st, false);
                 },
                 _ -> {
                     res = parse_named_type(st);
@@ -5772,8 +5807,22 @@ public machine parse_type_and_size(
     res
 }
 
-machine parse_array_type(
+public machine field_type(
     st: @mutable CompilerState
+) -> u64 {
+    transition st.tok_kind == TK_LBRACK {
+        true -> {
+            st.last_dtype = MAX_DATAS;
+            st.last_access = OWNED;
+            parse_array_type(st, true)
+        },
+        _ -> parse_type_and_size(st)
+    }
+}
+
+machine parse_array_type(
+    st: @mutable CompilerState,
+    field: bool
 ) -> u64 {
     expect(st, TK_LBRACK);
     let element: u64 = scalar_type(st);
@@ -5786,6 +5835,7 @@ machine parse_array_type(
     // checking the size so an oversized array cannot change the tag.
     transition {
         element < SCALAR_U8 || element > SCALAR_BOOL -> array_error(st, ERR_UNSUPPORTED),
+        element == SCALAR_U16 && (!field || cnt == 0) -> array_error(st, ERR_UNSUPPORTED),
         cnt != normalized_limb(cnt) -> array_error(st, ERR_CAPACITY),
         element == SCALAR_U8 && cnt <= MAX_RECORD_BYTES -> ARRAY_U8 * TYPE_STRIDE + cnt,
         element > SCALAR_U8 && element <= SCALAR_BOOL && cnt <= MAX_RECORD_BYTES / 8 -> (ARRAY_U8 + (element - SCALAR_U8)) * TYPE_STRIDE + cnt * 8,
@@ -5806,6 +5856,7 @@ public machine scalar_type(
 ) -> u64 {
     transition {
         tok_is2(st, 117, 56) -> SCALAR_U8,
+        tok_is3(st, 117, 49, 54) -> SCALAR_U16,
         tok_is3(st, 105, 51, 50) -> SCALAR_I32,
         tok_is3(st, 117, 51, 50) -> SCALAR_U32,
         tok_is3(st, 117, 54, 52) -> SCALAR_U64,
@@ -6230,6 +6281,7 @@ machine arithmetic_kind(
     let small_right: bool = small_literal(right);
     transition {
         lhs < EXPR_INTEGER || rhs < EXPR_INTEGER || lhs > SCALAR_U64 || rhs > SCALAR_U64 || !compatible -> 0,
+        lhs == SCALAR_U16 || rhs == SCALAR_U16 -> 0,
         lhs == SCALAR_U8 || rhs == SCALAR_U8 -> byte_arithmetic(k, left, right, true),
         small_left && small_right -> byte_arithmetic(k, left, right, false),
         lhs >= SCALAR_U8 && lhs <= SCALAR_U64 -> lhs,
@@ -6432,6 +6484,19 @@ machine call_operand(
     }
 }
 
+// Untyped comparison operands must fit the other operand. Typed
+// integers can be compared across different widths.
+machine subword_peer(
+    kind: u64,
+    shape: u64
+) -> bool {
+    transition {
+        kind == SHORT_LITERAL || shape == EXPR_INTEGER -> true,
+        kind == EXPR_U64_ONLY || kind == NEGATED_I32 || negative_i32(kind) -> false,
+        _ -> shape >= SCALAR_U8 && shape <= SCALAR_U64
+    }
+}
+
 machine emit_comparison(
     st: @mutable CompilerState,
     k: u64,
@@ -6447,6 +6512,10 @@ machine emit_comparison(
     };
     let lhs: u64 = scalar_shape(left);
     let rhs: u64 = scalar_shape(right);
+    match (lhs == SCALAR_U16 && !subword_peer(right, rhs)) || (rhs == SCALAR_U16 && !subword_peer(left, lhs)) {
+        true -> set_err(st, ERR_TYPING),
+        _ -> {}
+    };
     match (lhs == SCALAR_ADDRESS && !address_operand(right)) || (rhs == SCALAR_ADDRESS && !address_operand(left)) {
         true -> set_err(st, ERR_TYPING),
         _ -> {}
@@ -6603,6 +6672,7 @@ public machine check_scalar_value(
             let callee: u64 = st.last_callee;
             constrain_result(st, callee, slot_result(slot));
         },
+        slot == SCALAR_U16 && shape == 0 -> set_err(st, ERR_TYPING),
         slot == SCALAR_ADDRESS && address_operand(kind) -> {},
         slot == SCALAR_ADDRESS -> set_err(st, ERR_TYPING),
         shape != 0 && !accepts_shape(shape, slot) -> set_err(st, ERR_TYPING),
@@ -6788,7 +6858,7 @@ machine minimum_carrier(
     }
 }
 
-// The scalar tags are ordered u8, i32, u32, u64. Only use this order
+// The scalar tags are ordered u8, u16, i32, u32, u64. Only use this order
 // for nonnegative values. Negations need a signed destination.
 machine cast_kind(
     target: u64,
@@ -6800,6 +6870,9 @@ machine cast_kind(
     let signed: bool = source == NEGATED_I32 || negative_i32(source);
     let positive: bool = positive_byte(source);
     transition {
+        // A later narrowing cast must not lose the u16 upper bound.
+        // Leave changes of carrier out of this subset for now.
+        shape == SCALAR_U16 && target != SCALAR_U16 -> 0,
         target == SCALAR_ADDRESS && address_operand(raw) -> SCALAR_ADDRESS,
         target == SCALAR_ADDRESS && (shape == SCALAR_U8 || shape == SCALAR_U32 || shape == SCALAR_U64) -> SCALAR_ADDRESS,
         target == SCALAR_ADDRESS -> 0,
@@ -6809,7 +6882,10 @@ machine cast_kind(
         target == SCALAR_BOOL -> SCALAR_BOOL,
         signed && target != SCALAR_I32 -> 0,
         signed -> source,
+        target == SCALAR_U16 && raw == SHORT_LITERAL -> SCALAR_U16,
         target < minimum || (target == SCALAR_U8 && scalar_shape(source) == WIDE_INTEGER) -> 0,
+        target == SCALAR_U16 && (shape == SCALAR_U16 || shape == SCALAR_U8 || shape == SCALAR_BOOL || small_literal(source)) -> SCALAR_U16,
+        target == SCALAR_U16 -> 0,
         target == SCALAR_U8 && typed_byte(source) -> source,
         target == SCALAR_U8 && small_literal(source) -> typed_literal(source),
         target == SCALAR_U8 && positive -> POSITIVE_BYTE_U8,
@@ -6868,7 +6944,7 @@ machine compile_cast_step(
     match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
         true -> {
             st.expr_domain_cast = true;
-            match st.expr_wrapping {
+            match st.expr_wrapping || binary_operand(st) == SCALAR_U16 {
                 true -> set_err(st, ERR_UNSUPPORTED),
                 _ -> {}
             };

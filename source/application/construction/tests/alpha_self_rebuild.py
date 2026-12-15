@@ -2305,6 +2305,85 @@ machine main() -> u8 {{ mutable c: R63; c.x = 42; run(@mutable c) }}
         check_resolution(native, rebuilt, packet, status, None if status else 42, second)
 
 
+def verify_u16_fields(native: Path, rebuilt: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/unsigned_subwords"
+    for name, packet, _, _ in fixture_rows(directory):
+        if name == "arena":
+            check_resolution(native, rebuilt, packet, 0, 42, name)
+        elif name in {"u16-overflow", "wrong-carrier", "unbounded-narrow"}:
+            check_resolution(native, rebuilt, packet, 249, None, name)
+
+    # A reference retains the field carrier across a call. Both typed
+    # and bare return literals must work when a caller discards a result.
+    for suite, cases in (
+        ("forwarded_borrows", {"resume-owning-loan", "nested-shared-transfer", "shared-siblings"}),
+        ("nested_statement_calls", {"discarded-helper-still-runs", "discarded-import-still-runs"}),
+    ):
+        for name, packet, _, _ in fixture_rows(directory.parent / suite):
+            if name in cases:
+                check_resolution(native, rebuilt, packet, 0, 42, name)
+
+    # An out-of-bounds index could otherwise reach the following field.
+    # Test both the load and the store at the last word and across it.
+    for index, status in (("1", 0), ("2", 247), ("18446744073709551615", 247)):
+        for access in (f"c.a[{index}] = 42u16;", f"c.b = c.a[{index}];"):
+            source = f"""
+data Cell {{ a: [u16; 2]; b: u16; }}
+machine main()->u8 {{
+    mutable c:Cell;
+    c.a[1] = 42;
+    c.b = 42;
+    {access}
+    transition c.a[1] == 42 && c.b == 42 {{ true -> 42, _ -> 1 }}
+}}
+"""
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, status, None if status else 42, access)
+
+    for value, expected in (
+        ("0u16", 0), ("300", 300), ("65535", 65535), ("65535u16", 65535),
+        ("-1u16", None), ("65536u16", None), ("65536", None),
+        ("18446744073709551615u16", None), ("42u8", None), ("true", None),
+    ):
+        source = f"""
+data Cell {{ a: [u16; 1]; b: u16; }}
+machine main()->u8 {{
+    mutable c:Cell;
+    c.a[0] = {value};
+    c.b = c.a[0];
+    transition c.b == {expected or 0} {{ true -> 42, _ -> 1 }}
+}}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        status = 249 if expected is None else 0
+        check_resolution(native, rebuilt, packet, status, None if status else 42, value)
+
+    # Immutable call results must retain their carrier. Untyped
+    # comparisons and arguments must fit, in either order.
+    for tail, status in (
+        ("let y:u16=x; transition y==65535 {true->42,_->1}", 0),
+        ("let y:u16=false as u16; transition 0==y {true->42,_->1}", 0),
+        ("let y:u8=x;42", 249), ("x", 249),
+        ("(x as u32) as u8", 249), ("let y:u32=x as u13;42", 249),
+        ("let y:bool=x==65536;42", 249), ("let y:bool=-1<x;42", 249),
+        ("let y:u16=x as + Wrapping;42", 246),
+    ):
+        source = f"machine f()->u16 {{65535u16}} machine main()->u8 {{let x:u16=f(); {tail}}}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, status, None if status else 42, tail)
+
+    for first, last, status in ((256, 65535, 0), (256, 65536, 249), (65536, 256, 249)):
+        callee = "machine accept(n:u16)->u8 {42}"
+        caller = f"machine main()->u8 {{ _=accept({first}); accept({last}) }}"
+        for source in (caller + callee, callee + caller):
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, status, None if status else 42, source)
+
+    source = b"machine main()->u16 {65535u16}"
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    check_resolution(native, rebuilt, packet, 247, None, "u16 entry")
+
+
 def verify_stack_adjustments(native: Path, rebuilt: Path) -> None:
     # An immediate or constant move between a push and its matching
     # pop only writes r0. Save the left operand in r1 without touching SP.
@@ -2825,6 +2904,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_comparison_arms(binary, g2_exe)
         verify_wrapping_bytes(binary, g2_exe)
         verify_record_capacity(binary, g2_exe)
+        verify_u16_fields(binary, g2_exe)
         verify_stack_adjustments(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_shared_constants(binary, g2_exe)

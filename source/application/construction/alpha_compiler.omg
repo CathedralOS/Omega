@@ -3214,7 +3214,7 @@ machine parse_data_field_one(
         },
         _ -> |acor|::set_err(st, |acor|::ERR_CAPACITY)
     };
-    let encoded: u64 = |acor|::parse_type_and_size(st);
+    let encoded: u64 = |acor|::field_type(st);
     let tkind: u64 = encoded / |acor|::TYPE_STRIDE;
     let size: u64 = encoded % |acor|::TYPE_STRIDE;
     |acor|::expect(st, |acor|::TK_SEMI);
@@ -3349,6 +3349,10 @@ machine parse_machine_decl(
     set_machine_defined(st, fn_idx, maddr, nparams);
     match fn_idx == st.entry_idx && fn_idx < |acor|::MAX_MACHINES {
         true -> {
+            match st.cur_result_slot == |acor|::SCALAR_U16 {
+                true -> |acor|::set_err(st, |acor|::ERR_CHECKING),
+                _ -> {}
+            };
             match st.entry_addr == 0 {
                 true -> {
                     |acor|::check_arity(st, fn_idx, 0);
