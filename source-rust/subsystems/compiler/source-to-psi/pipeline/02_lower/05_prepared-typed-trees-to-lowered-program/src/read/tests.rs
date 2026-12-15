@@ -2376,6 +2376,17 @@ fn operand_captures_keep_their_complete_binding_type() {
             access: ReferenceAccess::Shared,
             lifetime: None,
         });
+    let other_carrier = typed.type_reference_table.insert(TypeReferenceNode::Named {
+        symbol: children.handle_at(6),
+        name: Default::default(),
+    });
+    let other_reference = typed
+        .type_reference_table
+        .insert(TypeReferenceNode::Reference {
+            referee: other_carrier,
+            access: ReferenceAccess::Shared,
+            lifetime: None,
+        });
     let exclusive = typed
         .type_reference_table
         .insert(TypeReferenceNode::Reference {
@@ -2493,14 +2504,21 @@ fn operand_captures_keep_their_complete_binding_type() {
         );
         refusal.detail
     };
-    assert_eq!(
-        refusal(&TableLocalData {
-            type_reference: exclusive,
-            initial_value: borrowed_name,
-            ..local.clone()
-        }),
-        "reference capture without matching storage and access"
-    );
+    for (type_reference, type_is_inferred) in [
+        (exclusive, false),
+        (exclusive, true),
+        (other_reference, true),
+    ] {
+        assert_eq!(
+            refusal(&TableLocalData {
+                type_reference,
+                type_is_inferred,
+                initial_value: borrowed_name,
+                ..local.clone()
+            }),
+            "reference capture without matching storage and access"
+        );
+    }
     assert_eq!(
         refusal(&TableLocalData {
             is_mutable: true,

@@ -666,11 +666,20 @@ impl Program<'_> {
             if local.is_mutable || local.relevance != language_core::BindingRelevance::Relevant {
                 return fault("reference capture without an immutable relevant binding");
             }
-            // The binding's type is read as a local's annotation is
-            // (`local_type`): an elided lifetime there is a region variable
-            // the captured reference decides, and the capture keeps that
-            // reference's exact type.
+            // An inferred field type still names the record declaration's
+            // lifetime parameters. The place supplies their actual arguments.
+            // Check the carrier and domains here and keep the place's complete
+            // type on the slot. Authored types also constrain the regions.
             let declared = self.local_type(id, *referee)?;
+            let matches_referent = |program: &mut Self, actual: ValueType| {
+                if local.type_is_inferred {
+                    actual.erased() == declared.erased()
+                        && program.region_tuple(actual.regions()).len()
+                            == program.region_tuple(declared.regions()).len()
+                } else {
+                    program.same_type(Some(actual), declared)
+                }
+            };
             // The capture names an existing reference binding, a newly borrowed
             // record place (`transition @inventory.roots[i]`), or a first-class
             // reference value (`let r: @T = @x; transition r`, `transition s.r`,
@@ -693,7 +702,7 @@ impl Program<'_> {
                     }
                     let value_type = slots[original].value_type;
                     if slots[original].borrowed != Some(*access)
-                        || !self.same_type(Some(value_type), declared)
+                        || !matches_referent(self, value_type)
                     {
                         return fault("reference capture without matching storage and access");
                     }
@@ -717,11 +726,12 @@ impl Program<'_> {
                     if borrow.access != *access {
                         return fault("reference capture without matching storage and access");
                     }
-                    let value = self.expression(id, slots, borrow.target, Some(declared))?;
+                    let expected = (!local.type_is_inferred).then_some(declared);
+                    let value = self.expression(id, slots, borrow.target, expected)?;
                     let Some(value_type) = value.result else {
                         return fault("reference capture without matching storage and access");
                     };
-                    if !self.same_type(Some(value_type), declared) {
+                    if !matches_referent(self, value_type) {
                         return fault("reference capture without matching storage and access");
                     }
                     if matches!(value_type, ValueType::Rigid(_)) {
@@ -894,7 +904,7 @@ impl Program<'_> {
                             terminal_psi::StructuralAccess::MutableBorrow
                         )
                     );
-                    if !matching_access || !self.same_type(Some(referent), declared) {
+                    if !matching_access || !matches_referent(self, referent) {
                         return fault("reference capture without matching storage and access");
                     }
                     if matches!(referent, ValueType::Rigid(_)) {
