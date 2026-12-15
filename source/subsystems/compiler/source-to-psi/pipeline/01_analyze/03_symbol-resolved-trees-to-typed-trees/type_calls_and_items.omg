@@ -435,9 +435,7 @@ public machine validate_cohort_refinement_and_escapes(
 public machine join_const_types_canonical(
     entries: @[|decl_cohort|::TypeJoinEntry],
     require_all_present: bool
-) -> |decl_cohort|::TypeJoinOutcome
-    requires entries.length <= 4096u64
-{
+) -> |decl_cohort|::TypeJoinOutcome {
     |decl_cohort|::join_constant_expression_types(entries, require_all_present)
 }
 

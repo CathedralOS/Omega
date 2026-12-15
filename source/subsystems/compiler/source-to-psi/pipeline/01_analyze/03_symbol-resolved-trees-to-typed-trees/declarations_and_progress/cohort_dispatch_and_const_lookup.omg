@@ -210,97 +210,39 @@ machine scan_type_join_entries(
     entries: @[TypeJoinEntry],
     require_all_present: bool,
     cursor: u64,
-    has_chosen: bool,
-    chosen_handle: u32,
-    chosen_identity: u64,
-    has_cached_identity: bool,
+    chosen: TypeJoinEntry,
     identity_queries: u64
 ) -> TypeJoinOutcome
-    requires entries.length <= 4096u64
     requires cursor <= entries.length
-    requires identity_queries <= cursor + cursor
+    requires cursor != 0u64 || chosen.type_handle == 0u32
+    requires identity_queries <= cursor
     terminates by entries.length - cursor
 {
     transition cursor == entries.length {
         true -> TypeJoinOutcome {
-                agreed: has_chosen,
-                chosen_type_handle: chosen_handle,
+                agreed: chosen.type_handle != 0u32,
+                chosen_type_handle: chosen.type_handle,
                 identity_queries: identity_queries
             },
         false -> {
             let entry: TypeJoinEntry = entries[cursor];
-            transition !entry.present {
-                true ->
-                    match require_all_present {
-                        true -> TypeJoinOutcome {
-                                agreed: false,
-                                chosen_type_handle: 0u32,
-                                identity_queries: identity_queries
-                            },
-                        false ->
-                            scan_type_join_entries(
-                                entries,
-                                require_all_present,
-                                cursor + 1u64,
-                                has_chosen,
-                                chosen_handle,
-                                chosen_identity,
-                                has_cached_identity,
-                                identity_queries
-                            )
-                    },
-                false ->
-                    match !has_chosen {
-                        true ->
-                            scan_type_join_entries(
-                                entries,
-                                require_all_present,
-                                cursor + 1u64,
-                                true,
-                                entry.type_handle,
-                                entry.normalized_identity,
-                                false,
-                                identity_queries
-                            ),
-                        false ->
-                            match entry.type_handle == chosen_handle {
-                                true ->
-                                    scan_type_join_entries(
-                                        entries,
-                                        require_all_present,
-                                        cursor + 1u64,
-                                        true,
-                                        chosen_handle,
-                                        chosen_identity,
-                                        has_cached_identity,
-                                        identity_queries
-                                    ),
-                                false -> {
-                                    let next_queries: u64 = match has_cached_identity {
-                                        true -> identity_queries + 1u64,
-                                        false -> identity_queries + 2u64
-                                    };
-                                    match chosen_identity == entry.normalized_identity {
-                                        true ->
-                                            scan_type_join_entries(
-                                                entries,
-                                                require_all_present,
-                                                cursor + 1u64,
-                                                true,
-                                                chosen_handle,
-                                                chosen_identity,
-                                                true,
-                                                next_queries
-                                            ),
-                                        false -> TypeJoinOutcome {
-                                                agreed: false,
-                                                chosen_type_handle: 0u32,
-                                                identity_queries: next_queries
-                                            }
-                                    }
-                                }
-                            }
+            let next_index: u64 = cursor + 1u64;
+            transition {
+                !entry.present && !require_all_present -> scan_type_join_entries(entries, require_all_present, next_index, chosen, identity_queries),
+                !entry.present || entry.type_handle == 0u32 -> TypeJoinOutcome { identity_queries: identity_queries, .. },
+                chosen.type_handle == 0u32 -> scan_type_join_entries(entries, require_all_present, next_index, entry, identity_queries),
+                entry.type_handle == chosen.type_handle -> scan_type_join_entries(entries, require_all_present, next_index, chosen, identity_queries),
+                _ -> {
+                    // The first distinct handle also needs the chosen type's identity.
+                    let next_queries: u64 = match identity_queries == 0u64 {
+                        true -> 2u64,
+                        false -> identity_queries + 1u64
+                    };
+                    transition chosen.normalized_identity == entry.normalized_identity {
+                        true -> scan_type_join_entries(entries, require_all_present, next_index, chosen, next_queries),
+                        false -> TypeJoinOutcome { identity_queries: next_queries, .. }
                     }
+                }
             }
         }
     }
@@ -312,8 +254,6 @@ machine scan_type_join_entries(
 public machine join_constant_expression_types(
     entries: @[TypeJoinEntry],
     require_all_present: bool
-) -> TypeJoinOutcome
-    requires entries.length <= 4096u64
-{
-    scan_type_join_entries(entries, require_all_present, 0u64, false, 0u32, 0u64, false, 0u64)
+) -> TypeJoinOutcome {
+    scan_type_join_entries(entries, require_all_present, 0u64, TypeJoinEntry { .. }, 0u64)
 }
