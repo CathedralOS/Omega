@@ -131,11 +131,10 @@ public data BoundFramedMachineProgram {
 public machine bound_program_frames_aligned_16(
     program: @BoundFramedMachineProgram
 ) -> bool {
-    let bounded_len: u64 = match program.function_count <= MAX_BOUND_FUNCTIONS {
-        true -> program.function_count,
-        false -> MAX_BOUND_FUNCTIONS
-    };
-    scan_functions(program, 0u64, bounded_len)
+    match program.function_count <= MAX_BOUND_FUNCTIONS {
+        true -> scan_functions(program, 0u64, program.function_count),
+        false -> false
+    }
 
     machine scan_functions(
         source_program: @BoundFramedMachineProgram,

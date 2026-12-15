@@ -244,7 +244,7 @@ public machine validate_current_program_integrity(
     let reg_ok: bool = digest32_eq(@roots.machine_env_identity, @roots.env_identity) && digest32_eq(
         @roots.machine_physical_model_identity,
         @roots.physical_model_identity
-    ) && target_eq(roots.machine_target, roots.env_target);
+    ) && target_eq(roots.target, roots.env_target) && target_eq(roots.machine_target, roots.env_target);
     match !reg_ok {
         true -> VAL_ERR_REGISTER_MISMATCH,
         _ -> {
@@ -509,7 +509,8 @@ public machine validate_current_program(
             true -> {
                 let a: SelectedFunctionSummary = cur[i];
                 let b: SelectedFunctionSummary = orig[i];
-                let ok: bool = digest32_eq(@a.contracts_digest, @b.contracts_digest) && a.entry_block_id == b.entry_block_id && a.blocks_range.start == b.blocks_range.start
+                let ok: bool = a.machine_id == b.machine_id && a.local_storage_slot_count == b.local_storage_slot_count && a.outgoing_argument_count == b.outgoing_argument_count
+                    && digest32_eq(@a.contracts_digest, @b.contracts_digest) && a.entry_block_id == b.entry_block_id && a.blocks_range.start == b.blocks_range.start
                     && a.blocks_range.end == b.blocks_range.end;
                 transition ok {
                     true -> check_selected_chunks(cur, orig, i + 1u64),
