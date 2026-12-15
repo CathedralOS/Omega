@@ -229,7 +229,7 @@ machine test_write_line_generated_entry_and_inspection(
     mutable fc_rest: [u8; 20];
     _ = |cb|::write_u32(@mutable fc_rest[..], 0u64, 4181724137u32); // ldr x9, [sp, #16]
     _ = |cb|::write_u32(@mutable fc_rest[..], 4u64, 3577431056u32);
-    _ = |cb|::write_u32(@mutable fc_rest[..], 8u64, 3389620752u32);
+    _ = |cb|::write_u32(@mutable fc_rest[..], 8u64, 3389587984u32);
     _ = |cb|::write_u32(@mutable fc_rest[..], 12u64, 3019898960u32);
     _ = |cb|::write_u32(@mutable fc_rest[..], 16u64, 3575333897u32);
     let fcs: |insp|::FloatingControlSlots = |insp|::floating_control_slots(@fc_save[..], @fc_rest[..]);

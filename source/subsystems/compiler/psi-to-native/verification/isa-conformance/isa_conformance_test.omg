@@ -82,6 +82,9 @@ public machine test_float_result_policy_oracles_inputs_and_mutations()
     require_true((f32_inputs.words[0u64] & 1u64) == 1u64);
     require_true((f32_inputs.words[0u64] & |float_policy|::SATURATING_FLAG_POISON_MASK) == |float_policy|::SATURATING_FLAG_POISON_MASK);
     require_true((f32_inputs.words[1u64] & |float_policy|::BINARY32_HIGH_POISON_MASK) == |float_policy|::BINARY32_HIGH_POISON_MASK);
+    require_true(|float_policy|::F64_QNAN_PAYLOAD == 0xfff8_1234_5678_0000u64);
+    require_true(|float_policy|::SATURATING_FLAG_POISON_MASK == 0xa5a5_5a5a_dead_be00u64);
+    require_true(|float_policy|::BINARY32_HIGH_POISON_MASK == 0xa5a5_5a5a_0000_0000u64);
 
     // Check exact stream + full bit-flip / truncation / append / substitution sweeps for x86_64 and AArch64
     let roster_sat: |float_policy|::FloatPolicyRegisterRoster = |float_policy|::default_roster_for_form(sat_f64);
