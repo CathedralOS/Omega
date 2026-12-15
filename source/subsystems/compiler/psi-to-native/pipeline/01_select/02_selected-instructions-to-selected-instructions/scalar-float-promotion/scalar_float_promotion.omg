@@ -692,7 +692,7 @@ public machine invalidate_vreg(
             true -> {
                 let row: PendingLoadEntry = pending_loads[i];
                 let drop_row: bool = row.active && (row.gpr == vreg || (row.addr_kind == ADDR_KIND_OFFSET && row.base == vreg) || (row.addr_kind == ADDR_KIND_INDEXED
-                    && (row.base == vreg || row.index == vreg)) || row.addr_kind == ADDR_KIND_NONE);
+                    && (row.base == vreg || row.index == vreg)) || row.addr_kind == ADDR_KIND_NONE || row.addr_kind > ADDR_KIND_INDEXED);
                 match drop_row {
                     true -> {
                         pending_loads[i] = PendingLoadEntry {
@@ -815,7 +815,7 @@ public machine invalidate_store_at_frame(
                 let row: PendingLoadEntry = pending_loads[i];
                 let drop_row: bool = match row.active {
                     true ->
-                        match row.addr_kind == ADDR_KIND_OFFSET {
+                        match row.addr_kind == ADDR_KIND_OFFSET || row.addr_kind == ADDR_KIND_INDEXED {
                             true -> {
                                 let lb: u64 = row.base as u64;
                                 match lb < frame_addrs.length {
@@ -823,7 +823,7 @@ public machine invalidate_store_at_frame(
                                     _ -> false
                                 }
                             },
-                            _ -> row.addr_kind == ADDR_KIND_NONE
+                            _ -> true
                         },
                     _ -> false
                 };
@@ -1179,6 +1179,36 @@ machine lower_bound_vec128_store(
     }
 }
 
+machine vec128_stores_strictly_sorted_loop(
+    entries: @[SortedVec128StoreEntry],
+    entry_count: u64,
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length && idx >= 1u64 && idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx < entry_count {
+        false -> true,
+        true ->
+            match vec128_store_key_less(entries[idx - 1u64], entries[idx].slot_id, entries[idx].byte_offset) {
+                false -> false,
+                true -> vec128_stores_strictly_sorted_loop(entries, entry_count, idx + 1u64)
+            }
+    }
+}
+
+machine vec128_stores_strictly_sorted(
+    entries: @[SortedVec128StoreEntry],
+    entry_count: u64
+) -> bool
+    requires entry_count <= entries.length
+{
+    match entry_count <= 1u64 {
+        true -> true,
+        false -> vec128_stores_strictly_sorted_loop(entries, entry_count, 1u64)
+    }
+}
+
 // 1:1 port of the sorted `local_vec128_stores.range_from(...)` 4-byte lane lookup
 // in `scalar_float_promotion.rs::promote_scalar_floats`.
 public machine find_covering_vec128_store_lane(
@@ -1189,12 +1219,17 @@ public machine find_covering_vec128_store_lane(
 ) -> Vec128LaneLookupResult
     requires entry_count <= entries.length
 {
-    let min_offset: u32 = match total_offset >= 15u32 {
-        true -> total_offset - 15u32,
-        false -> 0u32
-    };
-    let start_index: u64 = lower_bound_vec128_store(entries, entry_count, slot_id, min_offset);
-    scan_window(entries, entry_count, slot_id, total_offset, start_index)
+    match vec128_stores_strictly_sorted(entries, entry_count) {
+        false -> Vec128LaneLookupResult { matched: false, vector_vreg: 0u32, lane_index: 0u8 },
+        true -> {
+            let min_offset: u32 = match total_offset >= 15u32 {
+                true -> total_offset - 15u32,
+                false -> 0u32
+            };
+            let start_index: u64 = lower_bound_vec128_store(entries, entry_count, slot_id, min_offset);
+            scan_window(entries, entry_count, slot_id, total_offset, start_index)
+        }
+    }
 
     machine scan_window(
         rows: @[SortedVec128StoreEntry],

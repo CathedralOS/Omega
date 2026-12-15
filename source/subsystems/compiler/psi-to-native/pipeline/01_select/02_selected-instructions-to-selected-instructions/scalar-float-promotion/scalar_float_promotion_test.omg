@@ -519,6 +519,69 @@ public machine test_sorted_vec128_store_lane_range_lookup()
     require_true(!miss_gap.matched);
     let miss_slot: |sfp|::Vec128LaneLookupResult = |sfp|::find_covering_vec128_store_lane(@stores[..], 4u64, 5u32, 0u32);
     require_true(!miss_slot.matched);
+
+    // Unsorted or duplicate vec128 store tables fail closed.
+    let unsorted_stores: [|sfp|::SortedVec128StoreEntry; 2] = [
+        |sfp|::SortedVec128StoreEntry { slot_id: 1u32, byte_offset: 32u32, vector_vreg: 21u32 },
+        |sfp|::SortedVec128StoreEntry { slot_id: 1u32, byte_offset: 16u32, vector_vreg: 20u32 }
+    ];
+    require_true(!|sfp|::find_covering_vec128_store_lane(@unsorted_stores[..], 2u64, 1u32, 24u32).matched);
+
+    let duplicate_stores: [|sfp|::SortedVec128StoreEntry; 2] = [
+        |sfp|::SortedVec128StoreEntry { slot_id: 1u32, byte_offset: 16u32, vector_vreg: 20u32 },
+        |sfp|::SortedVec128StoreEntry { slot_id: 1u32, byte_offset: 16u32, vector_vreg: 21u32 }
+    ];
+    require_true(!|sfp|::find_covering_vec128_store_lane(@duplicate_stores[..], 2u64, 1u32, 24u32).matched);
+
+    // Indexed loads whose base resolves to the stored slot and unknown addr_kind loads are evicted.
+    let slot_addrs: [|sfp|::FrameAddrEntry; 3] = [
+        |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
+        |sfp|::FrameAddrEntry { known: true, slot: 1u32, byte_offset: 0u32 },
+        |sfp|::FrameAddrEntry { known: true, slot: 2u32, byte_offset: 0u32 }
+    ];
+    mutable indexed_pl: [|sfp|::PendingLoadEntry; 3] = [
+        |sfp|::PendingLoadEntry {
+            active: true,
+            gpr: 7u32,
+            addr_kind: |sfp|::ADDR_KIND_INDEXED,
+            base: 1u32,
+            index: 12u32,
+            byte_offset: 0u32,
+            shift: 2u8,
+            is_double: false
+        },
+        |sfp|::PendingLoadEntry {
+            active: true,
+            gpr: 8u32,
+            addr_kind: |sfp|::ADDR_KIND_INDEXED,
+            base: 2u32,
+            index: 12u32,
+            byte_offset: 0u32,
+            shift: 2u8,
+            is_double: false
+        },
+        |sfp|::PendingLoadEntry {
+            active: true,
+            gpr: 9u32,
+            addr_kind: 99u8,
+            base: 2u32,
+            index: 0u32,
+            byte_offset: 0u32,
+            shift: 0u8,
+            is_double: false
+        }
+    ];
+    mutable no_stores: [|sfp|::LocalVec128StoreEntry; 1] = [|sfp|::LocalVec128StoreEntry { active: false, slot: 0u32, byte_offset: 0u32, vec_vreg: 0u32 }];
+    |sfp|::invalidate_store_at_frame(1u32, 0u32, 4u32, @slot_addrs[..], @mutable indexed_pl[..], @mutable no_stores[..]);
+    require_true(!indexed_pl[0u64].active);
+    require_true(indexed_pl[1u64].active);
+    require_true(!indexed_pl[2u64].active);
+
+    // Unknown addr_kind loads are also evicted on invalidate_vreg.
+    mutable unknown_pl: [|sfp|::PendingLoadEntry; 1] = [|sfp|::PendingLoadEntry { active: true, gpr: 50u32, addr_kind: 99u8, base: 1u32, index: 2u32, byte_offset: 0u32, shift: 0u8, is_double: false }];
+    mutable no_gx: [|sfp|::GprXmmEntry; 1] = [|sfp|::GprXmmEntry { active: false, gpr: 0u32, is_double: false, xmm: 0u32 }];
+    |sfp|::invalidate_vreg(99u32, @mutable no_gx[..], @mutable unknown_pl[..], @mutable no_stores[..]);
+    require_true(!unknown_pl[0u64].active);
 }
 
 public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
