@@ -567,4 +567,32 @@ public machine test_pack_callee_scalar_spans()
     assert_true(site_spans[2u64].start_index == 3u64 && site_spans[2u64].end_index == 5u64 && site_spans[2u64].structural_count == 1u64);
     assert_true(flat_scalar_ids[0u64] == 30u64 && flat_scalar_ids[1u64] == 40u64 && flat_scalar_ids[2u64] == 50u64);
     assert_true(flat_scalar_ids[3u64] == 10u64 && flat_scalar_ids[4u64] == 20u64);
+
+    // Undersized output buffer, OOB callee index, and OOB source descriptor slice must all fail closed.
+    assert_true(|wf|::pack_callee_scalar_spans(
+        @callee_descriptors[..],
+        @site_callee_indices[..],
+        @source_scalar_ids[..],
+        @mutable flat_scalar_ids[0u64..4u64],
+        @mutable site_spans[..]
+    ) == |wf|::PACK_SCALAR_SPANS_FAILED);
+
+    let bad_site_indices: [u64; 3] = [2u64, 3u64, 0u64];
+    assert_true(|wf|::pack_callee_scalar_spans(
+        @callee_descriptors[..],
+        @bad_site_indices[..],
+        @source_scalar_ids[..],
+        @mutable flat_scalar_ids[..],
+        @mutable site_spans[..]
+    ) == |wf|::PACK_SCALAR_SPANS_FAILED);
+
+    let bad_descriptors: [|wf|::CalleeScalarDescriptor; 1] = [|wf|::CalleeScalarDescriptor { source_offset: 4u64, scalar_count: 2u64, structural_count: 1u64 }];
+    let one_site: [u64; 1] = [0u64];
+    assert_true(|wf|::pack_callee_scalar_spans(
+        @bad_descriptors[..],
+        @one_site[..],
+        @source_scalar_ids[..],
+        @mutable flat_scalar_ids[..],
+        @mutable site_spans[..]
+    ) == |wf|::PACK_SCALAR_SPANS_FAILED);
 }
