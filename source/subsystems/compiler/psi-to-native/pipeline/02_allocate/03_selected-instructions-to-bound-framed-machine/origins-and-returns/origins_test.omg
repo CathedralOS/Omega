@@ -633,3 +633,236 @@ public machine test_assembly_return_and_hardware_entry_validation_enforces_exact
     let hw_arm: u64 = |aret|::validate_hardware_entry(|aret|::ARCH_AARCH64, 1u64, @layouts[..], 1u64, @protocols[..], 2u64, @hw_insts[..], 2u64);
     assert_true(hw_arm == |aret|::ASM_ERR_HW_ARCH_NOT_X86);
 }
+
+public machine test_origins_and_returns_fail_closed_guards()
+    satisfies OriginsAndReturnsTests::run
+    crashes? Trap
+{
+    // 1. origins: build_instruction_roster fails closed on capacity overflow and OOB block spans.
+    let insts: [|orig|::SelectedInstRecord; 3] = [
+        |orig|::SelectedInstRecord {
+            id: 1u64,
+            kind: |orig|::INST_OTHER,
+            slot_primary: 0u64,
+            slot_secondary: 0u64,
+            operand_count: 0u64,
+            first_operand_access: 0u64,
+            first_operand_vreg: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 0u64,
+            prov_val_start: 0u64,
+            prov_val_count: 0u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: false,
+            image_ref_id: 0u64,
+            callee: 0u64
+        },
+        |orig|::SelectedInstRecord {
+            id: 2u64,
+            kind: |orig|::INST_OTHER,
+            slot_primary: 0u64,
+            slot_secondary: 0u64,
+            operand_count: 0u64,
+            first_operand_access: 0u64,
+            first_operand_vreg: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 0u64,
+            prov_val_start: 0u64,
+            prov_val_count: 0u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: false,
+            image_ref_id: 0u64,
+            callee: 0u64
+        },
+        |orig|::SelectedInstRecord {
+            id: 1u64,
+            kind: |orig|::INST_OTHER,
+            slot_primary: 0u64,
+            slot_secondary: 0u64,
+            operand_count: 0u64,
+            first_operand_access: 0u64,
+            first_operand_vreg: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 0u64,
+            prov_val_start: 0u64,
+            prov_val_count: 0u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: false,
+            image_ref_id: 0u64,
+            callee: 0u64
+        }
+    ];
+    let ok_blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 10u64, inst_start: 0u64, inst_count: 2u64, terminator_inst_index: 2u64, terminator_kind: |orig|::TERM_OTHER, completion_edge: 0u64 }];
+    // Tiny rows buffer (length 2 < 3 instructions): must fail closed so duplicate id 1 does not appear unique.
+    mutable tiny_rows: [|orig|::RosterRow; 2] = [|orig|::empty_roster_row(), |orig|::empty_roster_row()];
+    mutable dense: [u64; 8];
+    let trunc_meta: |orig|::RosterBuildResult = |orig|::build_instruction_roster(@ok_blocks[..], 1u64, @insts[..], @mutable tiny_rows[..], @mutable dense[..]);
+    assert_true(trunc_meta.row_count == 0u64 && !trunc_meta.dense_enabled);
+    assert_true(!|orig|::roster_unique(@tiny_rows[..], @dense[..], trunc_meta, 1u64).found);
+
+    // OOB terminator_inst_index also fails closed.
+    let oob_blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 10u64, inst_start: 0u64, inst_count: 1u64, terminator_inst_index: 99u64, terminator_kind: |orig|::TERM_OTHER, completion_edge: 0u64 }];
+    mutable full_rows: [|orig|::RosterRow; 4] = [
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row()
+    ];
+    let oob_meta: |orig|::RosterBuildResult = |orig|::build_instruction_roster(@oob_blocks[..], 1u64, @insts[..], @mutable full_rows[..], @mutable dense[..]);
+    assert_true(oob_meta.row_count == 0u64 && !oob_meta.dense_enabled);
+
+    // 2. origins: capture_boundary_settlements rejects unknown settlement kind (99u64).
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_decls: [|orig|::StructuralDeclSpec; 1] = [|orig|::StructuralDeclSpec { type_id: 0u64, is_sum: false, case_count: 0u64, decl_identity: 0u64, empty_case_id: 0u64, empty_identity: 0u64, empty_field_count: 0u64, byte_case_id: 0u64, byte_identity: 0u64, byte_field_count: 0u64, byte_field_identity: 0u64, byte_field_erased: false, byte_field_kind: 0u64, bounded_min: 0i64, bounded_max: 0i64 }];
+    let bad_settlement: [|orig|::LocatedSettlement; 1] = [|orig|::LocatedSettlement { block_id: 10u64, instruction_index: 0u64, kind: 99u64, operation: 0u64, place: 0u64, structural_type: 0u64, source_value: 0u64, edge: 0u64 }];
+    mutable cap_out: [|orig|::CapturedBoundarySettlement; 1] = [|orig|::empty_captured_settlement()];
+    let bad_cap: |orig|::BoundaryCaptureResult = |orig|::capture_boundary_settlements(
+        @ok_blocks[..],
+        1u64,
+        @insts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        @empty_decls[..],
+        0u64,
+        @bad_settlement[..],
+        1u64,
+        @mutable cap_out[..]
+    );
+    assert_true(bad_cap.error_code == |orig|::ERR_UNKNOWN_SETTLEMENT_KIND);
+
+    // Positive twin: SETTLEMENT_CLAIM_COMPLETION succeeds.
+    let claim_settlement: [|orig|::LocatedSettlement; 1] = [|orig|::LocatedSettlement { block_id: 10u64, instruction_index: 0u64, kind: |orig|::SETTLEMENT_CLAIM_COMPLETION, operation: 0u64, place: 0u64, structural_type: 0u64, source_value: 0u64, edge: 0u64 }];
+    let ok_cap: |orig|::BoundaryCaptureResult = |orig|::capture_boundary_settlements(
+        @ok_blocks[..],
+        1u64,
+        @insts[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        @empty_decls[..],
+        0u64,
+        @claim_settlement[..],
+        1u64,
+        @mutable cap_out[..]
+    );
+    assert_true(ok_cap.error_code == |orig|::ERR_OK && ok_cap.count == 1u64);
+
+    // 3. assembly_returns: non-fallthrough write, zero permit mask, nonzero slots/probes, and unknown control tag refused.
+    let ok_protocols: [|aret|::FunctionProtocolMeta; 1] = [|aret|::FunctionProtocolMeta { machine_id: 1u64, is_x86_recipe: true, frame_size_bytes: 0u64, slot_count: 0u64, probe_touches: 0u64 }];
+    let bad_slot_protocols: [|aret|::FunctionProtocolMeta; 1] = [|aret|::FunctionProtocolMeta { machine_id: 1u64, is_x86_recipe: true, frame_size_bytes: 0u64, slot_count: 1u64, probe_touches: 0u64 }];
+    let non_fallthrough_writes: [|aret|::PhysicalAsmInst; 2] = [
+        |aret|::PhysicalAsmInst {
+            instruction_id: 10u64,
+            control: |aret|::CONTROL_OTHER,
+            is_plain_write_encoded: true,
+            operand_count: 1u64,
+            first_operand_read_units_mask: 0u64,
+            unit_defs_mask: 1u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 0u64
+        },
+        |aret|::PhysicalAsmInst {
+            instruction_id: 20u64,
+            control: |aret|::CONTROL_RETURN_STACK,
+            is_plain_write_encoded: false,
+            operand_count: 1u64,
+            first_operand_read_units_mask: 1u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 0u64
+        }
+    ];
+    let defs: [|aret|::SelectedAsmDef; 1] = [|aret|::SelectedAsmDef { instruction_id: 10u64, kind: |aret|::SEL_MATERIALIZE_I64, literal_is_signed: false, literal_signed: 0i64, literal_unsigned: 7u64, prov_op_start: 0u64, prov_op_count: 1u64, prov_val_start: 0u64, prov_val_count: 1u64 }];
+    let vers: [|aret|::AssemblyRegVersion; 1] = [|aret|::AssemblyRegVersion { view_id: 3u64, operation: 100u64, value: 200u64, mat_kind: |aret|::MAT_INT_IMMEDIATE, mat_is_signed: false, mat_signed: 0i64, mat_unsigned: 7u64 }];
+    let pops: [u64; 1] = [100u64];
+    let pvals: [u64; 1] = [200u64];
+    let spec_ok: |aret|::AssemblyReturnSpec = |aret|::AssemblyReturnSpec {
+        machine_id: 1u64,
+        has_assembly_return: true,
+        has_hardware_entry: false,
+        return_view_id: 3u64,
+        permit_found: true,
+        permit_write_units_mask: 1u64,
+        block_count: 1u64
+    };
+    let spec_zero_mask: |aret|::AssemblyReturnSpec = |aret|::AssemblyReturnSpec {
+        machine_id: 1u64,
+        has_assembly_return: true,
+        has_hardware_entry: false,
+        return_view_id: 3u64,
+        permit_found: true,
+        permit_write_units_mask: 0u64,
+        block_count: 1u64
+    };
+    assert_true(|aret|::validate_assembly_return(
+        spec_ok,
+        @ok_protocols[..],
+        1u64,
+        @non_fallthrough_writes[..],
+        2u64,
+        @defs[..],
+        1u64,
+        @vers[..],
+        1u64,
+        @pops[..],
+        @pvals[..]
+    ) == |aret|::ASM_ERR_BAD_WRITE_FOOTPRINT);
+    assert_true(|aret|::validate_assembly_return(
+        spec_zero_mask,
+        @ok_protocols[..],
+        1u64,
+        @non_fallthrough_writes[..],
+        2u64,
+        @defs[..],
+        1u64,
+        @vers[..],
+        1u64,
+        @pops[..],
+        @pvals[..]
+    ) == |aret|::ASM_ERR_MISSING_VIEW);
+    assert_true(|aret|::validate_assembly_return(
+        spec_ok,
+        @bad_slot_protocols[..],
+        1u64,
+        @non_fallthrough_writes[..],
+        2u64,
+        @defs[..],
+        1u64,
+        @vers[..],
+        1u64,
+        @pops[..],
+        @pvals[..]
+    ) == |aret|::ASM_ERR_NONZERO_FRAME);
+
+    // Hardware entry rejects unknown control tag 99u64.
+    let layouts: [|aret|::FunctionLayoutMeta; 1] = [|aret|::FunctionLayoutMeta { machine_id: 1u64, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, callee_save_slot_count: 0u64, local_storage_slot_count: 0u64, outgoing_abi_byte_size: 0u64 }];
+    let bad_ctrl_insts: [|aret|::PhysicalAsmInst; 2] = [
+        |aret|::PhysicalAsmInst {
+            instruction_id: 1u64,
+            control: 99u64,
+            is_plain_write_encoded: false,
+            operand_count: 0u64,
+            first_operand_read_units_mask: 0u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 0u64
+        },
+        |aret|::PhysicalAsmInst {
+            instruction_id: 2u64,
+            control: |aret|::CONTROL_PRIVILEGED_STOP,
+            is_plain_write_encoded: false,
+            operand_count: 0u64,
+            first_operand_read_units_mask: 0u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 0u64
+        }
+    ];
+    assert_true(|aret|::validate_hardware_entry(|aret|::ARCH_X86_64, 1u64, @layouts[..], 1u64, @ok_protocols[..], 1u64, @bad_ctrl_insts[..], 2u64) == |aret|::ASM_ERR_BAD_RETURN_TERMINAL);
+}
