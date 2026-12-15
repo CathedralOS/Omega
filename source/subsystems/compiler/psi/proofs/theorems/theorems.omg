@@ -154,7 +154,8 @@ public machine theorem_application_matches_arity(
     app: TheoremApplication,
     contract: TheoremContractSummary
 ) -> bool {
-    app.arguments_len == contract.param_count && app.data_arguments_len == contract.data_subjects_len && app.requirements_len == contract.requires_len
+    let source_ok: bool = app.source.kind == THEOREM_SOURCE_NAMED || app.source.kind == THEOREM_SOURCE_FORMAL;
+    source_ok && app.arguments_len == contract.param_count && app.data_arguments_len == contract.data_subjects_len && app.requirements_len == contract.requires_len
         && app.instantiation_len == contract.proof_parameters_len
 }
 
@@ -172,9 +173,10 @@ public machine crash_contract_continuations_within_published(
     (contract.crash_continuations_mask & contract.published_routes_mask) == contract.crash_continuations_mask
 }
 
-// Verifies a recursive proof edge carries a non-empty strict subterm descent path.
+// Verifies a recursive proof edge carries a valid site, non-zero endpoints, and a non-empty strict subterm descent path.
 public machine recursive_edge_has_strict_descent(
     edge: ProofRecursiveEdge
 ) -> bool {
-    edge.strict_path_len > 0u64
+    let site_ok: bool = edge.site_kind >= RECURSIVE_SITE_STATEMENT && edge.site_kind <= RECURSIVE_SITE_TRANSITION_CONT;
+    site_ok && edge.caller_contract != 0u64 && edge.callee_contract != 0u64 && edge.strict_path_len > 0u64
 }

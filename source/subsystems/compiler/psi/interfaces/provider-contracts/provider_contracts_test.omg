@@ -105,6 +105,12 @@ machine exact_application_and_scoped_demands_test()
     require_true(|app|::machine_roster_contains(@sparse_machines[..], 3u64, 5u64) && |app|::machine_roster_contains(@sparse_machines[..], 3u64, 9u64)
         && !|app|::machine_roster_contains(@sparse_machines[..], 3u64, 1u64) && !|app|::machine_roster_contains(@sparse_machines[..], 3u64, 3u64)
         && !|app|::machine_roster_contains(@sparse_machines[..], 3u64, 12u64) && !|app|::machine_roster_contains(@sparse_machines[..], 0u64, 2u64));
+    // Unsorted / duplicate catalogs must fail closed even when querying an endpoint.
+    let unsorted_demands: [|app|::BoundaryApplicationDemand; 2] = [d10, d2];
+    let dup_demands: [|app|::BoundaryApplicationDemand; 2] = [d2, d2];
+    let unsorted_machines: [u64; 3] = [1u64, 9u64, 5u64];
+    require_true(|app|::find_demand_by_operation(@unsorted_demands[..], 2u64, 10u64) == 2u64 && |app|::find_demand_by_operation(@dup_demands[..], 2u64, 2u64) == 2u64
+        && !|app|::machine_roster_contains(@unsorted_machines[..], 3u64, 1u64));
 }
 
 // Mirrors `conformances.rs::family_tuple_enters_row_commitment_and_report_fingerprint`.
@@ -199,6 +205,10 @@ machine external_provider_and_numeric_intrinsic_test()
     };
     let ok_p: bool = |ext|::validate_external_provider(p);
 
+    p.binding_kind = 99u8;
+    let bad_binding: bool = !|ext|::validate_external_provider(p);
+    p.binding_kind = |ext|::BINDING_COMPILER_INTRINSIC;
+
     p.has_requirement_schema = false;
     let bad_no_schema: bool = !|ext|::validate_external_provider(p);
 
@@ -219,10 +229,13 @@ machine external_provider_and_numeric_intrinsic_test()
         expected_result_kind: |ext|::NUM_RES_FLOAT_CLASS
     };
     let ok_num: bool = |ext|::validate_numeric_intrinsic(num);
+    num.expected_result_kind = 99u8;
+    let bad_res_kind: bool = !|ext|::validate_numeric_intrinsic(num);
+    num.expected_result_kind = |ext|::NUM_RES_FLOAT_CLASS;
     num.result_structural_is_float_class = false;
     let bad_num: bool = !|ext|::validate_numeric_intrinsic(num);
 
-    require_true(ok_p && bad_no_schema && ok_num && bad_num);
+    require_true(ok_p && bad_binding && bad_no_schema && ok_num && bad_res_kind && bad_num);
 }
 
 // Mirrors `numeric_intrinsics.rs::validate_numeric_intrinsic_signature` across
@@ -252,6 +265,10 @@ machine numeric_intrinsic_signature_validation_test()
     let structs: [|ni|::StructuralTypeShape; 2] = [
         |ni|::StructuralTypeShape { id: 10u32, is_float_class_shape: true },
         |ni|::StructuralTypeShape { id: 11u32, is_float_class_shape: false }
+    ];
+    let dup_structs: [|ni|::StructuralTypeShape; 2] = [
+        |ni|::StructuralTypeShape { id: 10u32, is_float_class_shape: true },
+        |ni|::StructuralTypeShape { id: 10u32, is_float_class_shape: false }
     ];
 
     // 1. Primitive result positive + wrong operand twin + wrong result twin.
@@ -291,7 +308,7 @@ machine numeric_intrinsic_signature_validation_test()
     let bad_attach: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_bool, @structs[..]) == |ni|::NUMERIC_SIG_ERR_PARAMETER;
     b.has_attachment = false;
 
-    // 3. FloatClass structural result positive + wrong shape negative twin + unsupported twin.
+    // 3. FloatClass structural result positive + wrong shape / duplicate ID negative twins + unsupported twin.
     let sig_class: |ni|::NumericIntrinsicSignature = |ni|::NumericIntrinsicSignature {
         supported: true,
         operand: f64_ty,
@@ -302,6 +319,7 @@ machine numeric_intrinsic_signature_validation_test()
     b.result_kind = |ni|::BoundaryResultKind::Structural;
     b.result_structural_type = 10u32;
     let ok_class: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_OK;
+    let bad_dup_class: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @dup_structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
     b.result_structural_type = 11u32;
     let bad_class: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_one_f64[..], sig_class, @structs[..]) == |ni|::NUMERIC_SIG_ERR_RESULT;
 
@@ -318,7 +336,7 @@ machine numeric_intrinsic_signature_validation_test()
     b.has_numeric_intrinsic = false;
     let ok_non_intrinsic: bool = |ni|::validate_numeric_intrinsic_signature(b, @params_mixed[..], sig_unsup, @structs[..]) == |ni|::NUMERIC_SIG_OK;
 
-    require_true(ok_prim && bad_param_ty && bad_res_ty && ok_bool && bad_attach && ok_class && bad_class && bad_unsup && ok_non_intrinsic);
+    require_true(ok_prim && bad_param_ty && bad_res_ty && ok_bool && bad_attach && ok_class && bad_dup_class && bad_class && bad_unsup && ok_non_intrinsic);
 }
 
 // Mirrors `providers.rs` empty constructors and `Ord` comparison on

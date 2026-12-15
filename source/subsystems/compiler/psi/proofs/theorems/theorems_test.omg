@@ -12,8 +12,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -93,6 +92,18 @@ machine theorem_parameters_and_invariants_test()
     expect(|th|::crash_contract_continuations_within_published(crash_ok));
     expect(!|th|::crash_contract_continuations_within_published(crash_bad));
 
+    let app_bad_source: |th|::TheoremApplication = |th|::TheoremApplication {
+        machine_id: 5u64,
+        edge: 1u64,
+        successor: 2u64,
+        source: |th|::TheoremSource { kind: 9u8, id: 7u64 },
+        arguments_len: 3u64,
+        data_arguments_len: 2u64,
+        requirements_len: 1u64,
+        instantiation_len: 1u64
+    };
+    expect(!|th|::theorem_application_matches_arity(app_bad_source, contract));
+
     let edge_ok: |th|::ProofRecursiveEdge = |th|::ProofRecursiveEdge {
         caller_contract: 1u64,
         callee_contract: 2u64,
@@ -100,14 +111,30 @@ machine theorem_parameters_and_invariants_test()
         statement_index: 4u64,
         strict_path_len: 2u64
     };
+    let edge_bad_site: |th|::ProofRecursiveEdge = |th|::ProofRecursiveEdge {
+        caller_contract: 1u64,
+        callee_contract: 2u64,
+        site_kind: 9u8,
+        statement_index: 4u64,
+        strict_path_len: 2u64
+    };
+    let edge_zero_caller: |th|::ProofRecursiveEdge = |th|::ProofRecursiveEdge {
+        caller_contract: 0u64,
+        callee_contract: 2u64,
+        site_kind: |th|::RECURSIVE_SITE_STATEMENT,
+        statement_index: 4u64,
+        strict_path_len: 2u64
+    };
     expect(|th|::recursive_edge_has_strict_descent(edge_ok));
+    expect(!|th|::recursive_edge_has_strict_descent(edge_bad_site));
+    expect(!|th|::recursive_edge_has_strict_descent(edge_zero_caller));
 }
 
 machine proof_application_scope_lookup_test()
     satisfies PsiProofsTheoremsTests::run
     crashes? Trap
 {
-    let decls: [|pas|::ProofScopeDeclarationRow; 3] = [
+    let decls: [|pas|::ProofScopeDeclarationRow; 5] = [
         |pas|::ProofScopeDeclarationRow { kind: |pas|::SCOPE_DECL_NOMINAL, identity_or_machine: 100u64 },
         |pas|::ProofScopeDeclarationRow {
             kind: |pas|::SCOPE_DECL_CALLABLE,
@@ -116,9 +143,11 @@ machine proof_application_scope_lookup_test()
         |pas|::ProofScopeDeclarationRow {
             kind: |pas|::SCOPE_DECL_OPERATOR,
             identity_or_machine: 300u64
-        }
+        },
+        |pas|::ProofScopeDeclarationRow { kind: |pas|::SCOPE_DECL_MISSING, identity_or_machine: 400u64 },
+        |pas|::ProofScopeDeclarationRow { kind: 99u8, identity_or_machine: 500u64 }
     ];
-    let callables: [|pas|::ProofCallableAssociationRow; 3] = [
+    let callables: [|pas|::ProofCallableAssociationRow; 6] = [
         |pas|::ProofCallableAssociationRow {
             present: false,
             declaration_id: 0u32,
@@ -136,23 +165,47 @@ machine proof_application_scope_lookup_test()
             declaration_id: 3u32,
             target_kind: |pas|::CALLABLE_TARGET_BOUNDARY,
             target_id: 77u64
+        },
+        |pas|::ProofCallableAssociationRow {
+            present: true,
+            declaration_id: 4u32,
+            target_kind: |pas|::CALLABLE_TARGET_MACHINE,
+            target_id: 88u64
+        },
+        |pas|::ProofCallableAssociationRow {
+            present: true,
+            declaration_id: 5u32,
+            target_kind: |pas|::CALLABLE_TARGET_MACHINE,
+            target_id: 88u64
+        },
+        |pas|::ProofCallableAssociationRow {
+            present: true,
+            declaration_id: 0u32,
+            target_kind: |pas|::CALLABLE_TARGET_BOUNDARY,
+            target_id: 99u64
         }
     ];
 
-    // 1-based declaration lookup (0 is invalid, 2 -> index 1)
-    let d0: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 3u64, 0u32);
-    let d2: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 3u64, 2u32);
-    let d4: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 3u64, 4u32);
-    expect(!d0.found && !d4.found);
+    // 1-based declaration lookup (0 is invalid, 2 -> index 1, missing/unknown kinds rejected)
+    let d0: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 5u64, 0u32);
+    let d2: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 5u64, 2u32);
+    let d4_missing: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 5u64, 4u32);
+    let d5_unknown: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 5u64, 5u32);
+    let d6_oob: |pas|::ScopeDeclarationLookup = |pas|::scope_declaration(@decls[..], 5u64, 6u32);
+    expect(!d0.found && !d4_missing.found && !d5_unknown.found && !d6_oob.found);
     expect(d2.found && d2.decl.kind == |pas|::SCOPE_DECL_CALLABLE && d2.decl.identity_or_machine == 200u64);
 
-    // Callable association lookup
-    let c_mach: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 3u64, |pas|::CALLABLE_TARGET_MACHINE, 42u64);
-    let c_bnd: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 3u64, |pas|::CALLABLE_TARGET_BOUNDARY, 77u64);
-    let c_miss: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 3u64, |pas|::CALLABLE_TARGET_MACHINE, 77u64);
+    // Callable association lookup: unique valid rows pass; invalid kind, zero target/decl, and duplicates fail closed.
+    let c_mach: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 6u64, |pas|::CALLABLE_TARGET_MACHINE, 42u64);
+    let c_bnd: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 6u64, |pas|::CALLABLE_TARGET_BOUNDARY, 77u64);
+    let c_miss: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 6u64, |pas|::CALLABLE_TARGET_MACHINE, 77u64);
+    let c_dup: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 6u64, |pas|::CALLABLE_TARGET_MACHINE, 88u64);
+    let c_zero_decl: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 6u64, |pas|::CALLABLE_TARGET_BOUNDARY, 99u64);
+    let c_bad_kind: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 6u64, 9u8, 42u64);
+    let c_zero_target: |pas|::ProofDeclarationLookup = |pas|::scope_callable_declaration(@callables[..], 6u64, |pas|::CALLABLE_TARGET_MACHINE, 0u64);
     expect(c_mach.found && c_mach.declaration_id == 2u32);
     expect(c_bnd.found && c_bnd.declaration_id == 3u32);
-    expect(!c_miss.found);
+    expect(!c_miss.found && !c_dup.found && !c_zero_decl.found && !c_bad_kind.found && !c_zero_target.found);
 
     // Header readiness
     let ready: |pas|::ProofCallableHeaderRow = |pas|::ProofCallableHeaderRow {
