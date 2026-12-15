@@ -248,7 +248,7 @@ public machine hashcons_lookup_with_hash(
     needle: |en|::ENode,
     hash: u64
 ) -> u64 {
-    transition (slots.length == 0u64) {
+    transition (slots.length == 0u64 || (slots.length & (slots.length - 1u64)) != 0u64) {
         true -> |en|::EMPTY_SLOT,
         false -> {
             let mask: u64 = slots.length - 1u64;
@@ -303,7 +303,7 @@ public machine hashcons_try_insert(
     node_id: u64,
     hash: u64
 ) -> u8 {
-    transition (slots.length == 0u64 || node_id >= node_count || node_id >= nodes.length) {
+    transition (slots.length == 0u64 || (slots.length & (slots.length - 1u64)) != 0u64 || node_id >= node_count || node_id >= nodes.length) {
         true -> HASHCONS_FULL,
         false -> {
             let slen: u64 = slots.length;
@@ -907,11 +907,55 @@ public machine derive_node_range(
                 _ -> range_none()
             }
         },
+        12u8 -> {
+            // ENODE_SHR_U_IMM(a, 1..=63)
+            transition (node.imm >= 1u64 && node.imm <= 63u64) {
+                false -> range_none(),
+                true -> {
+                    let ra: ValueRange = read_class_range(parent, ranges, node.a);
+                    let max_shifted: i64 = (18446744073709551615u64 >> node.imm) as i64;
+                    transition (ra.has && ra.min_v >= 0i64 && ra.max_v >= ra.min_v) {
+                        true -> range_new(((ra.min_v as u64) >> node.imm) as i64, ((ra.max_v as u64) >> node.imm) as i64),
+                        false -> range_new(0i64, max_shifted)
+                    }
+                }
+            }
+        },
+        13u8 -> {
+            // ENODE_SHR_S_IMM(a, 1..=63)
+            transition (node.imm >= 1u64 && node.imm <= 63u64) {
+                false -> range_none(),
+                true -> {
+                    let ra: ValueRange = read_class_range(parent, ranges, node.a);
+                    transition ra.has {
+                        false -> range_none(),
+                        true -> {
+                            let lo_bits: u64 = arith_shift_right_bits(ra.min_v, node.imm);
+                            let hi_bits: u64 = arith_shift_right_bits(ra.max_v, node.imm);
+                            let lo_i64: i64 = match lo_bits >= 9223372036854775808u64 {
+                                true -> ((lo_bits - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64,
+                                false -> lo_bits as i64
+                            };
+                            let hi_i64: i64 = match hi_bits >= 9223372036854775808u64 {
+                                true -> ((hi_bits - 9223372036854775808u64) as i64) - 9223372036854775807i64 - 1i64,
+                                false -> hi_bits as i64
+                            };
+                            range_new(lo_i64, hi_i64)
+                        }
+                    }
+                }
+            }
+        },
         21u8 -> {
-            // ENODE_SELECT
-            let rt: ValueRange = read_class_range(parent, ranges, node.a);
-            let rf: ValueRange = read_class_range(parent, ranges, node.b);
-            range_union(rt, rf)
+            // ENODE_SELECT: transformed arms (aux2 != 0) do not preserve raw operand bounds.
+            transition node.aux2 != 0u8 {
+                true -> range_none(),
+                false -> {
+                    let rt: ValueRange = read_class_range(parent, ranges, node.a);
+                    let rf: ValueRange = read_class_range(parent, ranges, node.b);
+                    range_union(rt, rf)
+                }
+            }
         },
         3u8 -> {
             // ENODE_ADD (safe bounded i64 addition)
@@ -1589,23 +1633,10 @@ machine topo_outer_loop(
     }
 }
 
-machine topo_push_child_if(
-    cond: bool,
-    child: u64,
-    parent: @[u64],
-    class_head: @[u64],
-    state: @mutable [u8],
-    dfs_class: @mutable [u64],
-    dfs_nid: @mutable [u64],
-    sp: u64
-) -> u64
-    requires sp <= dfs_class.length && sp <= dfs_nid.length
-    ensures result >= sp && result <= dfs_class.length && result <= dfs_nid.length
-{
-    transition cond {
-        true -> topo_push_child(child, parent, class_head, state, dfs_class, dfs_nid, sp),
-        false -> sp
-    }
+data TopoChildStep [copy] {
+    pushed: bool;
+    overflow: bool;
+    sp: u64;
 }
 
 machine topo_emit_out(
@@ -1622,7 +1653,8 @@ machine topo_emit_out(
     }
 }
 
-machine topo_push_child(
+machine topo_try_push_child(
+    cond: bool,
     child: u64,
     parent: @[u64],
     class_head: @[u64],
@@ -1630,20 +1662,55 @@ machine topo_push_child(
     dfs_class: @mutable [u64],
     dfs_nid: @mutable [u64],
     sp: u64
-) -> u64
+) -> TopoChildStep
     requires sp <= dfs_class.length && sp <= dfs_nid.length
-    ensures result >= sp && result <= dfs_class.length && result <= dfs_nid.length
+    ensures result.sp >= sp && result.sp <= dfs_class.length && result.sp <= dfs_nid.length
 {
-    let cc: u64 = uf_find_const(parent, child);
-    let ok: bool = cc < state.length && cc < class_head.length && sp < dfs_class.length && sp < dfs_nid.length;
-    transition (ok && state [cc] == 0u8) {
-        true -> {
-            state [cc] = 1u8;
-            dfs_class[sp] = cc;
-            dfs_nid[sp] = class_head[cc];
-            sp + 1u64
-        },
-        false -> sp
+    transition !cond {
+        true -> TopoChildStep { pushed: false, overflow: false, sp: sp },
+        false -> {
+            let cc: u64 = uf_find_const(parent, child);
+            transition cc < state.length && state [cc] == 0u8 {
+                false -> TopoChildStep { pushed: false, overflow: false, sp: sp },
+                true -> {
+                    transition cc < class_head.length && sp < dfs_class.length && sp < dfs_nid.length {
+                        true -> {
+                            state [cc] = 1u8;
+                            dfs_class[sp] = cc;
+                            dfs_nid[sp] = class_head[cc];
+                            TopoChildStep { pushed: true, overflow: false, sp: sp + 1u64 }
+                        },
+                        false -> TopoChildStep { pushed: false, overflow: true, sp: sp }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine topo_try_push_first_unvisited(
+    n: |en|::ENode,
+    arity: u8,
+    parent: @[u64],
+    class_head: @[u64],
+    state: @mutable [u8],
+    dfs_class: @mutable [u64],
+    dfs_nid: @mutable [u64],
+    sp: u64
+) -> TopoChildStep
+    requires sp <= dfs_class.length && sp <= dfs_nid.length
+    ensures result.sp >= sp && result.sp <= dfs_class.length && result.sp <= dfs_nid.length
+{
+    let s1: TopoChildStep = topo_try_push_child(arity >= 1u8, n.a, parent, class_head, state, dfs_class, dfs_nid, sp);
+    transition s1.pushed || s1.overflow {
+        true -> s1,
+        false -> {
+            let s2: TopoChildStep = topo_try_push_child(arity >= 2u8, n.b, parent, class_head, state, dfs_class, dfs_nid, sp);
+            transition s2.pushed || s2.overflow {
+                true -> s2,
+                false -> topo_try_push_child(arity >= 3u8, n.c, parent, class_head, state, dfs_class, dfs_nid, sp)
+            }
+        }
     }
 }
 
@@ -1691,35 +1758,60 @@ machine topo_dfs_loop(
                     topo_dfs_loop(parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, top, next_out, rem_unvisited, rem_edges)
                 },
                 false -> {
-                    dfs_nid[top] = node_next[nid];
+                    // Descend one edge at a time. A sibling may depend on this
+                    // child, so marking all siblings visiting can place a consumer
+                    // before its input.
                     let n: |en|::ENode = nodes[nid];
                     let arity: u8 = |en|::enode_arity(n.kind);
-                    let sp1: u64 = topo_push_child_if(arity >= 1u8, n.a, parent, class_head, state, dfs_class, dfs_nid, sp);
-                    let sp2: u64 = topo_push_child_if(arity >= 2u8, n.b, parent, class_head, state, dfs_class, dfs_nid, sp1);
-                    let sp3: u64 = topo_push_child_if(arity >= 3u8, n.c, parent, class_head, state, dfs_class, dfs_nid, sp2);
-                    let added: u64 = sp3 - sp;
-                    transition (rem_edges > 0u64 && added <= rem_unvisited) {
-                        false -> out_len,
-                        true -> {
-                            let next_rem_u: u64 = rem_unvisited - added;
-                            let next_rem_e: u64 = rem_edges - 1u64;
-                            transition (2u64 * next_rem_u + next_rem_e + sp3 < 2u64 * rem_unvisited + rem_edges + sp) {
-                                true ->
-                                    topo_dfs_loop(
-                                        parent,
-                                        nodes,
-                                        class_head,
-                                        node_next,
-                                        state,
-                                        dfs_class,
-                                        dfs_nid,
-                                        out_order,
-                                        sp3,
-                                        out_len,
-                                        next_rem_u,
-                                        next_rem_e
-                                    ),
-                                false -> out_len
+                    let step: TopoChildStep = topo_try_push_first_unvisited(n, arity, parent, class_head, state, dfs_class, dfs_nid, sp);
+                    transition step.overflow {
+                        true -> out_len,
+                        false -> {
+                            transition step.pushed {
+                                true -> {
+                                    let added: u64 = step.sp - sp;
+                                    transition added == 1u64 && rem_unvisited > 0u64 {
+                                        false -> out_len,
+                                        true -> {
+                                            let next_rem_u: u64 = rem_unvisited - 1u64;
+                                            topo_dfs_loop(
+                                                parent,
+                                                nodes,
+                                                class_head,
+                                                node_next,
+                                                state,
+                                                dfs_class,
+                                                dfs_nid,
+                                                out_order,
+                                                step.sp,
+                                                out_len,
+                                                next_rem_u,
+                                                rem_edges
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    dfs_nid[top] = node_next[nid];
+                                    transition rem_edges > 0u64 {
+                                        false -> out_len,
+                                        true ->
+                                            topo_dfs_loop(
+                                                parent,
+                                                nodes,
+                                                class_head,
+                                                node_next,
+                                                state,
+                                                dfs_class,
+                                                dfs_nid,
+                                                out_order,
+                                                sp,
+                                                out_len,
+                                                rem_unvisited,
+                                                rem_edges - 1u64
+                                            )
+                                    }
+                                }
                             }
                         }
                     }

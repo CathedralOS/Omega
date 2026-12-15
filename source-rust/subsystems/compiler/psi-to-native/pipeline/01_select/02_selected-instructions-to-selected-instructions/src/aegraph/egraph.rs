@@ -676,7 +676,7 @@ impl ENode {
                 mix(u64::from(a.0));
             }
             Self::ExtractBits(input, shift, width) => {
-                mix(56);
+                mix(57);
                 mix(u64::from(input.0));
                 mix(u64::from(shift));
                 mix(u64::from(width));

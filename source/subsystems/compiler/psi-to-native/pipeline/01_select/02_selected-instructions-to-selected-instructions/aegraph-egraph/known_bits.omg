@@ -24,17 +24,22 @@ public machine from_bounds(
     min: u64,
     max: u64
 ) -> KnownBits {
-    // Fill the bits below the highest differing bit. Only the common prefix is proved.
-    let d0: u64 = min ^ max;
-    let d1: u64 = d0 | (d0 >> 1u64);
-    let d2: u64 = d1 | (d1 >> 2u64);
-    let d3: u64 = d2 | (d2 >> 4u64);
-    let d4: u64 = d3 | (d3 >> 8u64);
-    let d5: u64 = d4 | (d4 >> 16u64);
-    let fixed: u64 = (d5 | (d5 >> 32u64)) ^ ALL_BITS;
-    KnownBits {
-        known_zeros: (min ^ ALL_BITS) & fixed,
-        known_ones: min & fixed
+    transition min > max {
+        true -> unknown(),
+        false -> {
+            // Fill the bits below the highest differing bit. Only the common prefix is proved.
+            let d0: u64 = min ^ max;
+            let d1: u64 = d0 | (d0 >> 1u64);
+            let d2: u64 = d1 | (d1 >> 2u64);
+            let d3: u64 = d2 | (d2 >> 4u64);
+            let d4: u64 = d3 | (d3 >> 8u64);
+            let d5: u64 = d4 | (d4 >> 16u64);
+            let fixed: u64 = (d5 | (d5 >> 32u64)) ^ ALL_BITS;
+            KnownBits {
+                known_zeros: (min ^ ALL_BITS) & fixed,
+                known_ones: min & fixed
+            }
+        }
     }
 }
 
@@ -57,6 +62,54 @@ public machine add(
     }
 }
 
+machine shifted(
+    bits: KnownBits,
+    dir: u8,
+    count: u64
+) -> KnownBits
+    requires count < 64u64
+{
+    transition dir {
+        0u8 -> KnownBits {
+                known_zeros: (((bits.known_zeros ^ ALL_BITS) <<% count) ^ ALL_BITS),
+                known_ones: bits.known_ones <<% count
+            },
+        1u8 -> KnownBits {
+                known_zeros: (((bits.known_zeros ^ ALL_BITS) >> count) ^ ALL_BITS),
+                known_ones: bits.known_ones >> count
+            },
+        2u8 -> KnownBits {
+                known_zeros: arithmetic_shift(bits.known_zeros, count),
+                known_ones: arithmetic_shift(bits.known_ones, count)
+            },
+        _ -> unknown()
+    }
+}
+
+machine binary_op(
+    op: u8,
+    a: KnownBits,
+    b: KnownBits
+) -> KnownBits {
+    transition op {
+        0u8 -> add(a, b),
+        2u8 -> KnownBits {
+                known_zeros: a.known_zeros | b.known_zeros,
+                known_ones: a.known_ones & b.known_ones
+            },
+        3u8 -> KnownBits {
+                known_zeros: a.known_zeros & b.known_zeros,
+                known_ones: a.known_ones | b.known_ones
+            },
+        4u8 ->
+            KnownBits {
+                known_zeros: (a.known_zeros & b.known_zeros) | (a.known_ones & b.known_ones),
+                known_ones: (a.known_zeros & b.known_ones) | (a.known_ones & b.known_zeros)
+            },
+        _ -> unknown()
+    }
+}
+
 public machine transfer(
     node: |en|::ENode,
     a: KnownBits,
@@ -66,35 +119,15 @@ public machine transfer(
         node.kind == |en|::ENODE_CONST -> constant(node.imm),
         node.kind == |en|::ENODE_ADD -> add(a, b),
         node.kind == |en|::ENODE_ADD_IMM -> add(a, constant(node.imm)),
-        node.kind == |en|::ENODE_AND -> KnownBits {
-                known_zeros: a.known_zeros | b.known_zeros,
-                known_ones: a.known_ones & b.known_ones
-            },
-        node.kind == |en|::ENODE_OR -> KnownBits {
-                known_zeros: a.known_zeros & b.known_zeros,
-                known_ones: a.known_ones | b.known_ones
-            },
-        node.kind == |en|::ENODE_XOR ->
-            KnownBits {
-                known_zeros: (a.known_zeros & b.known_zeros) | (a.known_ones & b.known_ones),
-                known_ones: (a.known_zeros & b.known_ones) | (a.known_ones & b.known_zeros)
-            },
+        node.kind == |en|::ENODE_AND -> binary_op(|en|::SALU_AND, a, b),
+        node.kind == |en|::ENODE_OR -> binary_op(|en|::SALU_OR, a, b),
+        node.kind == |en|::ENODE_XOR -> binary_op(|en|::SALU_XOR, a, b),
         node.kind == |en|::ENODE_NOT -> KnownBits { known_zeros: a.known_ones, known_ones: a.known_zeros },
-        node.kind == |en|::ENODE_SHL_IMM && node.imm < 64u64 ->
-            KnownBits {
-                known_zeros: (((a.known_zeros ^ ALL_BITS) <<% node.imm) ^ ALL_BITS),
-                known_ones: a.known_ones <<% node.imm
-            },
-        node.kind == |en|::ENODE_SHR_S_IMM && node.imm < 64u64 ->
-            KnownBits {
-                known_zeros: arithmetic_shift(a.known_zeros, node.imm),
-                known_ones: arithmetic_shift(a.known_ones, node.imm)
-            },
-        node.kind == |en|::ENODE_SHR_U_IMM && node.imm < 64u64 ->
-            KnownBits {
-                known_zeros: (((a.known_zeros ^ ALL_BITS) >> node.imm) ^ ALL_BITS),
-                known_ones: a.known_ones >> node.imm
-            },
+        node.kind == |en|::ENODE_SHL_IMM && node.imm < 64u64 -> shifted(a, |en|::SHIFT_LEFT, node.imm),
+        node.kind == |en|::ENODE_SHR_S_IMM && node.imm < 64u64 -> shifted(a, |en|::SHIFT_RIGHT_S, node.imm),
+        node.kind == |en|::ENODE_SHR_U_IMM && node.imm < 64u64 -> shifted(a, |en|::SHIFT_RIGHT_U, node.imm),
+        node.kind == |en|::ENODE_ADD_SHIFTED_LEFT && node.imm >= 1u64 && node.imm <= 63u64 -> add(a, shifted(b, |en|::SHIFT_LEFT, node.imm)),
+        node.kind == |en|::ENODE_SHIFTED_ALU && node.imm >= 1u64 && node.imm <= 63u64 -> binary_op(node.aux, a, shifted(b, node.aux2, node.imm)),
         node.kind == |en|::ENODE_EXTRACT_BITS && node.aux >= 1u8 && node.aux <= 63u8 && node.aux2 >= 1u8 && node.aux2 <= 63u8 && (node.aux as u64) + (node.aux2 as u64) <= 64u64 -> {
             let shift_u64: u64 = node.aux as u64;
             let width_u64: u64 = node.aux2 as u64;
