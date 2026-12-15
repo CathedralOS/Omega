@@ -1454,45 +1454,39 @@ pub(super) fn select_closed_overloads(
         return Ok(());
     };
     let result_type = state.return_type;
-    let formals = program
-        .state_parameters(state)
-        .iter()
-        .map(|formal| (formal.symbol, formal.type_reference))
-        .collect::<Vec<_>>();
-    let operand_type = |program: &TypedTrees, operand: ExpressionHandle| {
-        let ExpressionNode::Name(path) = program.expression_table.expression(operand) else {
-            return None;
-        };
-        if path.members.count() != 1 || path.static_application.is_valid() {
-            return None;
-        }
-        if path.reserved_result_of.is_valid() {
-            return Some(result_type);
-        }
-        formals
-            .iter()
-            .find(|(symbol, _)| *symbol == path.symbol)
-            .map(|(_, type_reference)| *type_reference)
-    };
+    let formal_span = state.parameters;
     let mut actuals = Vec::new();
-    for handle in pending {
+    'calls: for handle in pending {
         let ExpressionNode::Call(call) = program.expression_table.expression(handle) else {
             continue;
         };
         actuals.clear();
-        let mut all_valid = true;
+        let formals = program.state_parameters.span_or_empty(formal_span);
         for &argument in program.expression_table.expression_handles(call.arguments) {
-            let Some(identity) = operand_type(program, argument)
-                .map(|actual| program.normalized_type_identity(actual))
-                .filter(|identity| identity.is_valid())
-            else {
-                all_valid = false;
-                break;
+            let Some(path) = program.expression_table.name_path_node(argument) else {
+                continue 'calls;
             };
+            if path.members.count() != 1 || path.static_application.is_valid() {
+                continue 'calls;
+            }
+            // A reserved result carries its owner even when its name symbol is invalid.
+            let actual = if path.reserved_result_of.is_valid() {
+                result_type
+            } else if path.symbol.is_valid()
+                && let Some(formal) = formals.iter().find(|formal| formal.symbol == path.symbol)
+            {
+                formal.type_reference
+            } else {
+                continue 'calls;
+            };
+            if !actual.is_valid() {
+                continue 'calls;
+            }
+            let identity = program.normalized_type_identity(actual);
+            if !identity.is_valid() {
+                continue 'calls;
+            }
             actuals.push(identity);
-        }
-        if !all_valid {
-            continue;
         }
         // The same visible family typing searched: lexical declarations
         // first, then the source file's top-level declarations.
@@ -1508,8 +1502,7 @@ pub(super) fn select_closed_overloads(
                 program.expression_table.source_span(handle),
             );
         }
-        let mut selected = None;
-        let mut ambiguous = false;
+        let mut target = SymbolHandle::invalid();
         for candidate in candidates {
             let Some(machine) = program.machine_by_symbol(candidate) else {
                 continue;
@@ -1526,22 +1519,20 @@ pub(super) fn select_closed_overloads(
             let parameters = program.state_parameters(state);
             if parameters.len() != actuals.len()
                 || !parameters.iter().zip(&actuals).all(|(formal, actual)| {
-                    program.normalized_type_identity(formal.type_reference) == *actual
+                    formal.type_reference.is_valid()
+                        && program.normalized_type_identity(formal.type_reference) == *actual
                 })
             {
                 continue;
             }
-            if selected.replace(candidate).is_some() {
-                ambiguous = true;
-                break;
+            if target.is_valid() {
+                continue 'calls;
             }
+            target = candidate;
         }
-        if ambiguous {
+        if !target.is_valid() {
             continue;
         }
-        let Some(target) = selected else {
-            continue;
-        };
         // The template's late-bound selection is shared by every
         // specialization, and each copy selects its own member here, where
         // its operand types close. The copy records that choice as its own
