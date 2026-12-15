@@ -1039,3 +1039,82 @@ fn bounded_search_consumes_current_ranges_and_invalidates_rewritten_registers() 
         }
     }
 }
+
+fn neighboring_extensions(
+    target: NativeTarget,
+) -> (
+    selected_instructions::SelectedProgram,
+    ValidatedTargetRegisterEnvironment,
+) {
+    use std::sync::Arc;
+
+    let (mut program, environment) =
+        byte_extension_program(target, false, selected_input_range(0, 255));
+    let plan = Arc::make_mut(&mut program.plan);
+    let first = plan.functions[0].clone();
+    let mut second = first.clone();
+    let other = semantic_vocabulary::MachineId::new(9).unwrap();
+    Arc::make_mut(&mut second.contracts).machine = other;
+    plan.contracts = Arc::new((*plan.contracts).clone().with_selected_value_ranges(vec![
+        (first.machine, Arc::new(selected_input_range(0, 255))),
+        (other, Arc::new(selected_input_range(0, 256))),
+    ]));
+    plan.entry = other;
+    plan.functions = vec![first, second].into();
+    (program, environment)
+}
+
+#[test]
+fn baseline_rebuild_keeps_ranges_only_for_unchanged_functions() {
+    use selected_instructions::SelectedInstructionKind as Kind;
+
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        let (mut program, environment) = neighboring_extensions(target);
+        let original = std::sync::Arc::clone(&program.plan);
+        crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
+            &mut program,
+            &environment,
+            &optimization_core::OptimizationSelections::default(),
+        )
+        .unwrap();
+        let rewritten = &program.plan.functions[0];
+        assert!(
+            matches!(&rewritten.blocks[0].instructions[..], [row] if row.kind == Kind::BitwiseNotI64)
+        );
+        assert!(
+            program
+                .plan
+                .contracts
+                .selected_value_ranges(rewritten.machine)
+                .is_none()
+        );
+        assert_eq!(
+            program.plan.function(original.entry),
+            original.function(original.entry)
+        );
+        assert_eq!(
+            program.plan.contracts.selected_value_ranges(original.entry),
+            Some(&selected_input_range(0, 256))
+        );
+    }
+}
+
+#[test]
+fn removing_a_body_preserves_shifted_ranges_without_restoring_obsolete_facts() {
+    let (program, _) = neighboring_extensions(NativeTarget::linux_x64());
+    let first = program.plan.functions[0].clone();
+    let second = program.plan.functions[1].clone();
+    let shortened = crate::rewritten_plan(&program.plan, vec![second.clone()]);
+    assert_eq!(
+        shortened.contracts.selected_value_ranges(second.machine),
+        Some(&selected_input_range(0, 256))
+    );
+    assert!(
+        shortened
+            .contracts
+            .selected_value_ranges(first.machine)
+            .is_none()
+    );
+    let restored = crate::rewritten_plan(&shortened, vec![first, second]);
+    assert_eq!(restored.contracts, shortened.contracts);
+}

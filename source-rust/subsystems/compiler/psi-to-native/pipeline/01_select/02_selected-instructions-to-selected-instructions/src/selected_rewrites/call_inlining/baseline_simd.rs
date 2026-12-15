@@ -13,8 +13,8 @@ use optimization_core::{Optimization, OptimizationSelections};
 use register_environment::ValidatedTargetRegisterEnvironment;
 use selected_instructions::compaction::renumber_function;
 use selected_instructions::{
-    SelectedCallTarget, SelectedFunction, SelectedInstructionKind, SelectedInstructionPlan,
-    SelectedProgram, SelectedTerminator, terminator_instruction,
+    SelectedCallTarget, SelectedFunction, SelectedInstructionKind, SelectedProgram,
+    SelectedTerminator, terminator_instruction,
 };
 use semantic_vocabulary::MachineId;
 use std::sync::Arc;
@@ -507,14 +507,6 @@ pub(crate) fn normalize_baseline_simd(
     if functions.len() > 1 && !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);
     }
-    let plan = Arc::make_mut(&mut program.plan);
-    *plan = SelectedInstructionPlan {
-        contracts: Arc::clone(&plan.contracts),
-        psi: plan.psi,
-        work_schedule: plan.work_schedule,
-        target: plan.target,
-        entry: plan.entry,
-        functions: functions.into(),
-    };
+    program.plan = Arc::new(crate::rewritten_plan(&program.plan, functions));
     Ok(())
 }
