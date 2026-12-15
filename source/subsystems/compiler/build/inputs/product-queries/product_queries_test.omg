@@ -227,3 +227,87 @@ public machine test_checked_source_custody_seal_and_handoff()
     let b_miss: |cs|::SemanticBindingLookup = |cs|::custody_find_semantic_binding(@bindings[..], 9u8);
     require_true(!b_miss.found);
 }
+
+public machine test_fail_closed_tags_spans_duplicates_and_same_graph_conflicts()
+    satisfies ProductQueriesTests::run
+    crashes? Trap
+{
+    let pool: [u8; 8] = "kitlibxy";
+    let dep_kit: |pq|::QueryDependencyRow = |pq|::QueryDependencyRow {
+        alias_start: 0u64,
+        alias_len: 3u64,
+        root_role: |pq|::ROLE_PACKAGE,
+        root_package: 1u64,
+        has_immutable_resolution: true
+    };
+    let prod_deps: [|pq|::QueryDependencyRow; 1] = [dep_kit];
+    let dup_deps: [|pq|::QueryDependencyRow; 2] = [dep_kit, dep_kit];
+    let oob_deps: [|pq|::QueryDependencyRow; 1] = [|pq|::QueryDependencyRow { alias_start: 6u64, alias_len: 5u64, root_role: |pq|::ROLE_PACKAGE, root_package: 1u64, has_immutable_resolution: true }];
+    let no_grants: [|pq|::OriginalAliasGrant; 0] = [];
+    let dup_grants: [|pq|::OriginalAliasGrant; 2] = [
+        |pq|::OriginalAliasGrant {
+            purpose: |pq|::PURPOSE_PRODUCT,
+            alias_start: 0u64,
+            alias_len: 3u64,
+            target_package: 1u64
+        },
+        |pq|::OriginalAliasGrant {
+            purpose: |pq|::PURPOSE_PRODUCT,
+            alias_start: 0u64,
+            alias_len: 3u64,
+            target_package: 2u64
+        }
+    ];
+
+    // Unknown scope, empty/OOB alias, and duplicate aliases fail closed in lookup_mounted_dependency.
+    require_true(!|pq|::lookup_mounted_dependency(@pool[..], 9u8, @prod_deps[..], @prod_deps[..], 0u64, 3u64).found);
+    require_true(!|pq|::lookup_mounted_dependency(@pool[..], |pq|::SCOPE_PRODUCT, @prod_deps[..], @prod_deps[..], 0u64, 0u64).found);
+    require_true(!|pq|::lookup_mounted_dependency(@pool[..], |pq|::SCOPE_PRODUCT, @prod_deps[..], @prod_deps[..], 7u64, 3u64).found);
+    require_true(!|pq|::lookup_mounted_dependency(@pool[..], |pq|::SCOPE_PRODUCT, @dup_deps[..], @prod_deps[..], 0u64, 3u64).found);
+
+    // Invalid purpose, OOB alias span, and conflicting duplicate grants fail closed in validate_query_dependencies.
+    require_true(|pq|::validate_query_dependencies(@pool[..], false, @no_grants[..], 9u8, @prod_deps[..]) == |pq|::QUERY_ERR_ADMITTED_ALIAS_MISMATCH);
+    require_true(|pq|::validate_query_dependencies(@pool[..], false, @no_grants[..], |pq|::PURPOSE_PRODUCT, @oob_deps[..]) == |pq|::QUERY_ERR_ALIAS_EMPTY_OR_DUP);
+    require_true(|pq|::validate_query_dependencies(@pool[..], true, @dup_grants[..], |pq|::PURPOSE_PRODUCT, @prod_deps[..]) == |pq|::QUERY_ERR_ADMITTED_ALIAS_MISMATCH);
+
+    // Same-graph conflicting custody rows and invalid role tags fail closed.
+    let same_graph_conflict: [|pq|::GraphPackageCustodyRow; 2] = [
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 1u64,
+            package_id: 1u64,
+            root_dir_id: 10u64,
+            content_digest: 500u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        },
+        |pq|::GraphPackageCustodyRow {
+            graph_id: 1u64,
+            package_id: 1u64,
+            root_dir_id: 10u64,
+            content_digest: 999u64,
+            has_resolution: false,
+            resolution_commit: 0u64,
+            resolution_tree: 0u64
+        }
+    ];
+    let empty_custody: [|pq|::GraphPackageCustodyRow; 0] = [];
+    require_true(|pq|::check_shared_source_consistency(@same_graph_conflict[..]) == |pq|::QUERY_ERR_SHARED_SOURCE_DISAGREE);
+    require_true(|pq|::validate_named_query_source(false, 0u64, 0u8, 1u64, 9u8, @empty_custody[..]) == |pq|::QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH);
+
+    // Duplicate semantic binding roles and invalid checked package_purpose fail closed.
+    let dup_bindings: [|cs|::SemanticBindingRow; 2] = [
+        |cs|::SemanticBindingRow { role: 1u8, binding_id: 501u64 },
+        |cs|::SemanticBindingRow { role: 1u8, binding_id: 502u64 }
+    ];
+    require_true(!|cs|::custody_find_semantic_binding(@dup_bindings[..], 1u8).found);
+    let build: |cs|::BuildSourceCustody = |cs|::BuildSourceCustody {
+        source_file_count: 1u64,
+        has_build_execution_profile: false,
+        build_execution_profile: 0u64,
+        has_base_commitment: false,
+        base_commitment_digest: 0u64
+    };
+    let bad_purpose_seal: |cs|::CheckedSourceCustody = |cs|::seal_source_custody(build, 1u64, true, 9u8, 42u64, 1u64, 2u64, 0u64);
+    require_true(|cs|::custody_build_handoff(bad_purpose_seal, true, 5u64).status == |cs|::CUSTODY_ERR_NO_CHECKED_PURPOSE);
+}

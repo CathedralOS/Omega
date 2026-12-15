@@ -152,7 +152,7 @@ machine original_target_matches(
     alias_len: u64,
     expected_package: u64
 ) -> bool {
-    walk(pool, grants, purpose, alias_start, alias_len, expected_package, 0u64)
+    walk(pool, grants, purpose, alias_start, alias_len, expected_package, 0u64, false)
     machine walk(
         pool: @[u8],
         grants: @[OriginalAliasGrant],
@@ -160,20 +160,24 @@ machine original_target_matches(
         alias_start: u64,
         alias_len: u64,
         expected_package: u64,
-        idx: u64
+        idx: u64,
+        matched: bool
     ) -> bool
         requires idx <= grants.length
         terminates by grants.length - idx
     {
         transition idx == grants.length {
-            true -> false,
+            true -> matched,
             _ -> {
                 let g: OriginalAliasGrant = grants[idx];
                 transition g.purpose == purpose && bytes_equal(pool, g.alias_start, g.alias_len, alias_start, alias_len) {
                     true -> {
-                        g.target_package == expected_package
+                        transition !matched && g.target_package == expected_package {
+                            true -> walk(pool, grants, purpose, alias_start, alias_len, expected_package, idx + 1u64, true),
+                            _ -> false
+                        }
                     },
-                    _ -> walk(pool, grants, purpose, alias_start, alias_len, expected_package, idx + 1u64)
+                    _ -> walk(pool, grants, purpose, alias_start, alias_len, expected_package, idx + 1u64, matched)
                 }
             }
         }
@@ -189,7 +193,10 @@ public machine validate_query_dependencies(
     purpose: u8,
     deps: @[QueryDependencyRow]
 ) -> u8 {
-    walk(pool, has_original, original_grants, purpose, deps, 0u64)
+    transition purpose > PURPOSE_BUILD {
+        true -> QUERY_ERR_ADMITTED_ALIAS_MISMATCH,
+        _ -> walk(pool, has_original, original_grants, purpose, deps, 0u64)
+    }
     machine walk(
         pool: @[u8],
         has_original: bool,
@@ -207,7 +214,8 @@ public machine validate_query_dependencies(
                 let dep: QueryDependencyRow = deps[idx];
                 let a_start: u64 = dep.alias_start;
                 let a_len: u64 = dep.alias_len;
-                transition a_len == 0u64 || has_duplicate_alias_before(pool, deps, idx, a_start, a_len) {
+                let span_ok: bool = a_len > 0u64 && a_start <= pool.length && a_len <= pool.length - a_start;
+                transition !span_ok || has_duplicate_alias_before(pool, deps, idx, a_start, a_len) {
                     true -> QUERY_ERR_ALIAS_EMPTY_OR_DUP,
                     _ -> {
                         transition dep.root_role != ROLE_PACKAGE {
@@ -254,7 +262,7 @@ machine check_row_against_rest(
         _ -> {
             let a: GraphPackageCustodyRow = rows[i];
             let b: GraphPackageCustodyRow = rows[j];
-            transition a.graph_id != b.graph_id && !custody_rows_agree(a, b) {
+            transition !custody_rows_agree(a, b) {
                 true -> QUERY_ERR_SHARED_SOURCE_DISAGREE,
                 _ -> check_row_against_rest(rows, i, j + 1u64)
             }
@@ -298,7 +306,8 @@ public machine validate_named_query_source(
     named_role: u8,
     custody_rows: @[GraphPackageCustodyRow]
 ) -> u8 {
-    transition has_original && (original_root != named_root || original_role != named_role) {
+    let roles_valid: bool = named_role <= ROLE_SHARED_LIBRARY && (!has_original || original_role <= ROLE_SHARED_LIBRARY);
+    transition !roles_valid || (has_original && (original_root != named_root || original_role != named_role)) {
         true -> QUERY_ERR_NAMED_OWNER_OR_ROLE_MISMATCH,
         _ -> check_shared_source_consistency(custody_rows)
     }
@@ -313,27 +322,50 @@ public machine lookup_mounted_dependency(
     alias_start: u64,
     alias_len: u64
 ) -> MountedLookup {
-    transition scope == SCOPE_BUILD {
-        true -> scan(pool, build_deps, alias_start, alias_len, 0u64),
-        _ -> scan(pool, product_deps, alias_start, alias_len, 0u64)
+    let span_ok: bool = alias_len > 0u64 && alias_start <= pool.length && alias_len <= pool.length - alias_start;
+    transition !span_ok {
+        true -> MountedLookup { found: false, index: 0u64, root_package: 0u64 },
+        _ -> {
+            transition scope == SCOPE_BUILD {
+                true -> scan(pool, build_deps, alias_start, alias_len, 0u64, false, 0u64, 0u64),
+                _ -> {
+                    transition scope == SCOPE_PRODUCT {
+                        true -> scan(pool, product_deps, alias_start, alias_len, 0u64, false, 0u64, 0u64),
+                        _ -> MountedLookup { found: false, index: 0u64, root_package: 0u64 }
+                    }
+                }
+            }
+        }
     }
     machine scan(
         pool: @[u8],
         deps: @[QueryDependencyRow],
         alias_start: u64,
         alias_len: u64,
-        idx: u64
+        idx: u64,
+        matched: bool,
+        matched_index: u64,
+        matched_package: u64
     ) -> MountedLookup
         requires idx <= deps.length
         terminates by deps.length - idx
     {
         transition idx == deps.length {
-            true -> MountedLookup { found: false, index: 0u64, root_package: 0u64 },
+            true -> MountedLookup {
+                    found: matched,
+                    index: matched_index,
+                    root_package: matched_package
+                },
             _ -> {
                 let dep: QueryDependencyRow = deps[idx];
                 transition bytes_equal(pool, dep.alias_start, dep.alias_len, alias_start, alias_len) {
-                    true -> MountedLookup { found: true, index: idx, root_package: dep.root_package },
-                    _ -> scan(pool, deps, alias_start, alias_len, idx + 1u64)
+                    true -> {
+                        transition matched {
+                            true -> MountedLookup { found: false, index: 0u64, root_package: 0u64 },
+                            _ -> scan(pool, deps, alias_start, alias_len, idx + 1u64, true, idx, dep.root_package)
+                        }
+                    },
+                    _ -> scan(pool, deps, alias_start, alias_len, idx + 1u64, matched, matched_index, matched_package)
                 }
             }
         }

@@ -43,6 +43,7 @@ public const DEFAULTS_MISSING_OBSERVATION: u8 = 2u8;
 public const INTERN_STATUS_HIT: u8 = 0u8;
 public const INTERN_STATUS_INSERTED: u8 = 1u8;
 public const INTERN_STATUS_CAPACITY_EXCEEDED: u8 = 2u8;
+public const INTERN_STATUS_INVALID_OWNER: u8 = 3u8;
 
 public data SelectionRowShape [copy] {
     is_operator_family: bool;
@@ -136,25 +137,33 @@ public machine encode_source_owner(
     let valid_origin: bool = source_origin <= SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
     let valid_stratum: bool = resolution_stratum <= STRATUM_DEPENDENCY_ACTIVATION_EXTENSION;
     let valid: bool = valid_scope && valid_origin && valid_stratum;
-    let presence_tag: u8 = match has_package_identity {
-        true -> 1u8,
-        false -> 0u8
-    };
-    let byte_count: u64 = match valid {
-        false -> 0u64,
-        true ->
-            match has_package_identity {
+    match valid {
+        false -> SourceOwnerFrame {
+                valid: false,
+                byte_count: 0u64,
+                presence_tag: 0u8,
+                scope_tag: 0u8,
+                origin_tag: 0u8,
+                stratum_tag: 0u8
+            },
+        true -> {
+            let presence_tag: u8 = match has_package_identity {
+                true -> 1u8,
+                false -> 0u8
+            };
+            let byte_count: u64 = match has_package_identity {
                 true -> 36u64,
                 false -> 4u64
+            };
+            SourceOwnerFrame {
+                valid: true,
+                byte_count: byte_count,
+                presence_tag: presence_tag,
+                scope_tag: dependency_scope,
+                origin_tag: source_origin,
+                stratum_tag: resolution_stratum
             }
-    };
-    SourceOwnerFrame {
-        valid: valid,
-        byte_count: byte_count,
-        presence_tag: presence_tag,
-        scope_tag: dependency_scope,
-        origin_tag: source_origin,
-        stratum_tag: resolution_stratum
+        }
     }
 }
 
@@ -185,7 +194,7 @@ public machine source_equals_ignoring_identifier(
     candidate: SourceIdentityEntry
 ) -> bool {
     existing.source_origin == candidate.source_origin && existing.resolution_stratum == candidate.resolution_stratum && existing.dependency_scope == candidate.dependency_scope
-        && existing.has_package_identity == candidate.has_package_identity && existing.package_identity_digest == candidate.package_identity_digest
+        && existing.has_package_identity == candidate.has_package_identity && (!existing.has_package_identity || existing.package_identity_digest == candidate.package_identity_digest)
         && existing.path_digest == candidate.path_digest && existing.package_root_digest == candidate.package_root_digest && existing.content_digest == candidate.content_digest
 }
 
@@ -199,40 +208,61 @@ public machine intern_selection_source(
     requires pool_count <= pool.length
     ensures result.next_pool_count <= pool.length
 {
-    let found_slot: u64 = find_source_slot(@pool[..], pool_count, candidate, 0u64);
-    transition found_slot < pool_count {
+    let owner_frame: SourceOwnerFrame = encode_source_owner(
+        candidate.has_package_identity,
+        candidate.dependency_scope,
+        candidate.source_origin,
+        candidate.resolution_stratum
+    );
+    transition !owner_frame.valid {
         true -> {
             SourceInternOutcome {
-                status: INTERN_STATUS_HIT,
-                slot_identifier: found_slot,
+                status: INTERN_STATUS_INVALID_OWNER,
+                slot_identifier: pool_count,
                 next_pool_count: pool_count
             }
         },
         false -> {
-            transition pool_count < pool.length {
-                false -> {
+            let found_slot: u64 = find_source_slot(@pool[..], pool_count, candidate, 0u64);
+            transition found_slot < pool_count {
+                true -> {
                     SourceInternOutcome {
-                        status: INTERN_STATUS_CAPACITY_EXCEEDED,
-                        slot_identifier: pool_count,
+                        status: INTERN_STATUS_HIT,
+                        slot_identifier: found_slot,
                         next_pool_count: pool_count
                     }
                 },
-                true -> {
-                    pool[pool_count] = SourceIdentityEntry {
-                        source_identifier: 0u64,
-                        path_digest: candidate.path_digest,
-                        package_root_digest: candidate.package_root_digest,
-                        has_package_identity: candidate.has_package_identity,
-                        package_identity_digest: candidate.package_identity_digest,
-                        dependency_scope: candidate.dependency_scope,
-                        source_origin: candidate.source_origin,
-                        resolution_stratum: candidate.resolution_stratum,
-                        content_digest: candidate.content_digest
-                    };
-                    SourceInternOutcome {
-                        status: INTERN_STATUS_INSERTED,
-                        slot_identifier: pool_count,
-                        next_pool_count: pool_count + 1u64
+                false -> {
+                    transition pool_count < pool.length {
+                        false -> {
+                            SourceInternOutcome {
+                                status: INTERN_STATUS_CAPACITY_EXCEEDED,
+                                slot_identifier: pool_count,
+                                next_pool_count: pool_count
+                            }
+                        },
+                        true -> {
+                            let normalized_digest: u64 = match candidate.has_package_identity {
+                                true -> candidate.package_identity_digest,
+                                false -> 0u64
+                            };
+                            pool[pool_count] = SourceIdentityEntry {
+                                source_identifier: 0u64,
+                                path_digest: candidate.path_digest,
+                                package_root_digest: candidate.package_root_digest,
+                                has_package_identity: candidate.has_package_identity,
+                                package_identity_digest: normalized_digest,
+                                dependency_scope: candidate.dependency_scope,
+                                source_origin: candidate.source_origin,
+                                resolution_stratum: candidate.resolution_stratum,
+                                content_digest: candidate.content_digest
+                            };
+                            SourceInternOutcome {
+                                status: INTERN_STATUS_INSERTED,
+                                slot_identifier: pool_count,
+                                next_pool_count: pool_count + 1u64
+                            }
+                        }
                     }
                 }
             }

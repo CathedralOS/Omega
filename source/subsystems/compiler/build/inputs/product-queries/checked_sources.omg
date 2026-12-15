@@ -102,22 +102,29 @@ public machine custody_find_semantic_binding(
     bindings: @[SemanticBindingRow],
     role: u8
 ) -> SemanticBindingLookup {
-    walk(bindings, role, 0u64)
+    walk(bindings, role, 0u64, false, 0u64)
     machine walk(
         bindings: @[SemanticBindingRow],
         role: u8,
-        idx: u64
+        idx: u64,
+        matched: bool,
+        matched_binding_id: u64
     ) -> SemanticBindingLookup
         requires idx <= bindings.length
         terminates by bindings.length - idx
     {
         transition idx == bindings.length {
-            true -> SemanticBindingLookup { found: false, binding_id: 0u64 },
+            true -> SemanticBindingLookup { found: matched, binding_id: matched_binding_id },
             _ -> {
                 let row: SemanticBindingRow = bindings[idx];
                 transition row.role == role {
-                    true -> SemanticBindingLookup { found: true, binding_id: row.binding_id },
-                    _ -> walk(bindings, role, idx + 1u64)
+                    true -> {
+                        transition matched {
+                            true -> SemanticBindingLookup { found: false, binding_id: 0u64 },
+                            _ -> walk(bindings, role, idx + 1u64, true, row.binding_id)
+                        }
+                    },
+                    _ -> walk(bindings, role, idx + 1u64, matched, matched_binding_id)
                 }
             }
         }
@@ -156,7 +163,7 @@ public machine custody_build_handoff(
                         consumption_commitment_digest: 0u64
                     },
                 _ -> {
-                    transition !custody.has_package_purpose {
+                    transition !custody.has_package_purpose || custody.package_purpose > 1u8 {
                         true ->
                             HandoffBuildResult {
                                 status: CUSTODY_ERR_NO_CHECKED_PURPOSE,
