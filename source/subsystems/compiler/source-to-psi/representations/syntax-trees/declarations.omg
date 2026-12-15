@@ -19,6 +19,14 @@ public data MultiplicityAssertion [copy] {
     case Asserted(multiplicity: u8);
 }
 
+// A trait relation owns an ordered span of mathematical parameters.
+// Each parameter points to an ordinary domain. The result is a type
+// reference and the enclosing generic binder supplies the relation name.
+public data PropositionParameterSignature [copy] {
+    parameters: |spans|::PageHandleSpan;
+    result: |spans|::PageHandle;
+}
+
 // item::TypeParameterKind and parameters::ParsedGenericParameters. The
 // two spans are file-local. A type annotation shares the file's type page.
 public data TypeParameterKind [copy] {
@@ -26,6 +34,7 @@ public data TypeParameterKind [copy] {
     case SomeType;
     case Const(type_reference: |spans|::PageHandle);
     case Value(type_reference: |spans|::PageHandle);
+    case Proposition(contract: PropositionParameterSignature);
     case InferredMachine;
 }
 

@@ -1,5 +1,6 @@
 // Source-backed ParseError. Keep the spelling in the input until rendering.
 use {stage01_parameters_and_properties}/requirements.omg;
+use {stage01_parameters_and_properties}/relation_families.omg as families;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_parameters_and_properties}/properties.omg as props;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -24,6 +25,7 @@ use {stage01_parameters_and_properties}/callable.omg;
 
 use {psi_tokens}/punctuation.omg as punct;
 use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
 use {syntax_trees_text}/relocation.omg as spans;
 
 public data MathError [copy] {
@@ -79,6 +81,7 @@ public data ConformanceError [copy] {
 }
 
 public data TraitError [copy] {
+    case RetiredPropositionContract;
     case RefinementParents;
     case RefinementHeader;
     case RefinementRequirement;
@@ -231,6 +234,20 @@ public machine fact_result(
     }
 }
 
+public machine annotation_error(
+    stream: @|tokens|::CompactTokenStream,
+    site: |input|::ParserCursor,
+    error: |annotations|::Error
+) -> ParseError {
+    transition error {
+        |annotations|::Error::Expected { code } -> token(stream, site, code),
+        |annotations|::Error::Expression { issue } -> expression_error(stream, site, issue),
+        |annotations|::Error::Type { issue } -> type_error(stream, site, issue),
+        |annotations|::Error::Arrow -> mathematical_error(stream, site, MathError::Arrow),
+        |annotations|::Error::Comma -> mathematical_error(stream, site, MathError::Comma)
+    }
+}
+
 public machine generic_error(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -238,6 +255,7 @@ public machine generic_error(
 ) -> ParseError {
     match error {
         |generics|::Error::Identifier { refusal } -> identifier(refusal),
+        |generics|::Error::Annotation { issue } -> annotation_error(stream, cursor, issue),
         |generics|::Error::Type { issue } -> type_error(stream, cursor, issue),
         |generics|::Error::Property { issue } -> data_error(stream, cursor, DataError::Property { property_error: issue }),
         |generics|::Error::Binder { issue } -> here(stream, cursor, Reason::Generic { issue: issue })
@@ -751,6 +769,22 @@ machine generic_message(
         |generics|::Issue::LateLifetime -> |src|::append_bytes(out, 0, "lifetime parameters precede type, const, and machine parameters"),
         |generics|::Issue::SomeOutsideData -> |src|::append_bytes(out, 0, "a `some` type binder belongs to a data declaration"),
         |generics|::Issue::MachineBounds -> |src|::append_bytes(out, 0, "a static callable parameter takes its contract as its type, not property brackets"),
+        |generics|::Issue::Relation { name, issue as relation } -> {
+            let prefix: @[u8] = match relation in |families|::Issue::NoDomain {
+                true -> "`",
+                false -> "relation family `"
+            };
+            let first: u64 = append_name(source, name, |src|::append_bytes(out, 0, prefix), out);
+            transition relation {
+                |families|::Issue::Domain -> |src|::append_bytes(out, first, "` takes ordinary types as its domains, not functions or applied families"),
+                |families|::Issue::ResultSort -> |src|::append_bytes(out, first, "` must end in its result sort, like `C -> C -> |proof|::Type`"),
+                |families|::Issue::NoDomain -> {
+                    let next: u64 = |src|::append_bytes(out, first, ": ...` in a trait declares a relation family, which needs at least one domain, like `");
+                    let end: u64 = append_name(source, name, next, out);
+                    |src|::append_bytes(out, end, ": C -> C -> |proof|::Type`")
+                }
+            }
+        },
         |generics|::Issue::RetiredProposition ->
             |src|::append_bytes(
                 out,
@@ -1172,6 +1206,12 @@ public machine error_message(
         },
         Reason::Trait { issue } -> {
             transition issue {
+                TraitError::RetiredPropositionContract ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "`requires proposition Relation(...);` was removed; declare the relation as a parameter such as `<C, R: C -> C -> |proof|::Type>`"
+                    ),
                 TraitError::RefinementParents ->
                     |src|::append_bytes(out, 0, "a transparent refinement declares its base with `= Base`; the `:` parent list belongs to ordinary traits"),
                 TraitError::RefinementHeader ->

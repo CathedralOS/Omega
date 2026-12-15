@@ -3524,6 +3524,7 @@ machine push_generic_parameters_to_scope(
                         run_type_ref_work(source_text, type_reference, syntax_tables, gen, lexical, work_stack, target_unit);
                         |binder_roles|::classify_binder_role(|binder_roles|::PARAM_KIND_VALUE, false)
                     },
+                    |syntax_decl|::TypeParameterKind::Proposition { .. } -> |binder_roles|::classify_binder_role(|binder_roles|::PARAM_KIND_PROPOSITION, false),
                     |syntax_decl|::TypeParameterKind::InferredMachine -> |binder_roles|::classify_binder_role(|binder_roles|::PARAM_KIND_MACHINE, false)
                 };
                 let binding_kind: u8 = match role == |binder_roles|::BINDER_ROLE_TYPE {

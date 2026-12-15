@@ -1,0 +1,115 @@
+// parameters/generics.rs::relation_family_signature. The mathematical
+// reader has already reduced the right-associated arrow. Validate each
+// domain as it becomes a parameter and retain the ordinary result sort.
+use {omega_source}/source.omg as src;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/mathematics.omg as math;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as spans;
+
+public data Issue [copy] {
+    case NoDomain;
+    case Domain;
+    case ResultSort;
+}
+
+public data Result [copy] {
+    case Parsed(contract: |decl|::PropositionParameterSignature);
+    case Refused(issue: Issue);
+    case Incomplete;
+}
+
+public machine relation_family_signature(
+    source: @[u8],
+    name: |ids|::Identifier,
+    family: |spans|::PageHandle,
+    page: @mutable |math|::Page,
+    names: @mutable |ids|::IdentifierTextArena
+) -> Result {
+    let first: u32 = page.used.parameters;
+    let fuel: u64 = page.used.types as u64;
+    domains(source, name, family, page, names, first, fuel)
+
+    machine domains(
+        source: @[u8],
+        name: |ids|::Identifier,
+        current: |spans|::PageHandle,
+        page: @mutable |math|::Page,
+        names: @mutable |ids|::IdentifierTextArena,
+        first: u32,
+        remaining: u64
+    ) -> Result
+        terminates by remaining
+    {
+        let slot: u64 = current.arena_index as u64;
+        let count: u32 = page.used.parameters;
+        transition remaining > 0 && slot > 0 && slot <= (page.used.types as u64) && slot <= page.types.length && first <= count {
+            false -> Result::Incomplete,
+            true -> {
+                transition page.types[slot - 1] {
+                    |math|::TypeNode::Application { .. } -> Result::Refused { issue: Issue::ResultSort },
+                    |math|::TypeNode::Ordinary { reference } -> {
+                        transition count == first {
+                            true -> Result::Refused { issue: Issue::NoDomain },
+                            false ->
+                                Result::Parsed {
+                                    contract: |decl|::PropositionParameterSignature {
+                                        parameters: |spans|::page_handle_span(first, count, current.generation),
+                                        result: reference
+                                    }
+                                }
+                        }
+                    },
+                    |math|::TypeNode::Arrow { binder, domain, codomain } -> {
+                        let index: u64 = domain.arena_index as u64;
+                        transition {
+                            index == 0 || index >(page.used.types as u64) || index > page.types.length -> Result::Incomplete,
+                            !(page.types[index - 1] in |math|::TypeNode::Ordinary) -> Result::Refused { issue: Issue::Domain },
+                            (count as u64) >= page.parameters.length -> Result::Incomplete,
+                            _ -> {
+                                let member: |ids|::Identifier = match binder.kind == |ids|::IDENT_KIND_MISSING {
+                                    true -> positional_name(source, names, name, (count - first) as u64),
+                                    false -> binder
+                                };
+                                transition member.kind == |ids|::IDENT_KIND_MISSING {
+                                    true -> Result::Incomplete,
+                                    false -> {
+                                        page.parameters[count as u64] = |math|::Parameter { name: member, erased: false, annotation: domain };
+                                        page.used.parameters = count + 1u32;
+                                        domains(source, name, codomain, page, names, first, remaining - 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// As in Rust, an unnamed domain gets R#0, R#1, ... at the relation's span.
+machine positional_name(
+    source: @[u8],
+    names: @mutable |ids|::IdentifierTextArena,
+    name: |ids|::Identifier,
+    position: u64
+) -> |ids|::Identifier {
+    let start: u64 = name.source_span.span.start;
+    let end: u64 = name.source_span.span.end;
+    mutable text: [u8; |ids|::IDENT_TEXT_CAP];
+    mutable suffix: [u8; 21];
+    suffix[0] = 35u8;
+    let length: u64 = |src|::append_u64_decimal(@mutable suffix[..], 1, position);
+    transition start < end && end <= source.length && length <= suffix.length && length <= text.length && end - start <= text.length - length {
+        false -> |ids|::ident_missing(),
+        true -> {
+            let base: u64 = |src|::append_bytes(@mutable text[..], 0, @source[start..end]);
+            let written: u64 = |src|::append_bytes(@mutable text[..], base, @suffix[..length]);
+            transition written <= text.length {
+                true -> |ids|::ident_new_owned(names, @text[..written], name.source_span),
+                false -> |ids|::ident_missing()
+            }
+        }
+    }
+}
