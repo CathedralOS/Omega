@@ -387,7 +387,36 @@ public machine compute_protected_live_out_csr(
         && block_count <= live_out_out.length
 {
     seed_masks(block_count, edge_arg_masks, live_in_scratch, live_out_out, 0u64);
-    run_rounds(block_count, succ_offsets, succ_targets, block_param_masks, use_before_def_masks, def_masks, live_in_scratch, live_out_out, block_count + 1u64);
+    run_rounds(
+        block_count,
+        succ_offsets,
+        succ_targets,
+        block_param_masks,
+        use_before_def_masks,
+        def_masks,
+        live_in_scratch,
+        live_out_out,
+        block_count * 128u64 + 1u64
+    );
+
+    machine fill_all_ones(
+        block_count: u64,
+        live_in_scratch: @mutable [u64],
+        live_out_out: @mutable [u64],
+        block_index: u64
+    )
+        requires block_count <= live_in_scratch.length && block_count <= live_out_out.length && block_index <= block_count
+        terminates by block_count - block_index
+    {
+        transition block_index < block_count {
+            false -> {},
+            true -> {
+                live_in_scratch[block_index] = 18446744073709551615u64;
+                live_out_out[block_index] = 18446744073709551615u64;
+                fill_all_ones(block_count, live_in_scratch, live_out_out, block_index + 1u64)
+            }
+        }
+    }
 
     machine seed_masks(
         block_count: u64,
@@ -526,7 +555,7 @@ public machine compute_protected_live_out_csr(
         terminates by rounds_left
     {
         transition rounds_left == 0u64 {
-            true -> {},
+            true -> fill_all_ones(block_count, live_in_scratch, live_out_out, 0u64),
             false -> {
                 let changed: bool = sweep_blocks_reverse(
                     block_count,

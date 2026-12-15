@@ -139,6 +139,17 @@ machine is_pure_provenance_inst(
     inst.provenance_ops_mask == 0u64 && inst.provenance_work_units == 0u64 && !inst.has_obligations && !inst.has_edges
 }
 
+machine slot_fits_tracked(
+    slot: SlotLayout
+) -> bool {
+    slot.size_bytes > 0u64 && slot.base_byte <= MAX_TRACKED_BYTES && slot.size_bytes <= MAX_TRACKED_BYTES - slot.base_byte
+}
+
+machine all_live_gen_kill(
+) -> BlockGenKill {
+    BlockGenKill { gen_mask: 18446744073709551615u64, not_kill_mask: 0u64 }
+}
+
 machine apply_inst_to_gen_kill(
     inst: StoreCleanInstruction,
     slots: @[SlotLayout],
@@ -149,23 +160,27 @@ machine apply_inst_to_gen_kill(
             match inst.slot_index < slots.length {
                 true -> {
                     let slot: SlotLayout = slots[inst.slot_index];
-                    match inst.byte_offset <= slot.size_bytes && inst.byte_width <= slot.size_bytes - inst.byte_offset {
-                        true -> {
-                            let mask: u64 = slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width);
-                            let inv: u64 = invert_u64(mask);
-                            BlockGenKill {
-                                gen_mask: state.gen_mask & inv,
-                                not_kill_mask: state.not_kill_mask & inv
+                    match slot_fits_tracked(slot) {
+                        false -> all_live_gen_kill(),
+                        true ->
+                            match inst.byte_offset <= slot.size_bytes && inst.byte_width <= slot.size_bytes - inst.byte_offset {
+                                true -> {
+                                    let mask: u64 = slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width);
+                                    let inv: u64 = invert_u64(mask);
+                                    BlockGenKill {
+                                        gen_mask: state.gen_mask & inv,
+                                        not_kill_mask: state.not_kill_mask & inv
+                                    }
+                                },
+                                false -> {
+                                    let full_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
+                                    let inv: u64 = invert_u64(full_mask);
+                                    BlockGenKill {
+                                        gen_mask: state.gen_mask | full_mask,
+                                        not_kill_mask: state.not_kill_mask & inv
+                                    }
+                                }
                             }
-                        },
-                        false -> {
-                            let full_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
-                            let inv: u64 = invert_u64(full_mask);
-                            BlockGenKill {
-                                gen_mask: state.gen_mask | full_mask,
-                                not_kill_mask: state.not_kill_mask & inv
-                            }
-                        }
                     }
                 },
                 false -> state
@@ -177,17 +192,22 @@ machine apply_inst_to_gen_kill(
                     match inst.slot_index < slots.length {
                         true -> {
                             let slot: SlotLayout = slots[inst.slot_index];
-                            let mask: u64 = match inst.byte_offset <= slot.size_bytes && inst.byte_width <= slot.size_bytes - inst.byte_offset {
-                                true -> slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width),
-                                false -> byte_range_mask(slot.base_byte, slot.size_bytes)
-                            };
-                            let inv: u64 = invert_u64(mask);
-                            BlockGenKill {
-                                gen_mask: state.gen_mask | mask,
-                                not_kill_mask: state.not_kill_mask & inv
+                            match slot_fits_tracked(slot) {
+                                false -> all_live_gen_kill(),
+                                true -> {
+                                    let mask: u64 = match inst.byte_offset <= slot.size_bytes && inst.byte_width <= slot.size_bytes - inst.byte_offset {
+                                        true -> slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width),
+                                        false -> byte_range_mask(slot.base_byte, slot.size_bytes)
+                                    };
+                                    let inv: u64 = invert_u64(mask);
+                                    BlockGenKill {
+                                        gen_mask: state.gen_mask | mask,
+                                        not_kill_mask: state.not_kill_mask & inv
+                                    }
+                                }
                             }
                         },
-                        false -> state
+                        false -> all_live_gen_kill()
                     }
                 },
                 false -> {
@@ -196,16 +216,27 @@ machine apply_inst_to_gen_kill(
                             let after_write: BlockGenKill = match inst.slot_index < slots.length {
                                 true -> {
                                     let out_slot: SlotLayout = slots[inst.slot_index];
-                                    match inst.byte_offset <= out_slot.size_bytes && inst.byte_width <= out_slot.size_bytes - inst.byte_offset {
-                                        true -> {
-                                            let wmask: u64 = slot_byte_range_mask(out_slot.base_byte, inst.byte_offset, inst.byte_width);
-                                            let winv: u64 = invert_u64(wmask);
-                                            BlockGenKill {
-                                                gen_mask: state.gen_mask & winv,
-                                                not_kill_mask: state.not_kill_mask & winv
+                                    match slot_fits_tracked(out_slot) {
+                                        false -> all_live_gen_kill(),
+                                        true ->
+                                            match inst.byte_offset <= out_slot.size_bytes && inst.byte_width <= out_slot.size_bytes - inst.byte_offset {
+                                                true -> {
+                                                    let wmask: u64 = slot_byte_range_mask(out_slot.base_byte, inst.byte_offset, inst.byte_width);
+                                                    let winv: u64 = invert_u64(wmask);
+                                                    BlockGenKill {
+                                                        gen_mask: state.gen_mask & winv,
+                                                        not_kill_mask: state.not_kill_mask & winv
+                                                    }
+                                                },
+                                                false -> {
+                                                    let full_mask: u64 = byte_range_mask(out_slot.base_byte, out_slot.size_bytes);
+                                                    let inv: u64 = invert_u64(full_mask);
+                                                    BlockGenKill {
+                                                        gen_mask: state.gen_mask | full_mask,
+                                                        not_kill_mask: state.not_kill_mask & inv
+                                                    }
+                                                }
                                             }
-                                        },
-                                        false -> state
                                     }
                                 },
                                 false -> state
@@ -213,17 +244,22 @@ machine apply_inst_to_gen_kill(
                             match inst.read_slot_index < slots.length {
                                 true -> {
                                     let in_slot: SlotLayout = slots[inst.read_slot_index];
-                                    let rmask: u64 = match inst.read_byte_offset <= in_slot.size_bytes && inst.read_byte_width <= in_slot.size_bytes - inst.read_byte_offset {
-                                        true -> slot_byte_range_mask(in_slot.base_byte, inst.read_byte_offset, inst.read_byte_width),
-                                        false -> byte_range_mask(in_slot.base_byte, in_slot.size_bytes)
-                                    };
-                                    let rinv: u64 = invert_u64(rmask);
-                                    BlockGenKill {
-                                        gen_mask: after_write.gen_mask | rmask,
-                                        not_kill_mask: after_write.not_kill_mask & rinv
+                                    match slot_fits_tracked(in_slot) {
+                                        false -> all_live_gen_kill(),
+                                        true -> {
+                                            let rmask: u64 = match inst.read_byte_offset <= in_slot.size_bytes && inst.read_byte_width <= in_slot.size_bytes - inst.read_byte_offset {
+                                                true -> slot_byte_range_mask(in_slot.base_byte, inst.read_byte_offset, inst.read_byte_width),
+                                                false -> byte_range_mask(in_slot.base_byte, in_slot.size_bytes)
+                                            };
+                                            let rinv: u64 = invert_u64(rmask);
+                                            BlockGenKill {
+                                                gen_mask: after_write.gen_mask | rmask,
+                                                not_kill_mask: after_write.not_kill_mask & rinv
+                                            }
+                                        }
                                     }
                                 },
-                                false -> after_write
+                                false -> all_live_gen_kill()
                             }
                         },
                         false -> {
@@ -233,14 +269,19 @@ machine apply_inst_to_gen_kill(
                                     match inst.kind_tag == INST_OPAQUE_SLOT_USE && inst.slot_index < slots.length {
                                         true -> {
                                             let slot: SlotLayout = slots[inst.slot_index];
-                                            let full_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
-                                            let inv: u64 = invert_u64(full_mask);
-                                            BlockGenKill {
-                                                gen_mask: state.gen_mask | full_mask,
-                                                not_kill_mask: state.not_kill_mask & inv
+                                            match slot_fits_tracked(slot) {
+                                                false -> all_live_gen_kill(),
+                                                true -> {
+                                                    let full_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
+                                                    let inv: u64 = invert_u64(full_mask);
+                                                    BlockGenKill {
+                                                        gen_mask: state.gen_mask | full_mask,
+                                                        not_kill_mask: state.not_kill_mask & inv
+                                                    }
+                                                }
                                             }
                                         },
-                                        false -> BlockGenKill { gen_mask: 18446744073709551615u64, not_kill_mask: 0u64 }
+                                        false -> all_live_gen_kill()
                                     }
                             }
                         }
@@ -579,7 +620,7 @@ public machine solve_dead_local_store_liveness_worklist(
     mutable worklist: [u64; 8];
     mutable in_worklist: [bool; 8];
     seed_liveness_worklist(block_count, 0u64, @mutable worklist[..], @mutable in_worklist[..]);
-    let step_budget: u64 = block_count * 65u64;
+    let step_budget: u64 = block_count + block_count * block_count * 64u64;
     drain_dead_store_liveness_worklist(
         function,
         summaries,
@@ -721,7 +762,7 @@ public machine solve_protected_vreg_liveness_worklist_with_scratch(
             fill_u64_prefix(pred_masks_scratch, 0u64, block_count, 0u64);
             build_array_predecessor_masks(successor_masks, block_count, 0u64, pred_masks_scratch);
             seed_liveness_worklist(block_count, 0u64, worklist_scratch, in_worklist_scratch);
-            let step_budget: u64 = block_count * 65u64;
+            let step_budget: u64 = block_count + block_count * block_count * 64u64;
             drain_protected_liveness_worklist(
                 successor_masks,
                 pred_masks_scratch,
@@ -957,10 +998,15 @@ machine tracked_slots_disjoint(
         false -> true,
         true -> {
             let slot: SlotLayout = function.slots[slot_index];
-            let slot_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
-            match (seen_mask & slot_mask) != 0u64 {
-                true -> false,
-                false -> tracked_slots_disjoint(function, slot_count, slot_index + 1u64, seen_mask | slot_mask)
+            match slot_fits_tracked(slot) {
+                false -> false,
+                true -> {
+                    let slot_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
+                    match (seen_mask & slot_mask) != 0u64 {
+                        true -> false,
+                        false -> tracked_slots_disjoint(function, slot_count, slot_index + 1u64, seen_mask | slot_mask)
+                    }
+                }
             }
         }
     }
