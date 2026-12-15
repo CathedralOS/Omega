@@ -6,6 +6,126 @@ use crate::source_state::trait_definition::AppliedTraitScope;
 use diagnostics::{RefusalKind, ResolutionRefusalKind, TypingRefusalKind};
 
 #[test]
+fn pinned_call_lifetimes_keep_statement_and_expression_operands_in_order() {
+    let resolved = crate::resolve_fixture(
+        "machine consume<'storage, 'view, Value>() {}
+         machine read<'storage, 'view, Value>() -> u32 { 1u32 }
+         machine inspect<'input, 'output>() -> u32 {
+             consume::<'output, 'input, u32>();
+             read::<'input, 'output, u32>()
+         }",
+    );
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let table = &typed.expression_table;
+    let owner = typed.realized_machine_named("inspect").unwrap().symbol;
+    for (name, arguments) in [
+        ("consume", ["output", "input"]),
+        ("read", ["input", "output"]),
+    ] {
+        let declaration = typed.realized_machine_named(name).unwrap().symbol;
+        let (handle, application) = table
+            .static_machine_applications()
+            .find(|(_, row)| row.lifetime_binding_declaration == declaration)
+            .unwrap();
+        assert_eq!(application.lexical_owner, owner);
+        assert_eq!(table.static_machine_application_arguments(handle).len(), 1);
+        let bindings = table.static_machine_application_lifetimes(handle);
+        assert_eq!(bindings.len(), 2);
+        assert_eq!(bindings[0].parameter.as_str(), "storage");
+        assert_eq!(bindings[1].parameter.as_str(), "view");
+        assert_eq!(bindings[0].argument.as_str(), arguments[0]);
+        assert_eq!(bindings[1].argument.as_str(), arguments[1]);
+    }
+}
+
+#[test]
+fn pinned_call_lifetimes_require_a_state_parent() {
+    use crate::source_resolved::name::DiagnosticName;
+    use crate::source_state::{TypedTrees, references::StaticArgumentCall, statement::TableCall};
+    use symbols::{SymbolHandle, SymbolKind, SymbolNameRef};
+
+    let mut symbols = crate::source_symbols::SymbolTableBuilder::default();
+    let state = symbols.insert_root(SymbolKind::State, SymbolNameRef::Static("read"));
+    let resolved = crate::source_resolved::SymbolResolvedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let mut typed = TypedTrees::default();
+    let call = TableCall {
+        target_symbol: state,
+        ..Default::default()
+    };
+    let error = crate::signatures::lexical_context::pin_call_lifetimes(
+        Some(&resolved),
+        &mut typed,
+        SymbolHandle::invalid(),
+        StaticArgumentCall::Statement(&call),
+        &[DiagnosticName::generated_static("input")],
+    )
+    .expect_err("a state needs a declaring machine");
+    assert!(error.message.contains("declared target"));
+    assert_eq!(
+        typed.expression_table.static_machine_applications().count(),
+        0
+    );
+}
+
+#[test]
+fn pinned_call_lifetimes_refuse_invalid_targets_and_arity_before_retaining_operands() {
+    use crate::signatures::lexical_context::pin_expression_lifetimes;
+    use crate::source_resolved::name::DiagnosticName;
+    use crate::source_state::expression::{
+        ExpressionNode, StaticMachineArgument, TableCallExpression,
+    };
+
+    let resolved = crate::resolve_fixture("machine read<'storage, 'view, Value>() {}");
+    let mut typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let declaration = typed.realized_machine_named("read").unwrap().symbol;
+    let written = [DiagnosticName::generated_static("input")];
+    let initial_count = typed.expression_table.static_machine_applications().count();
+    for (target_symbol, reason) in [
+        (symbols::SymbolHandle::invalid(), "declared target"),
+        (declaration, "argument count"),
+    ] {
+        let call = TableCallExpression {
+            target_symbol,
+            machine_arguments: Box::new([StaticMachineArgument::default()]),
+            ..Default::default()
+        };
+        let expression = typed
+            .expression_table
+            .insert(ExpressionNode::Call(Box::new(call)));
+        let error = pin_expression_lifetimes(
+            Some(&resolved),
+            &mut typed,
+            declaration,
+            expression,
+            &written,
+        )
+        .expect_err("invalid explicit lifetime group");
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::InvalidLifetimeArgument
+            ))
+        );
+        assert!(error.message.contains(reason));
+        assert_eq!(
+            typed.expression_table.static_machine_applications().count(),
+            initial_count
+        );
+        assert!(
+            !typed
+                .expression_table
+                .call_node(expression)
+                .unwrap()
+                .authored_machine_application
+                .is_valid()
+        );
+    }
+}
+
+#[test]
 fn nested_machine_bindings_keep_their_owners_across_deep_lexical_chains() {
     let resolved = crate::resolve_fixture(
         "machine outer<Source>() {
