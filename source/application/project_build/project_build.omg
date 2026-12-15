@@ -475,6 +475,7 @@ public data BuildInputResult [copy] {
 public machine evaluate_build(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
+    arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -506,7 +507,7 @@ public machine evaluate_build(
                     transition typed in |typing|::ModuleResult::Complete {
                         false -> BuildInputResult::Typing { result: typed },
                         true -> {
-                            prepare_selected(plan, inputs, frontend_workspace, publication, artifact, runtime)
+                            prepare_selected(plan, arguments, inputs, frontend_workspace, publication, artifact, runtime)
                         }
                     }
                 }
@@ -517,6 +518,7 @@ public machine evaluate_build(
 
 machine prepare_selected(
     plan: @|planner|::SelectedStage,
+    arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -563,7 +565,7 @@ machine prepare_selected(
                         @mutable frontend_workspace.lowered
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
-                        true -> check_selected(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact, runtime),
+                        true -> check_selected(entry.symbol_id, arguments, @inputs.entry_binding, frontend_workspace, publication, artifact, runtime),
                         false -> BuildInputResult::Lowering { result: lowered }
                     }
                 },
@@ -575,6 +577,7 @@ machine prepare_selected(
 
 machine check_selected(
     symbol: u64,
+    arguments: @|capture|::BuildArguments,
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -618,7 +621,7 @@ machine check_selected(
                                         |frontend|::BuildPublication::Refused { status } -> BuildInputResult::PublicationRefused { status: status },
                                         |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
                                             BuildInputResult::Activation {
-                                                result: |activation|::start(artifact, written, fingerprint, machine_id, runtime)
+                                                result: |activation|::start(artifact, written, fingerprint, machine_id, arguments, runtime)
                                             }
                                     }
                                 }
@@ -883,6 +886,7 @@ public machine plan_target(
     project: @mutable Project,
     display_path: @[u8],
     logical_path: @[u8],
+    arguments: @|capture|::BuildArguments,
     directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
 ) -> bool
@@ -913,6 +917,7 @@ public machine plan_target(
             let outcome: BuildInputResult = evaluate_build(
                 @plan,
                 logical_path,
+                arguments,
                 @mutable project.build_inputs,
                 @mutable project.workspace,
                 @mutable project.emission.publication,

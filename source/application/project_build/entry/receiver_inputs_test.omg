@@ -182,14 +182,13 @@ machine invoke(
     buffers: @mutable Buffers,
     published: |publish|::CanonicalPublishResult,
     selected: u64,
-    tokens: @[@[u8]]
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8]
 ) -> |receiver|::Invocation
     terminates?
     crashes? Trap
 {
     let size: u64 = published.written;
-    mutable spans: [|views|::FieldSpan; 4];
-    mutable bytes: [u8; 32];
     transition size <= buffers.artifact.length {
         false -> {
             crash Trap;
@@ -199,9 +198,8 @@ machine invoke(
                 @buffers.artifact[..size],
                 published.fingerprint,
                 selected,
-                tokens,
-                @mutable spans[..],
-                @mutable bytes[..],
+                spans,
+                bytes,
                 10000,
                 @mutable buffers.identities[..],
                 @mutable buffers.declarations[..],
@@ -220,8 +218,12 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     crashes? Trap
 {
     let published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
-    let tokens: [@[u8]; 3] = ["--verbose", "", "--verbose"];
-    match invoke(buffers, published, 1, @tokens[..]) {
+    let spans: [|views|::FieldSpan; 3] = [
+        |views|::FieldSpan { offset: 0, length: 9 },
+        |views|::FieldSpan { offset: 9, length: 0 },
+        |views|::FieldSpan { offset: 9, length: 9 }
+    ];
+    match invoke(buffers, published, 1, @spans[..], "--verbose--verbose") {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof } -> {
             check(receiver_type == 4 && root_id != 0);
             match proof {
@@ -241,7 +243,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
             crash Trap;
         }
     };
-    match invoke(buffers, published, 1, @tokens[..0]) {
+    match invoke(buffers, published, 1, @spans[..0], "") {
         |receiver|::Invocation::Completed { root_id,.. } -> {
             check(root_id != 0);
             check(buffers.vm.byte_field_count == 1 && buffers.vm.byte_fields[0].binding.len == 0 && buffers.vm.byte_arena_used == 0);
@@ -292,23 +294,26 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
     crashes? Trap
 {
     mutable published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
-    let tokens: [@[u8]; 2] = ["valid", "bad\0token"];
-    check(invoke(buffers, published, 2, @tokens[..1]) in |receiver|::Invocation::InvalidPublication);
-    match invoke(buffers, published, 1, @tokens[..]) {
+    let spans: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0, length: 5 },
+        |views|::FieldSpan { offset: 5, length: 9 }
+    ];
+    check(invoke(buffers, published, 2, @spans[..1], "valid") in |receiver|::Invocation::InvalidPublication);
+    match invoke(buffers, published, 1, @spans[..], "validbad\0token") {
         |receiver|::Invocation::InvalidArgument { index } -> check(index == 1),
         _ -> {
             crash Trap;
         }
     };
     published.fingerprint[0] = published.fingerprint[0] ^ 1u8;
-    match invoke(buffers, published, 1, @tokens[..1]) {
+    match invoke(buffers, published, 1, @spans[..1], "valid") {
         |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::ManifestMismatch),
         _ -> {
             crash Trap;
         }
     };
     published = program(buffers, |tags|::ACCESS_SHARED_BORROW);
-    match invoke(buffers, published, 1, @tokens[..1]) {
+    match invoke(buffers, published, 1, @spans[..1], "valid") {
         |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::Malformed),
         _ -> {
             crash Trap;

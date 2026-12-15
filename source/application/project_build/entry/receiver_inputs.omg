@@ -103,14 +103,13 @@ machine initial_contents(
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
     receiver: u64,
-    tokens: @[@[u8]],
-    spans: @mutable [|views|::FieldSpan],
-    bytes: @mutable [u8],
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
     initial: @mutable InitialRecord
 ) -> |arguments|::InitialValues {
     transition |policy|::default_proof_policy_override(semantic, identities, types, receiver) {
         |policy|::ProofPolicyOverride::Invalid -> |arguments|::InitialValues::InvalidReceiver,
-        |policy|::ProofPolicyOverride::Absent -> sequence(semantic, identities, types, receiver, tokens, spans, bytes),
+        |policy|::ProofPolicyOverride::Absent -> sequence(semantic, identities, types, receiver, spans, bytes),
         |policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, leaf_identity, value } -> {
             let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, parent_identity as u64);
             initial.proof_path = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, leaf_identity as u64);
@@ -121,7 +120,7 @@ machine initial_contents(
                 field_id: field_id,
                 value: |values|::u64_val(value)
             };
-            sequence(semantic, identities, types, receiver, tokens, spans, bytes)
+            sequence(semantic, identities, types, receiver, spans, bytes)
         }
     }
 
@@ -131,11 +130,10 @@ machine initial_contents(
         names: @[|prefix|::IdentitySlot],
         rows: @[|records|::StructuralRow],
         owner: u64,
-        args: @[@[u8]],
-        elements: @mutable [|views|::FieldSpan],
-        backing: @mutable [u8]
+        elements: @[|views|::FieldSpan],
+        backing: @[u8]
     ) -> |arguments|::InitialValues {
-        let retained: |arguments|::InitialValues = |arguments|::initial_values(source, names, rows, owner, args, elements, backing);
+        let retained: |arguments|::InitialValues = |arguments|::retained_values(source, names, rows, owner, elements, backing);
         transition retained {
             |arguments|::InitialValues::Absent ->
                 match |records|::find_field(source, names, rows, owner, "arguments") {
@@ -158,9 +156,8 @@ public machine invoke_compiled_build(
     artifact: @[u8],
     fingerprint: [u8; 32],
     selected: u64,
-    tokens: @[@[u8]],
-    spans: @mutable [|views|::FieldSpan],
-    bytes: @mutable [u8],
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
@@ -193,7 +190,6 @@ public machine invoke_compiled_build(
                         @identities[..names],
                         @tables.structural_types[..types],
                         receiver,
-                        tokens,
                         spans,
                         bytes,
                         @mutable initial
@@ -205,8 +201,7 @@ public machine invoke_compiled_build(
                         |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
                             initial.fields.sequence_field_id = field_id;
                             transition {
-                                receiver == 0 || argument_index != 0 || length != tokens.length -> Invocation::InvalidReceiver,
-                                length > spans.length || byte_count > bytes.length -> Invocation::Capacity,
+                                receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
                                 _ -> {
                                     let result: |engine|::RecordInvocation = |engine|::execute_record_with_contents(
                                         artifact,
@@ -214,8 +209,8 @@ public machine invoke_compiled_build(
                                         selected,
                                         receiver,
                                         initial.fields,
-                                        @spans[..length],
-                                        @bytes[..byte_count],
+                                        spans,
+                                        bytes,
                                         work_budget,
                                         identities,
                                         declaration_scratch,

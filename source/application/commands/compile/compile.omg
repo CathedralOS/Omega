@@ -377,7 +377,7 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(rows, batch, result, entry, path, request, project, @mutable failed, 0, 0);
+            let count: u64 = blocks? plan_targets(rows, batch, result, entry, path, request, @inputs.arguments, project, @mutable failed, 0, 0);
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
@@ -434,6 +434,7 @@ machine plan_targets(
     entry: @[u8],
     path: @[u8],
     request: |compile|::ProjectBuildRequest,
+    arguments: @|capture|::BuildArguments,
     project: @mutable |build|::Project,
     failed: @mutable [bool; 15],
     index: u64,
@@ -470,7 +471,7 @@ machine plan_targets(
                     match result {
                         |staged|::Preparation::Ready { root_end as _, name_start, end } ->
                             match project.loaded && name_start <= end && end <= path.length {
-                                true -> blocks? |build|::plan_target(project, entry, @path[name_start..end], @rows[index], request),
+                                true -> blocks? |build|::plan_target(project, entry, @path[name_start..end], arguments, @rows[index], request),
                                 false -> false
                             },
                         _ -> {
@@ -489,8 +490,8 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(rows, batch, result, entry, path, request, project, failed, index + 1, failures),
-                false -> blocks? plan_targets(rows, batch, result, entry, path, request, project, failed, index + 1, failures + 1)
+                true -> blocks? plan_targets(rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures),
+                false -> blocks? plan_targets(rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures + 1)
             }
         }
     }

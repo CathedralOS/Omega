@@ -5,7 +5,7 @@ use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
-use {wire}/record_views.omg as views;
+use arguments/build_inputs.omg as capture;
 
 // build/evaluation/activation/preparation.rs::INVOCATION_WORK.
 // The guest work allowance is independent of the Build that selects it.
@@ -24,25 +24,24 @@ public machine start(
     written: u64,
     fingerprint: [u8; 32],
     machine_id: u32,
+    arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace
 ) -> |receiver|::Invocation
     terminates?
 {
+    let count: u64 = arguments.cursor.count;
+    let used: u64 = arguments.cursor.used;
     transition {
         written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication,
+        count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
         _ -> {
-            // The hosted parser currently accepts commands without Build arguments.
-            let tokens: [@[u8]; 1] = [""];
-            mutable spans: [|views|::FieldSpan; 1];
-            mutable bytes: [u8; 1];
             workspace.vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
             |receiver|::invoke_compiled_build(
                 @artifact[..written],
                 fingerprint,
                 machine_id as u64,
-                @tokens[..0],
-                @mutable spans[..0],
-                @mutable bytes[..0],
+                @arguments.spans[..count],
+                @arguments.bytes[..used],
                 INVOCATION_WORK,
                 @mutable workspace.identities[..],
                 @mutable workspace.dec_scratch[..],
