@@ -331,8 +331,8 @@ public machine test_prelude_selects_only_admitted_build_sources()
     crashes? Trap
 {
     mutable selection: |sources|::SourceSelection;
-    mutable files: [|custody|::SourceFile; 10];
-    mutable pool: [u8; 131072];
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT];
+    mutable pool: [u8; 393216];
     files[0].origin = |custody|::SOURCE_ORIGIN_USER;
     files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     files[0].path = |custody|::TextSpan { start: 0, len: 9 };
@@ -348,8 +348,20 @@ public machine test_prelude_selects_only_admitted_build_sources()
     require_true(short_pool.units.status == |prelude|::PRELUDE_CAPACITY && short_rows.units.status == |prelude|::PRELUDE_CAPACITY);
     require_true(selection.flag_len == 1 && !selection.flags[1] && files[1].path.len == 0 && pool[27] == 0);
     let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 1, @mutable pool[..], 27, @mutable selection);
-    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 10 && prepared.byte_count > 27 && selection.flag_len == 10);
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 25 && prepared.byte_count > 27 && selection.flag_len == 25);
     require_true(|prelude|::prelude_selected(@prepared.units, @selection) && pool[0] == 98 && pool[26] == 125);
+    require_true(prepared.units.source_ids[12] == 13 && prepared.units.source_ids[13] == 14);
+    require_true(selection.flags[13] && selection.flags[14] && selection.flags[24]);
+    // The two hardware modules both export Feature. Reject a substituted
+    // body even if the path, source ID and supplier are unchanged.
+    let arm_source: |custody|::TextSpan = files[14].source;
+    files[14].source = files[13].source;
+    let replaced: |prelude|::PreludeSources = |prelude|::bind_prelude(decision, 0, @files[..], @pool[..]);
+    require_true(replaced.status == |prelude|::PRELUDE_INVALID_SOURCE && replaced.count == 0);
+    files[14].source = arm_source;
+    selection.flags[24] = false;
+    require_true(!|prelude|::prelude_selected(@prepared.units, @selection));
+    selection.flags[24] = true;
     selection.flags[1] = false;
     selection.flags[9] = false;
     let original: u8 = pool[42];
@@ -377,7 +389,7 @@ public machine test_prelude_selects_only_admitted_build_sources()
     require_true(wrong_scope.status == |prelude|::PRELUDE_INVALID_SOURCE);
     files[9].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     let saved_length: u64 = files[9].source.len;
-    files[9].source.len = 131073;
+    files[9].source.len = 393217;
     let truncated: |prelude|::PreludeSources = |prelude|::bind_prelude(decision, 0, @files[..], bytes);
     require_true(truncated.status == |prelude|::PRELUDE_INVALID_SOURCE);
     files[9].source.len = saved_length;
@@ -386,7 +398,7 @@ public machine test_prelude_selects_only_admitted_build_sources()
     require_true(unselected.status == |prelude|::PRELUDE_UNSELECTED && !selection.flags[9]);
     selection.flags[0] = true;
     let installed: |prelude|::PreludeSources = |prelude|::install_prelude(decision, 0, @files[..], bytes, @mutable selection);
-    require_true(installed.status == |prelude|::PRELUDE_OK && installed.count == 9 && installed.has_alias && installed.alias_source_id == 0);
+    require_true(installed.status == |prelude|::PRELUDE_OK && installed.count == 24 && installed.has_alias && installed.alias_source_id == 0);
     require_true(installed.source_ids[0] == 1 && installed.source_ids[1] == 2 && installed.source_ids[8] == 9);
     require_true(|prelude|::prelude_selected(@installed, @selection) && selection.flags[0]);
     selection.flags[2] = false;

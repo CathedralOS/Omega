@@ -149,8 +149,8 @@ public machine test_root_manifest_planner_wiring()
     let no_files: [|custody|::SourceFile; 0] = [];
     let missing: |prelude|::PreludeSources = |root_build|::select_build_sources(@validated_plan, @no_files[..], "", @mutable selection);
     require_true(missing.status == |prelude|::PRELUDE_INVALID_SOURCE && missing.count == 0);
-    mutable files: [|custody|::SourceFile; 10];
-    mutable pool: [u8; 131072];
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT];
+    mutable pool: [u8; 393216];
     files[0].origin = |custody|::SOURCE_ORIGIN_USER;
     files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     files[0].path = |custody|::TextSpan { start: 0, len: 9 };
@@ -168,8 +168,8 @@ public machine test_root_manifest_planner_wiring()
         27,
         @mutable selection
     );
-    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 10 && prepared.byte_count > 27);
-    require_true(prepared.units.count == 9 && selection.flag_len == 10 && |prelude|::prelude_selected(@prepared.units, @selection));
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 25 && prepared.byte_count > 27);
+    require_true(prepared.units.count == 24 && selection.flag_len == 25 && |prelude|::prelude_selected(@prepared.units, @selection));
 
     // Negative twin: unknown target fails closed through root facade.
     |root_build|::plan_manifest(@manifest, "pkg/build.omg", "unknown_arch", request, @mutable validated_plan);
