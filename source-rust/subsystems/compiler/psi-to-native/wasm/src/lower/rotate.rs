@@ -1,0 +1,479 @@
+//! Select integer rotates after local allocation, when wrapping policy
+//! helpers have concrete bodies. Keep any checked subtraction and its trap.
+use self::Instruction::*;
+use crate::wasm::codec::{BlockType, DefinedFunction, FuncType, Instruction, ValType};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Left,
+    Right,
+    Union,
+}
+
+#[derive(Clone, Copy)]
+struct Operation {
+    width: u32,
+    kind: Kind,
+}
+
+fn primitive(instruction: &Instruction) -> Option<Operation> {
+    let (width, kind) = match instruction {
+        I32Shl => (32, Kind::Left),
+        I32ShrU => (32, Kind::Right),
+        I32Or => (32, Kind::Union),
+        I64Shl => (64, Kind::Left),
+        I64ShrU => (64, Kind::Right),
+        I64Or => (64, Kind::Union),
+        _ => return None,
+    };
+    Some(Operation { width, kind })
+}
+
+// A policy helper must do exactly one operation on its two arguments.
+// The two input copies must occupy distinct scratch locals.
+fn helper(function: &DefinedFunction, signature: &FuncType) -> Option<Operation> {
+    let [
+        LocalGet(0),
+        LocalSet(left),
+        LocalGet(1),
+        LocalSet(right),
+        LocalGet(first),
+        LocalGet(second),
+        instruction,
+        LocalSet(result),
+        LocalGet(copy),
+        LocalSet(output),
+        LocalGet(returned),
+        Return,
+    ] = function.body.as_slice()
+    else {
+        return None;
+    };
+    let operation = primitive(instruction)?;
+    let value_type = if operation.width == 32 {
+        ValType::I32
+    } else {
+        ValType::I64
+    };
+    (signature.params == [value_type, value_type]
+        && signature.results == [value_type]
+        && *left >= 2
+        && *right >= 2
+        && left != right
+        && left == first
+        && right == second
+        && result == copy
+        && output == returned)
+        .then_some(operation)
+}
+
+struct Operations {
+    imported: u32,
+    helpers: Vec<Option<Operation>>,
+}
+
+impl Operations {
+    fn lookup(&self, instruction: &Instruction) -> Option<Operation> {
+        if let Call(index) = instruction {
+            return *self
+                .helpers
+                .get(index.checked_sub(self.imported)? as usize)?;
+        }
+        primitive(instruction)
+    }
+}
+
+// Compare a local together with the instruction that last defined it.
+// A missing definition denotes the value at entry to this straight-line span.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Value {
+    local: u32,
+    definition: usize,
+}
+
+fn value(body: &[Instruction], local: u32) -> Value {
+    let definition = body.iter().rposition(|instruction|
+        matches!(instruction, LocalSet(index) | LocalTee(index) if *index == local))
+        .map_or(0, |index| index + 1);
+    Value { local, definition }
+}
+
+fn origin(body: &[Instruction], mut current: Value) -> Value {
+    while let [prefix @ .., LocalGet(source), LocalSet(_)] = &body[..current.definition] {
+        current = value(prefix, *source);
+    }
+    current
+}
+
+fn literal(body: &[Instruction], current: Value) -> Option<i64> {
+    match &body[..origin(body, current).definition] {
+        [.., I32Const(number), LocalSet(_)] => Some(i64::from(*number)),
+        [.., I64Const(number), LocalSet(_)] => Some(*number),
+        _ => None,
+    }
+}
+
+// Wasm masks shift counts modulo the operand width. Subtracting from
+// that width gives the opposite rotation even for a zero residue, where
+// both shifts produce the same value and OR is idempotent.
+fn complementary(body: &[Instruction], width: u32, count: Value, other: Value) -> bool {
+    let limit = i64::from(width);
+    if let (Some(first), Some(second)) = (literal(body, count), literal(body, other)) {
+        return (1..limit).contains(&first) && second == limit - first;
+    }
+    let [
+        prefix @ ..,
+        LocalGet(base),
+        LocalGet(amount),
+        I32Sub | I64Sub,
+        LocalSet(_),
+    ] = &body[..origin(body, other).definition]
+    else {
+        return false;
+    };
+    literal(prefix, value(prefix, *base)) == Some(limit)
+        && origin(prefix, value(prefix, *amount)) == origin(body, count)
+}
+
+#[derive(Clone, Copy)]
+struct Shift {
+    start: usize,
+    source: Value,
+    count: Value,
+    kind: Kind,
+}
+
+fn shift(body: &[Instruction], result: u32, width: u32, operations: &Operations) -> Option<Shift> {
+    let [
+        prefix @ ..,
+        LocalGet(source),
+        LocalGet(count),
+        instruction,
+        LocalSet(_),
+    ] = &body[..value(body, result).definition]
+    else {
+        return None;
+    };
+    let operation = operations.lookup(instruction)?;
+    (operation.width == width && operation.kind != Kind::Union).then(|| Shift {
+        start: prefix.len(),
+        source: value(prefix, *source),
+        count: value(prefix, *count),
+        kind: operation.kind,
+    })
+}
+
+// No branches can enter the middle of a match. A checked arithmetic
+// guard has one continuing path and cannot modify locals on that path.
+fn straight_line(body: &[Instruction]) -> &[Instruction] {
+    let mut start = body.len();
+    // Bound the work per OR, allowing room for copies and a checked count.
+    let lower = start.saturating_sub(48);
+    while start > lower {
+        match &body[..start] {
+            [.., If(BlockType::Empty), Unreachable, End] => start -= 3,
+            [
+                ..,
+                Block(_)
+                | Loop(_)
+                | If(_)
+                | Else
+                | End
+                | Br(_)
+                | BrIf(_)
+                | BrTable { .. }
+                | Return
+                | ReturnCall(_)
+                | ReturnCallIndirect { .. }
+                | Unreachable,
+            ] => break,
+            _ => start -= 1,
+        }
+    }
+    &body[start..]
+}
+
+fn select(
+    body: &[Instruction],
+    width: u32,
+    first: u32,
+    second: u32,
+    operations: &Operations,
+) -> Option<(Shift, Shift, Instruction)> {
+    let left = shift(body, first, width, operations)?;
+    let right = shift(body, second, width, operations)?;
+    if left.kind == right.kind
+        || left.source != right.source
+        || value(body, left.source.local) != left.source
+    {
+        return None;
+    }
+    for (direct, other) in [(left, right), (right, left)] {
+        if value(body, direct.count.local) != direct.count
+            || !complementary(body, width, direct.count, other.count)
+        {
+            continue;
+        }
+        let instruction = match (width, direct.kind) {
+            (32, Kind::Left) => I32Rotl,
+            (32, Kind::Right) => I32Rotr,
+            (64, Kind::Left) => I64Rotl,
+            (64, Kind::Right) => I64Rotr,
+            _ => return None,
+        };
+        return Some((direct, other, instruction));
+    }
+    None
+}
+
+pub(super) fn select_rotates(functions: &mut [DefinedFunction], types: &[FuncType], imported: u32) {
+    let operations = Operations {
+        imported,
+        helpers: functions
+            .iter()
+            .map(|function| helper(function, &types[function.type_idx as usize]))
+            .collect(),
+    };
+    for function in functions {
+        let body = &mut function.body;
+        if !body.iter().any(|instruction| {
+            operations
+                .lookup(instruction)
+                .is_some_and(|operation| operation.kind == Kind::Union)
+        }) {
+            continue;
+        }
+        // Only erase shifts whose sole read is the matched OR. The
+        // straight-line check ensures each write reaches that read.
+        let mut reads =
+            vec![0usize; types[function.type_idx as usize].params.len() + function.locals.len()];
+        for instruction in body.iter() {
+            if let LocalGet(local) = instruction {
+                reads[*local as usize] += 1;
+            }
+        }
+        let mut removed = Vec::new();
+        for index in 2..body.len() {
+            let Some(Operation {
+                width,
+                kind: Kind::Union,
+            }) = operations.lookup(&body[index])
+            else {
+                continue;
+            };
+            let [LocalGet(first), LocalGet(second)] = body[index - 2..index] else {
+                continue;
+            };
+            if reads[first as usize] != 1 || reads[second as usize] != 1 {
+                continue;
+            }
+            let region = straight_line(&body[..index - 2]);
+            let Some((direct, other, instruction)) =
+                select(region, width, first, second, &operations)
+            else {
+                continue;
+            };
+            let offset = index - 2 - region.len();
+            for start in [offset + direct.start, offset + other.start] {
+                removed.extend(start..start + 4);
+            }
+            body[index - 2] = LocalGet(direct.source.local);
+            body[index - 1] = LocalGet(direct.count.local);
+            body[index] = instruction;
+        }
+        if !removed.is_empty() {
+            removed.sort_unstable();
+            let mut discard = removed.into_iter().peekable();
+            let mut index = 0;
+            body.retain(|_| {
+                let keep = discard.next_if_eq(&index).is_none();
+                index += 1;
+                keep
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn function(body: Vec<Instruction>, ty: ValType) -> DefinedFunction {
+        DefinedFunction {
+            type_idx: 0,
+            name: None,
+            locals: vec![ty; 8],
+            body,
+        }
+    }
+
+    fn signature(ty: ValType) -> FuncType {
+        FuncType {
+            params: vec![ty, ty],
+            results: vec![ty],
+        }
+    }
+
+    fn policy(instruction: Instruction) -> DefinedFunction {
+        function(
+            vec![
+                LocalGet(0),
+                LocalSet(2),
+                LocalGet(1),
+                LocalSet(3),
+                LocalGet(2),
+                LocalGet(3),
+                instruction,
+                LocalSet(4),
+                LocalGet(4),
+                LocalSet(5),
+                LocalGet(5),
+                Return,
+            ],
+            ValType::I64,
+        )
+    }
+
+    fn checked() -> Vec<DefinedFunction> {
+        vec![
+            policy(I64ShrU),
+            policy(I64Shl),
+            policy(I64Or),
+            function(
+                vec![
+                    LocalGet(1),
+                    LocalSet(2),
+                    LocalGet(0),
+                    LocalGet(2),
+                    Call(1),
+                    LocalSet(3),
+                    I64Const(64),
+                    LocalSet(4),
+                    LocalGet(4),
+                    LocalGet(1),
+                    I64LtU,
+                    If(BlockType::Empty),
+                    Unreachable,
+                    End,
+                    LocalGet(4),
+                    LocalGet(1),
+                    I64Sub,
+                    LocalSet(5),
+                    LocalGet(5),
+                    LocalSet(6),
+                    LocalGet(0),
+                    LocalGet(6),
+                    Call(2),
+                    LocalSet(7),
+                    LocalGet(3),
+                    LocalGet(7),
+                    Call(3),
+                    Return,
+                ],
+                ValType::I64,
+            ),
+        ]
+    }
+
+    #[test]
+    fn wrapping_helpers_keep_checked_subtraction_and_import_offset() {
+        let mut functions = checked();
+        let mut expected = functions[3].body.clone();
+        expected.splice(20..27, [LocalGet(0), LocalGet(2), I64Rotr]);
+        expected.drain(2..6);
+        select_rotates(&mut functions, &[signature(ValType::I64)], 1);
+        assert_eq!(functions[3].body, expected);
+    }
+
+    #[test]
+    fn constant_shifts_in_either_order() {
+        for count in 1..32 {
+            for reverse in [false, true] {
+                let (first, second, rotation) = if reverse {
+                    (5, 4, I32Rotr)
+                } else {
+                    (4, 5, I32Rotl)
+                };
+                let mut functions = [function(
+                    vec![
+                        I32Const(count),
+                        LocalSet(2),
+                        I32Const(32 - count),
+                        LocalSet(3),
+                        LocalGet(0),
+                        LocalGet(2),
+                        I32Shl,
+                        LocalSet(4),
+                        LocalGet(0),
+                        LocalGet(3),
+                        I32ShrU,
+                        LocalSet(5),
+                        LocalGet(first),
+                        LocalGet(second),
+                        I32Or,
+                        Return,
+                    ],
+                    ValType::I32,
+                )];
+                select_rotates(&mut functions, &[signature(ValType::I32)], 0);
+                assert_eq!(
+                    &functions[0].body[4..],
+                    &[LocalGet(0), LocalGet(first - 2), rotation, Return]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constant_policy_counts_must_be_complementary() {
+        for (other, expected) in [(57, true), (56, false), (58, false)] {
+            let mut functions = checked();
+            let body = &mut functions[3].body;
+            body.splice(6..20, [I64Const(other), LocalSet(6)]);
+            body[0] = I64Const(7);
+            let original = functions.clone();
+            select_rotates(&mut functions, &[signature(ValType::I64)], 1);
+            if expected {
+                assert_eq!(
+                    &functions[3].body[4..],
+                    &[LocalGet(0), LocalGet(2), I64Rotr, Return]
+                );
+            } else {
+                assert_eq!(functions, original);
+            }
+        }
+    }
+
+    #[test]
+    fn reject_unsafe_matches() {
+        for change in 0..9 {
+            let mut functions = checked();
+            match change {
+                0 => functions[0].body[6] = I64ShrS,
+                1 => functions[3].body[6] = I64Const(63),
+                2 => functions[3].body[20] = LocalGet(1),
+                3 => functions[3].body[4] = Call(0),
+                4 => functions[0].body.insert(0, Nop),
+                5 => functions[3]
+                    .body
+                    .splice(20..20, [LocalGet(3), Drop])
+                    .for_each(drop),
+                6 => functions[3]
+                    .body
+                    .splice(20..20, [I64Const(0), LocalSet(0)])
+                    .for_each(drop),
+                7 => functions[3]
+                    .body
+                    .splice(20..20, [Block(BlockType::Empty), End])
+                    .for_each(drop),
+                _ => functions[3]
+                    .body
+                    .splice(20..20, [I64Const(1), LocalSet(2)])
+                    .for_each(drop),
+            }
+            let original = functions.clone();
+            select_rotates(&mut functions, &[signature(ValType::I64)], 1);
+            assert_eq!(functions, original, "case {change}");
+        }
+    }
+}
