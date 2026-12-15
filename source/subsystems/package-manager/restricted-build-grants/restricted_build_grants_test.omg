@@ -139,16 +139,18 @@ machine test_occurrence_build_grants(
     require_true(!|rbg|::occurrence_build_grants_admits(false, @bufs.dep_masks[..], 2u64, 0u64));
     require_true(!|rbg|::occurrence_build_grants_admits(true, @bufs.dep_masks[..], 2u64, 0u64));
 
-    // Divergent package name across sections refuses selection.
+    // Divergent package name across sections refuses selection without partially mutating out_masks.
+    bufs.dep_masks[0] = 0xAAu64;
+    bufs.dep_masks[1] = 0xBBu64;
     bufs.sections[1].package_name_id = 8;
     let bad_name: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
-    require_true(!bad_name.selected);
+    require_true(!bad_name.selected && bufs.dep_masks[0] == 0xAAu64 && bufs.dep_masks[1] == 0xBBu64);
 
-    // Ambiguous origin match (match_count == 2) refuses selection.
+    // Ambiguous origin match (match_count == 2) refuses selection without mutating out_masks.
     bufs.sections[1].package_name_id = 7;
     bufs.sections[1].match_count = 2;
     let ambig: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
-    require_true(!ambig.selected);
+    require_true(!ambig.selected && bufs.dep_masks[0] == 0xAAu64 && bufs.dep_masks[1] == 0xBBu64);
 }
 
 // Test 3: Decision document validation (CRLF/trailing LF) and decision line parsing.
@@ -218,4 +220,19 @@ machine test_merge_sorted_requests(
     require_true(bufs.rows[1].key[0] == 2u8 && bufs.rows[1].text_hash == 200u64);
     require_true(bufs.rows[2].key[0] == 3u8 && bufs.rows[2].text_hash == 350u64);
     require_true(bufs.rows[3].key[0] == 4u8 && bufs.rows[3].text_hash == 400u64);
+
+    // Negative twins: unsorted existing/incoming tables fail closed without mutating merged rows.
+    let unsorted: [|rbg|::RequestRow; 2] = [
+        |rbg|::RequestRow { key: k3, text_hash: 300u64 },
+        |rbg|::RequestRow { key: k1, text_hash: 100u64 }
+    ];
+    let bad_merge: |rbg|::UpsertResult = |rbg|::merge_sorted_requests(@unsorted[..], 2u64, @incoming[..], 1u64, @mutable bufs.rows);
+    require_true(bad_merge.err == |rbg|::ERR_INVALID_ORDER && bufs.rows[0].key[0] == 1u8);
+    require_true(!|rbg|::build_phase_admits_target(@unsorted[..], 2u64, @k3, 300u64));
+
+    // Unsorted table passed to upsert_request fails closed without mutating rows.
+    bufs.rows[0] = |rbg|::RequestRow { key: k3, text_hash: 300u64 };
+    bufs.rows[1] = |rbg|::RequestRow { key: k1, text_hash: 100u64 };
+    let bad_upsert: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 2u64, k4, 400u64);
+    require_true(bad_upsert.err == |rbg|::ERR_INVALID_ORDER && bad_upsert.new_len == 2u64 && bufs.rows[0].key[0] == 3u8);
 }
