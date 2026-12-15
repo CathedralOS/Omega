@@ -4,6 +4,7 @@ use service_method.omg as method;
 use method_body.omg as body;
 use {psi_declaration_encoding}/error.omg as codec;
 use schema_header.omg as schema;
+use schema.omg as service;
 use service_schema_wire.omg as ssw;
 
 public trait ServiceSchemaWireTests {
@@ -354,4 +355,36 @@ public machine service_method_body()
     _ = |ssw|::write_u32_le(@mutable output[..], 110, 4294967295);
     assert_true(|body|::reencode(@mutable target [..], 1, @output[..], 3, @mutable ids[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
     assert_true(target [1] == 42);
+}
+
+public machine complete_service_schema()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    // ProcessExit with one receiver and one method, captured from
+    // codegen_heavy with Rust --emit-psi.
+    let fixture: [u8; 565] = "\x16\x02\0\0\xAD\x02\0\0\x05\0\0\0\x05\0\0\0\xAF\0\0\0named-callable(path(nominal\x5C(toolchain-owner\x5C,path\x5C(ProcessExit::exit_process\x5C)\x5C)),parameters(parameter\x5C(mutable\x5C(no\x5C)\x5C,const\x5C(no\x5C)\x5C,named\x5C(name\x5C(i32\x5C)\x5C)\x5C)),result-dispatch())\x10\0\0\0named(name(i32))6\0\0\0named(name(nominal\x5C(toolchain-owner\x5C,path\x5C(Never\x5C)\x5C)))g\0\0\0trait-application(declaration(nominal\x5C(toolchain-owner\x5C,path\x5C(ProcessExit\x5C)\x5C)),arguments(),lifetimes())\x0B\0\0\0ProcessExit\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\x01\x0C\0\0\0exit_process\x0B\0\0\0ProcessExit\0\x01\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0]so\xA3P)\xC3E\xC8\xE5-\xB6\xF7U\x09;\xA7\x0C\xC8\xA7\xEE%\x07\x17\xD7\xDF\xC7\xB4\xC21\xE2\x0D\0\0\0\0\x01\x03\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0B\0\0\0ProcessExit\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0";
+    mutable names: [|ssw|::ByteSpan; 5];
+    mutable ids: [u32; 1];
+    let read: |service|::Decoded = |service|::decode(@fixture[..], 0, @mutable names[..]);
+    assert_true(read.status == |codec|::CODEC_OK && read.offset == 565);
+    assert_true(read.header.value.declaration == 534 && read.header.value.application == 685);
+    assert_true(read.header.identity_count == 5 && read.header.value.receiver_count == 1);
+    assert_true(read.root_application.start == names[3].start && read.root_application.len == 103);
+    assert_true(read.method_count == 1 && read.first_method == 429 && read.required_indices == 1);
+    mutable bytes: [u8; 568];
+    let written: |body|::Written = |service|::reencode(@mutable bytes[..], 3, @fixture[..], 0, @mutable names[..], @mutable ids[..]);
+    assert_true(written.status == |codec|::CODEC_OK && written.offset == 568 && written.source_end == 565 && same_bytes(@bytes[3..568], @fixture[..], 0));
+    mutable target: [u8; 565];
+    target [0] = 42;
+    let short: |body|::Written = |service|::reencode(@mutable target [..564], 0, @bytes[..], 3, @mutable names[..], @mutable ids[..]);
+    assert_true(short.status == |codec|::CODEC_ERR_UNEXPECTED_END && short.offset == 0);
+    let small: |body|::Written = |service|::reencode(@mutable target [..], 0, @bytes[..], 3, @mutable names[..], @mutable ids[..0]);
+    assert_true(small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && target [0] == 42);
+    assert_true(|service|::decode(@bytes[..567], 3, @mutable names[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+    bytes[432] = 255;
+    let bad: |body|::Written = |service|::reencode(@mutable target [..], 0, @bytes[..], 3, @mutable names[..], @mutable ids[..]);
+    assert_true(bad.status == |codec|::CODEC_ERR_INVALID_TAG && bad.offset == 0 && target [0] == 42);
+    _ = |ssw|::write_u32_le(@mutable bytes[..], 428, 4294967295);
+    assert_true(|service|::decode(@bytes[..], 3, @mutable names[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
 }
