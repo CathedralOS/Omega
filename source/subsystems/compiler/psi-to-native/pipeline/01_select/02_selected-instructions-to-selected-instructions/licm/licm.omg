@@ -429,25 +429,31 @@ public machine is_load_safe_to_hoist(
     }
 }
 
-// Mirrors dense-bitset backward liveness fixed point in `compute_loop_peak_class_live`.
+// Mirrors dense-bitset backward liveness fixed point in `compute_loop_peak_class_live`
+// over caller-supplied reusable scratch slices (clears `pred_masks[0..n]` before use).
 // Returns peak live register count across all loop block exits/entries.
-public machine compute_loop_peak_live_bits(
+public machine compute_loop_peak_live_bits_with_scratch(
     blocks: @[BlockLivenessBits],
     n: u64,
     live_in: @mutable [u64],
-    live_out: @mutable [u64]
+    live_out: @mutable [u64],
+    pred_masks: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
 ) -> u64
-    requires n <= 64u64 && n <=
-    blocks.length && n <= live_in.length && n <= live_out.length
+    requires n <= 64u64
+        && n <= blocks.length
+        && n <= live_in.length
+        && n <= live_out.length
+        && n <= pred_masks.length
+        && n <= worklist.length
+        && n <= in_worklist.length
 {
-    init_sets(blocks, n, live_in, live_out, 0u64);
-    mutable pred_masks: [u64; 64];
-    build_pred_masks(blocks, n, 0u64, @mutable pred_masks);
-    mutable worklist: [u64; 64];
-    mutable in_worklist: [bool; 64];
-    seed_worklist(n, 0u64, @mutable worklist, @mutable in_worklist);
+    init_sets(blocks, n, live_in, live_out, pred_masks, 0u64);
+    build_pred_masks(blocks, n, 0u64, pred_masks);
+    seed_worklist(n, 0u64, worklist, in_worklist);
     let step_budget: u64 = n * 65u64;
-    drain_worklist(blocks, @pred_masks, n, @mutable worklist, @mutable in_worklist, n, step_budget, live_in, live_out);
+    drain_worklist(blocks, pred_masks, n, worklist, in_worklist, n, step_budget, live_in, live_out);
     scan_peak(@live_in[..], @live_out[..], n, 0u64, 0u64)
 
     machine init_sets(
@@ -455,17 +461,18 @@ public machine compute_loop_peak_live_bits(
         n: u64,
         live_in: @mutable [u64],
         live_out: @mutable [u64],
+        pred_masks: @mutable [u64],
         i: u64
     )
-        requires n <=
-        blocks.length && n <= live_in.length && n <= live_out.length && i <= n
+        requires n <= blocks.length && n <= live_in.length && n <= live_out.length && n <= pred_masks.length && i <= n
         terminates by n - i
     {
         transition i < n {
             true -> {
                 live_in[i] = 0u64;
                 live_out[i] = blocks[i].exit_live;
-                init_sets(blocks, n, live_in, live_out, i + 1u64)
+                pred_masks[i] = 0u64;
+                init_sets(blocks, n, live_in, live_out, pred_masks, i + 1u64)
             },
             _ -> {}
         }
@@ -476,9 +483,9 @@ public machine compute_loop_peak_live_bits(
         pred_block: u64,
         n: u64,
         target_block: u64,
-        pred_masks: @mutable [u64; 64]
+        pred_masks: @mutable [u64]
     )
-        requires n <= 64u64 && pred_block < n && target_block <= n
+        requires n <= 64u64 && n <= pred_masks.length && pred_block < n && target_block <= n
         terminates by n - target_block
     {
         transition target_block < n {
@@ -499,10 +506,9 @@ public machine compute_loop_peak_live_bits(
         blocks: @[BlockLivenessBits],
         n: u64,
         block_index: u64,
-        pred_masks: @mutable [u64; 64]
+        pred_masks: @mutable [u64]
     )
-        requires n <= 64u64 && n <=
-        blocks.length && block_index <= n
+        requires n <= 64u64 && n <= blocks.length && n <= pred_masks.length && block_index <= n
         terminates by n - block_index
     {
         transition block_index < n {
@@ -517,10 +523,10 @@ public machine compute_loop_peak_live_bits(
     machine seed_worklist(
         n: u64,
         block_index: u64,
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64]
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool]
     )
-        requires n <= 64u64 && block_index <= n
+        requires n <= worklist.length && n <= in_worklist.length && block_index <= n
         terminates by n - block_index
     {
         transition block_index < n {
@@ -537,18 +543,18 @@ public machine compute_loop_peak_live_bits(
         pred_mask: u64,
         n: u64,
         pred_index: u64,
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
         worklist_len: u64
     ) -> u64
-        requires n <= 64u64 && pred_index <= n && worklist_len <= 64u64
-        ensures result <= 64u64
+        requires n <= 64u64 && n <= worklist.length && n <= in_worklist.length && pred_index <= n && worklist_len <= worklist.length
+        ensures result <= worklist.length
         terminates by n - pred_index
     {
         transition pred_index < n {
             false -> worklist_len,
             true -> {
-                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < 64u64 {
+                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < worklist.length {
                     true -> {
                         in_worklist[pred_index] = true;
                         worklist[worklist_len] = pred_index;
@@ -569,8 +575,7 @@ public machine compute_loop_peak_live_bits(
         s: u64,
         acc: u64
     ) -> u64
-        requires n <= 64u64 && n <=
-        blocks.length && n <= live_in.length && s <= n
+        requires n <= 64u64 && n <= blocks.length && n <= live_in.length && s <= n
         terminates by n - s
     {
         transition s < n {
@@ -587,17 +592,23 @@ public machine compute_loop_peak_live_bits(
 
     machine drain_worklist(
         blocks: @[BlockLivenessBits],
-        pred_masks: @[u64; 64],
+        pred_masks: @[u64],
         n: u64,
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
         worklist_len: u64,
         remaining_steps: u64,
         live_in: @mutable [u64],
         live_out: @mutable [u64]
     )
-        requires n <= 64u64 && n <=
-        blocks.length && n <= live_in.length && n <= live_out.length && worklist_len <= 64u64
+        requires n <= 64u64
+            && n <= blocks.length
+            && n <= pred_masks.length
+            && n <= worklist.length
+            && n <= in_worklist.length
+            && n <= live_in.length
+            && n <= live_out.length
+            && worklist_len <= worklist.length
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 && worklist_len > 0u64 {
@@ -647,6 +658,22 @@ public machine compute_loop_peak_live_bits(
             _ -> peak
         }
     }
+}
+
+// Mirrors dense-bitset backward liveness fixed point in `compute_loop_peak_class_live`.
+// Returns peak live register count across all loop block exits/entries.
+public machine compute_loop_peak_live_bits(
+    blocks: @[BlockLivenessBits],
+    n: u64,
+    live_in: @mutable [u64],
+    live_out: @mutable [u64]
+) -> u64
+    requires n <= 64u64 && n <= blocks.length && n <= live_in.length && n <= live_out.length
+{
+    mutable pred_masks: [u64; 64];
+    mutable worklist: [u64; 64];
+    mutable in_worklist: [bool; 64];
+    compute_loop_peak_live_bits_with_scratch(blocks, n, live_in, live_out, @mutable pred_masks[..], @mutable worklist[..], @mutable in_worklist[..])
 }
 
 public const UNREACHABLE_LICM_BLOCK: u64 = 18446744073709551615u64;
