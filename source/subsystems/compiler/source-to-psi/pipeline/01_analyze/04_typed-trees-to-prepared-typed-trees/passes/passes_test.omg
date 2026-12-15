@@ -931,14 +931,14 @@ public machine test_header_selection_and_scoped_requirements()
         |hsrf|::ConformanceDecl {
             symbol: owner,
             row_count: 2u32,
-            refined_bound_symbol: 40u32,
+            refined_bounds: |hsrf|::RefinedBoundSpan { start: 1u32, count: 3u32 },
             ..
         },
         |hsrf|::ConformanceDecl {
             symbol: other,
             row_start: 2u32,
             row_count: 1u32,
-            refined_bound_symbol: 41u32,
+            refined_bounds: |hsrf|::RefinedBoundSpan { start: 4u32, count: 1u32 },
             ..
         }
     ];
@@ -970,33 +970,39 @@ public machine test_header_selection_and_scoped_requirements()
         |hsrf|::MachineHeaderDecl {
             symbol: machine_owner,
             edge_count: 3u32,
-            const_refined_bound_symbol: 30u32,
+            const_refined_bounds: |hsrf|::RefinedBoundSpan { start: 5u32, count: 2u32 },
             ..
         },
-        |hsrf|::MachineHeaderDecl { symbol: other, const_refined_bound_symbol: 31u32, .. }
+        |hsrf|::MachineHeaderDecl {
+            symbol: other,
+            const_refined_bounds: |hsrf|::RefinedBoundSpan { start: 7u32, count: 1u32 },
+            ..
+        }
     ];
     let demanded: [|selection|::SymbolKey; 2] = [realization, machine_owner];
-    let bounds: [u32; 2] = [50u32, 51u32];
+    let bound_symbols: [u32; 7] = [40u32, 0u32, 42u32, 41u32, 30u32, 32u32, 31u32];
+    let specialization_roots: [u32; 2] = [50u32, 51u32];
     mutable requests: [|hsrf|::HeaderRequest; 4];
-    mutable roots: [u32; 6];
+    mutable roots: [u32; 8];
     let plan: |hsrf|::HeaderPlanResult = |hsrf|::plan_conformance_headers(
         @conformances[..],
         @rows[..],
         @machines[..],
         @edges[..],
+        @bound_symbols[..],
         2u64,
         1u64,
         false,
         @demanded[..],
-        @bounds[..],
+        @specialization_roots[..],
         @mutable requests[..],
         @mutable roots[..]
     );
-    require_true(plan.request_count == 2u64 && plan.root_count == 5u64);
+    require_true(plan.request_count == 2u64 && plan.root_count == 7u64);
     require_true(|selection|::symbol_key_eq(requests[0].supplying_owner, owner) && requests[0].requirement == 10u32);
     require_true(|selection|::symbol_key_eq(requests[1].supplying_owner, machine_owner) && requests[1].requirement == 133u32);
-    require_true(roots[0] == 40u32 && roots[1] == 30u32 && roots[2] == 31u32);
-    require_true(roots[3] == 50u32 && roots[4] == 51u32 && roots[5] == 0u32);
+    require_true(roots[0] == 40u32 && roots[1] == 42u32 && roots[2] == 30u32 && roots[3] == 32u32);
+    require_true(roots[4] == 31u32 && roots[5] == 50u32 && roots[6] == 51u32 && roots[7] == 0u32);
 
     let excluded: [|selection|::SymbolKey; 3] = [owner, realization, machine_owner];
     let complement: |hsrf|::HeaderPlanResult = |hsrf|::plan_conformance_headers(
@@ -1004,11 +1010,12 @@ public machine test_header_selection_and_scoped_requirements()
         @rows[..],
         @machines[..],
         @edges[..],
+        @bound_symbols[..],
         2u64,
         1u64,
         true,
         @excluded[..],
-        @bounds[..0],
+        @specialization_roots[..0],
         @mutable requests[..],
         @mutable roots[..]
     );
@@ -1018,6 +1025,7 @@ public machine test_header_selection_and_scoped_requirements()
 
 machine fill_refined_conformances(
     conformances: @mutable [|hsrf|::ConformanceDecl; 17],
+    bound_symbols: @mutable [u32; 18],
     position: u64
 )
     requires position <= 17u64
@@ -1026,8 +1034,13 @@ machine fill_refined_conformances(
     transition position < 17u64 {
         false -> {},
         true -> {
-            conformances[position] = |hsrf|::ConformanceDecl { refined_bound_symbol: (position + 1u64) as u32, .. };
-            fill_refined_conformances(conformances, position + 1u64)
+            let handle: u32 = (position + 1u64) as u32;
+            bound_symbols[position] = handle;
+            conformances[position] = |hsrf|::ConformanceDecl {
+                refined_bounds: |hsrf|::RefinedBoundSpan { start: handle, count: 1u32 },
+                ..
+            };
+            fill_refined_conformances(conformances, bound_symbols, position + 1u64)
         }
     }
 }
@@ -1037,12 +1050,14 @@ public machine test_header_roots_fill_the_supplied_span_in_declaration_order()
     crashes? Trap
 {
     mutable conformances: [|hsrf|::ConformanceDecl; 17];
-    fill_refined_conformances(@mutable conformances, 0u64);
+    mutable bound_symbols: [u32; 18];
+    fill_refined_conformances(@mutable conformances, @mutable bound_symbols, 0u64);
+    bound_symbols[17] = 18u32;
     let rows: [|hsrf|::ConformanceRowDecl; 0] = [];
-    let machines: [|hsrf|::MachineHeaderDecl; 1] = [|hsrf|::MachineHeaderDecl { const_refined_bound_symbol: 18u32,.. }];
+    let machines: [|hsrf|::MachineHeaderDecl; 1] = [|hsrf|::MachineHeaderDecl { const_refined_bounds: |hsrf|::RefinedBoundSpan { start: 18u32, count: 1u32 },.. }];
     let edges: [|hsrf|::MachineEdgeDecl; 0] = [];
     let symbols: [|selection|::SymbolKey; 0] = [];
-    let bounds: [u32; 1] = [19u32];
+    let specialization_roots: [u32; 1] = [19u32];
     mutable requests: [|hsrf|::HeaderRequest; 0];
     mutable roots: [u32; 20];
     roots[19] = 91u32;
@@ -1051,16 +1066,62 @@ public machine test_header_roots_fill_the_supplied_span_in_declaration_order()
         @rows[..],
         @machines[..],
         @edges[..],
+        @bound_symbols[..],
         17u64,
         1u64,
         true,
         @symbols[..],
-        @bounds[..],
+        @specialization_roots[..],
         @mutable requests[..],
         @mutable roots[..19]
     );
     require_true(plan.request_count == 0u64 && plan.root_count == 19u64);
     require_true(roots[0] == 1u32 && roots[16] == 17u32 && roots[17] == 18u32 && roots[18] == 19u32 && roots[19] == 91u32);
+}
+
+public machine test_header_bounds_skip_invalid_spans_and_stop_inside_a_span()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let conformances: [|hsrf|::ConformanceDecl; 4] = [
+        |hsrf|::ConformanceDecl { .. },
+        |hsrf|::ConformanceDecl {
+            refined_bounds: |hsrf|::RefinedBoundSpan { start: 0u32, count: 2u32 },
+            ..
+        },
+        |hsrf|::ConformanceDecl {
+            refined_bounds: |hsrf|::RefinedBoundSpan { start: 3u32, count: 3u32 },
+            ..
+        },
+        |hsrf|::ConformanceDecl {
+            type_parameter_count: 1u32,
+            refined_bounds: |hsrf|::RefinedBoundSpan { start: 2u32, count: 3u32 },
+            ..
+        }
+    ];
+    let rows: [|hsrf|::ConformanceRowDecl; 0] = [];
+    let machines: [|hsrf|::MachineHeaderDecl; 0] = [];
+    let edges: [|hsrf|::MachineEdgeDecl; 0] = [];
+    let symbols: [|selection|::SymbolKey; 0] = [];
+    let bound_symbols: [u32; 4] = [90u32, 23u32, 23u32, 37u32];
+    mutable requests: [|hsrf|::HeaderRequest; 0];
+    mutable roots: [u32; 3];
+    roots[2] = 91u32;
+    let plan: |hsrf|::HeaderPlanResult = |hsrf|::plan_conformance_headers(
+        @conformances[..],
+        @rows[..],
+        @machines[..],
+        @edges[..],
+        @bound_symbols[..],
+        0u64,
+        0u64,
+        false,
+        @symbols[..],
+        @bound_symbols[..0],
+        @mutable requests[..],
+        @mutable roots[..2]
+    );
+    require_true(plan.root_count == 2u64 && roots[0] == 23u32 && roots[1] == 23u32 && roots[2] == 91u32);
 }
 
 public machine test_call_sites_application_classification_and_reflected_fields()

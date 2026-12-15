@@ -97,6 +97,17 @@ pub(crate) fn prepare_for_conformance(
     instantiate_requests(program, requests)
 }
 
+fn refined_conformance_bounds<'program>(
+    program: &'program TypedTrees,
+    root: &AppliedTraitScope<'program>,
+) -> impl Iterator<Item = AppliedTraitScope<'program>> {
+    program
+        .trait_type_parameters(root.declaration)
+        .iter()
+        .filter_map(move |parameter| root.bound_scope(program, parameter.symbol))
+        .filter(|bound| bound.declaration.refines.is_some())
+}
+
 /// A concrete conformance supplies its required header even when no
 /// source call enters the member. Close the same requirement as an
 /// explicit call using the row's declaring (possibly inherited) scope.
@@ -123,13 +134,7 @@ pub(crate) fn prepare(
         {
             collect_conformance_requests(program, conformance, &root, &mut requests);
         }
-        for parameter in program.trait_type_parameters(root.declaration) {
-            if let Some(bound) = root.bound_scope(program, parameter.symbol)
-                && bound.declaration.refines.is_some()
-            {
-                roots.push(bound);
-            }
-        }
+        roots.extend(refined_conformance_bounds(program, &root));
     }
     for (position, machine) in program.machines().iter().enumerate() {
         if position < original_machines
@@ -248,15 +253,103 @@ fn instantiate_requests(
 mod tests {
     use super::*;
     use crate::source_state::trait_definition::{ConformanceRow, ConformanceRowSource};
+    use crate::source_state::{
+        data::TypeParameter, trait_definition::TraitDefinition, types::TypeReferenceNode,
+    };
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn refined_bounds_follow_parameter_order_and_keep_the_receiving_owner() {
+        use crate::source_state::machine::GenericConformanceBound;
+        use crate::source_state::trait_definition::TraitRequirement;
+
+        let mut symbols = SymbolTableBuilder::default();
+        let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let declarations = symbols.insert_children(
+            root,
+            [
+                (SymbolKind::Trait, SymbolNameRef::Static("Transfer")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Stream")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Readable")),
+                (SymbolKind::Trait, SymbolNameRef::Static("Writable")),
+                (
+                    SymbolKind::Conformance,
+                    SymbolNameRef::Static("UnitTransfer"),
+                ),
+            ],
+        );
+        let transfer = declarations.start();
+        let stream = declarations.handle_at(1);
+        let readable = declarations.handle_at(2);
+        let writable = declarations.handle_at(3);
+        let owner = declarations.handle_at(4);
+        let parameters = symbols.insert_children(
+            transfer,
+            [
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Source")),
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("Buffer")),
+                (
+                    SymbolKind::TypeParameter,
+                    SymbolNameRef::Static("Destination"),
+                ),
+            ],
+        );
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        program.push_trait_definition(TraitDefinition {
+            symbol: stream,
+            ..Default::default()
+        });
+        for symbol in [readable, writable] {
+            program.push_trait_definition(TraitDefinition {
+                symbol,
+                refines: Some(TraitRequirement {
+                    symbol: stream,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
+        let type_parameters = program
+            .data_type_parameters
+            .insert_many([0, 1, 2].map(|position| TypeParameter {
+                symbol: parameters.handle_at(position),
+                ..Default::default()
+            }));
+        let bound = |position, trait_symbol| GenericConformanceBound {
+            binder: parameters.handle_at(position),
+            binder_name: Default::default(),
+            trait_symbol,
+            trait_name: Default::default(),
+            lifetime_arguments: Vec::new(),
+            arguments: Vec::new(),
+        };
+        program.push_trait_definition(TraitDefinition {
+            symbol: transfer,
+            type_parameters,
+            conformance_bounds: vec![bound(2, writable), bound(1, stream), bound(0, readable)],
+            ..Default::default()
+        });
+        let unit = program.type_reference_table.insert(TypeReferenceNode::Unit);
+        let conformance = Conformance {
+            symbol: owner,
+            trait_symbol: transfer,
+            arguments: program
+                .type_reference_table
+                .insert_type_reference_handles([unit; 3]),
+            ..Default::default()
+        };
+        let receiver = AppliedTraitScope::from_conformance(&program, &conformance).unwrap();
+        let bounds = refined_conformance_bounds(&program, &receiver)
+            .map(|scope| (scope.declaration.symbol, scope.argument_owner));
+        assert!(bounds.eq([(readable, owner), (writable, owner)]));
+    }
 
     #[test]
     fn direct_header_keeps_the_receiving_owner_and_substitutions() {
-        use crate::source_state::{
-            data::TypeParameter, trait_definition::TraitDefinition, types::TypeReferenceNode,
-        };
-        use crate::source_symbols::SymbolTableBuilder;
-        use symbols::{SymbolKind, SymbolNameRef};
-
         let mut symbols = SymbolTableBuilder::default();
         let root = symbols.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
         let declarations = symbols.insert_children(
