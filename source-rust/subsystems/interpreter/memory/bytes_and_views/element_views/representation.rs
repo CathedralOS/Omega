@@ -638,6 +638,29 @@ mod closed_geometry_tests {
     };
 
     #[test]
+    fn provider_window_scales_only_element_indices() {
+        let allocation = arena::Handle::from_arena_index(9);
+        let layout = RepresentationElementLayout {
+            size: 4,
+            alignment: 1,
+            leaves: Vec::new(),
+        };
+        let mut view = RepresentationView::of_provider_bytes(allocation, 20, 24, layout).unwrap();
+        // Three four-byte elements, starting two bytes into the backing window.
+        view.start = 2;
+        view.length = 3;
+        assert_eq!(
+            view.provider_byte_window(1..3).unwrap(),
+            Some((allocation, 26, 8))
+        );
+        assert_eq!(
+            view.provider_byte_window(3..3).unwrap(),
+            Some((allocation, 34, 0))
+        );
+        assert!(view.provider_byte_window(0..4).is_err());
+    }
+
+    #[test]
     fn sibling_selection_keeps_real_layouts_and_unserved_codecs_distinct() {
         let wide = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
         let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
