@@ -1977,6 +1977,62 @@ public machine test_application_publishes_checked_terminal_branches()
 }
 
 // Rust tests/patterns/pattern_payloads.rs::one_subject_is_tested_against_each_value_in_written_order.
+public machine test_transition_scalar_rows_share_the_call_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition sample(x) { 42 -> 1u64, 7 -> 2u64, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.block_count == 6 && workspace.lowered.insts[4].op == |lpir|::OP_CALL);
+    require_ok(workspace.lowered.insts[6].op == |lpir|::OP_EQ && workspace.lowered.insts[6].arg_a == 5);
+    require_ok(workspace.lowered.insts[9].op == |lpir|::OP_EQ && workspace.lowered.insts[9].arg_a == 5);
+    require_ok(workspace.lowered.blocks[2].terminator_kind == |lpir|::TERM_RETURN && workspace.lowered.blocks[3].term_val_a == 10);
+    let mixed: @[u8] = "machine choose(x: bool, y: u8) -> u64 { transition (x, y) { (true, 4u64) -> 1u64, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[5].op == |lpir|::OP_EQ && workspace.lowered.insts[5].arg_a == 4);
+    let partial: @[u8] = "machine choose(x: u64) -> u64 { transition x { 42 -> 1u64 } }";
+    require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}
+
+public machine test_transition_projects_payload_after_the_tag_and_tests_before_the_guard()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } if item > 0u64 -> item, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let ir: @|lpir|::LoweredProgram = @workspace.lowered;
+    require_ok(ir.block_count == 5 && ir.insts[2].op == |lpir|::OP_CASE_TEST);
+    require_ok(ir.blocks[0].term_target_true == 4 && ir.blocks[0].term_target_false == 3);
+    require_ok(ir.insts[3].op == |lpir|::OP_FIELD_READ && ir.insts[3].arg_a == ir.insts[2].arg_a && ir.insts[3].arg_b == 0);
+    require_ok(ir.insts[5].op == |lpir|::OP_EQ && ir.blocks[3].term_target_true == 5 && ir.blocks[3].term_target_false == 3);
+    require_ok(ir.insts[6].op == |lpir|::OP_FIELD_READ && ir.insts[6].arg_a == ir.insts[2].arg_a && ir.insts[6].arg_b == 1);
+    require_ok(ir.blocks[4].term_target_false == 3 && ir.blocks[4].term_target_true == 2);
+    require_ok(ir.insts[9].op == |lpir|::OP_FIELD_READ && ir.blocks[1].term_val_a == 10);
+}
+
+public machine test_transition_capture_binding_and_coverage()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let complete: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { transition (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
+    require_ok(|envelope|::parse_through_check_text(complete, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[4].op == |lpir|::OP_CASE_TEST && workspace.lowered.insts[4].arg_a == 3);
+    require_ok(workspace.lowered.insts[5].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[5].arg_a == 3);
+    let bound: @[u8] = "machine choose(x: u64, y: bool) -> u64 { transition (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(bound, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.blocks[1].term_val_a == 3);
+    let record: @[u8] = "data Pair { value: u64; } machine choose(x: Pair) -> u64 { transition x { Pair { value } if value == 1u64 -> value, _ -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.block_count == 3 && workspace.lowered.insts[4].op == |lpir|::OP_EQ);
+    let partial: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+    require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}
+
 public machine test_ordered_transition_guards_and_fallback()
     satisfies ResolvePipelineTests::run
     crashes? Trap
