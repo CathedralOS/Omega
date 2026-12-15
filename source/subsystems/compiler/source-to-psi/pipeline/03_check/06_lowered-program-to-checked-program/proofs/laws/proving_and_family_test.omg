@@ -222,6 +222,57 @@ public machine test_term_arena_shift_instantiate_abstract_and_tuple_component(
     assert_true(spine.ok && spine.head_handle == const_type.handle && spine.argument_count == 2u64);
     assert_true(read_u64_checked(@workspace.spine_left[..], 0u64) == var_zero.handle);
     assert_true(read_u64_checked(@workspace.spine_left[..], 1u64) == var_one.handle);
+
+    // Negative twins: OOB handles, TERM_DUMMY, and unknown tags fail closed in spine, equality, shift, and instantiate.
+    let oob_spine: |pf|::SpineResult = |pf|::arena_spine(@workspace.nodes[..], applied_two.next_length, 999u64, @mutable workspace.spine_left[..]);
+    assert_true(!oob_spine.ok);
+    assert_true(!|pf|::arena_terms_equal_shifted(@workspace.nodes[..], applied_two.next_length, 999u64, 999u64, 0u64, @mutable workspace.eq_scratch[..]));
+    let dummy_node: |pf|::TermWriteResult = |pf|::arena_push_node(
+        @mutable workspace.nodes[..],
+        applied_two.next_length,
+        |pf|::LawTermNode { aux: 0u64, left: 0u64, right: 0u64, kind: |pf|::TERM_DUMMY }
+    );
+    let bad_tag_node: |pf|::TermWriteResult = |pf|::arena_push_node(
+        @mutable workspace.nodes[..],
+        dummy_node.next_length,
+        |pf|::LawTermNode { aux: 0u64, left: 0u64, right: 0u64, kind: 99u8 }
+    );
+    assert_true(dummy_node.ok && bad_tag_node.ok);
+    assert_true(!|pf|::arena_terms_equal_shifted(
+        @workspace.nodes[..],
+        bad_tag_node.next_length,
+        dummy_node.handle,
+        dummy_node.handle,
+        0u64,
+        @mutable workspace.eq_scratch[..]
+    ));
+    assert_true(!|pf|::arena_terms_equal_shifted(
+        @workspace.nodes[..],
+        bad_tag_node.next_length,
+        bad_tag_node.handle,
+        bad_tag_node.handle,
+        0u64,
+        @mutable workspace.eq_scratch[..]
+    ));
+    assert_true(!|pf|::arena_shift(
+        @mutable workspace.nodes[..],
+        bad_tag_node.next_length,
+        999u64,
+        0u64,
+        0u64,
+        @mutable workspace.walk_stack[..],
+        @mutable workspace.eq_scratch[..]
+    ).ok);
+    let empty_actuals: [u64; 1] = [0u64];
+    assert_true(!|pf|::arena_instantiate(
+        @mutable workspace.nodes[..],
+        bad_tag_node.next_length,
+        999u64,
+        @empty_actuals[..],
+        0u64,
+        @mutable workspace.walk_stack[..],
+        @mutable workspace.eq_scratch[..]
+    ).ok);
 }
 
 public machine test_family_over_data_rename_law_frame_and_prove_family_and_integers(
