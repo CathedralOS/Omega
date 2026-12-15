@@ -202,3 +202,75 @@ machine test_declaration_query_alias_and_profile_dedup()
     let dcount: u64 = |dq|::dedup_source_target_profiles(@raw_profiles[..], @mutable deduped[..]);
     require_true(dcount == 3u64 && deduped[0u64] == 3u8 && deduped[1u64] == 2u8 && deduped[2u64] == 4u8);
 }
+
+machine test_atomic_formatting_hashing_and_checked_queries()
+    satisfies CoreArtifactStoreTests::run
+    crashes? Trap
+{
+    // Short output buffers leave `out` untouched on format_store_entry_name and format_compiler_binary_identity.
+    mutable short_out: [u8; 8] = [99u8, 99u8, 99u8, 99u8, 99u8, 99u8, 99u8, 99u8];
+    let w_short_name: |cb|::WriteResult = |cas|::format_store_entry_name("parses", "abcd", @mutable short_out[..]);
+    require_true(!w_short_name.ok && w_short_name.next_pos == 0u64 && short_out[0u64] == 99u8);
+
+    let dig: [u8; 32] = |dde|::content_identity("compiler");
+    mutable short_id: [u8; 70];
+    short_id[0u64] = 88u8;
+    let w_short_id: |cb|::WriteResult = |cas|::format_compiler_binary_identity(dig, "linux", "x86_64", @mutable short_id[..]);
+    require_true(!w_short_id.ok && w_short_id.next_pos == 0u64 && short_id[0u64] == 88u8);
+
+    // Out-of-bounds second segment fails without mutating encoder state.
+    mutable enc: |dde|::DomainDigestEncoder;
+    |dde|::dde_init(@mutable enc, "keep");
+    let before: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    |dde|::dde_init(@mutable enc, "keep");
+    let pool: @[u8] = "abc";
+    let bad_segs: [|cas|::ByteSegment; 2] = [
+        |cas|::ByteSegment { start: 0u64, len: 2u64 },
+        |cas|::ByteSegment { start: 2u64, len: 5u64 }
+    ];
+    let bad_hash: |cas|::DomainHashResult = |cas|::blake3_hash_domain_chunked(@mutable enc, "dom", pool, @bad_segs[..], 8u64);
+    let after: [u8; 32] = |dde|::dde_finish(@mutable enc);
+    require_true(!bad_hash.ok && bytes_eq(@before[..], @after[..]));
+
+    // OOB alias span rejected by both insert_unique_declaration_lookup and try_insert_unique_declaration_lookup.
+    mutable rows: [|dq|::DeclarationLookupRow; 1];
+    let bad_row: |dq|::DeclarationLookupRow = |dq|::DeclarationLookupRow {
+        author_source_id: 1u64,
+        span_start: 0u64,
+        span_end: 1u64,
+        has_alias: true,
+        alias_start: 2u64,
+        alias_len: 5u64
+    };
+    let ok_row1: |dq|::DeclarationLookupRow = |dq|::DeclarationLookupRow {
+        author_source_id: 1u64,
+        span_start: 0u64,
+        span_end: 1u64,
+        has_alias: false,
+        alias_start: 0u64,
+        alias_len: 0u64
+    };
+    let ok_row2: |dq|::DeclarationLookupRow = |dq|::DeclarationLookupRow {
+        author_source_id: 2u64,
+        span_start: 0u64,
+        span_end: 1u64,
+        has_alias: false,
+        alias_start: 0u64,
+        alias_len: 0u64
+    };
+    require_true(|dq|::insert_unique_declaration_lookup(bad_row, pool, @mutable rows[..], 0u64) == 0u64);
+    require_true(!|dq|::try_insert_unique_declaration_lookup(bad_row, pool, @mutable rows[..], 0u64).ok);
+    let ins1: |dq|::CountResult = |dq|::try_insert_unique_declaration_lookup(ok_row1, pool, @mutable rows[..], 0u64);
+    require_true(ins1.ok && ins1.count == 1u64);
+    let ins_full: |dq|::CountResult = |dq|::try_insert_unique_declaration_lookup(ok_row2, pool, @mutable rows[..], 1u64);
+    require_true(!ins_full.ok && ins_full.count == 1u64);
+
+    // try_dedup_source_target_profiles rejects capacity overflow without mutating `out`.
+    let raw_profiles: [u8; 4] = [3u8, 2u8, 4u8, 2u8];
+    mutable tiny: [u8; 2] = [77u8, 77u8];
+    let fail_dedup: |dq|::CountResult = |dq|::try_dedup_source_target_profiles(@raw_profiles[..], @mutable tiny[..]);
+    require_true(!fail_dedup.ok && tiny[0u64] == 77u8 && tiny[1u64] == 77u8);
+    mutable fit_out: [u8; 3];
+    let ok_dedup: |dq|::CountResult = |dq|::try_dedup_source_target_profiles(@raw_profiles[..], @mutable fit_out[..]);
+    require_true(ok_dedup.ok && ok_dedup.count == 3u64 && fit_out[0u64] == 3u8 && fit_out[1u64] == 2u8 && fit_out[2u64] == 4u8);
+}

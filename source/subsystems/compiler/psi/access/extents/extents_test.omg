@@ -181,3 +181,66 @@ public machine test_extent_rights_sorted_set_operations(
     require_true(!|ex|::extent_rights_contains_all(@bufs.rights_inter, @bufs.rights_a));
     require_true(!|ex|::extent_rights_contains_all(@bufs.rights_a, @bufs.rights_b));
 }
+
+public machine test_fail_closed_wire_atomicity_and_noncanonical_rights(
+    bufs: @mutable ExtentsTestBufs
+)
+    satisfies PsiAccessExtentsTests::run
+    crashes? Trap
+{
+    // Unknown tag outranks zero identity in extent_identity_write.
+    let bad_tag: |ex|::NormalizedExtentIdentity = |ex|::NormalizedExtentIdentity { tag: 0u8, identity: 0u64 };
+    |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
+    require_true(|ex|::extent_identity_write(bad_tag, @mutable bufs.writer, @mutable bufs.wire_buf[..]) == |ex|::EXT_ERR_UNKNOWN_TAG);
+    require_true(bufs.writer.pos == 0u64);
+
+    // Atomic extent_interpretation_write: short buffer leaves writer.pos untouched.
+    let comm: [u8; 32] = fill32(0x33u8);
+    let interp: |ex|::ExtentContentInterpretation = |ex|::ExtentContentInterpretation { compatibility_fingerprint: 77u64, commitment: comm };
+    bufs.wire_buf[0] = 0x99u8;
+    |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
+    require_true(|ex|::extent_interpretation_write(@interp, @mutable bufs.writer, @mutable bufs.wire_buf[0u64..20u64]) == |ex|::EXT_ERR_RECORD);
+    require_true(bufs.writer.pos == 0u64 && bufs.wire_buf[0] == 0x99u8);
+
+    // Atomic extent_interpretation_read and extent_identity_read roll back reader.pos on failure.
+    |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());
+    require_true(|ex|::extent_interpretation_write(@interp, @mutable bufs.writer, @mutable bufs.wire_buf[..]) == |ex|::EXT_OK);
+    _ = |rr|::rr_init(@mutable bufs.reader, 20u64, |lim|::record_limits_default());
+    require_true(|ex|::extent_interpretation_read(@mutable bufs.reader, @bufs.wire_buf[0u64..20u64]).err == |ex|::EXT_ERR_RECORD);
+    require_true(bufs.reader.position == 0u64);
+
+    bufs.wire_buf[0] = 0u8;
+    bufs.wire_buf[1] = 0u8;
+    bufs.wire_buf[2] = 0u8;
+    bufs.wire_buf[3] = 0u8;
+    bufs.wire_buf[4] = 0u8;
+    bufs.wire_buf[5] = 0u8;
+    bufs.wire_buf[6] = 0u8;
+    bufs.wire_buf[7] = 0u8;
+    _ = |rr|::rr_init(@mutable bufs.reader, 8u64, |lim|::record_limits_default());
+    require_true(|ex|::extent_identity_read(|ex|::EXT_ID_ADDRESS_SPACE, @mutable bufs.reader, @bufs.wire_buf[0u64..8u64]).err == |ex|::EXT_ERR_ZERO_IDENTITY);
+    require_true(bufs.reader.position == 0u64);
+
+    // Non-canonical (unsorted / duplicate / zero) ExtentRights fail closed and leave out untouched on intersect.
+    |ex|::extent_rights_init(@mutable bufs.rights_a);
+    bufs.rights_a.count = 2u64;
+    bufs.rights_a.rights[0] = 9u64;
+    bufs.rights_a.rights[1] = 2u64;
+    require_true(!|ex|::extent_rights_is_canonical(@bufs.rights_a));
+    require_true(!|ex|::extent_rights_contains(@bufs.rights_a, 9u64));
+    require_true(|ex|::extent_rights_insert(@mutable bufs.rights_a, 5u64) == |ex|::EXT_ERR_DUPLICATE_RIGHT);
+
+    |ex|::extent_rights_init(@mutable bufs.rights_b);
+    require_true(|ex|::extent_rights_insert(@mutable bufs.rights_b, 2u64) == |ex|::EXT_OK);
+    require_true(!|ex|::extent_rights_contains_all(@bufs.rights_a, @bufs.rights_b));
+
+    |ex|::extent_rights_init(@mutable bufs.rights_inter);
+    require_true(|ex|::extent_rights_insert(@mutable bufs.rights_inter, 42u64) == |ex|::EXT_OK);
+    require_true(!|ex|::extent_rights_intersect(@bufs.rights_a, @bufs.rights_b, @mutable bufs.rights_inter));
+    require_true(bufs.rights_inter.count == 1u64 && bufs.rights_inter.rights[0] == 42u64);
+
+    // Loan polarity domain validation rejects unknown tags.
+    require_true(|ex|::loan_polarity_is_valid(|ex|::LOAN_POLARITY_SHARED));
+    require_true(|ex|::loan_polarity_is_valid(|ex|::LOAN_POLARITY_EXCLUSIVE));
+    require_true(!|ex|::loan_polarity_is_valid(2u8));
+}

@@ -124,10 +124,22 @@ fn tied_image<'rows>(
         })
 }
 
-// Discovery is already an ordinary compilation. In singles mode keep its
-// measurement, then change exactly one site per additional probe.
-fn probe_masks(count: usize, singles: bool) -> impl Iterator<Item = usize> {
-    (0..1usize << count).filter(move |mask| !singles || mask.is_power_of_two())
+#[derive(Clone, Copy)]
+enum Probes {
+    Exhaustive,
+    Singles,
+    Joint,
+}
+
+impl Probes {
+    fn masks(self, count: usize) -> impl Iterator<Item = usize> {
+        let limit = 1usize << count;
+        (0..limit).filter(move |mask| match self {
+            Self::Exhaustive => true,
+            Self::Singles => mask.is_power_of_two(),
+            Self::Joint => *mask != 0 && *mask == limit - 1,
+        })
+    }
 }
 
 pub(super) fn compare(
@@ -135,11 +147,18 @@ pub(super) fn compare(
     probe: impl Fn() -> ResearchResult<(Compilation, u64)>,
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
     let tie = keys.strip_prefix("tie:");
-    let singles = matches!(keys, "singles" | "occupied") || tie.is_some();
+    let probes = match keys {
+        "joint" => Probes::Joint,
+        "singles" | "occupied" => Probes::Singles,
+        _ if tie.is_some() => Probes::Singles,
+        _ => Probes::Exhaustive,
+    };
+    // Discovery already measures mask zero for both bounded searches.
+    let reuse_ordinary = !matches!(probes, Probes::Exhaustive);
     let mut rows = Vec::new();
     let mut discovered = Vec::new();
     let mut reference = None;
-    if singles || keys == "screen" {
+    if reuse_ordinary || keys == "screen" {
         let screen = selected_rewrites::GraphScreen::begin().ok_or_else(|| {
             vec![Diagnostic::error(
                 "graph screen requires an available worker pool",
@@ -150,7 +169,7 @@ pub(super) fn compare(
             .finish()
             .ok_or_else(|| vec![Diagnostic::error("graph screen observation unavailable")])?;
         let ordinary = Measurement::read(0, &image, occupied)?;
-        if singles {
+        if reuse_ordinary {
             eprintln!("frontier measured {ordinary:?}");
             if discovered.is_empty() {
                 if tie.is_some() {
@@ -189,7 +208,7 @@ pub(super) fn compare(
         })
     };
     eprintln!("frontier sites {sites:?}");
-    for mask in probe_masks(sites.len(), singles) {
+    for mask in probes.masks(sites.len()) {
         let scope = begin(mask)?;
         let ((image, _), occupied) = probe()?;
         if !scope.matches_plan() {
@@ -213,10 +232,10 @@ pub(super) fn compare(
     }
     let selected = match tie {
         Some(request) => tied_image(&rows, request)?,
-        None if keys == "occupied" => occupied_winner(&rows),
+        None if matches!(keys, "occupied" | "joint") => occupied_winner(&rows),
         None => winner(&rows),
     };
-    let scope = if singles && selected.mask == 0 {
+    let scope = if reuse_ordinary && selected.mask == 0 {
         None
     } else {
         Some(begin(selected.mask)?)
@@ -229,14 +248,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn joint_measures_only_the_complete_nonempty_veto() {
+        for (count, expected) in [None, Some(1), Some(3), Some(7)].into_iter().enumerate() {
+            assert!(Probes::Joint.masks(count).eq(expected));
+        }
+    }
+
+    #[test]
+    fn joint_cannot_assume_individual_savings_survive() {
+        let ordinary = measurement(0, 80, 100);
+        let first = measurement(1, 78, 98);
+        let second = measurement(2, 79, 99);
+        let combined = measurement(3, 81, 100);
+        assert_eq!(occupied_winner(&[ordinary.clone(), first, second]).mask, 1);
+        assert_eq!(occupied_winner(&[ordinary, combined]).mask, 0);
+    }
+
+    #[test]
     fn singles_reuse_discovery_and_preserve_sparse_mask_identity() {
         for count in 0..=3 {
             assert_eq!(
-                probe_masks(count, true).collect::<Vec<_>>(),
+                Probes::Singles.masks(count).collect::<Vec<_>>(),
                 &[1, 2, 4][..count]
             );
             assert_eq!(
-                probe_masks(count, false).collect::<Vec<_>>(),
+                Probes::Exhaustive.masks(count).collect::<Vec<_>>(),
                 (0..1 << count).collect::<Vec<_>>()
             );
         }

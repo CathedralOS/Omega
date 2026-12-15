@@ -1,0 +1,138 @@
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use source_to_psi_envelope.omg as envelope;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public trait DirectCallOverloadTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine calls(
+    source: @[u8],
+    expected: u64,
+    byte_index: u32,
+    bool_index: u32
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    check(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let count: u64 = workspace.parsed.roots.tables.expressions.count;
+    check(count <= |prepared|::MAX_PREPARED_EXPRS && count <= |types|::MAX_EXPR_TYPES);
+    check(scan(@workspace, 0, count, 0, byte_index, bool_index) == expected);
+
+    machine scan(
+        workspace: @|envelope|::Stage04Workspace,
+        slot: u64,
+        count: u64,
+        found: u64,
+        byte_index: u32,
+        bool_index: u32
+    ) -> u64
+        crashes? Trap
+        requires found <= slot && slot <= count && count <= |prepared|::MAX_PREPARED_EXPRS && count <= |types|::MAX_EXPR_TYPES
+        terminates by count - slot
+    {
+        transition slot < count {
+            false -> found,
+            true -> {
+                let selected: u64 = workspace.typed.call_targets[slot] as u64;
+                transition {
+                    selected == 0 -> scan(workspace, slot + 1, count, found, byte_index, bool_index),
+                    selected <= |symbols|::MAX_SYMBOLS -> {
+                        let declaration: u32 = workspace.resolved.symbol_decl_index[selected - 1];
+                        let result_type: u32 = workspace.typed.expr_types[slot];
+                        check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::TYPE_BOOL && declaration == bool_index));
+                        let spec: u64 = workspace.prepared.call_spec_ids[slot] as u64;
+                        match spec > 0 && spec <= |prepared|::MAX_SPECS {
+                            true -> check((workspace.prepared.specs.template_sym[spec - 1] as u64) == selected),
+                            false -> {
+                                crash Trap;
+                            }
+                        };
+                        scan(workspace, slot + 1, count, found + 1, byte_index, bool_index)
+                    },
+                    _ -> {
+                        crash Trap;
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refused(
+    source: @[u8],
+    kind: u8
+)
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    check(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
+    check(workspace.typed.refusal.kind == kind);
+}
+
+public machine test_direct_overload_selection()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    calls("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u8); }\n", 1, 0, 1);
+    calls("machine choose(x: bool) -> bool { x }\nmachine choose(x: u8) -> u8 { x }\nmachine main() { let picked: u8 = choose(1u8); }\n", 1, 1, 0);
+    calls("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: bool = choose(true); }\n", 1, 0, 1);
+    calls(
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u8); let other: bool = choose(true); }\n",
+        2,
+        0,
+        1
+    );
+}
+
+public machine test_direct_overload_scope()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    calls(
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine caller(choose: bool) -> bool { choose } machine main() { let a: bool = caller(true); let b: u8 = choose(1u8); }\n",
+        1,
+        0,
+        1
+    );
+    calls("machine choose(x: u8) -> u8 { x }\nmachine main() { let picked: u8 = choose(1u8); }\n", 0, 0, 0);
+}
+
+public machine test_direct_overload_refusals()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    refused(
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u16); }\n",
+        |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
+    );
+    refused(
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: u16) -> u16 { x }\nmachine main() { let picked: u8 = choose(1); }\n",
+        |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
+    );
+    refused(
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u8,2u8); }\n",
+        |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
+    );
+    refused(
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let choose: bool = true; let picked: u8 = choose(1u8); }\n",
+        |types|::TYPE_REFUSAL_NOT_CALLABLE
+    );
+}

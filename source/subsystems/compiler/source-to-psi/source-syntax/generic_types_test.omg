@@ -236,6 +236,57 @@ public machine test_selected_types_use_type_argument_delimiters()
     check(|syntax|::parse_text("data Step = Visitor<Context>::visit::<U>;", @mutable file) in |syntax|::ParseResult::Parse);
 }
 
+public machine test_domain_chain_can_fill_the_constraint_page()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 8192];
+    let prefix: u64 = |src|::append_bytes(@mutable source[..], 0, "data Packet { value: Payload in First");
+    let body: u64 = append_policies(@mutable source[..], prefix, 127);
+    let end: u64 = |src|::append_bytes(@mutable source[..], body, " & Last; }");
+    check(|syntax|::parse_text(@source[..end], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.constraint_count == 129);
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
+            check(constraints.start.arena_index == 1 && constraints.count == 129);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.type_references.constraints[0].name.path.start.arena_index == 2);
+    check(file.roots.tables.type_references.constraints[127].name.path.start.arena_index == 129);
+    check(file.roots.tables.type_references.constraints[128].name.path.start.arena_index == 130);
+    let capacity: u64 = file.roots.tables.type_references.constraints.length;
+    let full: u64 = append_policies(@mutable source[..], body, capacity - 129);
+    let extra: u64 = |src|::append_bytes(@mutable source[..], full, " & Last & Extra; }");
+    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(file.roots.tables.type_references.constraint_count == 0 && file.roots.tables.type_references.pending_constraint_count == 0);
+    let complete: u64 = |src|::append_bytes(@mutable source[..], full, " & Last; }");
+    check(|syntax|::parse_text(@source[..complete], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.constraint_count == capacity && file.roots.tables.type_references.pending_constraint_count == 0);
+    check((file.roots.tables.type_references.constraints[capacity - 1].name.path.start.arena_index as u64) == capacity + 1);
+
+    machine append_policies(
+        output: @mutable [u8],
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= output.length
+        ensures result <= output.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let next: u64 = |src|::append_bytes(output, start, " & Policy");
+                append_policies(output, next, remaining - 1)
+            }
+        }
+    }
+}
+
 public machine test_nested_domains_share_argument_storage()
     satisfies GenericTypeTests::run
     crashes? Trap
@@ -276,6 +327,45 @@ public machine test_nested_domains_and_generics_keep_their_own_arguments()
             check(arguments.start.arena_index == 5 && arguments.count == 3);
             check(file.roots.tables.type_references.arguments[4].arena_index == 1 && file.roots.tables.type_references.arguments[5].arena_index == 9
                 && file.roots.tables.type_references.arguments[6].arena_index == 10);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_nested_type_arguments_keep_their_own_closing_handles()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data Packet { value: Envelope<'request, Header, Slice<Buffer<'storage>>, Footer>; }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.lifetime_count == 2 && file.roots.tables.type_references.argument_count == 3);
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+            check(lifetime_arguments.start.arena_index == 2 && lifetime_arguments.count == 1);
+            check(arguments.start.arena_index == 0 && arguments.count == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.type_references.nodes[2] {
+        |types|::TypeReferenceNode::Slice { element_type } -> {
+            check(element_type.arena_index == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.type_references.nodes[4] {
+        |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
+            check(lifetime_arguments.start.arena_index == 1 && lifetime_arguments.count == 1);
+            check(arguments.start.arena_index == 1 && arguments.count == 3);
+            check(file.roots.tables.type_references.arguments[0].arena_index == 1);
+            check(file.roots.tables.type_references.arguments[1].arena_index == 3);
+            check(file.roots.tables.type_references.arguments[2].arena_index == 4);
         },
         _ -> {
             crash Trap;

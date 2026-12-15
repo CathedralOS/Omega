@@ -166,10 +166,75 @@ machine Main::groups(@mutable self, source: @[u8]) {
     self.compiler.parser.sources.units[1].start = 782;
     self.compiler.parser.sources.units[1].end = source.len;
     assert self.compiler.check_ground_application(source, 1, 0, requested, 0, 0) == 1;
+    assert self.compiler.parser.build_file_count == 0;
+    assert self.compiler.parser.sources.demand_active == 0;
     assert self.compiler.build.test_group_count == 2;
     assert self.compiler.build.test_groups[1].private_filesystem == 0;
     assert self.compiler.build.group_provider_count == 0;
     assert self.compiler.build.selected_other_count == 0;
+}
+
+machine Main::build_products(@mutable self, source: @[u8], start: i32, end: i32, machines: i32) {
+    self.unit(10, start, end);
+    assert self.compiler.parser.sources.valid(source) == 1;
+    let preflight: OmegaUnitPreflight = self.compiler.discover_build_demand(source, 10);
+    self.compiler.parse_validated_products(source, preflight);
+    assert self.compiler.parser.sources.unit_count == 11;
+    assert self.compiler.parser.defer_free_bodies == 0;
+    transition self.compiler.parser.status {
+        OmegaParserStatus::Complete -> parsed()
+        OmegaParserStatus::LexicalFailure -> rejected()
+        _ -> self.console.exit_process(12)
+    }
+    machine parsed() {
+        assert self.compiler.parser.machine_count == machines;
+        assert self.compiler.parser.root_count == 0;
+        assert self.compiler.parser.build_file_count == 10;
+        assert self.compiler.parser.build_file_starts[10].machines == machines;
+    }
+    machine rejected() {
+        assert machines < 0;
+        assert self.compiler.parser.diagnostic_start == 94;
+    }
+}
+
+machine Main::sparse(@mutable self, source: @[u8]) {
+    self.compiler.parser.sources.unit_count = 10;
+    self.unit(0, 58, 71);
+    self.unit(1, 71, 94);
+    self.unit(2, 94, 95);
+    self.unit(3, 95, 96);
+    self.unit(4, 96, 109);
+    self.unit(5, 109, 109);
+    self.unit(6, 109, 109);
+    self.unit(7, 109, 109);
+    self.unit(8, 109, 109);
+    self.unit(9, 109, 150);
+    self.compiler.begin_build_preflight();
+    self.compiler.parser.sources.unit_count = 11;
+    // Discovery visits j, b, a. Parse a and b adjacently, then skip to j.
+    self.build_products(source, 150, 170, 3);
+    assert self.compiler.parser.build_file_starts[0].machines == 0;
+    assert self.compiler.parser.build_file_starts[1].machines == 1;
+    assert self.compiler.parser.build_file_starts[2].machines == 2;
+    assert self.compiler.parser.build_file_starts[2].imports == 1;
+    assert self.compiler.parser.build_file_starts[9].machines == 2;
+    assert self.compiler.parser.build_file_starts[10].traits == 1;
+    let local: OmegaRelativeSpan = self.compiler.parser.members[self.compiler.parser.uses[0].first_member];
+    assert self.compiler.file_import_named(source, 1, local) == 0;
+    // Only e remains. The old b and j ranges must no longer be visible.
+    self.build_products(source, 170, 180, 1);
+    assert self.compiler.file_import_named(source, 1, local) == -1;
+    assert self.compiler.file_declaration_boundary(1, OmegaDeclarationKind::Machine, 1) == 0;
+    assert self.compiler.file_declaration_boundary(9, OmegaDeclarationKind::OrdinaryTrait, 1) == 0;
+    assert self.compiler.file_declaration_boundary(4, OmegaDeclarationKind::Machine, 1) == 1;
+    assert self.compiler.parser.build_file_starts[10].imports == 0;
+    // Switch to four Products (dense), then none, then two malformed
+    // Products in reverse order. The earlier error is c, at byte 94.
+    self.build_products(source, 180, 210, 4);
+    self.build_products(source, 210, 227, 0);
+    assert self.compiler.parser.build_file_starts[10].traits == 0;
+    self.build_products(source, 227, source.len, -1);
 }
 
 machine Main::main(@mutable self) {
@@ -221,5 +286,6 @@ machine Main::main(@mutable self) {
     self.bindings("appa.omgb.omgc.omgd.omguse b.omg as x;machine a(){} use a.omg as x;machine b(){} machine c(){} ", 1);
     self.bindings("appa.omgb.omgc.omgd.omguse c.omg as x;machine a(){} use a.omg as x;machine b(){} machine c(){} ", 2);
     self.groups("appa.omgbuild.omgpublic trait Checks{machine plain();machine host();machine peer();} public boundary trait Other{} public boundary trait Clock{machine now()->u8 reaches Clock;} public LocalClock satisfies Clock{machine now()->u8 reaches Clock{1}} public TestClock satisfies Clock{machine now()->u8 reaches Clock{2}} use a.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"app\"};Build::select_provider::<|a|::Clock,|a|::LocalClock>(builder,linux_arm64);_ = builder.tests.group::<|a|::Checks::plain>();let host_tests:TestGroup=builder.tests.group::<|a|::Checks::host>();_ = builder.tests.group::<|a|::Checks::peer>();host_tests.inputs.private_filesystem=true;Build::select_provider::<|a|::Clock,|a|::TestClock>(builder,linux_arm64,host_tests);}use a.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"app\"};_ = builder.tests.group::<|a|::Checks::plain>();let host_tests:TestGroup=builder.tests.group::<|a|::Checks::host>();}");
+    self.sparse("appa.omgb.omgc.omgd.omge.omgf.omgg.omgh.omgi.omgj.omgk.omgmachine a(){}use a.omg;machine b(){}\"\"machine e(){}trait Checks{machine run();}machine j(){}use j.omg;use b.omg;use e.omg;use e.omg;use j.omg;use b.omg;machine build(){}use d.omg;use c.omg;");
     self.console.exit_process(42);
 }

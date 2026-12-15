@@ -471,3 +471,138 @@ public machine test_solve_equations_fails_closed_to_unknown_on_budget_and_bad_cs
     );
     assert_true(bad_dst_res.kind == |lat|::REACHED_UNKNOWN);
 }
+
+public machine test_build_transfer_csr_and_seed_retirement_fail_closed()
+    satisfies StorageReachingTests::run
+    crashes? Trap
+{
+    let empty_fb: [|lat|::EntryFallback; 1] = [|lat|::EntryFallback { upstream: 0u64, destination: 0u64, value_id: 0u64 }];
+    let empty_sel: [u64; 1] = [0u64];
+    let value_owners: [u64; 1] = [0u64];
+    let extent_owners: [u64; 1] = [0u64];
+    let crossed: [bool; 1] = [false];
+
+    // 1. Out-of-bounds edge source/destination fails CSR build (NO_ID) and poisons offsets so solver fails closed.
+    let bad_raw: [|lat|::TransferEdge; 1] = [|lat|::TransferEdge { source: 0u64, destination: 5u64, depth: 0u64, loses_identity: false }];
+    mutable offsets: [u64; 3];
+    mutable cursors: [u64; 2];
+    mutable csr_edges: [|lat|::TransferEdge; 1] = [|lat|::TransferEdge { source: 0u64, destination: 0u64, depth: 0u64, loses_identity: false }];
+    let bad_total: u64 = |lat|::build_transfer_csr(@bad_raw[..], 1u64, 2u64, @mutable offsets[..], @mutable cursors[..], @mutable csr_edges[..]);
+    assert_true(bad_total == |lat|::NO_ID);
+
+    mutable eqs: [|lat|::ReachingEquation; 2] = [|lat|::empty_equation(), |lat|::empty_equation()];
+    _ = |lat|::add_seed_supply(@mutable eqs[..], 0u64, |lat|::supply_boundary(0u64, 3u64), |lat|::INIT_NOT_ASKED);
+    mutable queued: [bool; 2];
+    mutable pending: [u64; 2];
+    let poisoned_out: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable eqs[..],
+        2u64,
+        @offsets[..],
+        @csr_edges[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @empty_fb[0u64..0u64],
+        @value_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @empty_sel[0u64..0u64],
+        0u64,
+        3u64,
+        |lat|::ASKED_CONTENTS,
+        16u64
+    );
+    assert_true(poisoned_out.reached.kind == |lat|::REACHED_UNKNOWN);
+    assert_true(poisoned_out.boundary.kind == |lat|::BOUNDARY_LOCAL);
+
+    // 2. Truncated csr_edges buffer fails CSR build (NO_ID).
+    let two_raw: [|lat|::TransferEdge; 2] = [
+        |lat|::TransferEdge {
+            source: 0u64,
+            destination: 1u64,
+            depth: 0u64,
+            loses_identity: false
+        },
+        |lat|::TransferEdge {
+            source: 1u64,
+            destination: 0u64,
+            depth: 0u64,
+            loses_identity: false
+        }
+    ];
+    let trunc_total: u64 = |lat|::build_transfer_csr(@two_raw[..], 2u64, 2u64, @mutable offsets[..], @mutable cursors[..], @mutable csr_edges[..]);
+    assert_true(trunc_total == |lat|::NO_ID);
+
+    // 3. Observation seed with out-of-bounds value_owner_blocks index must retire to REACHED_UNKNOWN / BOUNDARY_LOCAL.
+    mutable oob_seed_eqs: [|lat|::ReachingEquation; 1] = [|lat|::empty_equation()];
+    _ = |lat|::add_seed_supply(@mutable oob_seed_eqs[..], 0u64, |lat|::supply_boundary(99u64, 3u64), |lat|::INIT_NOT_ASKED);
+    let zero_off: [u64; 2] = [0u64, 0u64];
+    mutable q1: [bool; 1];
+    mutable p1: [u64; 1];
+    let oob_val_out: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable oob_seed_eqs[..],
+        1u64,
+        @zero_off[..],
+        @csr_edges[0u64..0u64],
+        @mutable q1[..],
+        @mutable p1[..],
+        @empty_fb[0u64..0u64],
+        @value_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @empty_sel[0u64..0u64],
+        0u64,
+        3u64,
+        |lat|::ASKED_CONTENTS,
+        16u64
+    );
+    assert_true(oob_val_out.reached.kind == |lat|::REACHED_UNKNOWN);
+    assert_true(oob_val_out.boundary.kind == |lat|::BOUNDARY_LOCAL);
+
+    // 4. Observation seed whose owner block is out-of-bounds in crossed_entries must also retire.
+    mutable oob_owner_eqs: [|lat|::ReachingEquation; 1] = [|lat|::empty_equation()];
+    _ = |lat|::add_seed_supply(@mutable oob_owner_eqs[..], 0u64, |lat|::supply_boundary(0u64, 3u64), |lat|::INIT_NOT_ASKED);
+    let oob_owners: [u64; 1] = [9u64];
+    let oob_owner_out: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable oob_owner_eqs[..],
+        1u64,
+        @zero_off[..],
+        @csr_edges[0u64..0u64],
+        @mutable q1[..],
+        @mutable p1[..],
+        @empty_fb[0u64..0u64],
+        @oob_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @empty_sel[0u64..0u64],
+        0u64,
+        3u64,
+        |lat|::ASKED_CONTENTS,
+        16u64
+    );
+    assert_true(oob_owner_out.reached.kind == |lat|::REACHED_UNKNOWN);
+    assert_true(oob_owner_out.boundary.kind == |lat|::BOUNDARY_LOCAL);
+
+    // 5. Out-of-bounds EntryFallback endpoint fails closed on both reached and boundary.
+    mutable fb_eqs: [|lat|::ReachingEquation; 1] = [|lat|::empty_equation()];
+    _ = |lat|::add_seed_supply(@mutable fb_eqs[..], 0u64, |lat|::supply_boundary(0u64, 3u64), |lat|::INIT_NOT_ASKED);
+    let bad_fb: [|lat|::EntryFallback; 1] = [|lat|::EntryFallback { upstream: 7u64, destination: 0u64, value_id: 1u64 }];
+    let bad_fb_out: |lat|::SolveOutcome = |lat|::finalize_reaching_equations(
+        @mutable fb_eqs[..],
+        1u64,
+        @zero_off[..],
+        @csr_edges[0u64..0u64],
+        @mutable q1[..],
+        @mutable p1[..],
+        @bad_fb[..],
+        @value_owners[..],
+        @extent_owners[..],
+        @crossed[..],
+        @empty_sel[0u64..0u64],
+        0u64,
+        3u64,
+        |lat|::ASKED_CONTENTS,
+        16u64
+    );
+    assert_true(bad_fb_out.reached.kind == |lat|::REACHED_UNKNOWN);
+    assert_true(bad_fb_out.boundary.kind == |lat|::BOUNDARY_LOCAL);
+}

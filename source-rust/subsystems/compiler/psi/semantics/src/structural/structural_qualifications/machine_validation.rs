@@ -463,6 +463,29 @@ impl<'a> MachineChangesIndex<'a> {
     }
 }
 
+/// Primitive locals and scalar arrays can reference many values in the
+/// same machine. Index the declarations only if a lookup is needed.
+fn scalar_lookup<'a>(
+    machine: &'a TerminalMachine,
+) -> impl Fn(ValueId) -> Option<&'a terminal_psi::ValueDeclaration> {
+    let declarations = std::cell::LazyCell::new(move || {
+        let mut values: Vec<_> = crate::scalar_qualifications::values(machine).collect();
+        // Keep the first declaration in traversal order even on malformed
+        // input with duplicate IDs, exactly as the linear search did.
+        if !values.is_sorted_by_key(|value| value.id) {
+            values.sort_by_key(|value| value.id);
+        }
+        values
+    });
+    move |id| {
+        let slot = declarations.partition_point(|value| value.id < id);
+        declarations
+            .get(slot)
+            .copied()
+            .filter(|value| value.id == id)
+    }
+}
+
 pub(super) fn validate_machine(
     rows: &DescriptorRowSource<'_, '_>,
     machine: &TerminalMachine,
@@ -491,6 +514,7 @@ pub(super) fn validate_machine(
                             })
                     })
     };
+    let scalar = scalar_lookup(machine);
     let places = Declared::new(machine)?;
     let types = rows.type_index();
     let id = Some(machine.id);
@@ -942,9 +966,7 @@ pub(super) fn validate_machine(
                     let Some(carrier) = result_type else {
                         return malformed(id, "primitive local has no declared result carrier");
                     };
-                    let Some(source) = crate::scalar_qualifications::values(machine)
-                        .find(|declaration| declaration.id == *value)
-                    else {
+                    let Some(source) = scalar(*value) else {
                         return malformed(
                             id,
                             "primitive initializer lost its exact SSA declaration",
@@ -987,9 +1009,7 @@ pub(super) fn validate_machine(
                         }
                         continue;
                     };
-                    let Some(first_source) = crate::scalar_qualifications::values(machine)
-                        .find(|declaration| declaration.id == *first)
-                    else {
+                    let Some(first_source) = scalar(*first) else {
                         return malformed(
                             id,
                             "scalar array element lost its exact SSA declaration",
@@ -1008,9 +1028,7 @@ pub(super) fn validate_machine(
                         );
                     };
                     for element in &elements[1..] {
-                        let Some(source) = crate::scalar_qualifications::values(machine)
-                            .find(|declaration| declaration.id == *element)
-                        else {
+                        let Some(source) = scalar(*element) else {
                             return malformed(
                                 id,
                                 "scalar array element lost its exact SSA declaration",
@@ -1350,4 +1368,25 @@ pub(super) fn validate_call_memberships(
         )?;
     }
     Ok(())
+}
+
+#[test]
+fn scalar_lookup_matches_first_declaration_across_sparse_and_duplicate_ids() {
+    let declaration = |number| terminal_psi::ValueDeclaration {
+        id: ValueId::new(number).unwrap(),
+        scalar_type: ScalarType::Boolean,
+        qualifications: Default::default(),
+    };
+    let mut machine = crate::module_analyses::tests::machine(1, Vec::new());
+    machine.contract.parameters = vec![declaration(9), declaration(2)];
+    machine.blocks[0].parameters = vec![declaration(2), declaration(1000000), declaration(5)];
+    let lookup = scalar_lookup(&machine);
+    for number in [1, 2, 3, 5, 9, 10, 1000000, 1000001] {
+        let id = ValueId::new(number).unwrap();
+        let expected = crate::scalar_qualifications::values(&machine).find(|value| value.id == id);
+        assert_eq!(
+            lookup(id).map(std::ptr::from_ref),
+            expected.map(std::ptr::from_ref)
+        );
+    }
 }

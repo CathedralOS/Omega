@@ -3219,6 +3219,19 @@ public machine check_selector(
     }
 }
 
+// Each pattern literal must fit the original subject, even in a later arm.
+public machine check_integer_pattern(
+    st: @mutable CompilerState,
+    subject: u64,
+    value: u64
+) {
+    let literal: u64 = scalar_shape(integer_kind(value));
+    match subject < EXPR_INTEGER || subject > SCALAR_U64 || !accepts_shape(literal, subject) {
+        true -> set_err(st, ERR_TYPING),
+        _ -> {}
+    };
+}
+
 public machine check_integer_subject(
     st: @mutable CompilerState
 ) {

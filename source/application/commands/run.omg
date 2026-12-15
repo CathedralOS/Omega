@@ -12,6 +12,7 @@ use saved_program/input.omg as saved;
 use {compile_reporting_and_metrics}/compile_reporting_and_metrics.omg as report_metrics;
 use {execution_policy}/execution_policy.omg as exec_policy;
 use {inspection_and_diagnostics}/inspection_and_diagnostics.omg as diag_policy;
+use {run_and_saved_program}/host_cpu_features.omg as host_cpu;
 use {run_and_saved_program}/run_and_saved_program.omg as run_policy;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -170,6 +171,18 @@ machine execution_result(
     }
 }
 
+machine cpu_observations(
+    target: u8,
+    contained: bool
+) -> |vmst|::CpuFeatureObservations
+    reaches none
+{
+    match |host_cpu|::admits_host_observations(|hosted|::HostTarget::profile(), target, contained) {
+        true -> |vmst|::CpuFeatureObservations::Observed { features: |host_cpu|::capture() },
+        false -> |vmst|::CpuFeatureObservations::Absent
+    }
+}
+
 // Slot zero holds the executable name. Resolve explicit targets after artifact
 // inspection and trust checks so a bad artifact retains diagnostic priority.
 machine run_target(
@@ -315,6 +328,10 @@ machine run_in_scratch(
                                                     transition target == |targets|::PROFILE_NONE {
                                                         true -> |run_policy|::compile_failure_exit_status(true, false),
                                                         false -> {
+                                                            scratch.vm.cpu_observations = cpu_observations(
+                                                                target,
+                                                                saved_route in |run_policy|::SavedProgramRoute::Contained
+                                                            );
                                                             let event: |engine|::RunEvent = |engine|::execute_artifact(
                                                                 @scratch.artifact_bytes[..length],
                                                                 limits,
@@ -517,6 +534,7 @@ machine compile_and_run(
                         !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
                             source_failure("could not compile the selected program entry to checked Psi"),
                         _ -> {
+                            scratch.execution.vm.cpu_observations = cpu_observations(target, false);
                             let event: |engine|::RunEvent = |engine|::execute_compilation(
                                 @scratch.execution.artifact_bytes[..published.written],
                                 published.fingerprint,

@@ -231,6 +231,17 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             247,
         ),
     }
+    # The first ByteRead arm must agree with the Unit result even when
+    # the other arm exits the process. Exercise both emission paths.
+    for label, pattern in (("byte", b"Byte { value }"), ("eof", b"Eof")):
+        bad = io_src.replace(b"Byte { value } -> write_and_exit(value)", pattern + b" -> 7")
+        cases[f"reject_{label}_result"] = (
+            encode_packet(
+                [("app", 0)], [], [(0, "main.omg", bad)], 0, "entry_start",
+                build_sources=[(0, "build.omg", good_build)], build_entries=[(0, 0)],
+            ),
+            249,
+        )
     expected = {name: status for name, (_, status) in cases.items()}
 
     with tempfile.TemporaryDirectory(prefix="omega-alpha-providers-") as td:

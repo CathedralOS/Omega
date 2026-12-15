@@ -145,7 +145,7 @@ public machine test_build_help_and_mode_order()
         },
         _ -> assert_true(false)
     };
-    options.saved = true;
+    options.input.saved = true;
     options.tests = true;
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CompareTests),
@@ -252,6 +252,33 @@ public machine test_bare_source_checks_select_no_product()
     options.psi.path_index = 2;
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Build { request } -> assert_true(request.mode in |pb|::ProjectBuildModeKind::EmitPsi),
+        _ -> assert_true(false)
+    }
+}
+
+public machine test_saved_native_input()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { bare: true, root_arg_index: 3, .. };
+    options.input.limited = true;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::InputLimitNeedsPsi),
+        _ -> assert_true(false)
+    };
+    options.input.saved = true;
+    options.input.trusted = true;
+    options.input.identity[31] = 37;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> {
+            assert_true(request.input.trusted && request.input.identity[31] == 37 && request.input.saved);
+            assert_true(request.input.limited && request.input.limit == 0);
+        },
+        _ -> assert_true(false)
+    };
+    options.check_only = true;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::SavedFlags),
         _ -> assert_true(false)
     }
 }

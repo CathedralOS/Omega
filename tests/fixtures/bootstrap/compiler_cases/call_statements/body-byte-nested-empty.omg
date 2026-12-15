@@ -1,0 +1,3 @@
+machine main() -> u8 { _ = helper(); 42 }
+
+machine helper() -> u8 { machine child() {} }

@@ -17,6 +17,7 @@ use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/mathematics.omg as math;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -694,6 +695,164 @@ public machine index_domain_declaration(
     }
 }
 
+// names/symbol_table/children/mathematical.rs keeps a mathematical let
+// separate from runtime machines. Its generic binders precede the parameters.
+public machine index_mathematical_definition(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |math|::Definition,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let parent: u32 = resolved.active_module;
+    let name: u32 = intern_identifier(source, @tables.type_references.generated_names, definition.name, resolved);
+    let span: |rel|::SyntaxSpan = definition.name.source_span.span;
+    let types: |rel|::PageHandleSpan = definition.type_parameters;
+    let params: |rel|::PageHandleSpan = definition.parameters;
+    transition {
+        !is_ok(resolved) || name == 0 -> SYMBOL_NONE,
+        !valid_span(types, tables.generics.type_count, tables.generics.types.length) || !valid_span(params, tables.mathematics.used.parameters, tables.mathematics.parameters.length) -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+            SYMBOL_NONE
+        },
+        _ -> {
+            let owner: u32 = insert_symbol_raw(
+                resolved,
+                |rside|::KIND_MATHEMATICAL_DEFINITION,
+                parent,
+                name,
+                definition.is_public,
+                decl_index,
+                span.start,
+                span.end
+            );
+            transition owner == SYMBOL_NONE {
+                true -> SYMBOL_NONE,
+                false -> {
+                    index_generic_parameters(source, tables, |decl|::GenericParameters { type_parameters: types,.. }, owner, resolved);
+                    parameters(source, tables, owner, params, resolved, 0);
+                    owner
+                }
+            }
+        }
+    }
+
+    machine valid_span(
+        span: |rel|::PageHandleSpan,
+        used: u32,
+        capacity: u64
+    ) -> bool {
+        span.count == 0 || (span.start.arena_index != 0 && (used as u64) <= capacity && (span.start.arena_index as u64) + (span.count as u64) <= (used as u64) + 1)
+    }
+
+    machine parameters(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        owner: u32,
+        span: |rel|::PageHandleSpan,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        i: u32
+    )
+        requires i <= span.count
+        terminates by span.count - i
+    {
+        let index: u64 = (span.start.arena_index as u64) + (i as u64);
+        let slot: u64 = match index == 0 {
+            true -> tables.mathematics.parameters.length,
+            false -> index - 1
+        };
+        transition {
+            i == span.count || !is_ok(resolved) -> {},
+            slot >= tables.mathematics.parameters.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
+                let identifier: |ids|::Identifier = tables.mathematics.parameters[slot].name;
+                let name: u32 = intern_identifier(source, @tables.type_references.generated_names, identifier, resolved);
+                let at: |rel|::SyntaxSpan = identifier.source_span.span;
+                match name != 0 && is_ok(resolved) {
+                    true -> {
+                        _ = insert_symbol_raw(resolved, KIND_PARAMETER, owner, name, false, i, at.start, at.end);
+                    },
+                    false -> {}
+                };
+                parameters(source, tables, owner, span, resolved, i + 1)
+            }
+        }
+    }
+}
+
+// Ordinary annotations refer to the same type nodes as other declarations.
+// Dependent binders require their own enter/leave walk.
+public machine resolve_mathematical_definition(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    params: @|machines|::ParameterPage,
+    definition: |math|::Definition,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    annotations(source, tables, signatures, params, definition, owner, resolved, 0);
+
+    machine annotations(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        params: @|machines|::ParameterPage,
+        definition: |math|::Definition,
+        owner: u32,
+        resolved: @mutable ResolvedSyntaxSideTable,
+        i: u32
+    )
+        requires i <= definition.parameters.count
+        terminates by definition.parameters.count - i
+    {
+        let span: |rel|::SyntaxSpan = definition.name.source_span.span;
+        let index: u64 = (definition.parameters.start.arena_index as u64) + (i as u64);
+        let slot: u64 = match index == 0 {
+            true -> tables.mathematics.parameters.length,
+            false -> index - 1
+        };
+        transition {
+            !is_ok(resolved) -> {},
+            i < definition.parameters.count && (slot >= tables.mathematics.parameters.length || slot >= tables.mathematics.used.parameters as u64) ->
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+            _ -> {
+                let h: |rel|::PageHandle = match i < definition.parameters.count && slot < tables.mathematics.parameters.length {
+                    true -> tables.mathematics.parameters[slot].annotation,
+                    false -> definition.result
+                };
+                let at: u64 = h.arena_index as u64;
+                transition {
+                    at == 0 || at > tables.mathematics.types.length || h.arena_index > tables.mathematics.used.types ->
+                        record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                    _ -> {
+                        let node: |math|::TypeNode = tables.mathematics.types[at - 1];
+                        match node {
+                            |math|::TypeNode::Ordinary { reference } -> {
+                                _ = resolve_type_reference(source, tables, signatures, params, reference, owner, resolved);
+                            },
+                            _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, owner, 0)
+                        };
+                        transition {
+                            !is_ok(resolved) -> {},
+                            i < definition.parameters.count -> annotations(source, tables, signatures, params, definition, owner, resolved, i + 1),
+                            _ -> {
+                                match definition.body {
+                                    |math|::Body::Assumption -> {},
+                                    |math|::Body::Definition { term } -> {
+                                        _ = resolve_expression(source, tables, signatures, params, term, owner, resolved);
+                                    },
+                                    _ -> record_refusal(resolved, |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, owner, 0)
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine index_const_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1190,7 +1349,7 @@ machine imported_type(
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
     let alias: u32 = intern_identifier(source, @tables.type_references.generated_names, name.qualifier, resolved);
-    let owner: u32 = target (resolved, name.qualifier.source_span.source_id, alias, 0);
+    let owner: u32 = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
     let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     transition {
         owner == SYMBOL_NONE || name.path.count != 1 || at == 0 || at > tables.type_references.names.length -> {
@@ -1200,8 +1359,8 @@ machine imported_type(
         _ -> {
             let leaf: |ids|::Identifier = tables.type_references.names[at - 1];
             let id: u32 = intern_identifier(source, @tables.type_references.generated_names, leaf, resolved);
-            let found: u32 = find_direct_child_in_namespace(resolved, owner, id, NS_TYPE);
-            transition found > 0 && (found as u64) <= MAX_SYMBOLS && resolved.symbol_is_public[(found - 1) as u64] {
+            let found: u32 = exported_type(resolved, owner, id);
+            transition found != SYMBOL_NONE {
                 true -> found,
                 false -> {
                     record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, leaf.source_span.span.start, leaf.source_span.span.end, 0, 0);
@@ -1210,25 +1369,38 @@ machine imported_type(
             }
         }
     }
-    machine target(
-        resolved: @ResolvedSyntaxSideTable,
-        source_id: u64,
-        alias: u32,
-        index: u64
-    ) -> u32
-        requires index <= resolved.file_aliases.length
-        terminates by resolved.file_aliases.length - index
-    {
-        transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
-            false -> SYMBOL_NONE,
-            true -> {
-                let row: |rside|::FileAlias = resolved.file_aliases[index];
-                transition row.importer == source_id && row.name == alias {
-                    true -> row.scope,
-                    false -> target (resolved, source_id, alias, index + 1)
-                }
+}
+
+machine imported_scope(
+    resolved: @ResolvedSyntaxSideTable,
+    source_id: u64,
+    alias: u32,
+    index: u64
+) -> u32
+    requires index <= resolved.file_aliases.length
+    terminates by resolved.file_aliases.length - index
+{
+    transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
+        false -> SYMBOL_NONE,
+        true -> {
+            let row: |rside|::FileAlias = resolved.file_aliases[index];
+            transition row.importer == source_id && row.name == alias {
+                true -> row.scope,
+                false -> imported_scope(resolved, source_id, alias, index + 1)
             }
         }
+    }
+}
+
+machine exported_type(
+    resolved: @ResolvedSyntaxSideTable,
+    owner: u32,
+    id: u32
+) -> u32 {
+    let found: u32 = find_direct_child_in_namespace(resolved, owner, id, NS_TYPE);
+    transition found > 0 && (found as u64) <= MAX_SYMBOLS && resolved.symbol_is_public[(found - 1) as u64] {
+        true -> found,
+        false -> SYMBOL_NONE
     }
 }
 
@@ -1394,7 +1566,8 @@ machine resolve_static_type(
 machine resolve_constructor(
     resolved: @ResolvedSyntaxSideTable,
     scope: u32,
-    name: u32
+    name: u32,
+    source_id: u64
 ) -> u32 {
     let direct: u32 = lookup_lexical(resolved, scope, name, NS_TYPE | NS_VALUE);
     transition {
@@ -1407,35 +1580,111 @@ machine resolve_constructor(
             transition start <= end && end <= resolved.names.bytes.length {
                 true -> {
                     let spelling: @[u8] = @resolved.names.bytes[start..end];
-                    qualified(resolved, scope, spelling, 0)
+                    qualified(resolved, scope, source_id, spelling, 0, 0)
                 },
                 false -> SYMBOL_NONE
             }
         }
     }
 
+    machine imported_constructor(
+        resolved: @ResolvedSyntaxSideTable,
+        owner: u32,
+        name: u32
+    ) -> u32 {
+        let symbol: u32 = exported_type(resolved, owner, name);
+        transition symbol > 0 && (symbol as u64) <= MAX_SYMBOLS {
+            false -> SYMBOL_NONE,
+            true -> {
+                let kind: u8 = resolved.symbol_kind[(symbol - 1) as u64];
+                transition kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT {
+                    true -> symbol,
+                    false -> SYMBOL_NONE
+                }
+            }
+        }
+    }
+
+    // A nonzero start follows |alias|::. From that point, restrict the
+    // record or case owner to the selected file, even on a lookup miss.
     machine qualified(
         resolved: @ResolvedSyntaxSideTable,
         scope: u32,
+        source_id: u64,
         spelling: @[u8],
+        start: u64,
         pos: u64
     ) -> u32
-        requires pos <= spelling.length
+        requires start <= pos && pos <= spelling.length
         terminates by spelling.length - pos
     {
         transition {
-            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length -> SYMBOL_NONE,
-            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, spelling, pos + 1),
+            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length ->
+                match start > 0 {
+                    true -> imported_constructor(resolved, scope, lookup_name_id(@resolved.names, @spelling[start..])),
+                    false -> SYMBOL_NONE
+                },
+            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, start, pos + 1),
+            start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
+                let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
+                let file: u32 = imported_scope(resolved, source_id, alias, 0);
+                transition file != SYMBOL_NONE {
+                    true -> qualified(resolved, file, source_id, spelling, pos + 2, pos + 2),
+                    false -> SYMBOL_NONE
+                }
+            },
             _ -> {
-                let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[..pos]);
+                let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[start..pos]);
                 let case_name: u32 = lookup_name_id(@resolved.names, @spelling[pos + 2..]);
-                let owner: u32 = lookup_lexical(resolved, scope, owner_name, NS_TYPE);
+                let owner: u32 = match start > 0 {
+                    true -> imported_constructor(resolved, scope, owner_name),
+                    false -> lookup_lexical(resolved, scope, owner_name, NS_TYPE)
+                };
                 transition owner != SYMBOL_NONE && case_name != 0 {
                     true -> |rside|::find_child_by_name_and_kind(resolved, owner, case_name, KIND_VARIANT),
                     false -> SYMBOL_NONE
                 }
             }
         }
+    }
+}
+
+// Signature-free expressions require a single symbol. A plain call can
+// carry the visible group on the call node until its arguments are typed.
+// The callee name deliberately has no provisional selected symbol.
+machine direct_call_group(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    scope: u32,
+    resolved: @ResolvedSyntaxSideTable
+) -> u32 {
+    let index: u64 = call.callee.arena_index as u64;
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+            SYMBOL_NONE,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Name { name, members, application } -> {
+                    let start: u64 = name.source_span.span.start;
+                    let end: u64 = name.source_span.span.end;
+                    match members.count <= 1 && name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && application.member.arena_index == 0 && !|exprs|::has_application(application)
+                            && start < end && end <= source.length {
+                        false -> SYMBOL_NONE,
+                        true -> {
+                            let id: u32 = lookup_name_id(@resolved.names, @source[start..end]);
+                            // Lexical lookup walks newest first. Every member
+                            // points back to the first declaration of its group.
+                            let member: u32 = |rside|::lexical_candidate(resolved, scope, id, NS_VALUE | NS_TYPE);
+                            match member > 0 && (member as u64) <= MAX_SYMBOLS {
+                                true -> resolved.machine_overloads[(member - 1) as u64].group,
+                                false -> SYMBOL_NONE
+                            }
+                        }
+                    }
+                },
+                _ -> SYMBOL_NONE
+            }
     }
 }
 
@@ -2321,7 +2570,15 @@ machine drain_worklist(
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
                                 match value.receiver.arena_index != 0u32 {
                                     true -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
-                                    false -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved)
+                                    false -> {
+                                        let group: u32 = direct_call_group(source, tables, value, scope_symbol, resolved);
+                                        match group == SYMBOL_NONE {
+                                            true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
+                                            false -> {
+                                                resolved.expr_syms[slot] = group;
+                                            }
+                                        };
+                                    }
                                 };
                             },
                             |exprs|::ExpressionNode::Binary { expression } -> {
@@ -2361,7 +2618,7 @@ machine drain_worklist(
                                 let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, value.constructor_name, resolved);
                                 match name_id != 0u32 && is_ok(resolved) {
                                     true -> {
-                                        let found: u32 = resolve_constructor(resolved, scope_symbol, name_id);
+                                        let found: u32 = resolve_constructor(resolved, scope_symbol, name_id, value.constructor_name.source_span.source_id);
                                         match found == SYMBOL_NONE {
                                             true ->
                                                 record_refusal(

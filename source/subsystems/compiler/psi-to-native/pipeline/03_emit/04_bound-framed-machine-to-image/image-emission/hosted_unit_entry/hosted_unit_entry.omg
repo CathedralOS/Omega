@@ -144,16 +144,6 @@ machine u64_at(
     }
 }
 
-machine saturating_add_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    match b <= MAX_U64 - a {
-        true -> a + b,
-        false -> MAX_U64
-    }
-}
-
 machine checked_add_u64(
     a: u64,
     b: u64
@@ -237,6 +227,23 @@ public machine unit_entry_surface(
     }
 }
 
+public machine call_overhead_checked(
+    target: u64
+) -> U64Result {
+    match target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 || target == TARGET_LINUX_ARM64 {
+        true -> U64Result { ok: true, value: 0u64 },
+        false ->
+            match target == TARGET_WINDOWS_X64 {
+                true -> U64Result { ok: true, value: 40u64 },
+                false ->
+                    match target == TARGET_MACOS_X64 || target == TARGET_LINUX_X64 {
+                        true -> U64Result { ok: true, value: 8u64 },
+                        false -> U64Result { ok: false, value: 0u64 }
+                    }
+            }
+    }
+}
+
 public machine call_overhead(
     target: u64
 ) -> u64 {
@@ -254,22 +261,27 @@ public machine compute_owned_stack_bytes(
     ceiling_bytes: u64,
     target: u64
 ) -> U64Result {
-    let min_demand: u64 = match ceiling_bytes >= 16u64 {
-        true -> ceiling_bytes,
-        false -> 16u64
-    };
-    let overhead: u64 = call_overhead(target);
-    let with_overhead: U64Result = checked_add_u64(min_demand, overhead);
-    match with_overhead.ok {
+    let overhead_res: U64Result = call_overhead_checked(target);
+    match overhead_res.ok {
         false -> U64Result { ok: false, value: 0u64 },
         true -> {
-            let sum: u64 = with_overhead.value;
-            let rem: u64 = sum & 15u64;
-            match rem == 0u64 {
-                true -> U64Result { ok: true, value: sum },
-                false -> {
-                    let pad: u64 = 16u64 - rem;
-                    checked_add_u64(sum, pad)
+            let min_demand: u64 = match ceiling_bytes >= 16u64 {
+                true -> ceiling_bytes,
+                false -> 16u64
+            };
+            let with_overhead: U64Result = checked_add_u64(min_demand, overhead_res.value);
+            match with_overhead.ok {
+                false -> U64Result { ok: false, value: 0u64 },
+                true -> {
+                    let sum: u64 = with_overhead.value;
+                    let rem: u64 = sum & 15u64;
+                    match rem == 0u64 {
+                        true -> U64Result { ok: true, value: sum },
+                        false -> {
+                            let pad: u64 = 16u64 - rem;
+                            checked_add_u64(sum, pad)
+                        }
+                    }
                 }
             }
         }
@@ -433,8 +445,8 @@ machine pe_check_sections(
     match !text_sec.invalid && text_sec.found {
         false -> false,
         true -> {
-            let expected_rva: u64 = saturating_add_u64(text_sec.virtual_address as u64, shim_offset);
-            match (entry_rva as u64) == expected_rva {
+            let expected_rva: U64Result = checked_add_u64(text_sec.virtual_address as u64, shim_offset);
+            match expected_rva.ok && (entry_rva as u64) == expected_rva.value {
                 false -> false,
                 true -> {
                     let raw_ptr_u64: u64 = text_sec.raw_pointer as u64;
@@ -476,7 +488,7 @@ machine pe_check_coff(
             let sections_res: U16Result = u16_at(bytes, sec_off.value);
             let opt_size_res: U16Result = u16_at(bytes, opt_sz_off.value);
             let opt_magic: U16Result = u16_at(bytes, opt_off.value);
-            match sections_res.ok && opt_size_res.ok && opt_magic.ok && opt_magic.value == 0x020bu16 {
+            match sections_res.ok && opt_size_res.ok && opt_size_res.value >= 20u16 && opt_magic.ok && opt_magic.value == 0x020bu16 {
                 false -> false,
                 true -> {
                     let entry_rva_off: U64Result = checked_add_u64(opt_off.value, 16u64);
@@ -540,6 +552,7 @@ public machine pe_entry_points_to(
 machine elf_check_program_header(
     bytes: @[u8],
     entry: u64,
+    shim_len: u64,
     program_headers: u64,
     header_size: u64,
     index: u64
@@ -579,7 +592,10 @@ machine elf_check_program_header(
                                                         false -> U64Result { ok: false, value: 0u64 },
                                                         true -> {
                                                             let rel: u64 = entry - seg_addr.value;
-                                                            checked_add_u64(seg_off.value, rel)
+                                                            match rel < seg_size.value && shim_len <= seg_size.value - rel {
+                                                                false -> U64Result { ok: false, value: 0u64 },
+                                                                true -> checked_add_u64(seg_off.value, rel)
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -599,6 +615,7 @@ machine elf_check_program_header(
 machine elf_find_shim_file_offset_loop(
     bytes: @[u8],
     entry: u64,
+    shim_len: u64,
     program_headers: u64,
     header_size: u64,
     header_count: u64,
@@ -610,10 +627,10 @@ machine elf_find_shim_file_offset_loop(
     match index >= header_count {
         true -> U64Result { ok: false, value: 0u64 },
         false -> {
-            let found: U64Result = elf_check_program_header(bytes, entry, program_headers, header_size, index);
+            let found: U64Result = elf_check_program_header(bytes, entry, shim_len, program_headers, header_size, index);
             match found.ok {
                 true -> found,
-                false -> elf_find_shim_file_offset_loop(bytes, entry, program_headers, header_size, header_count, index + 1u64)
+                false -> elf_find_shim_file_offset_loop(bytes, entry, shim_len, program_headers, header_size, header_count, index + 1u64)
             }
         }
     }
@@ -633,12 +650,20 @@ public machine elf_entry_points_to(
     let phoff: U64Result = u64_at(bytes, 32u64);
     let phentsize: U16Result = u16_at(bytes, 54u64);
     let phnum: U16Result = u16_at(bytes, 56u64);
-    let expected_entry: u64 = saturating_add_u64(text_address, shim_offset);
+    let expected_entry: U64Result = checked_add_u64(text_address, shim_offset);
     match bytes_equal_at(bytes, 0u64, @elf_magic[..]) && etype.ok && etype.value == 2u16 && emach.ok && emach.value == machine_id && entry.ok
-            && entry.value == expected_entry && phoff.ok && phentsize.ok && phnum.ok {
+            && expected_entry.ok && entry.value == expected_entry.value && phoff.ok && phentsize.ok && phentsize.value >= 56u16 && phnum.ok {
         false -> false,
         true -> {
-            let shim_file_offset: U64Result = elf_find_shim_file_offset_loop(bytes, entry.value, phoff.value, phentsize.value as u64, phnum.value as u64, 0u64);
+            let shim_file_offset: U64Result = elf_find_shim_file_offset_loop(
+                bytes,
+                entry.value,
+                expected_shim.length,
+                phoff.value,
+                phentsize.value as u64,
+                phnum.value as u64,
+                0u64
+            );
             match shim_file_offset.ok {
                 false -> false,
                 true -> bytes_equal_at(bytes, shim_file_offset.value, expected_shim)
@@ -1005,10 +1030,14 @@ machine validate_x86_64_tail(
             ];
             read_exact_cursor(bytes, cursor, @linux_tail[..])
         },
-        false -> {
-            let ret_tail: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
-            read_exact_cursor(bytes, cursor, @ret_tail[..])
-        }
+        false ->
+            match target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 {
+                true -> {
+                    let ret_tail: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+                    read_exact_cursor(bytes, cursor, @ret_tail[..])
+                },
+                false -> U64Result { ok: false, value: 0u64 }
+            }
     };
     c6.ok && c6.value == bytes.length
 }

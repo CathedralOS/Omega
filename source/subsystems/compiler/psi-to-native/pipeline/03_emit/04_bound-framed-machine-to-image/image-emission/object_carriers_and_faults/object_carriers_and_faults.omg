@@ -15,6 +15,7 @@ public const PADDING_ERR_UNSUPPORTED_WASM: u32 = 1u32;
 public const PADDING_ERR_LENGTH_OVERFLOW: u32 = 2u32;
 public const PADDING_ERR_LENGTH_MISMATCH: u32 = 3u32;
 public const PADDING_ERR_NON_CANONICAL_NOP: u32 = 4u32;
+public const PADDING_ERR_UNSUPPORTED_ARCH: u32 = 5u32;
 
 public const EFFECTS_SOURCE_NONE: u8 = 0u8;
 public const EFFECTS_SOURCE_ENCODED: u8 = 1u8;
@@ -24,6 +25,7 @@ public const EFFECTS_SOURCE_JUMP_BRANCH: u8 = 3u8;
 public const EFFECTS_OK: u32 = 0u32;
 public const EFFECTS_ERR_MISSING: u32 = 1u32;
 public const EFFECTS_ERR_COMPETING: u32 = 2u32;
+public const EFFECTS_ERR_INVALID_SOURCE: u32 = 3u32;
 
 public const TRAP_NEVER_V1: u8 = 0u8;
 public const TRAP_MAY_ARCHITECTURAL_FAULT_V1: u8 = 1u8;
@@ -57,6 +59,11 @@ public const SECTION_DATA: u8 = 1u8;
 public data IndexedTextRelocationSpan [copy] {
     span_start: u64;
     prefix_max_end: u64;
+}
+
+public data RelocationSpanBuildResult [copy] {
+    ok: bool;
+    span_count: u64;
 }
 
 public data MachineAttributionSpan [copy] {
@@ -170,18 +177,23 @@ public machine verify_and_strip_alignment_padding(
                     }
                 },
                 false -> {
-                    let align_mask: u64 = X86_64_FUNCTION_ALIGNMENT - 1u64;
-                    transition unpadded_length > 18446744073709551615u64 - align_mask {
-                        true -> PaddingVerificationResult { status: PADDING_ERR_LENGTH_OVERFLOW, body_byte_count: 0u64 },
-                        false -> {
-                            let rounded: u64 = (unpadded_length + align_mask) & (18446744073709551615u64 ^ align_mask);
-                            transition placed_bytes.length != rounded || unpadded_length > placed_bytes.length {
-                                true -> PaddingVerificationResult { status: PADDING_ERR_LENGTH_MISMATCH, body_byte_count: 0u64 },
+                    transition architecture == ARCH_X86_64 {
+                        false -> PaddingVerificationResult { status: PADDING_ERR_UNSUPPORTED_ARCH, body_byte_count: 0u64 },
+                        true -> {
+                            let align_mask: u64 = X86_64_FUNCTION_ALIGNMENT - 1u64;
+                            transition unpadded_length > 18446744073709551615u64 - align_mask {
+                                true -> PaddingVerificationResult { status: PADDING_ERR_LENGTH_OVERFLOW, body_byte_count: 0u64 },
                                 false -> {
-                                    let padding_slice: @[u8] = @placed_bytes[unpadded_length..placed_bytes.length];
-                                    match padding_slice.length == 0u64 || is_canonical_x86_64_nop_padding(padding_slice) {
-                                        true -> PaddingVerificationResult { status: PADDING_OK, body_byte_count: unpadded_length },
-                                        false -> PaddingVerificationResult { status: PADDING_ERR_NON_CANONICAL_NOP, body_byte_count: 0u64 }
+                                    let rounded: u64 = (unpadded_length + align_mask) & (18446744073709551615u64 ^ align_mask);
+                                    transition placed_bytes.length != rounded || unpadded_length > placed_bytes.length {
+                                        true -> PaddingVerificationResult { status: PADDING_ERR_LENGTH_MISMATCH, body_byte_count: 0u64 },
+                                        false -> {
+                                            let padding_slice: @[u8] = @placed_bytes[unpadded_length..placed_bytes.length];
+                                            match padding_slice.length == 0u64 || is_canonical_x86_64_nop_padding(padding_slice) {
+                                                true -> PaddingVerificationResult { status: PADDING_OK, body_byte_count: unpadded_length },
+                                                false -> PaddingVerificationResult { status: PADDING_ERR_NON_CANONICAL_NOP, body_byte_count: 0u64 }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -200,23 +212,129 @@ public machine resolve_instruction_effects_source(
     branch_effects_kind: u8
 ) -> ResolvedEffectsResult {
     let has_branch: bool = branch_effects_kind == EFFECTS_SOURCE_CONDITIONAL_BRANCH || branch_effects_kind == EFFECTS_SOURCE_JUMP_BRANCH;
-    match has_encoded_effects && has_branch {
-        true -> ResolvedEffectsResult {
-                status: EFFECTS_ERR_COMPETING,
+    let valid_branch_kind: bool = branch_effects_kind == EFFECTS_SOURCE_NONE || has_branch;
+    match valid_branch_kind {
+        false -> ResolvedEffectsResult {
+                status: EFFECTS_ERR_INVALID_SOURCE,
                 selected_source: EFFECTS_SOURCE_NONE
             },
-        false ->
-            match has_encoded_effects {
-                true -> ResolvedEffectsResult { status: EFFECTS_OK, selected_source: EFFECTS_SOURCE_ENCODED },
+        true ->
+            match has_encoded_effects && has_branch {
+                true -> ResolvedEffectsResult {
+                        status: EFFECTS_ERR_COMPETING,
+                        selected_source: EFFECTS_SOURCE_NONE
+                    },
                 false ->
-                    match has_branch {
-                        true -> ResolvedEffectsResult { status: EFFECTS_OK, selected_source: branch_effects_kind },
-                        false -> ResolvedEffectsResult {
-                                status: EFFECTS_ERR_MISSING,
-                                selected_source: EFFECTS_SOURCE_NONE
+                    match has_encoded_effects {
+                        true -> ResolvedEffectsResult { status: EFFECTS_OK, selected_source: EFFECTS_SOURCE_ENCODED },
+                        false ->
+                            match has_branch {
+                                true -> ResolvedEffectsResult { status: EFFECTS_OK, selected_source: branch_effects_kind },
+                                false -> ResolvedEffectsResult {
+                                        status: EFFECTS_ERR_MISSING,
+                                        selected_source: EFFECTS_SOURCE_NONE
+                                    }
                             }
                     }
             }
+    }
+}
+
+machine is_strictly_ascending_u64(
+    items: @[u64]
+) -> bool {
+    match items.length <= 1u64 {
+        true -> true,
+        false -> scan(items, 1u64)
+    }
+
+    machine scan(
+        xs: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= xs.length
+        terminates by xs.length - idx
+    {
+        transition idx >= xs.length {
+            true -> true,
+            false ->
+                match xs[idx - 1u64] < xs[idx] {
+                    true -> scan(xs, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine is_non_decreasing_u64(
+    items: @[u64],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end && end <= items.length
+{
+    match end - start <= 1u64 {
+        true -> true,
+        false -> scan(items, start + 1u64, end)
+    }
+
+    machine scan(
+        xs: @[u64],
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= end && end <= xs.length
+        terminates by end - idx
+    {
+        transition idx >= end {
+            true -> true,
+            false ->
+                match xs[idx - 1u64] <= xs[idx] {
+                    true -> scan(xs, idx + 1u64, end),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine u64_slice_all_unique(
+    items: @[u64]
+) -> bool {
+    outer(items, 0u64)
+
+    machine inner(
+        xs: @[u64],
+        val: u64,
+        j: u64
+    ) -> bool
+        requires j <= xs.length
+        terminates by xs.length - j
+    {
+        transition j >= xs.length {
+            true -> true,
+            false ->
+                match xs[j] == val {
+                    true -> false,
+                    false -> inner(xs, val, j + 1u64)
+                }
+        }
+    }
+
+    machine outer(
+        xs: @[u64],
+        i: u64
+    ) -> bool
+        requires i <= xs.length
+        terminates by xs.length - i
+    {
+        transition i >= xs.length {
+            true -> true,
+            false ->
+                match inner(xs, xs[i], i + 1u64) {
+                    false -> false,
+                    true -> outer(xs, i + 1u64)
+                }
+        }
     }
 }
 
@@ -224,7 +342,10 @@ machine sorted_machines_contains(
     sorted_machines: @[u64],
     target_machine: u64
 ) -> bool {
-    search(sorted_machines, 0u64, sorted_machines.length, target_machine)
+    match is_strictly_ascending_u64(sorted_machines) {
+        false -> false,
+        true -> search(sorted_machines, 0u64, sorted_machines.length, target_machine)
+    }
 
     machine search(
         sorted_machines: @[u64],
@@ -269,35 +390,44 @@ public machine check_installed_fault_instruction(
     is_relative_branch: bool,
     sorted_closure_machines: @[u64]
 ) -> u32 {
-    let call_status: u32 = match fault_operation == FAULT_OP_DYNAMIC_CALL {
-        true -> FAULT_CHECK_ERR_DYNAMIC_CALL,
+    match fault_operation > FAULT_OP_DYNAMIC_CALL {
+        true -> FAULT_CHECK_ERR_UNDISCHARGED_FAULT,
         false ->
-            match fault_operation == FAULT_OP_DIRECT_CALL {
-                true ->
-                    match sorted_machines_contains(sorted_closure_machines, direct_call_target) {
-                        true -> FAULT_CHECK_OK,
-                        false -> FAULT_CHECK_ERR_CALLEE_OUTSIDE_CLOSURE
-                    },
-                false -> FAULT_CHECK_OK
-            }
-    };
-    match call_status != FAULT_CHECK_OK {
-        true -> call_status,
-        false ->
-            match trap_behavior == TRAP_NEVER_V1 {
-                true -> FAULT_CHECK_OK,
-                false ->
-                    match trap_behavior == TRAP_MAY_ARCHITECTURAL_FAULT_V1 {
-                        true -> {
-                            let discharged: bool = fault_operation == FAULT_OP_MEMORY_OR_STACK || fault_operation == FAULT_OP_PRIVILEGED || is_relative_branch
-                                || fault_operation == FAULT_OP_DIRECT_CALL;
-                            match discharged {
-                                true -> FAULT_CHECK_OK,
-                                false -> FAULT_CHECK_ERR_UNDISCHARGED_FAULT
+            match trap_behavior > TRAP_RETAINED_OR_HOSTED_V1 {
+                true -> FAULT_CHECK_ERR_RETAINED_TRAP,
+                false -> {
+                    let call_status: u32 = match fault_operation == FAULT_OP_DYNAMIC_CALL {
+                        true -> FAULT_CHECK_ERR_DYNAMIC_CALL,
+                        false ->
+                            match fault_operation == FAULT_OP_DIRECT_CALL {
+                                true ->
+                                    match sorted_machines_contains(sorted_closure_machines, direct_call_target) {
+                                        true -> FAULT_CHECK_OK,
+                                        false -> FAULT_CHECK_ERR_CALLEE_OUTSIDE_CLOSURE
+                                    },
+                                false -> FAULT_CHECK_OK
                             }
-                        },
-                        false -> FAULT_CHECK_ERR_RETAINED_TRAP
+                    };
+                    match call_status != FAULT_CHECK_OK {
+                        true -> call_status,
+                        false ->
+                            match trap_behavior == TRAP_NEVER_V1 {
+                                true -> FAULT_CHECK_OK,
+                                false ->
+                                    match trap_behavior == TRAP_MAY_ARCHITECTURAL_FAULT_V1 {
+                                        true -> {
+                                            let discharged: bool = fault_operation == FAULT_OP_MEMORY_OR_STACK || fault_operation == FAULT_OP_PRIVILEGED
+                                                || is_relative_branch || fault_operation == FAULT_OP_DIRECT_CALL;
+                                            match discharged {
+                                                true -> FAULT_CHECK_OK,
+                                                false -> FAULT_CHECK_ERR_UNDISCHARGED_FAULT
+                                            }
+                                        },
+                                        false -> FAULT_CHECK_ERR_RETAINED_TRAP
+                                    }
+                            }
                     }
+                }
             }
     }
 }
@@ -516,6 +646,106 @@ public machine build_text_relocation_spans(
     span_count
 }
 
+// Fail-closed checked builder: verifies parallel lengths, valid section tags,
+// non-overflowing `offset + width`, and output capacity before mutating `spans_out`.
+public machine try_build_text_relocation_spans(
+    sections: @[u8],
+    offsets: @[u64],
+    widths: @[u64],
+    spans_out: @mutable [IndexedTextRelocationSpan]
+) -> RelocationSpanBuildResult {
+    match sections.length == offsets.length && sections.length == widths.length {
+        false -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
+        true -> {
+            let pre: RelocationSpanBuildResult = validate_inputs(sections, offsets, widths, spans_out.length, 0u64, 0u64);
+            match pre.ok {
+                false -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
+                true -> {
+                    let built: u64 = build_text_relocation_spans(sections, offsets, widths, spans_out);
+                    RelocationSpanBuildResult { ok: built == pre.span_count, span_count: built }
+                }
+            }
+        }
+    }
+
+    machine validate_inputs(
+        sections: @[u8],
+        offsets: @[u64],
+        widths: @[u64],
+        cap: u64,
+        idx: u64,
+        text_count: u64
+    ) -> RelocationSpanBuildResult
+        requires sections.length == offsets.length && sections.length == widths.length && idx <= sections.length && text_count <= cap
+        terminates by sections.length - idx
+    {
+        transition idx < sections.length {
+            false -> RelocationSpanBuildResult { ok: true, span_count: text_count },
+            true -> {
+                let sec: u8 = sections[idx];
+                match sec != SECTION_TEXT && sec != SECTION_DATA {
+                    true -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
+                    false -> {
+                        let start_val: u64 = offsets[idx];
+                        let width_val: u64 = widths[idx];
+                        match width_val <= 18446744073709551615u64 - start_val {
+                            false -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
+                            true ->
+                                match sec == SECTION_TEXT {
+                                    false -> validate_inputs(sections, offsets, widths, cap, idx + 1u64, text_count),
+                                    true ->
+                                        match text_count < cap {
+                                            false -> RelocationSpanBuildResult { ok: false, span_count: 0u64 },
+                                            true -> validate_inputs(sections, offsets, widths, cap, idx + 1u64, text_count + 1u64)
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relocation_spans_are_canonical(
+    spans: @[IndexedTextRelocationSpan],
+    count: u64
+) -> bool
+    requires count <= spans.length
+{
+    scan(spans, count, 0u64)
+
+    machine scan(
+        xs: @[IndexedTextRelocationSpan],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= count && count <= xs.length
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> true,
+            true -> {
+                let cur: IndexedTextRelocationSpan = xs[idx];
+                match cur.prefix_max_end < cur.span_start {
+                    true -> false,
+                    false ->
+                        match idx == 0u64 {
+                            true -> scan(xs, count, idx + 1u64),
+                            false -> {
+                                let prev: IndexedTextRelocationSpan = xs[idx - 1u64];
+                                match prev.span_start <= cur.span_start && prev.prefix_max_end <= cur.prefix_max_end {
+                                    true -> scan(xs, count, idx + 1u64),
+                                    false -> false
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
 machine partition_relocation_start_lt_loop(
     spans: @[IndexedTextRelocationSpan],
     end_limit: u64,
@@ -543,20 +773,30 @@ machine partition_relocation_start_lt_loop(
 }
 
 // 1:1 port of `carriers.rs::ObjectArtifact::has_text_relocation_in_range`.
+// Fails closed (`true`) if `span_count > spans.length` or spans are non-canonical.
 public machine has_text_relocation_in_range(
     spans: @[IndexedTextRelocationSpan],
     span_count: u64,
     query_start: u64,
     query_end: u64
 ) -> bool {
-    let clamped_count: u64 = match span_count <= spans.length {
-        true -> span_count,
-        false -> spans.length
-    };
-    let candidate_count: u64 = partition_relocation_start_lt_loop(spans, query_end, 0u64, clamped_count, clamped_count);
-    match candidate_count > 0u64 && candidate_count <= spans.length {
-        true -> spans[candidate_count - 1u64].prefix_max_end > query_start,
-        false -> false
+    match span_count <= spans.length {
+        false -> true,
+        true ->
+            match relocation_spans_are_canonical(spans, span_count) {
+                false -> true,
+                true ->
+                    match query_start > query_end {
+                        true -> false,
+                        false -> {
+                            let candidate_count: u64 = partition_relocation_start_lt_loop(spans, query_end, 0u64, span_count, span_count);
+                            match candidate_count > 0u64 && candidate_count <= spans.length {
+                                true -> spans[candidate_count - 1u64].prefix_max_end > query_start,
+                                false -> false
+                            }
+                        }
+                    }
+            }
     }
 }
 
@@ -655,18 +895,39 @@ public machine semantic_attribution_range_for_ordinal(
     machine_id: u64,
     operation_ordinal: u64
 ) -> MachineAttributionSpan {
-    let function_index: u64 = function_index_on_machine(function_machines, machine_id);
-    match function_index < function_machines.length && function_index < machine_ranges.length {
+    match function_machines.length == machine_ranges.length && u64_slice_all_unique(function_machines) {
         false -> MachineAttributionSpan { start_index: 0u64, end_index: 0u64 },
         true -> {
-            let range: MachineAttributionSpan = machine_ranges[function_index];
-            match range.start_index <= range.end_index && range.end_index <= attribution_ordinals.length {
+            let function_index: u64 = function_index_on_machine(function_machines, machine_id);
+            match function_index < function_machines.length {
                 false -> MachineAttributionSpan { start_index: 0u64, end_index: 0u64 },
                 true -> {
-                    let span_len: u64 = range.end_index - range.start_index;
-                    let start_pos: u64 = ordinal_lower_bound_loop(attribution_ordinals, operation_ordinal, range.start_index, range.end_index, span_len);
-                    let end_pos: u64 = ordinal_upper_bound_loop(attribution_ordinals, operation_ordinal, range.start_index, range.end_index, span_len);
-                    MachineAttributionSpan { start_index: start_pos, end_index: end_pos }
+                    let range: MachineAttributionSpan = machine_ranges[function_index];
+                    match range.start_index <= range.end_index && range.end_index <= attribution_ordinals.length {
+                        false -> MachineAttributionSpan { start_index: 0u64, end_index: 0u64 },
+                        true ->
+                            match is_non_decreasing_u64(attribution_ordinals, range.start_index, range.end_index) {
+                                false -> MachineAttributionSpan { start_index: 0u64, end_index: 0u64 },
+                                true -> {
+                                    let span_len: u64 = range.end_index - range.start_index;
+                                    let start_pos: u64 = ordinal_lower_bound_loop(
+                                        attribution_ordinals,
+                                        operation_ordinal,
+                                        range.start_index,
+                                        range.end_index,
+                                        span_len
+                                    );
+                                    let end_pos: u64 = ordinal_upper_bound_loop(
+                                        attribution_ordinals,
+                                        operation_ordinal,
+                                        range.start_index,
+                                        range.end_index,
+                                        span_len
+                                    );
+                                    MachineAttributionSpan { start_index: start_pos, end_index: end_pos }
+                                }
+                            }
+                    }
                 }
             }
         }

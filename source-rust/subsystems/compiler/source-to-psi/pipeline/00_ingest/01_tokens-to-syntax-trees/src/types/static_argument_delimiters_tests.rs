@@ -85,6 +85,89 @@ fn touching_closers_end_a_nested_type_application() {
 }
 
 #[test]
+fn long_domain_chains_preserve_source_order() {
+    for count in [129, 512, 513] {
+        let policies = " & Policy".repeat(count - 2);
+        let source = format!("data Packet {{ value: Payload in First{policies} & Last; }}");
+        let syntax = crate::tests::parse_source(&source);
+        let Item::Data(packet) = syntax.root_items().next().unwrap() else {
+            panic!("expected packet declaration");
+        };
+        let [DataMember::Field(field)] = syntax.items.data_members(packet.members) else {
+            panic!("expected payload field");
+        };
+        let references = &syntax.type_references;
+        let TypeReferenceNode::Constrained { constraints, .. } =
+            references.type_reference(field.type_reference)
+        else {
+            panic!("expected constrained payload");
+        };
+        let domains = references.constraints(*constraints);
+        assert_eq!(domains.len(), count);
+        for (index, constraint) in domains.iter().enumerate() {
+            let TypeConstraintNode::Domain(domain) = constraint else {
+                panic!("expected a domain at {index}");
+            };
+            let expected = match index {
+                0 => "First",
+                last if last + 1 == count => "Last",
+                _ => "Policy",
+            };
+            assert_eq!(domain.name.as_str(&syntax), expected);
+        }
+    }
+}
+
+#[test]
+fn nested_type_arguments_keep_their_own_closing_handles() {
+    let syntax = crate::tests::parse_source(
+        "data Packet { value: Envelope<'request, Header, Slice<Buffer<'storage>>, Footer>; }",
+    );
+    let Item::Data(packet) = syntax.root_items().next().unwrap() else {
+        panic!("expected packet declaration");
+    };
+    let [DataMember::Field(field)] = syntax.items.data_members(packet.members) else {
+        panic!("expected packet field");
+    };
+    let references = &syntax.type_references;
+    let TypeReferenceNode::Generic {
+        lifetime_arguments,
+        arguments,
+        ..
+    } = references.type_reference(field.type_reference)
+    else {
+        panic!("expected envelope application");
+    };
+    assert_eq!(lifetime_arguments.len(), 1);
+    assert_eq!(lifetime_arguments[0].as_str(&syntax), "request");
+    let [header, payload, footer] = references.type_reference_handles(*arguments) else {
+        panic!("expected header, payload and footer");
+    };
+    for (reference, expected) in [(header, "Header"), (footer, "Footer")] {
+        let TypeReferenceNode::Named(name) = references.type_reference(*reference) else {
+            panic!("expected {expected}");
+        };
+        assert_eq!(name.as_str(&syntax), expected);
+    }
+    let TypeReferenceNode::Slice { element_type } = references.type_reference(*payload) else {
+        panic!("expected slice");
+    };
+    let TypeReferenceNode::Generic {
+        base_name,
+        lifetime_arguments,
+        arguments,
+    } = references.type_reference(*element_type)
+    else {
+        panic!("expected buffer application");
+    };
+    assert_eq!(base_name.as_str(&syntax), "Buffer");
+    assert_eq!(lifetime_arguments.len(), 1);
+    assert_eq!(lifetime_arguments[0].as_str(&syntax), "storage");
+    assert!(!arguments.start().is_valid());
+    assert!(references.type_reference_handles(*arguments).is_empty());
+}
+
+#[test]
 fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
     for operand in [
         "1u64",

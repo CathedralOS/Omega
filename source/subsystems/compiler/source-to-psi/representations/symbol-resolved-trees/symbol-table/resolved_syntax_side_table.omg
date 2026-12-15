@@ -44,11 +44,13 @@ public const KIND_BLOCK_SCOPE: u8 = 18u8;
 // These declarations refer to pattern syntax, never a local statement slot.
 public const KIND_PATTERN_BINDING: u8 = 19u8;
 public const KIND_SIGNATURE_SCOPE: u8 = 20u8;
+public const KIND_MATHEMATICAL_DEFINITION: u8 = 21u8;
 
 // Lookup namespace masks.
 public const NS_TYPE: u32 = 1u32;
 public const NS_VALUE: u32 = 2u32;
 public const NS_DOMAIN: u32 = 4u32;
+public const NS_MATHEMATICAL: u32 = 8u32;
 
 // Fail-closed refusal kinds.
 public const REFUSAL_NONE: u8 = 0u8;
@@ -313,7 +315,8 @@ public machine kind_in_namespace(
     let is_value: bool = kind == KIND_MACHINE || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL || kind == KIND_PATTERN_BINDING
         || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
     let is_domain: bool = kind == KIND_DOMAIN;
-    ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32 && is_domain)
+    ((namespace_mask & NS_MATHEMATICAL) != 0u32 && kind == KIND_MATHEMATICAL_DEFINITION) || ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32
+        && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32 && is_domain)
 }
 
 public machine find_direct_child_in_namespace(
@@ -698,8 +701,7 @@ public machine init_side_table(
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "f32");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "f64");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "bool");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "usize");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "isize");
+    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "address");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "str");
     seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "Never");
 

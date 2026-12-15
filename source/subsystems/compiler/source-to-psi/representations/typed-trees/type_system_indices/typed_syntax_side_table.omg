@@ -32,7 +32,9 @@ public const TYPE_I8: u32 = 9u32;
 public const TYPE_I16: u32 = 10u32;
 public const TYPE_I32: u32 = 11u32;
 public const TYPE_I64: u32 = 12u32;
-public const TYPE_USIZE: u32 = 13u32;
+// address and landed address literals share the unsigned width-zero carrier.
+public const TYPE_ADDRESS: u32 = 13u32;
+public const TYPE_USIZE: u32 = TYPE_ADDRESS;
 public const TYPE_ISIZE: u32 = 14u32;
 public const TYPE_F32: u32 = 15u32;
 public const TYPE_F64: u32 = 16u32;
@@ -89,6 +91,7 @@ public const TYPE_REFUSAL_PACKAGE_FIELD: u8 = 23u8;
 public const TYPE_REFUSAL_PACKAGE_OPENING: u8 = 24u8;
 public const TYPE_REFUSAL_PACKAGE_ESCAPE: u8 = 25u8;
 public const TYPE_REFUSAL_DOMAIN_CONSTRAINT: u8 = 26u8;
+public const TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 27u8;
 
 public data TypePool {
     kind: [u8; MAX_TYPES];
@@ -155,6 +158,8 @@ public data TypedSyntaxSideTable {
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
     expr_types: [u32; MAX_EXPR_TYPES];
+    // Stage 03 selects a concrete symbol for each overloaded direct call.
+    call_targets: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
     // Additive ZII-safe canonical Stage 03 side-tables.
     sym_storage_usage: [u8; MAX_TYPED_SYMBOLS];
@@ -238,53 +243,6 @@ public machine record_refusal(
                 expected_type: expected_type,
                 found_type: found_type
             };
-        },
-        false -> {}
-    }
-}
-
-machine clear_predicates(
-    typed: @mutable TypedSyntaxSideTable,
-    remaining: u64
-)
-    terminates by remaining
-{
-    transition remaining > 0 && remaining <= typed.domain_predicates.length {
-        true -> {
-            typed.domain_predicates[remaining - 1] = DomainPredicate { .. };
-            clear_predicates(typed, remaining - 1)
-        },
-        false -> {}
-    }
-}
-
-machine clear_types(
-    table: @mutable [u32],
-    index: u64
-)
-    requires index <= table.length
-    terminates by table.length - index
-{
-    transition index < table.length {
-        true -> {
-            table[index] = TYPE_NONE;
-            clear_types(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine clear_bytes(
-    table: @mutable [u8],
-    index: u64
-)
-    requires index <= table.length
-    terminates by table.length - index
-{
-    transition index < table.length {
-        true -> {
-            table[index] = 0u8;
-            clear_bytes(table, index + 1u64)
         },
         false -> {}
     }
@@ -602,19 +560,21 @@ public machine init_typed_side_table(
         expected_type: TYPE_NONE,
         found_type: TYPE_NONE
     };
-    clear_types(@mutable typed.sym_types[..], 0u64);
-    clear_types(@mutable typed.variant_owner[..], 0u64);
-    clear_types(@mutable typed.variant_arity[..], 0u64);
-    // Only rows covered by a current declaration's span are reachable.
-    clear_predicates(typed, MAX_TYPED_SYMBOLS);
-    clear_types(@mutable typed.membership_domains[..], 0u64);
-    clear_types(@mutable typed.fact_targets[..], 0u64);
-    clear_types(@mutable typed.static_types[..], 0u64);
-    clear_types(@mutable typed.type_ref_types[..], 0u64);
-    clear_types(@mutable typed.expr_types[..], 0u64);
-    clear_bytes(@mutable typed.sym_storage_usage[..], 0u64);
-    clear_bytes(@mutable typed.expr_meaning_kinds[..], 0u64);
-    clear_bytes(@mutable typed.expr_result_routes[..], 0u64);
+    // Each page uses zero for absent IDs, unset flags and empty predicates.
+    // Domain indices and fact operands are written only for the current spans.
+    typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
+    typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();
+    typed.static_types = zero_value::<[u32; |values|::STATIC_ARGUMENT_CAPACITY]>();
+    typed.type_ref_types = zero_value::<[u32; MAX_TYPE_REF_TYPES]>();
+    typed.expr_types = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.call_targets = zero_value::<[u32; MAX_EXPR_TYPES]>();
+    typed.sym_storage_usage = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
+    typed.expr_meaning_kinds = zero_value::<[u8; MAX_EXPR_TYPES]>();
+    typed.expr_result_routes = zero_value::<[u8; MAX_EXPR_TYPES]>();
     typed.metrics = zero_typed_metrics();
 
     // Seed canonical builtin types in exact 1..18 order matching TYPE_* constants.

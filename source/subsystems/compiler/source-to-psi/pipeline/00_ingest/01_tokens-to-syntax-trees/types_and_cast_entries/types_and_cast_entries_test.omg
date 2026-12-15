@@ -2,6 +2,9 @@ use {source_parser_token_input}/token_input.omg as input;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_expressions}/parse.omg as expressions;
 use references.omg as refs;
+use arguments.omg;
+use {syntax_trees_text}/types.omg as references;
+use {syntax_trees_text}/relocation.omg as spans;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/punctuation.omg;
@@ -70,6 +73,69 @@ public machine test_enter_type_and_static_argument_dispatch()
         let kinds: [u8; 1] = [code];
         assert_true(|types|::classify_static_argument_head(@kinds[..]) == expected);
     }
+}
+
+public machine test_domain_chains_share_the_last_page_slots()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    mutable table: |references|::TypeReferenceTable;
+    let capacity: u64 = table.constraints.length;
+    let first: u64 = capacity - 7;
+    table.constraint_count = first;
+    assert_true(|arguments|::push_constraint(@mutable table, constraint_at(1)));
+    assert_true(|arguments|::push_constraint(@mutable table, constraint_at(2)));
+    assert_true(|arguments|::push_constraint(@mutable table, constraint_at(3)));
+    assert_true(|arguments|::push_constraint(@mutable table, constraint_at(4)));
+    assert_true(|arguments|::push_constraint(@mutable table, constraint_at(5)));
+    let inner: |references|::TypeCheckpoint = |references|::checkpoint(@table);
+    assert_true(|arguments|::push_constraint(@mutable table, constraint_at(6)));
+    assert_true(|arguments|::push_constraint(@mutable table, constraint_at(7)));
+    assert_true(!|arguments|::push_constraint(@mutable table, constraint_at(8)));
+    let refused: |spans|::PageHandleSpan = |arguments|::finish_constraints(@mutable table, 1, constraint_at(8), 7u32);
+    assert_true(refused.start.arena_index == 0 && refused.count == 0);
+    assert_true(table.constraint_count == first && table.pending_constraint_count == 7);
+
+    // The inner source and destination overlap. Its parent must survive.
+    |references|::rewind(@mutable table, inner);
+    let nested: |spans|::PageHandleSpan = |arguments|::finish_constraints(@mutable table, 1, constraint_at(6), 7u32);
+    assert_true(nested.count == 5 && (nested.start.arena_index as u64) == first + 1);
+    assert_true(table.constraints[first].name.qualifier_offset == 2 && table.constraints[first + 1].name.qualifier_offset == 3);
+    assert_true(table.constraints[first + 2].name.qualifier_offset == 4 && table.constraints[first + 3].name.qualifier_offset == 5);
+    assert_true(table.constraints[first + 4].name.qualifier_offset == 6 && table.pending_constraint_count == 1);
+    let parent: |spans|::PageHandleSpan = |arguments|::finish_constraints(@mutable table, 0, constraint_at(7), 7u32);
+    assert_true(parent.count == 2 && table.constraint_count == capacity && table.pending_constraint_count == 0);
+    assert_true(table.constraints[capacity - 2].name.qualifier_offset == 1 && table.constraints[capacity - 1].name.qualifier_offset == 7);
+
+    machine constraint_at(
+        offset: u64
+    ) -> |references|::DomainConstraint {
+        |references|::DomainConstraint {
+            name: |references|::StaticName { qualifier_offset: offset, .. },
+            ..
+        }
+    }
+}
+
+public machine test_argument_publication_reserves_the_whole_list()
+    satisfies Stage01TypesAndCastEntriesTests::run
+    crashes? Trap
+{
+    mutable table: |references|::TypeReferenceTable;
+    let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1u32, generation: 7u32 };
+    let last: |spans|::PageHandle = |spans|::PageHandle { arena_index: 2u32, generation: 7u32 };
+    mutable pending: |arguments|::HandleList;
+    assert_true(|arguments|::push_argument(@mutable pending, first));
+    assert_true(|arguments|::push_argument(@mutable pending, last));
+    let capacity: u64 = table.arguments.length;
+    table.argument_count = capacity - 1;
+    let refused: |spans|::PageHandleSpan = |arguments|::finish_arguments(@mutable pending, 0, @mutable table, 7u32);
+    assert_true(refused.start.arena_index == 0 && refused.count == 0);
+    assert_true(pending.argument_count == 2 && table.argument_count == capacity - 1);
+    assert_true(table.arguments[capacity - 1].arena_index == 0);
+    let single: |spans|::PageHandleSpan = |arguments|::publish_arguments(@pending.arguments[..0u64], last, @mutable table, 7u32);
+    assert_true(single.count == 1 && single.start.generation == 7 && (single.start.arena_index as u64) == capacity);
+    assert_true(table.argument_count == capacity && table.arguments[capacity - 1].arena_index == 2);
 }
 
 public machine test_generic_completion()

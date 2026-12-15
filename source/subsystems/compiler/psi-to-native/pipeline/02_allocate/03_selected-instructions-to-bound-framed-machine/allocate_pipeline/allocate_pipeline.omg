@@ -226,9 +226,9 @@ machine init_vreg_state(
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
                 target.domain_of[vreg_index] = 1024u64;
+                // Prebinding and allocation write both home fields before
+                // use. Only the validity flag needs resetting between functions.
                 target.defined[vreg_index] = false;
-                target.assigned_preg[vreg_index] = |bound_ir|::PHYS_REG_NONE;
-                target.assigned_spill[vreg_index] = |bound_ir|::SPILL_SLOT_NONE;
                 clear_vregs(target, vreg_index + 1u64)
             },
             false -> {}
@@ -441,13 +441,13 @@ machine build_domains(
 // assigned to each slot and the union of their outgoing conflict rows.
 // A new domain must be compatible in both directions, even when a block
 // appears before its predecessor in layout order.
-data VolatileSlots {
+data ScalarSlots {
     occupants: [u64; 32];
     blocked: [u64; 32];
 }
 
-machine choose_volatile(
-    slots: @VolatileSlots,
+machine choose_slot(
+    slots: @ScalarSlots,
     choices: u64,
     domain: u64,
     low: u64,
@@ -464,15 +464,15 @@ machine choose_volatile(
             transition (choices & (1u64 << slot)) != 0u64 && (slots.occupants[row] & low) == 0u64 && (slots.occupants[row + 1u64] & high) == 0u64
                     && (slots.blocked[row + (domain >> 6u64)] & (1u64 << (domain & 63u64))) == 0u64 {
                 true -> slot,
-                false -> choose_volatile(slots, choices, domain, low, high, slot + 1u64)
+                false -> choose_slot(slots, choices, domain, low, high, slot + 1u64)
             }
         }
     }
 }
 
-machine assign_volatile(
+machine assign_direct(
     state: @mutable VregAllocationState,
-    slots: @mutable VolatileSlots,
+    slots: @mutable ScalarSlots,
     domain: u64
 ) -> bool
     requires domain <= 128u64
@@ -481,7 +481,13 @@ machine assign_volatile(
     transition domain < state.problem.domain_count && domain < 128u64 {
         false -> true,
         true -> {
-            let available: u64 = state.problem.domain_masks[domain] & (~state.saved_views);
+            let mask: u64 = state.problem.domain_masks[domain];
+            // build_domains already restricted crossing values to saved slots.
+            let volatile: u64 = mask & (~state.saved_views);
+            let available: u64 = match volatile == 0u64 {
+                true -> mask,
+                false -> volatile
+            };
             let peer: u64 = state.problem.copy_peer[domain];
             let choices: u64 = match peer < domain {
                 true -> available & (1u64 <<% state.homes[peer]),
@@ -489,7 +495,7 @@ machine assign_volatile(
             };
             let low: u64 = state.graph.conflicts[domain * 2u64];
             let high: u64 = state.graph.conflicts[domain * 2u64 + 1u64];
-            let slot: u64 = choose_volatile(slots, choices, domain, low, high, 0u64);
+            let slot: u64 = choose_slot(slots, choices, domain, low, high, 0u64);
             transition slot < MAX_PHYS_POOL {
                 false -> false,
                 true -> {
@@ -499,7 +505,7 @@ machine assign_volatile(
                     slots.blocked[row] = slots.blocked[row] | low;
                     slots.blocked[row + 1u64] = slots.blocked[row + 1u64] | high;
                     state.homes[domain] = slot;
-                    assign_volatile(state, slots, domain + 1u64)
+                    assign_direct(state, slots, domain + 1u64)
                 }
             }
         }
@@ -507,7 +513,7 @@ machine assign_volatile(
 }
 
 // One earlier peer guides the choice. Check every copy, including all
-// incoming edges at joins, before accepting the zero-cost assignment.
+// incoming edges at joins, before accepting the minimum-cost assignment.
 machine copies_coalesced(
     state: @VregAllocationState,
     remaining: u64
@@ -529,8 +535,8 @@ machine copies_coalesced(
     }
 }
 
-// Only materialize the general solver's edge list when the assignment
-// needs a saved register, a broken copy, or pressure repair.
+// Keep the general solver for inconclusive lower bounds, broken copies
+// and assignments that require pressure repair.
 machine place_with_exchanges(
     state: @mutable VregAllocationState
 ) -> bool {
@@ -580,6 +586,42 @@ machine place_with_exchanges(
     }
 }
 
+// A call-crossing domain can use only saved slots. If each conflicts with
+// all earlier crossing domains, one saved slot per domain is unavoidable.
+// Check both conflict directions because layout order need not be dominance
+// order. Stop once the clique exceeds the number of saved slots.
+machine crossing_clique(
+    graph: @ControlFlow,
+    domain: u64,
+    needed: u64
+) -> bool
+    requires domain <= 128u64
+    terminates by 128u64 - domain
+{
+    transition {
+        needed == 0u64 -> true,
+        domain >= 128u64 -> false,
+        !crosses_call(graph, domain) -> crossing_clique(graph, domain + 1u64, needed),
+        !conflicts_with_previous(graph, domain, 0u64) -> false,
+        _ -> crossing_clique(graph, domain + 1u64, needed - 1u64)
+    }
+
+    machine conflicts_with_previous(
+        graph: @ControlFlow,
+        domain: u64,
+        peer: u64
+    ) -> bool
+        requires peer <= domain && domain < 128u64
+        terminates by domain - peer
+    {
+        transition {
+            peer == domain -> true,
+            crosses_call(graph, peer) && !conflicts(graph, domain, peer) -> false,
+            _ -> conflicts_with_previous(graph, domain, peer + 1u64)
+        }
+    }
+}
+
 machine plan_registers(
     state: @mutable VregAllocationState
 ) -> bool {
@@ -588,10 +630,29 @@ machine plan_registers(
         true -> false,
         false -> {
             initialize_views(state, 0u64);
-            mutable slots: VolatileSlots;
+            mutable slots: ScalarSlots;
             let copies: u64 = state.problem.copies_len;
-            build_domains(state, 0u64) && copies <= 1024u64 && ((assign_volatile(state, @mutable slots, 0u64) && copies_coalesced(state, copies))
-                || place_with_exchanges(state))
+            let low: u64 = state.graph.crossing[0];
+            let high: u64 = state.graph.crossing[1];
+            let crossings: u64 = match (low | high) == 0u64 {
+                true -> 0u64,
+                false -> |exact|::popcount_u64(low) +% |exact|::popcount_u64(high)
+            };
+            let capacity: u64 = match crossings == 0u64 {
+                true -> 0u64,
+                false -> |exact|::popcount_u64(state.saved_views)
+            };
+            let needed: u64 = match crossings > capacity {
+                true -> capacity +% 1u64,
+                false -> crossings
+            };
+            transition {
+                copies > 1024u64 || !build_domains(state, 0u64) -> false,
+                needed > 1u64 && !crossing_clique(@state.graph, 0u64, needed) -> place_with_exchanges(state),
+                crossings > capacity -> false,
+                assign_direct(state, @mutable slots, 0u64) && copies_coalesced(state, copies) -> true,
+                _ -> place_with_exchanges(state)
+            }
         }
     }
 }

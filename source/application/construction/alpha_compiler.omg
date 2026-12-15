@@ -36,6 +36,7 @@ machine compile_tail_expr(
         true -> {
             |acor|::next_tok(st);
             |acor|::expect(st, |acor|::TK_RBRACE);
+            st.last_expr_kind = |acor|::EXPR_UNIT;
         },
         _ -> {
             st.tail_expr = true;
@@ -1746,7 +1747,7 @@ machine compile_blk_pop(
     };
     match k >= GUARD_ARM && k <= LAST_ARM {
         true -> {
-            finish_transition_arm(st, k, p1);
+            finish_transition_arm(st, k, p1, p2);
         },
         _ -> {}
     };
@@ -1878,7 +1879,7 @@ machine compile_match(
         true -> LET_FALSE,
         _ -> MATCH_FALSE
     };
-    let p_else: u64 = compile_arm_test(st, BOOL_ARM);
+    let p_else: u64 = compile_arm_test(st, BOOL_ARM, 0);
     |acor|::expect(st, |acor|::TK_ARROW);
     match reversed {
         true -> {
@@ -2012,7 +2013,7 @@ machine compile_transition(
     match st.tok_kind == |acor|::TK_LBRACE {
         true -> {
             |acor|::next_tok(st);
-            compile_arm(st, GUARD_ARM);
+            compile_arm(st, GUARD_ARM, 0);
         },
         _ -> {
             compile_expr(st);
@@ -2025,12 +2026,13 @@ machine compile_transition(
                 _ -> {
                     match st.tok_kind == |acor|::TK_INT {
                         true -> {
-                            // Check the subject once before any arm can replace its type.
+                            // An arm body can replace both the expression type and the last callee.
+                            let subject: u64 = |acor|::binary_operand(st);
                             |acor|::check_integer_subject(st);
-                            compile_arm(st, INT_ARM);
+                            compile_arm(st, INT_ARM, |acor|::scalar_shape(subject));
                         },
                         _ -> {
-                            compile_arm(st, BOOL_ARM);
+                            compile_arm(st, BOOL_ARM, 0);
                         }
                     };
                 }
@@ -2041,7 +2043,8 @@ machine compile_transition(
 
 machine compile_arm(
     st: @mutable |acor|::CompilerState,
-    kind: u64
+    kind: u64,
+    subject: u64
 ) {
     mutable k: u64 = kind;
     mutable skip: u64 = 0;
@@ -2057,17 +2060,18 @@ machine compile_arm(
                 },
                 _ -> {}
             };
-            skip = compile_arm_test(st, kind);
+            skip = compile_arm_test(st, kind, subject);
         }
     };
     |acor|::expect(st, |acor|::TK_ARROW);
-    blk_push(st, k, skip, 0);
+    blk_push(st, k, skip, subject);
     compile_arm_body(st, true);
 }
 
 machine compile_arm_test(
     st: @mutable |acor|::CompilerState,
-    kind: u64
+    kind: u64,
+    subject: u64
 ) -> u64 {
     match kind == BOOL_ARM {
         true -> {
@@ -2083,6 +2087,7 @@ machine compile_arm_test(
         },
         kind == INT_ARM && st.tok_kind == |acor|::TK_INT -> {
             let value: u64 = st.tok_val;
+            |acor|::check_integer_pattern(st, subject, value);
             |acor|::next_tok(st);
             |acor|::emit_imm(st, 1, value);
             let hit: u64 = |acor|::emit_jcmp(st, |acor|::OP_JEQ, 0, 1, 0);
@@ -2108,7 +2113,8 @@ machine compile_arm_test(
 machine finish_transition_arm(
     st: @mutable |acor|::CompilerState,
     kind: u64,
-    skip: u64
+    skip: u64,
+    subject: u64
 ) {
     match kind == LAST_ARM {
         true -> {
@@ -2126,18 +2132,30 @@ machine finish_transition_arm(
                     compile_arm_body(st, true);
                 },
                 _ -> {
-                    compile_arm(st, kind);
+                    compile_arm(st, kind, subject);
                 }
             };
         }
     };
 }
 
-machine emit_machine_return(
+// A Unit body can only forward another Unit result or diverge. Explicit
+// non-scalar results can also have a zero slot, so use the signature here.
+machine check_machine_result(
     st: @mutable |acor|::CompilerState
 ) {
     let slot: u64 = st.cur_result_slot;
-    |acor|::check_scalar_value(st, slot);
+    transition {
+        st.cur_has_ret == 0 -> check_match_result(st, 0),
+        st.last_expr_kind == |acor|::EXPR_EXIT_CALL -> {},
+        _ -> |acor|::check_scalar_value(st, slot)
+    }
+}
+
+machine emit_machine_return(
+    st: @mutable |acor|::CompilerState
+) {
+    check_machine_result(st);
     match st.cur_has_ret == 0 {
         true -> {
             |acor|::emit_imm(st, 0, 0);
@@ -2195,6 +2213,7 @@ machine compile_byteread_transition(
             let p_else: u64 = |acor|::emit_jmp(st, 0);
             |acor|::patch_here(st, p_match);
             compile_tail_expr(st);
+            check_machine_result(st);
             let p_end: u64 = |acor|::emit_jmp(st, 0);
             match st.tok_kind == |acor|::TK_COMMA {
                 true -> {
@@ -2233,6 +2252,7 @@ machine compile_byteread_transition(
             let saved_v: u64 = st.v_count;
             |acor|::bind_var_at(st, vs, vl, val_off);
             compile_tail_expr(st);
+            check_machine_result(st);
             st.v_count = saved_v;
             let p_end: u64 = |acor|::emit_jmp(st, 0);
             match st.tok_kind == |acor|::TK_COMMA {
@@ -3017,7 +3037,7 @@ machine parse_machine_decl(
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::EXPR_UNIT;
     st.pending_nested = 0;
     st.blk_sp = 0;
     blk_push(st, MACHINE_BODY, 0, 0);
@@ -3140,7 +3160,7 @@ machine parse_nested_machine_decl(
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
-    st.last_expr_kind = 0;
+    st.last_expr_kind = |acor|::EXPR_UNIT;
     st.pending_nested = 0;
     compile_machine_body(st);
     emit_machine_return(st);

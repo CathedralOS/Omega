@@ -136,6 +136,18 @@ public machine declaration_lookup_eq(
     }
 }
 
+public data CountResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine declaration_alias_span_valid(
+    row: DeclarationLookupRow,
+    pool: @[u8]
+) -> bool {
+    !row.has_alias || (row.alias_start <= pool.length && row.alias_len <= pool.length - row.alias_start)
+}
+
 // Appends `row` to `out[0..count]` only if no equal `DeclarationLookupRow` is already present
 // (`declaration.rs::with_file_qualifier`), returning the new count.
 public machine insert_unique_declaration_lookup(
@@ -147,12 +159,83 @@ public machine insert_unique_declaration_lookup(
     requires count <= out.length
     ensures result <= out.length
 {
-    let dup: bool = contains_row(@out[0u64..count], row, pool, 0u64);
-    transition dup || count >= out.length {
+    transition !declaration_alias_span_valid(row, pool) {
         true -> count,
         _ -> {
-            out[count] = row;
-            count + 1u64
+            let dup: bool = contains_row(@out[0u64..count], row, pool, 0u64);
+            transition dup || count >= out.length {
+                true -> count,
+                _ -> {
+                    out[count] = row;
+                    count + 1u64
+                }
+            }
+        }
+    }
+
+    machine contains_row(
+        rows: @[DeclarationLookupRow],
+        target: DeclarationLookupRow,
+        pool: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true ->
+                match declaration_lookup_eq(rows[idx], target, pool) {
+                    true -> true,
+                    _ -> contains_row(rows, target, pool, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Checked variant that fails closed on OOB alias spans or full `out` buffer without mutating `out`.
+public machine try_insert_unique_declaration_lookup(
+    row: DeclarationLookupRow,
+    pool: @[u8],
+    out: @mutable [DeclarationLookupRow],
+    count: u64
+) -> CountResult
+    requires count <= out.length
+{
+    transition !declaration_alias_span_valid(row, pool) || !all_spans_valid(@out[0u64..count], pool, 0u64) {
+        true -> CountResult { ok: false, count: count },
+        _ -> {
+            let dup: bool = contains_row(@out[0u64..count], row, pool, 0u64);
+            transition dup {
+                true -> CountResult { ok: true, count: count },
+                _ -> {
+                    transition count >= out.length {
+                        true -> CountResult { ok: false, count: count },
+                        _ -> {
+                            out[count] = row;
+                            CountResult { ok: true, count: count + 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_spans_valid(
+        rows: @[DeclarationLookupRow],
+        pool: @[u8],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            false -> true,
+            true ->
+                match declaration_alias_span_valid(rows[idx], pool) {
+                    true -> all_spans_valid(rows, pool, idx + 1u64),
+                    _ -> false
+                }
         }
     }
 
@@ -226,6 +309,62 @@ public machine dedup_source_target_profiles(
                 }
             },
             _ -> count
+        }
+    }
+}
+
+// Checked atomic variant: verifies all unique profiles fit in `out` before mutating `out`.
+public machine try_dedup_source_target_profiles(
+    profiles: @[u8],
+    out: @mutable [u8]
+) -> CountResult {
+    transition fits_unique(profiles, out.length, 0u64, 0u64) {
+        false -> CountResult { ok: false, count: 0u64 },
+        true -> {
+            let written: u64 = dedup_source_target_profiles(profiles, out);
+            CountResult { ok: true, count: written }
+        }
+    }
+
+    machine seen_before(
+        src: @[u8],
+        limit: u64,
+        target: u8,
+        idx: u64
+    ) -> bool
+        requires idx <= limit && limit <= src.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> false,
+            true ->
+                match src[idx] == target {
+                    true -> true,
+                    _ -> seen_before(src, limit, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine fits_unique(
+        src: @[u8],
+        cap: u64,
+        idx: u64,
+        acc: u64
+    ) -> bool
+        requires idx <= src.length && acc <= cap
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            false -> true,
+            true ->
+                match seen_before(src, idx, src[idx], 0u64) {
+                    true -> fits_unique(src, cap, idx + 1u64, acc),
+                    _ ->
+                        match acc < cap {
+                            false -> false,
+                            true -> fits_unique(src, cap, idx + 1u64, acc + 1u64)
+                        }
+                }
         }
     }
 }

@@ -414,6 +414,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
+        || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
 }
 
 machine opcode_is_commutative_rr(
@@ -1376,6 +1377,50 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    // 2g. Fuse AArch64 ALU_RR with an in-block SHL_RI operand into single-instruction SEL_OP_SHIFTED_ALU_RR.
+                    match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                        true -> {
+                            let shift_alu_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            let alu_aux: u8 = match shift_alu_cand.opcode {
+                                |selected_ir|::SEL_OP_ADD_RR -> 1u8,
+                                |selected_ir|::SEL_OP_SUB_RR -> 2u8,
+                                |selected_ir|::SEL_OP_AND_RR -> 3u8,
+                                |selected_ir|::SEL_OP_OR_RR -> 4u8,
+                                |selected_ir|::SEL_OP_XOR_RR -> 5u8,
+                                _ -> 0u8
+                            };
+                            match alu_aux != 0u8 {
+                                true -> {
+                                    let rhs_vreg: u64 = shift_alu_cand.source_right_vreg;
+                                    let lhs_vreg: u64 = shift_alu_cand.source_left_vreg;
+                                    let rhs_is_shl: bool = rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_SHL_RI;
+                                    let lhs_is_shl: bool = alu_aux != 2u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_SHL_RI;
+                                    match {
+                                        rhs_is_shl && rhs_vreg < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
+                                            program.instructions[cursor].auxiliary_kind = alu_aux;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[rhs_vreg] & 63u8;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        lhs_is_shl && lhs_vreg < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_left_vreg = rhs_vreg;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
+                                            program.instructions[cursor].auxiliary_kind = alu_aux;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[lhs_vreg] & 63u8;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     // 3. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
                     mutable mem_status: u32 = |selected_ir|::REWRITE_OK;
                     match inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM {
@@ -1384,8 +1429,58 @@ machine rewrite_block_instructions_loop(
                                 true -> inst.memory_width_bytes as u32,
                                 false -> 1u32
                             };
-                            let mode_admitted: bool = |addr_mode|::offset_admitted(addr_arch, inst.memory_offset, scale, true);
-                            let fold_admitted: bool = |addr_fold|::admitted_offset(inst.memory_offset, scale, addr_arch);
+                            let base_vreg: u64 = program.instructions[cursor].source_left_vreg;
+                            let cur_offset_u64: u64 = program.instructions[cursor].memory_offset as u64;
+                            match base_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[base_vreg] {
+                                true -> {
+                                    let def_op: u8 = constants.imm_def_opcode[base_vreg];
+                                    let def_imm: u64 = constants.imm_def_imm[base_vreg];
+                                    let def_src: u64 = constants.imm_def_src[base_vreg];
+                                    match {
+                                        def_op == |selected_ir|::SEL_OP_ADD_RI && def_imm <= 4294967295u64 -> {
+                                            let sum_offset: u64 = cur_offset_u64 +% def_imm;
+                                            match sum_offset <= 4294967295u64 {
+                                                true -> {
+                                                    let cand_offset: u32 = sum_offset as u32;
+                                                    let cand_ok: bool = |addr_mode|::offset_admitted(addr_arch, cand_offset, scale, true) && |addr_fold|::admitted_offset(
+                                                        cand_offset,
+                                                        scale,
+                                                        addr_arch
+                                                    );
+                                                    match cand_ok {
+                                                        true -> {
+                                                            program.instructions[cursor].source_left_vreg = def_src;
+                                                            program.instructions[cursor].memory_offset = cand_offset;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        def_op == |selected_ir|::SEL_OP_SUB_RI && def_imm <= cur_offset_u64 -> {
+                                            let diff_offset: u32 = (cur_offset_u64 - def_imm) as u32;
+                                            let cand_ok: bool = |addr_mode|::offset_admitted(addr_arch, diff_offset, scale, true) && |addr_fold|::admitted_offset(
+                                                diff_offset,
+                                                scale,
+                                                addr_arch
+                                            );
+                                            match cand_ok {
+                                                true -> {
+                                                    program.instructions[cursor].source_left_vreg = def_src;
+                                                    program.instructions[cursor].memory_offset = diff_offset;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            let final_offset: u32 = program.instructions[cursor].memory_offset;
+                            let mode_admitted: bool = |addr_mode|::offset_admitted(addr_arch, final_offset, scale, true);
+                            let fold_admitted: bool = |addr_fold|::admitted_offset(final_offset, scale, addr_arch);
                             match mode_admitted && fold_admitted {
                                 true -> {
                                     program.instructions[cursor].memory_offset_folded = true;
@@ -1620,6 +1715,79 @@ machine drop_trailing_compare_if_present(
     }
 }
 
+machine map_mat_bool_aux_to_branch_cond(
+    aux_kind: u8,
+    invert_branch: bool
+) -> u64 {
+    match aux_kind {
+        0u8 ->
+            match invert_branch {
+                true -> 2u64, // !EQ -> NE
+                false -> 3u64 // EQ
+            },
+        1u8 ->
+            match invert_branch {
+                true -> 7u64, // !ILT -> IGE
+                false -> 5u64 // ILT
+            },
+        2u8 ->
+            match invert_branch {
+                true -> 6u64, // !ULT -> UGE
+                false -> 4u64 // ULT
+            },
+        4u8 ->
+            match invert_branch {
+                true -> 9u64, // !ULE -> UGT
+                false -> 8u64 // ULE
+            },
+        5u8 ->
+            match invert_branch {
+                true -> 3u64, // !NE -> EQ
+                false -> 2u64 // NE
+            },
+        _ -> 0u64
+    }
+}
+
+machine try_fuse_trailing_cmp_mat_bool_branch(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_cursor: u64,
+    start_pos: u64
+) -> bool
+    requires block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+    let cur_len: u64 = program.blocks[block_cursor].instructions_len;
+    let eligible_term: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64 || term.branch_condition_kind == 3u64);
+    transition eligible_term && cur_len >= 2u64 && cur_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
+        false -> false,
+        true -> {
+            let last_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start_pos + cur_len - 1u64];
+            let prev_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start_pos + cur_len - 2u64];
+            let is_cmp_pair: bool = last_inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL && last_inst.destination_vreg == term.condition_vreg && (prev_inst.opcode == |selected_ir|::SEL_OP_CMP_RR
+                || prev_inst.opcode == |selected_ir|::SEL_OP_CMP_RI);
+            match is_cmp_pair {
+                false -> false,
+                true -> {
+                    let fused_cond: u64 = map_mat_bool_aux_to_branch_cond(last_inst.auxiliary_kind, term.branch_condition_kind == 3u64);
+                    match fused_cond != 0u64 {
+                        false -> false,
+                        true -> {
+                            program.terminators[block_cursor].terminator_kind = |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                            program.terminators[block_cursor].condition_vreg = 0u64;
+                            program.terminators[block_cursor].branch_condition_kind = fused_cond;
+                            let ccmp_cond: u8 = to_ccmp_cond(fused_cond);
+                            program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine rewrite_blocks_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     addr_arch: u8,
@@ -1725,8 +1893,14 @@ machine rewrite_blocks_loop(
                                             drop_trailing_compare_if_present(program, block_cursor, start_pos);
                                         },
                                         is_cond_branch -> {
-                                            let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
-                                            program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                            let fused_branch: bool = try_fuse_trailing_cmp_mat_bool_branch(program, block_cursor, start_pos);
+                                            match fused_branch {
+                                                true -> {},
+                                                false -> {
+                                                    let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
+                                                    program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                                }
+                                            };
                                         },
                                         _ -> {}
                                     };

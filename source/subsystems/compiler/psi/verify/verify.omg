@@ -53,6 +53,14 @@ public machine target_entry(
     EntryRequirement::Target { name: name, length: length }
 }
 
+// A receiving CLI has the producer's digest. Drivers retaining the full
+// publication can additionally require every field of its manifest.
+public data ManifestRequirement [copy] {
+    case Unpinned;
+    case Identity(digest: [u8; 32]);
+    case Exact(expected: |artifact_envelope|::TerminalArtifactManifest);
+}
+
 public data PsiVerifyPolicy [copy] {
     limits: |closed_module|::PsiLoadLimits;
     require_published_v4: bool;
@@ -62,8 +70,7 @@ public data PsiVerifyPolicy [copy] {
     admission_mode: |refusals|::VerifyAdmissionMode;
     invocation_scope: |closed_module|::InvocationCodeScope;
     prep_work_units: u64;
-    verify_expected_manifest: bool;
-    expected_manifest: |artifact_envelope|::TerminalArtifactManifest;
+    manifest: ManifestRequirement;
 }
 
 public machine default_host_verify_policy(
@@ -77,8 +84,7 @@ public machine default_host_verify_policy(
         admission_mode: |refusals|::VerifyAdmissionMode::Host,
         invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
         prep_work_units: 64u64,
-        verify_expected_manifest: false,
-        expected_manifest: zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
+        manifest: ManifestRequirement::Unpinned
     }
 }
 
@@ -93,8 +99,7 @@ public machine default_contained_verify_policy(
         admission_mode: |refusals|::VerifyAdmissionMode::Contained,
         invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
         prep_work_units: 64u64,
-        verify_expected_manifest: false,
-        expected_manifest: zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
+        manifest: ManifestRequirement::Unpinned
     }
 }
 
@@ -192,12 +197,18 @@ machine verify_manifest_matches_expected(
     }
 }
 
-// Compute the canonical BLAKE3 artifact manifest for a valid PSIART artifact.
-public machine compute_artifact_manifest(
+public data ManifestInspection {
+    case Inspected(value: |artifact_envelope|::TerminalArtifactManifest);
+    case Failed(reason: |module_inspection|::ModuleInspection);
+}
+
+// Return the original codec refusal so callers can report the same failure
+// as inspection, without decoding again or projecting verifier scratch.
+public machine inspect_artifact_manifest(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
     workspace: @mutable PsiVerifyWorkspace
-) -> |artifact_envelope|::TerminalArtifactManifest {
+) -> ManifestInspection {
     match |module_inspection|::read(
             artifact_bytes,
             limits,
@@ -206,8 +217,23 @@ public machine compute_artifact_manifest(
             @mutable workspace.published_metadata,
             @mutable workspace.catalog_tables
         ) {
-        |module_inspection|::ModuleInspection::Module { summary } -> build_manifest_from_summary(artifact_bytes, @summary, @mutable workspace.digest),
-        _ -> zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
+        |module_inspection|::ModuleInspection::Module { summary } ->
+            ManifestInspection::Inspected {
+                value: build_manifest_from_summary(artifact_bytes, @summary, @mutable workspace.digest)
+            },
+        reason -> ManifestInspection::Failed { reason: reason }
+    }
+}
+
+// Compute the canonical BLAKE3 artifact manifest for a valid PSIART artifact.
+public machine compute_artifact_manifest(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    workspace: @mutable PsiVerifyWorkspace
+) -> |artifact_envelope|::TerminalArtifactManifest {
+    match inspect_artifact_manifest(artifact_bytes, limits, workspace) {
+        ManifestInspection::Inspected { value } -> value,
+        ManifestInspection::Failed { reason as _ } -> zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
     }
 }
 
@@ -302,9 +328,10 @@ machine verify_module_custody_and_admission(
             },
         false -> {
             let manifest: |artifact_envelope|::TerminalArtifactManifest = build_manifest_from_summary(artifact_bytes, summary, @mutable workspace.digest);
-            let custody_ok: bool = match policy.verify_expected_manifest {
-                true -> verify_manifest_matches_expected(artifact_bytes, summary, @policy.expected_manifest, @mutable workspace.digest),
-                false -> true
+            let custody_ok: bool = match policy.manifest {
+                ManifestRequirement::Unpinned -> true,
+                ManifestRequirement::Identity { digest } -> |closed_module|::digest32_eq(@manifest.identity, @digest),
+                ManifestRequirement::Exact { expected } -> verify_manifest_matches_expected(artifact_bytes, summary, @expected, @mutable workspace.digest)
             };
             transition !custody_ok {
                 true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ManifestCustodyMismatch },
@@ -416,9 +443,24 @@ machine verify_scalar_program_bodies(
     admitted: @|closed_module|::ClosedTerminalModuleMeta,
     entry_machine_id: u64
 ) -> |refusals|::ArtifactVerifyOutcome {
-    match |scalar_inspection|::read_with_arguments(
+    // The verifier already matched this name to the module's published
+    // machine. Keep whole-module closure for untargeted consumers.
+    mutable target: [u8; 64];
+    let size: u64 = match policy.entry {
+        EntryRequirement::Target { name, length } -> {
+            target = name;
+            length
+        },
+        _ -> 0
+    };
+    let selected: @[u8] = match size <= target.length {
+        true -> @target [..size],
+        false -> ""
+    };
+    match |scalar_inspection|::read_program(
             artifact_bytes,
             policy.limits,
+            selected,
             @mutable workspace.scalar_parameters[..],
             @mutable workspace.scalar_operations[..],
             @mutable workspace.scalar_arguments[..]

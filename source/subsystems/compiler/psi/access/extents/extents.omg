@@ -114,15 +114,19 @@ public machine extent_identity_write(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> u8 {
-    match extent_identity_tag_valid(id.tag) && id.identity != 0u64 {
-        true -> {
-            let st: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, id.identity);
-            match st.code == |lim|::REC_OK {
-                true -> EXT_OK,
-                _ -> EXT_ERR_RECORD
+    match extent_identity_tag_valid(id.tag) {
+        false -> EXT_ERR_UNKNOWN_TAG,
+        true ->
+            match id.identity != 0u64 {
+                true -> {
+                    let st: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, id.identity);
+                    match st.code == |lim|::REC_OK {
+                        true -> EXT_OK,
+                        _ -> EXT_ERR_RECORD
+                    }
+                },
+                _ -> EXT_ERR_ZERO_IDENTITY
             }
-        },
-        _ -> EXT_ERR_ZERO_IDENTITY
     }
 }
 
@@ -134,10 +138,23 @@ public machine extent_identity_read(
     let zero_val: NormalizedExtentIdentity = NormalizedExtentIdentity { tag: 0u8, identity: 0u64 };
     match extent_identity_tag_valid(tag) {
         true -> {
+            let saved_pos: u64 = r.position;
             let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
             match rd.status.code == |lim|::REC_OK {
-                true -> extent_identity_new(tag, rd.value),
-                _ -> ExtentIdentityResult { err: EXT_ERR_RECORD, value: zero_val }
+                true -> {
+                    let res: ExtentIdentityResult = extent_identity_new(tag, rd.value);
+                    match res.err == EXT_OK {
+                        true -> res,
+                        _ -> {
+                            r.position = saved_pos;
+                            res
+                        }
+                    }
+                },
+                _ -> {
+                    r.position = saved_pos;
+                    ExtentIdentityResult { err: EXT_ERR_RECORD, value: zero_val }
+                }
             }
         },
         _ -> ExtentIdentityResult { err: EXT_ERR_UNKNOWN_TAG, value: zero_val }
@@ -213,20 +230,34 @@ public machine extent_interpretation_write(
     out: @mutable [u8]
 ) -> u8 {
     match interp.compatibility_fingerprint != 0u64 {
+        false -> EXT_ERR_ZERO_IDENTITY,
         true -> {
-            let s0: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, interp.compatibility_fingerprint);
-            match s0.code == |lim|::REC_OK {
+            let saved_pos: u64 = w.pos;
+            let fits_buf: bool = saved_pos <= out.length && 40u64 <= out.length - saved_pos;
+            let fits_limit: bool = saved_pos <= w.limits.bytes && 40u64 <= w.limits.bytes - saved_pos;
+            match fits_buf && fits_limit {
+                false -> EXT_ERR_RECORD,
                 true -> {
-                    let s1: |lim|::RecordStatus = |rw|::rw_extend(w, out, @interp.commitment[..]);
-                    match s1.code == |lim|::REC_OK {
-                        true -> EXT_OK,
-                        _ -> EXT_ERR_RECORD
+                    let s0: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, interp.compatibility_fingerprint);
+                    match s0.code == |lim|::REC_OK {
+                        true -> {
+                            let s1: |lim|::RecordStatus = |rw|::rw_extend(w, out, @interp.commitment[..]);
+                            match s1.code == |lim|::REC_OK {
+                                true -> EXT_OK,
+                                _ -> {
+                                    w.pos = saved_pos;
+                                    EXT_ERR_RECORD
+                                }
+                            }
+                        },
+                        _ -> {
+                            w.pos = saved_pos;
+                            EXT_ERR_RECORD
+                        }
                     }
-                },
-                _ -> EXT_ERR_RECORD
+                }
             }
-        },
-        _ -> EXT_ERR_ZERO_IDENTITY
+        }
     }
 }
 
@@ -238,11 +269,15 @@ public machine extent_interpretation_read(
         compatibility_fingerprint: 0u64,
         commitment: zero_commitment()
     };
+    let saved_pos: u64 = r.position;
     let rd: |rr|::ReadU64Res = |rr|::rr_read_u64(r, bytes);
     match rd.status.code == |lim|::REC_OK {
         true ->
             match rd.value == 0u64 {
-                true -> ExtentInterpretationResult { err: EXT_ERR_ZERO_IDENTITY, value: zero_val },
+                true -> {
+                    r.position = saved_pos;
+                    ExtentInterpretationResult { err: EXT_ERR_ZERO_IDENTITY, value: zero_val }
+                },
                 _ -> {
                     mutable comm: [u8; 32] = zero_commitment();
                     let ok: bool = read_bytes32(r, bytes, @mutable comm, 0u64);
@@ -252,11 +287,17 @@ public machine extent_interpretation_read(
                                 err: EXT_OK,
                                 value: ExtentContentInterpretation { compatibility_fingerprint: rd.value, commitment: comm }
                             },
-                        _ -> ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
+                        _ -> {
+                            r.position = saved_pos;
+                            ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
+                        }
                     }
                 }
             },
-        _ -> ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
+        _ -> {
+            r.position = saved_pos;
+            ExtentInterpretationResult { err: EXT_ERR_RECORD, value: zero_val }
+        }
     }
 
     machine read_bytes32(
@@ -294,8 +335,45 @@ public machine extent_rights_init(
     set.count = 0u64;
 }
 
+public machine extent_rights_is_canonical(
+    set: @ExtentRights
+) -> bool {
+    match set.count <= EXTENT_RIGHTS_MAX {
+        false -> false,
+        true -> check_order(set, 0u64)
+    }
+
+    machine check_order(
+        s: @ExtentRights,
+        idx: u64
+    ) -> bool
+        requires s.count <= EXTENT_RIGHTS_MAX, idx <= s.count
+        terminates by s.count - idx
+    {
+        transition idx < s.count {
+            false -> true,
+            true -> {
+                let cur: u64 = s.rights[idx];
+                match cur == 0u64 {
+                    true -> false,
+                    _ ->
+                        match idx == 0u64 {
+                            true -> check_order(s, idx + 1u64),
+                            _ ->
+                                match s.rights[idx - 1u64] < cur {
+                                    true -> check_order(s, idx + 1u64),
+                                    _ -> false
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
 // Inserts a non-zero right id maintaining strictly sorted order; returns
-// `EXT_OK` (deduplicating), `EXT_ERR_ZERO_IDENTITY`, or `EXT_ERR_CAPACITY`.
+// `EXT_OK` (deduplicating), `EXT_ERR_ZERO_IDENTITY`, `EXT_ERR_DUPLICATE_RIGHT`
+// (for non-canonical caller-corrupted sets), or `EXT_ERR_CAPACITY`.
 public machine extent_rights_insert(
     set: @mutable ExtentRights,
     right_id: u64
@@ -304,24 +382,28 @@ public machine extent_rights_insert(
         true -> EXT_ERR_ZERO_IDENTITY,
         _ ->
             match set.count <= EXTENT_RIGHTS_MAX {
-                true -> {
-                    let n: u64 = set.count;
-                    let pos: u64 = find_pos(@set.rights[0u64..n], right_id, 0u64, n);
-                    match pos < n && set.rights[pos] == right_id {
-                        true -> EXT_OK,
-                        _ ->
-                            match n < EXTENT_RIGHTS_MAX && pos <= n {
-                                true -> {
-                                    shift_up(set, n, pos);
-                                    set.rights[pos] = right_id;
-                                    set.count = n + 1u64;
-                                    EXT_OK
-                                },
-                                _ -> EXT_ERR_CAPACITY
+                false -> EXT_ERR_CAPACITY,
+                true ->
+                    match extent_rights_is_canonical(set) {
+                        false -> EXT_ERR_DUPLICATE_RIGHT,
+                        true -> {
+                            let n: u64 = set.count;
+                            let pos: u64 = find_pos(@set.rights[0u64..n], right_id, 0u64, n);
+                            match pos < n && set.rights[pos] == right_id {
+                                true -> EXT_OK,
+                                _ ->
+                                    match n < EXTENT_RIGHTS_MAX && pos <= n {
+                                        true -> {
+                                            shift_up(set, n, pos);
+                                            set.rights[pos] = right_id;
+                                            set.count = n + 1u64;
+                                            EXT_OK
+                                        },
+                                        _ -> EXT_ERR_CAPACITY
+                                    }
                             }
+                        }
                     }
-                },
-                _ -> EXT_ERR_CAPACITY
             }
     }
 
@@ -371,8 +453,7 @@ public machine extent_rights_insert(
                 s.rights[i] = s.rights[i - 1u64];
                 shift_up(s, i - 1u64, stop)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -381,7 +462,7 @@ public machine extent_rights_contains(
     set: @ExtentRights,
     right_id: u64
 ) -> bool {
-    match set.count > 0u64 && set.count <= EXTENT_RIGHTS_MAX {
+    match set.count > 0u64 && set.count <= EXTENT_RIGHTS_MAX && extent_rights_is_canonical(set) {
         true -> {
             let first: u64 = set.rights[0u64];
             match right_id < first {
@@ -456,7 +537,8 @@ public machine extent_rights_contains_all(
     supplied: @ExtentRights,
     required: @ExtentRights
 ) -> bool {
-    match supplied.count <= EXTENT_RIGHTS_MAX && required.count <= EXTENT_RIGHTS_MAX && required.count <= supplied.count {
+    match supplied.count <= EXTENT_RIGHTS_MAX && required.count <= EXTENT_RIGHTS_MAX && required.count <= supplied.count && extent_rights_is_canonical(supplied)
+            && extent_rights_is_canonical(required) {
         true -> walk(supplied, required, 0u64, 0u64),
         _ -> false
     }
@@ -501,8 +583,7 @@ public machine extent_rights_intersect(
     b: @ExtentRights,
     out: @mutable ExtentRights
 ) -> bool {
-    out.count = 0u64;
-    match a.count <= EXTENT_RIGHTS_MAX && b.count <= EXTENT_RIGHTS_MAX {
+    match a.count <= EXTENT_RIGHTS_MAX && b.count <= EXTENT_RIGHTS_MAX && extent_rights_is_canonical(a) && extent_rights_is_canonical(b) {
         true -> {
             let written: u64 = walk(a, b, 0u64, 0u64, out, 0u64);
             out.count = written;
@@ -545,6 +626,12 @@ public machine extent_rights_intersect(
             _ -> out_len
         }
     }
+}
+
+public machine loan_polarity_is_valid(
+    polarity: u8
+) -> bool {
+    polarity == LOAN_POLARITY_SHARED || polarity == LOAN_POLARITY_EXCLUSIVE
 }
 
 public machine loan_polarity_is_exclusive(

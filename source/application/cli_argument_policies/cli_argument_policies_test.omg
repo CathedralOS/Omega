@@ -89,6 +89,10 @@ public machine test_token_and_directory_mapping_policies()
         55u8
     ];
     assert_true(|cap|::trusted_artifact_digest_valid(@hex64[..]));
+    mutable digest: [u8; 32];
+    assert_true(|cap|::decode_trusted_artifact("Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789", @mutable digest));
+    assert_true(digest[0] == 255u8 && digest[1] == 0u8 && digest[2] == 171u8 && digest[31] == 137u8);
+    assert_true(!|cap|::decode_trusted_artifact("Ff00aB0123456789Ff00aB0123456789Ff00aB0123456789Ff00aB012345678g", @mutable digest));
     let short_hex: [u8; 4] = [48u8, 97u8, 70u8, 57u8];
     assert_true(!|cap|::trusted_artifact_digest_valid(@short_hex[..]));
 
