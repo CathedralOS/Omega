@@ -4193,17 +4193,34 @@ machine if_convert_return_branches_in_range(
                         let fall_blk: |selected_ir|::SelectedBlockEntry = target.blocks[fall_slot];
                         let taken_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[taken_slot];
                         let fall_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[fall_slot];
-                        transition taken_blk.instructions_len == 0u64 && fall_blk.instructions_len == 0u64 && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+                        let taken_is_empty: bool = taken_blk.instructions_len == 0u64;
+                        let fall_is_empty: bool = fall_blk.instructions_len == 0u64;
+                        let taken_is_imm: bool = taken_blk.instructions_len == 1u64 && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                            && target.instructions[taken_blk.instructions_start].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && target.instructions[taken_blk.instructions_start].destination_vreg == taken_term.condition_vreg;
+                        let fall_is_imm: bool = fall_blk.instructions_len == 1u64 && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                            && target.instructions[fall_blk.instructions_start].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && target.instructions[fall_blk.instructions_start].destination_vreg == fall_term.condition_vreg;
+                        let taken_imm_val: u64 = match taken_is_imm && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                            true -> target.instructions[taken_blk.instructions_start].immediate_value,
+                            false -> 0u64
+                        };
+                        let fall_imm_val: u64 = match fall_is_imm && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                            true -> target.instructions[fall_blk.instructions_start].immediate_value,
+                            false -> 0u64
+                        };
+                        transition (taken_is_empty || taken_is_imm) && (fall_is_empty || fall_is_imm) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
                                 && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
                             false -> {},
                             true -> {
-                                let true_vreg: u64 = taken_term.condition_vreg;
-                                let false_vreg: u64 = fall_term.condition_vreg;
-                                transition true_vreg == false_vreg {
+                                let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
+                                let istart: u64 = cur_blk.instructions_start;
+                                let ilen: u64 = cur_blk.instructions_len;
+                                let same_empty: bool = taken_is_empty && fall_is_empty && taken_term.condition_vreg == fall_term.condition_vreg;
+                                let same_const: bool = taken_is_imm && fall_is_imm && taken_imm_val == fall_imm_val;
+                                transition same_empty {
                                     true -> {
                                         target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
                                             terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                                            condition_vreg: true_vreg,
+                                            condition_vreg: taken_term.condition_vreg,
                                             branch_condition_kind: 0u64,
                                             taken_target_block: 0u64,
                                             fallthrough_target_block: 0u64,
@@ -4212,113 +4229,169 @@ machine if_convert_return_branches_in_range(
                                         target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
                                     },
                                     false -> {
-                                        let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
-                                        let istart: u64 = cur_blk.instructions_start;
-                                        let ilen: u64 = cur_blk.instructions_len;
-                                        transition is_fused_cmp {
+                                        transition same_const {
                                             true -> {
-                                                transition ilen > 0u64 && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
-                                                    false -> {},
+                                                let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
+                                                let fresh_vreg: u64 = max_v +% 1u64;
+                                                match istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
+                                                        && fresh_vreg < MAX_REWRITE_VREGS && fresh_vreg > max_v {
                                                     true -> {
-                                                        let last_idx: u64 = istart + ilen - 1u64;
-                                                        transition last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && target.instructions[last_idx].writes_flags {
-                                                            false -> {},
+                                                        let mov_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                                                            opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                            destination_vreg: fresh_vreg,
+                                                            immediate_value: taken_imm_val,
+                                                            ..
+                                                        };
+                                                        match insert_instruction_at_block_end(target, block_cursor, istart + ilen, mov_inst) {
                                                             true -> {
-                                                                let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
-                                                                let fresh_vreg: u64 = max_v +% 1u64;
-                                                                match fresh_vreg < MAX_REWRITE_VREGS && fresh_vreg > max_v {
-                                                                    true -> {
-                                                                        let csel_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
-                                                                            opcode: |selected_ir|::SEL_OP_CSEL,
-                                                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                            destination_vreg: fresh_vreg,
-                                                                            source_left_vreg: true_vreg,
-                                                                            source_right_vreg: false_vreg,
-                                                                            auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
-                                                                            reads_flags: true,
-                                                                            ..
-                                                                        };
-                                                                        match insert_instruction_at_block_end(target, block_cursor, istart + ilen, csel_inst) {
-                                                                            true -> {
-                                                                                target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                                                                    terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                                                                                    condition_vreg: fresh_vreg,
-                                                                                    branch_condition_kind: 0u64,
-                                                                                    taken_target_block: 0u64,
-                                                                                    fallthrough_target_block: 0u64,
-                                                                                    inverted_condition_code: 0u8
-                                                                                };
-                                                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
-                                                                            },
-                                                                            false -> {}
-                                                                        };
-                                                                    },
-                                                                    false -> {}
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                                                target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                                    terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                                                    condition_vreg: fresh_vreg,
+                                                                    branch_condition_kind: 0u64,
+                                                                    taken_target_block: 0u64,
+                                                                    fallthrough_target_block: 0u64,
+                                                                    inverted_condition_code: 0u8
+                                                                };
+                                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                                            },
+                                                            false -> {}
+                                                        };
+                                                    },
+                                                    false -> {}
+                                                };
                                             },
                                             false -> {
-                                                transition is_cond_branch && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
-                                                        && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - 2u64 {
+                                                let need_t: u64 = match taken_is_imm {
+                                                    true -> 1u64,
+                                                    false -> 0u64
+                                                };
+                                                let need_f: u64 = match fall_is_imm {
+                                                    true -> 1u64,
+                                                    false -> 0u64
+                                                };
+                                                let need_cmp: u64 = match is_fused_cmp {
+                                                    true -> 0u64,
+                                                    false -> 1u64
+                                                };
+                                                let total_ins: u64 = need_t +% need_f +% need_cmp +% 1u64;
+                                                let block_end_pos: u64 = istart +% ilen;
+                                                let last_idx: u64 = match ilen > 0u64 {
+                                                    true -> block_end_pos -% 1u64,
+                                                    false -> 0u64
+                                                };
+                                                let span_ok: bool = istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart;
+                                                let fused_ready: bool = is_fused_cmp && span_ok && ilen > 0u64 && last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                                                    && target.instructions[last_idx].writes_flags;
+                                                let cond_ready: bool = !is_fused_cmp && is_cond_branch && span_ok;
+                                                transition (fused_ready || cond_ready) && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - total_ins {
                                                     false -> {},
                                                     true -> {
                                                         let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
-                                                        let fresh_vreg: u64 = max_v +% 1u64;
-                                                        match fresh_vreg < MAX_REWRITE_VREGS && fresh_vreg > max_v {
+                                                        let vreg_needed: u64 = need_t +% need_f +% 1u64;
+                                                        match max_v < MAX_REWRITE_VREGS && vreg_needed < MAX_REWRITE_VREGS - max_v {
                                                             true -> {
-                                                                let cmp_zero_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
-                                                                    opcode: |selected_ir|::SEL_OP_CMP_ZERO,
-                                                                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                    destination_vreg: 0u64,
-                                                                    source_left_vreg: term.condition_vreg,
-                                                                    writes_flags: true,
-                                                                    ..
+                                                                let true_vreg: u64 = match taken_is_imm {
+                                                                    true -> max_v +% 1u64,
+                                                                    false -> taken_term.condition_vreg
                                                                 };
-                                                                let csel_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
-                                                                    opcode: |selected_ir|::SEL_OP_CSEL,
-                                                                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
-                                                                    destination_vreg: fresh_vreg,
-                                                                    source_left_vreg: true_vreg,
-                                                                    source_right_vreg: false_vreg,
-                                                                    auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
-                                                                    reads_flags: true,
-                                                                    ..
+                                                                let false_vreg: u64 = match fall_is_imm {
+                                                                    true -> max_v +% 1u64 +% need_t,
+                                                                    false -> fall_term.condition_vreg
                                                                 };
-                                                                let inserted_cmp: bool = insert_instruction_at_block_end(
-                                                                    target,
-                                                                    block_cursor,
-                                                                    istart + ilen,
-                                                                    cmp_zero_inst
-                                                                );
-                                                                match inserted_cmp {
+                                                                let res_vreg: u64 = max_v +% 1u64 +% need_t +% need_f;
+                                                                // Hoist any MOV_IMM64 BEFORE the trailing flag-setting CMP/TEST so x86-64
+                                                                // `MOV_IMM64 0` (`XOR r32, r32`) never clobbers the flags read by CSEL.
+                                                                let hoist_pos: u64 = match is_fused_cmp {
+                                                                    true -> last_idx,
+                                                                    false -> block_end_pos
+                                                                };
+                                                                let ok_t: bool = match taken_is_imm {
+                                                                    false -> true,
                                                                     true ->
-                                                                        match insert_instruction_at_block_end(
-                                                                                target,
-                                                                                block_cursor,
-                                                                                istart + ilen + 1u64,
-                                                                                csel_inst
-                                                                            ) {
-                                                                            true -> {
-                                                                                target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                                                                    terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
-                                                                                    condition_vreg: fresh_vreg,
-                                                                                    branch_condition_kind: 0u64,
-                                                                                    taken_target_block: 0u64,
-                                                                                    fallthrough_target_block: 0u64,
-                                                                                    inverted_condition_code: 0u8
-                                                                                };
-                                                                                target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
-                                                                            },
-                                                                            false -> {}
-                                                                        },
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            hoist_pos,
+                                                                            |selected_ir|::SelectedInstructionEntry {
+                                                                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                destination_vreg: true_vreg,
+                                                                                immediate_value: taken_imm_val,
+                                                                                ..
+                                                                            }
+                                                                        )
+                                                                };
+                                                                let ok_f: bool = match ok_t && fall_is_imm {
+                                                                    false -> ok_t,
+                                                                    true ->
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            hoist_pos +% need_t,
+                                                                            |selected_ir|::SelectedInstructionEntry {
+                                                                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                destination_vreg: false_vreg,
+                                                                                immediate_value: fall_imm_val,
+                                                                                ..
+                                                                            }
+                                                                        )
+                                                                };
+                                                                let end_after_hoist: u64 = block_end_pos +% need_t +% need_f;
+                                                                let ok_cmp: bool = match ok_f && !is_fused_cmp {
+                                                                    false -> ok_f,
+                                                                    true ->
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            end_after_hoist,
+                                                                            |selected_ir|::SelectedInstructionEntry {
+                                                                                opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                destination_vreg: 0u64,
+                                                                                source_left_vreg: term.condition_vreg,
+                                                                                writes_flags: true,
+                                                                                ..
+                                                                            }
+                                                                        )
+                                                                };
+                                                                let ok_csel: bool = match ok_cmp {
+                                                                    false -> false,
+                                                                    true ->
+                                                                        insert_instruction_at_block_end(
+                                                                            target,
+                                                                            block_cursor,
+                                                                            end_after_hoist +% need_cmp,
+                                                                            |selected_ir|::SelectedInstructionEntry {
+                                                                                opcode: |selected_ir|::SEL_OP_CSEL,
+                                                                                register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                                                                destination_vreg: res_vreg,
+                                                                                source_left_vreg: true_vreg,
+                                                                                source_right_vreg: false_vreg,
+                                                                                auxiliary_kind: (term.branch_condition_kind & 255u64) as u8,
+                                                                                reads_flags: true,
+                                                                                ..
+                                                                            }
+                                                                        )
+                                                                };
+                                                                match ok_csel {
+                                                                    true -> {
+                                                                        target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                                            terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                                                            condition_vreg: res_vreg,
+                                                                            branch_condition_kind: 0u64,
+                                                                            taken_target_block: 0u64,
+                                                                            fallthrough_target_block: 0u64,
+                                                                            inverted_condition_code: 0u8
+                                                                        };
+                                                                        target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                                                    },
                                                                     false -> {}
                                                                 };
                                                             },
                                                             false -> {}
-                                                        }
+                                                        };
                                                     }
                                                 }
                                             }
