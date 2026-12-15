@@ -154,6 +154,44 @@ public machine test_product_arguments_obey_the_installed_signatures()
     );
 }
 
+public machine test_group_registration_borrows_the_installed_tests_facet()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Other { tests: u64; } public data Tests { disabled: bool; } public data Settings { timeout: u64; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }";
+    verify_pages("machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run>(); }", true, "register_test_group", 0, bytes, 50, true, 0);
+    verify_pages(
+        "machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run, |suite|::setup>(); }",
+        true,
+        "register_test_group",
+        0,
+        bytes,
+        50,
+        true,
+        0
+    );
+    verify_pages(
+        "machine f(b: @mutable Other) { _ = b.tests.group::<|suite|::Tests::run>(); }",
+        true,
+        "",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        bytes,
+        50,
+        true,
+        0
+    );
+    verify_pages(
+        "machine f(b: @mutable Plan) { _ = Build::group::<|suite|::Tests::run>(b); }",
+        true,
+        "",
+        0,
+        bytes,
+        50,
+        true,
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+}
+
 machine product(
     entry: @[u8],
     operation: @[u8],
@@ -294,7 +332,21 @@ machine verify_pages(
                             };
                             check(id < typed.selection_count && id < typed.selections.length);
                             let row: |types|::BuildSelection = typed.selections[id];
-                            check(row.commit > 0 && (row.commit as u64) <= typed.boundary_applications.length && row.prepare != 0 && row.receiver == symbols.selection_receiver);
+                            check(row.commit > 0 && (row.commit as u64) <= typed.boundary_applications.length && row.prepare != 0);
+                            match row.receiver {
+                                |types|::SelectionReceiver::Helper { symbol } -> check(symbol != 0 && symbol == symbols.selection_receiver),
+                                |types|::SelectionReceiver::Tests { shared } -> {
+                                    check(row.values.count == 0 && (row.prepare as u64) <= typed.boundary_applications.length);
+                                    let prepare: u32 = typed.boundary_applications[(row.prepare - 1) as u64].symbol;
+                                    check(prepare != 0 && prepare == |side|::find_child_by_name_and_kind(
+                                        @symbols,
+                                        symbols.selection_protocol,
+                                        |side|::lookup_name_id(@symbols.names, "prepare_tests"),
+                                        |side|::KIND_STATE
+                                    ));
+                                    check(|types|::type_kind(@typed.pool, shared) == |types|::TY_KIND_REFERENCE);
+                                }
+                            };
                             check(typed.boundary_applications[(row.commit - 1) as u64].symbol == picked);
                             check(row.builder.generation == 1 && row.builder.arena_index > 0);
                             check(row.names.count > 0 && row.names.start.generation == 1);

@@ -1053,7 +1053,15 @@ machine emit_selection(
         _ -> {
             let row: |tside|::BuildSelection = typed.selections[index];
             let signature: u32 = |tside|::applied_boundary_signature(typed, row.commit);
-            let receiver: u32 = helper(typed, prepared, block, row.receiver, get_expr_val(map, row.builder), program);
+            let source: u32 = get_expr_val(map, row.builder);
+            let receiver: u32 = match row.receiver {
+                |tside|::SelectionReceiver::Helper { symbol } -> helper(typed, prepared, block, symbol, source, program),
+                |tside|::SelectionReceiver::Tests { shared } ->
+                    match source == 0 {
+                        true -> 0,
+                        false -> |lpir|::append_inst(program, block, |lpir|::OP_BORROW, shared, source, |tside|::REF_ACCESS_SHARED, 0)
+                    }
+            };
             let at: u64 = row.values.start.arena_index as u64;
             let target: u32 = match row.target != 0 && at > 0 && at <= tables.expressions.expression_handles.length {
                 true -> helper(typed, prepared, block, row.target, get_expr_val(map, tables.expressions.expression_handles[at - 1]), program),

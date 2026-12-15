@@ -220,6 +220,13 @@ public data WaitingContract [copy] {
     block_modality: u8;
 }
 
+// The receiver helper returns the Build loan. Registration borrows
+// the tests field directly at the prepare_tests parameter type.
+public data SelectionReceiver [copy] {
+    case Helper(symbol: u32);
+    case Tests(shared: u32);
+}
+
 // One Build request on a frozen syntax page. A Product request names
 // static machine arguments. A root request names entries on the expression
 // handle page. Only the builder and the remaining values are evaluated.
@@ -228,7 +235,7 @@ public data BuildSelection [copy] {
     protocol: u8;
     // Used by enable_unsafe only. RawMemoryRead has atom number zero.
     unsafe_atom: u8;
-    receiver: u32;
+    receiver: SelectionReceiver;
     // IDs in boundary_applications, shared by checking and lowering.
     prepare: u32;
     commit: u32;

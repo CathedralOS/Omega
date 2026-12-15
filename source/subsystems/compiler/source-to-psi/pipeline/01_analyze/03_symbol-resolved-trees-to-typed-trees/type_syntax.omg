@@ -2278,24 +2278,33 @@ machine type_build_selection(
     let at: u64 = args.start.arena_index as u64;
     let route: |rside|::CallRoute = resolved.call_routes[slot];
     let root: bool = route.kind != |rside|::CALL_PRODUCT;
+    let facet: bool = !root && |build_ops|::build_op_uses_tests_facet(route.operation);
     let description: bool = route.kind == |rside|::CALL_ROOT_DESCRIPTION;
     let request: |selections|::BuildSelectionRequest = match root {
         true -> |selections|::BuildSelectionRequest::Entry { description: description },
         false -> |selections|::BuildSelectionRequest::Product { operation: route.operation }
     };
     let arity: u32 = match {
+        facet -> 1,
         !root -> args.count,
         description -> 2,
         _ -> 1
     };
     let plan: |selections|::BuildSelectionPlan = |selections|::plan_build_selection_protocol(request, arity as u64);
-    let prepare: u32 = requirement(resolved, |build_ops|::SEL_PROTO_PREPARE);
+    let preparing: u8 = match plan.uses_tests_facet {
+        true -> |build_ops|::SEL_PROTO_PREPARE_TESTS,
+        false -> |build_ops|::SEL_PROTO_PREPARE
+    };
+    let prepare: u32 = requirement(resolved, preparing);
     let commit: u32 = requirement(resolved, plan.protocol_op);
     let receiver: u32 = |type_declarations|::get_sym_type(typed, resolved.selection_receiver);
     let setup: u32 = |type_declarations|::get_sym_type(typed, prepare);
     let call: u32 = |type_declarations|::get_sym_type(typed, commit);
-    let input: u32 = parameter(@typed.pool, receiver, 0);
     let shared: u32 = parameter(@typed.pool, setup, 0);
+    let input: u32 = match facet {
+        true -> |tside|::type_data_a(@typed.pool, shared),
+        false -> parameter(@typed.pool, receiver, 0)
+    };
     let activation: u32 = |tside|::type_data_c(@typed.pool, setup);
     let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
     let used: u64 = expressions.handle_count as u64;
@@ -2305,22 +2314,31 @@ machine type_build_selection(
             refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
         !root && !product_names(expressions, site, route.operation, selected) -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, 0),
         plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
-        at == 0 || at > expressions.expression_handles.length || arity == 0 || args.count == 0 || (root && args.count != 3) || used > expressions.expression_handles.length || at > used || (args.count as u64) > used - at + 1 ->
+        arity == 0 || (facet && args.count != 0) || (root && args.count != 3) -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
+        !facet && (at == 0 || at > used || args.count == 0 || used > expressions.expression_handles.length || (args.count as u64) > used - at + 1) ->
             refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
-        plan.helper0_kind != |selections|::HELPER_RECEIVER || !signature(@typed.pool, receiver, 1, input) || !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, result_type) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation || result_type == |tside|::TYPE_NONE || (result_type != |tside|::TYPE_UNIT) != (plan.protocol_op == |build_ops|::SEL_PROTO_DESCRIBE_SERVICE) ->
+        !signature(@typed.pool, setup, 1, activation) || !signature(@typed.pool, call, arity, result_type) || |tside|::type_kind(@typed.pool, shared) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, shared) != |tside|::REF_ACCESS_SHARED || activation != |tside|::TYPE_U64 || parameter(@typed.pool, call, 0) != activation || result_type == |tside|::TYPE_NONE ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
+        facet && (!plan.uses_tests_facet || |tside|::type_kind(@typed.pool, result_type) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, result_type) != |tside|::REF_ACCESS_MUTABLE) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
+        !facet && (plan.helper0_kind != |selections|::HELPER_RECEIVER || !signature(@typed.pool, receiver, 1, input) || |tside|::type_kind(@typed.pool, input) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, input) != |tside|::REF_ACCESS_MUTABLE || |tside|::type_data_a(@typed.pool, input) != |tside|::type_data_a(@typed.pool, shared) || (result_type != |tside|::TYPE_UNIT) != (plan.protocol_op == |build_ops|::SEL_PROTO_DESCRIBE_SERVICE)) ->
             refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, call),
         _ -> {
             let index: u64 = typed.selection_count;
-            let builder: u32 = get_expr_type(typed, expressions.expression_handles[at - 1]);
+            let operand: |rel|::PageHandle = match !facet && at > 0 && at <= expressions.expression_handles.length {
+                true -> expressions.expression_handles[at - 1],
+                false -> site.receiver
+            };
+            let builder: u32 = get_expr_type(typed, operand);
             transition {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
                 index >= typed.selections.length || slot >= typed.selection_ids.length -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                 !values(expressions, args.start.arena_index, description, call, plan, resolved, typed, 1, arity, start, end) -> |tside|::TYPE_NONE,
-                arity == 0 || arity > args.count || (at - 1) + (args.count as u64) > 4294967295 ->
+                arity == 0 || (!facet && arity > args.count) || (at -| 1) + (args.count as u64) > 4294967295 ->
                     refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
                 _ -> {
-                    let limit: u32 = ((at - 1) + (args.count as u64)) as u32;
-                    let first_value: u32 = limit - (arity - 1);
+                    let limit: u32 = ((at -| 1) + (args.count as u64)) as u32;
+                    let first_value: u32 = limit -| (arity - 1);
                     let preparation: u32 = |tside|::retain_boundary_application(typed, prepare, 0, 0, setup, start, end);
                     let member: u64 = commit as u64;
                     let applied: u32 = match member > 0 && member <= resolved.type_parameters.length && resolved.type_parameters[member - 1].count != 0 {
@@ -2339,14 +2357,17 @@ machine type_build_selection(
                         route: route,
                         protocol: plan.protocol_op,
                         unsafe_atom: selected.vocab.sub,
-                        receiver: resolved.selection_receiver,
+                        receiver: match facet {
+                            true -> |tside|::SelectionReceiver::Tests { shared: shared },
+                            false -> |tside|::SelectionReceiver::Helper { symbol: resolved.selection_receiver }
+                        },
                         prepare: preparation,
                         commit: committed,
                         target: match plan.helper1_kind == |selections|::HELPER_TARGET {
                             true -> resolved.selection_target,
                             false -> |rside|::SYMBOL_NONE
                         },
-                        builder: expressions.expression_handles[at - 1],
+                        builder: operand,
                         names: match root {
                             true -> |rel|::page_handle_span(args.start.arena_index, first_value, args.start.generation),
                             false -> site.machine_arguments
@@ -3248,7 +3269,10 @@ machine drain_expr_worklist(
                                                 |exprs|::ExpressionNode::Call { value } -> {
                                                     match {
                                                         resolved.call_routes[slot].kind == |rside|::CALL_PRODUCT ->
-                                                            push_expr_handle_span(tables, value.arguments, stack, typed),
+                                                            match |build_ops|::build_op_uses_tests_facet(resolved.call_routes[slot].operation) {
+                                                                true -> push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0, 0, typed),
+                                                                false -> push_expr_handle_span(tables, value.arguments, stack, typed)
+                                                            },
                                                         |rside|::is_selection(resolved.call_routes[slot]) -> {
                                                             let at: u64 = value.arguments.start.arena_index as u64;
                                                             match at > 0 && value.arguments.count == 3 && at + 2 <= (tables.expressions.handle_count as u64)
