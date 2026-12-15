@@ -68,12 +68,21 @@ const WORK_CHECK_MATCH_PATTERN: u8 = 8;
 const WORK_CHECK_DISPATCH_PATTERN: u8 = 9;
 const WORK_DISPATCH_ARM: u8 = 10;
 const WORK_TAIL_STMT: u8 = 11;
+const WORK_FINISH_CONSTANT: u8 = 12;
+
+// Indexed by the page-local declaration index. Check the symbol as well,
+// since a different file may have a constant at the same index.
+public data PendingConstant [copy] {
+    symbol: u32;
+    initializer: |rel|::PageHandle;
+}
 
 data ExprWorkItem [copy] {
     kind: u8;
     handle: |rel|::PageHandle;
     expected_type: u32;
     // Index in the statement, arm or pattern page selected by kind.
+    // A constant finish carries the symbol whose type it publishes.
     // A return check carries the base of a direct record cast run.
     // Expression expansion and finish carry the selected contract embed
     // symbol instead, only down binary operators of a machine fact.
@@ -3326,6 +3335,51 @@ machine finish_expression_type(
     }
 }
 
+machine schedule_dependency(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    reference: |rel|::PageHandle,
+    pending: @mutable [PendingConstant],
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = symbol as u64;
+    transition {
+        index == 0 || index > resolved.symbol_decl_index.length || |type_declarations|::get_sym_type(typed, symbol) != |tside|::TYPE_NONE -> {},
+        _ -> {
+            let root: u64 = resolved.symbol_decl_index[index - 1] as u64;
+            transition root < pending.length && pending[root].symbol == symbol {
+                true -> schedule_constant(tables, pending, root, reference, stack, typed),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine schedule_constant(
+    tables: @|trees|::SyntaxTreeTables,
+    pending: @mutable [PendingConstant],
+    root: u64,
+    reference: |rel|::PageHandle,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires root < pending.length
+{
+    let constant: PendingConstant = pending[root];
+    // Take the initializer once. A second use before publication closes a cycle.
+    transition constant.initializer.arena_index == 0 {
+        true ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_MISSING_ANNOTATION, expr_span_start(tables, reference), expr_span_end(tables, reference), 0, 0),
+        false -> {
+            pending[root].initializer = |rel|::PageHandle { .. };
+            push_expr_work(stack, WORK_FINISH_CONSTANT, constant.initializer, 0, constant.symbol, typed);
+            push_expr_work(stack, WORK_EXPR_EXPAND, constant.initializer, 0, 0, typed);
+        }
+    }
+}
+
 machine drain_expr_worklist(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3334,6 +3388,7 @@ machine drain_expr_worklist(
     stack: @mutable ExprWorkStack,
     local_ctx: @mutable LocalTypeContext,
     expr_index_ctx: @mutable LoweredExprIndexContext,
+    pending: @mutable [PendingConstant],
     typed: @mutable |tside|::TypedSyntaxSideTable,
     fuel: u64
 )
@@ -3365,6 +3420,12 @@ machine drain_expr_worklist(
                                             push_expr_work(stack, WORK_EXPR_FINISH, work.handle, work.expected_type, work.index, typed);
                                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                                             match node {
+                                                |exprs|::ExpressionNode::Name { .. } ->
+                                                    match pending.length > 0 && slot < resolved.expr_syms.length {
+                                                        true ->
+                                                            schedule_dependency(tables, resolved, resolved.expr_syms[slot], work.handle, pending, stack, typed),
+                                                        false -> {}
+                                                    },
                                                 |exprs|::ExpressionNode::Unary { expression } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, 0u32, typed),
                                                 |exprs|::ExpressionNode::Borrow { expression } ->
@@ -3460,6 +3521,7 @@ machine drain_expr_worklist(
                             };
                         },
                         work.kind == WORK_EXPR_FINISH -> finish_expression_type(source, tables, resolved, parameters, work, local_ctx, expr_index_ctx, typed),
+                        work.kind == WORK_FINISH_CONSTANT -> publish_inferred_type(tables, resolved, work.handle, work.index, typed),
                         work.kind == WORK_STMT || work.kind == WORK_TAIL_STMT -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
@@ -3650,7 +3712,7 @@ machine drain_expr_worklist(
                     };
                 }
             };
-            drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, typed, fuel - 1u64)
+            drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, pending, typed, fuel - 1u64)
         }
     }
 
@@ -4093,7 +4155,8 @@ machine type_predicate_facts(
                         },
                         false -> {}
                     };
-                    drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
+                    mutable pending: [PendingConstant; 0];
+                    drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, expr_index_ctx, @mutable pending[..], typed, EXPR_WORKLIST_FUEL);
                     match fact {
                         |machines|::ProofFact::Membership { test } -> {
                             let selected: u32 = membership_target(
@@ -4235,7 +4298,77 @@ machine type_declaration_expression(
     mutable expr_index_ctx: LoweredExprIndexContext;
     init_lowered_expr_index_context(@mutable expr_index_ctx);
     push_expr_work(stack, WORK_EXPR_EXPAND, term, 0u32, 0u32, typed);
-    drain_expr_worklist(source, tables, resolved, parameters, stack, @mutable local_ctx, @mutable expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
+    mutable pending: [PendingConstant; 0];
+    drain_expr_worklist(
+        source,
+        tables,
+        resolved,
+        parameters,
+        stack,
+        @mutable local_ctx,
+        @mutable expr_index_ctx,
+        @mutable pending[..],
+        typed,
+        EXPR_WORKLIST_FUEL
+    );
+}
+
+// Infer open declarations before checking bodies that can refer to them.
+public machine infer_unannotated_types_in_cohort(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pending: @mutable [PendingConstant],
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    mutable stack: ExprWorkStack;
+    mutable locals: LocalTypeContext;
+    mutable expressions: LoweredExprIndexContext;
+    visit(source, tables, resolved, pending, 0, @mutable stack, @mutable locals, @mutable expressions, typed)
+
+    machine visit(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pending: @mutable [PendingConstant],
+        root: u64,
+        stack: @mutable ExprWorkStack,
+        locals: @mutable LocalTypeContext,
+        expressions: @mutable LoweredExprIndexContext,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires root <= pending.length
+        terminates by pending.length - root
+    {
+        transition root < pending.length && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                let initializer: |rel|::PageHandle = pending[root].initializer;
+                match initializer.arena_index != 0 {
+                    true -> {
+                        let parameters: [|machines|::StateParameterNode; 0] = [];
+                        init_local_type_context(locals);
+                        init_lowered_expr_index_context(expressions);
+                        schedule_constant(tables, pending, root, initializer, stack, typed);
+                        drain_expr_worklist(
+                            source,
+                            tables,
+                            resolved,
+                            @parameters[..],
+                            stack,
+                            locals,
+                            expressions,
+                            pending,
+                            typed,
+                            EXPR_WORKLIST_FUEL + |exprs|::EXPRESSION_CAPACITY
+                        );
+                    },
+                    false -> {}
+                };
+                visit(source, tables, resolved, pending, root + 1, stack, locals, expressions, typed)
+            }
+        }
+    }
 }
 
 // A written destination checks the initializer through the ordinary worklist.
@@ -4272,35 +4405,35 @@ public machine type_const_declaration(
             }
         }
     }
+}
 
-    machine publish_inferred_type(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        initializer: |rel|::PageHandle,
-        constant_symbol: u32,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    ) {
-        let inferred: u32 = get_expr_type(typed, initializer);
-        transition {
-            !determined(@typed.pool, inferred, typed.pool.count) ->
-                |tside|::record_refusal(
-                    typed,
-                    |tside|::TYPE_REFUSAL_MISSING_ANNOTATION,
-                    expr_span_start(tables, initializer),
-                    expr_span_end(tables, initializer),
-                    |tside|::TYPE_NONE,
-                    inferred
-                ),
-            |tside|::type_kind(@typed.pool, inferred) == |tside|::TY_KIND_ARRAY -> {
-                // Land anonymous elements before publishing the inferred array.
-                let array_type: u32 = destination_type(tables, resolved, initializer, inferred, typed);
-                match |tside|::is_ok(typed) {
-                    true -> |type_declarations|::set_sym_type(typed, constant_symbol, array_type),
-                    false -> {}
-                }
-            },
-            _ -> |type_declarations|::set_sym_type(typed, constant_symbol, inferred)
-        }
+machine publish_inferred_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    initializer: |rel|::PageHandle,
+    constant_symbol: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let inferred: u32 = get_expr_type(typed, initializer);
+    transition {
+        !determined(@typed.pool, inferred, typed.pool.count) ->
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_MISSING_ANNOTATION,
+                expr_span_start(tables, initializer),
+                expr_span_end(tables, initializer),
+                |tside|::TYPE_NONE,
+                inferred
+            ),
+        |tside|::type_kind(@typed.pool, inferred) == |tside|::TY_KIND_ARRAY -> {
+            // Land anonymous elements before publishing the inferred array.
+            let array_type: u32 = destination_type(tables, resolved, initializer, inferred, typed);
+            match |tside|::is_ok(typed) {
+                true -> |type_declarations|::set_sym_type(typed, constant_symbol, array_type),
+                false -> {}
+            }
+        },
+        _ -> |type_declarations|::set_sym_type(typed, constant_symbol, inferred)
     }
 
     machine determined(
@@ -4436,7 +4569,19 @@ public machine type_machine_body(
         local_ctx.return_type = declaration.return_type;
         mutable expr_index_ctx: LoweredExprIndexContext;
         init_lowered_expr_index_context(@mutable expr_index_ctx);
-        drain_expr_worklist(source, tables, resolved, parameters, @mutable stack, @mutable local_ctx, @mutable expr_index_ctx, typed, EXPR_WORKLIST_FUEL);
+        mutable pending: [PendingConstant; 0];
+        drain_expr_worklist(
+            source,
+            tables,
+            resolved,
+            parameters,
+            @mutable stack,
+            @mutable local_ctx,
+            @mutable expr_index_ctx,
+            @mutable pending[..],
+            typed,
+            EXPR_WORKLIST_FUEL
+        );
     }
 
     machine drain_nested_bodies(

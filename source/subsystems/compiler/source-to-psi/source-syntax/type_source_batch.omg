@@ -32,7 +32,7 @@ public machine type_resolved_file(
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_page_bodies(source, roots, resolved, @empty[..0], item_count, typed);
         }
     }
 }
@@ -283,6 +283,66 @@ machine select_projection(
     }
 }
 
+// Signatures are available now, including those of later machines. Keep
+// initializer handles on their owning page and publish only symbol types.
+machine type_page_bodies(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_symbols: @[u32],
+    count: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires count <= roots.items.length
+{
+    mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
+    match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
+        true -> |stage03_type|::infer_unannotated_types_in_cohort(source, @roots.tables, resolved, @mutable pending[..count], typed),
+        false -> {}
+    };
+    type_bodies(source, roots, resolved, root_symbols, 0, count, typed)
+
+    machine collect(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        root_symbols: @[u32],
+        root: u64,
+        count: u64,
+        pending: @mutable [|stage03_type|::PendingConstant],
+        found: bool,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool
+        requires root <= count && count <= roots.items.length && count <= pending.length
+        terminates by count - root
+    {
+        transition root < count && |tside|::is_ok(typed) {
+            false -> found,
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root];
+                let current: bool = match root_entry {
+                    |parser|::Root::Constant { declaration } -> {
+                        match declaration.type_reference.arena_index == 0 {
+                            false -> false,
+                            true -> {
+                                let symbol: u32 = root_symbol(resolved, root_symbols, root, |rside|::KIND_CONSTANT, typed);
+                                match symbol == |rside|::SYMBOL_NONE || declaration.initializer.arena_index == 0 {
+                                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                    false -> {
+                                        pending[root] = |stage03_type|::PendingConstant { symbol: symbol, initializer: declaration.initializer };
+                                    }
+                                };
+                                true
+                            }
+                        }
+                    },
+                    _ -> false
+                };
+                collect(roots, resolved, root_symbols, root + 1, count, pending, found || current, typed)
+            }
+        }
+    }
+}
+
 machine type_bodies(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -300,8 +360,13 @@ machine type_bodies(
             let root_entry: |parser|::Root = roots.items[root_index];
             match root_entry {
                 |parser|::Root::Constant { declaration } -> {
-                    let const_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
-                    |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, const_sym, typed);
+                    match declaration.type_reference.arena_index != 0 {
+                        true -> {
+                            let symbol: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                            |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, symbol, typed);
+                        },
+                        false -> {}
+                    };
                 },
                 |parser|::Root::Measure { declaration } ->
                     |stage03_type|::type_measure_body(source, @roots.tables, resolved, @roots.parameters, declaration, typed),
@@ -638,7 +703,7 @@ machine visit(
                 Pass::Bodies -> {
                     load_page(page, typed);
                     select_cast_domains(source, roots, resolved, typed, 0);
-                    type_bodies(source, roots, resolved, @binding.root_syms[..], 0, count, typed);
+                    type_page_bodies(source, roots, resolved, @binding.root_syms[..], count, typed);
                 }
             };
             save_page(typed, page);

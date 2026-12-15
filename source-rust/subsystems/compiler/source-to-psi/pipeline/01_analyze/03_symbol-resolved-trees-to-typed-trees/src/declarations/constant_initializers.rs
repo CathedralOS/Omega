@@ -377,40 +377,28 @@ fn infer_expression_type(
             ArithmeticDomain::Exact,
         )),
         ExpressionNode::Name(path) => {
-            let path_symbol = path.symbol;
-            let path_head_symbol = path.head_symbol;
             let resolved_symbol = path.resolved_symbol();
-            let is_const_symbol = |symbol: symbols::SymbolHandle| {
-                symbol.is_valid()
-                    && program.symbols.symbols().nodes().is_valid(symbol)
+            let constant_handle = |symbol: symbols::SymbolHandle| {
+                if program.symbols.symbols().nodes().is_valid(symbol)
                     && program.symbols.get(symbol).kind == SymbolKind::Const
-            };
-            let by_symbol = is_const_symbol(path_symbol)
-                .then(|| program.const_declaration_by_symbol(path_symbol))
-                .flatten();
-            let by_head = (path_head_symbol != path_symbol && is_const_symbol(path_head_symbol))
-                .then(|| program.const_declaration_by_symbol(path_head_symbol))
-                .flatten();
-            match (by_symbol, by_head) {
-                (Some(decl), None) | (None, Some(decl))
-                    if program
-                        .type_reference_table
-                        .contains_type_reference(decl.declared_type) =>
                 {
-                    return Ok(Some(decl.declared_type));
+                    program.const_declaration_handle_by_symbol(symbol)
+                } else {
+                    Handle::invalid()
                 }
-                (Some(_), _) | (_, Some(_)) => {
-                    if let Some(target_handle) =
-                        program.roots.const_declarations.handles().find(|&handle| {
-                            let decl = program.tables.const_declarations.get(handle);
-                            (path_symbol.is_valid() && decl.symbol == path_symbol)
-                                || (path_head_symbol.is_valid() && decl.symbol == path_head_symbol)
-                        })
-                    {
-                        return infer_constant_handle(program, target_handle, inference);
-                    }
+            };
+            let mut target = constant_handle(path.symbol);
+            if path.head_symbol != path.symbol {
+                let head = constant_handle(path.head_symbol);
+                // If both names select constants, keep the first declaration in the live span.
+                if head.is_valid()
+                    && (!target.is_valid() || head.arena_index() < target.arena_index())
+                {
+                    target = head;
                 }
-                (None, None) => {}
+            }
+            if target.is_valid() {
+                return infer_constant_handle(program, target, inference);
             }
             if let Some(symbol) = resolved_symbol
                 && program.symbols.symbols().nodes().is_valid(symbol)
@@ -787,6 +775,24 @@ mod tests {
             let entry = program.tables.machines.get(declaration.evaluation_entry);
             let state = program.machine_states(entry).first().unwrap();
             assert_eq!(state.return_type, declaration.declared_type, "{name}");
+        }
+    }
+
+    #[test]
+    fn forward_constant_references_share_the_inferred_operand_type() {
+        let source = "
+            machine read() -> u8 { result }
+            const result = subtotal + increment;
+            const subtotal = increment;
+            const increment = 2u8 + 3;
+        ";
+        let (program, result) = typed_constant_type(source, "result");
+        assert_eq!(
+            program.primitive_type_reference(result),
+            Some(PrimitiveType::U8)
+        );
+        for constant in program.const_declarations() {
+            assert_eq!(constant.declared_type, result);
         }
     }
 

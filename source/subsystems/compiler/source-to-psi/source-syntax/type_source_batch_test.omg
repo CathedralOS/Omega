@@ -547,6 +547,28 @@ public machine test_embedded_carriers_and_math_operands_are_distinct()
     }
 }
 
+public machine test_forward_constant_types_follow_resolved_declarations()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    let source: @[u8] = "machine read() -> u8 { result } const result = subtotal + increment; const subtotal = increment; const increment = 2u8 + 3;";
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed) && typed.expr_types[0] == |types|::TYPE_U8);
+
+    let cycle: @[u8] = "const first = second; const second = first;";
+    check(|syntax|::parse_text(cycle, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(cycle, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(cycle, @parsed.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_MISSING_ANNOTATION);
+}
+
 public machine test_address_is_a_distinct_unsigned_carrier()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
