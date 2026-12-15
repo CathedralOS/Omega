@@ -410,21 +410,60 @@ public machine read(
     };
 }
 
+machine first_boolean(
+    row: @Row
+) -> u8 {
+    transition row.count > 0 {
+        false -> 0,
+        true -> {
+            let selector: Selector = row.selectors[0];
+            match selector {
+                Selector::Boolean { tag,.. } -> tag,
+                _ -> 0
+            }
+        }
+    }
+}
+
+// lower/control/conditions.rs::decision_arms. A single Boolean test
+// followed by its complement or a wildcard consumes the subject once.
+// A binding in the remaining arm still needs its saved value.
+public machine boolean_decision(
+    tables: @|trees|::SyntaxTreeTables,
+    dispatch: Dispatch,
+    row: @Row
+) -> bool {
+    let tag: u8 = first_boolean(row);
+    transition dispatch.subjects.count == 1 && dispatch.arms.count == 2 && row.count == 1 && tag != 0 {
+        false -> false,
+        true -> {
+            let other: Arm = arm_at(tables, dispatch, 1);
+            transition {
+                !other.valid || other.guard.arena_index != 0 -> false,
+                other.patterns.count == 0 -> true,
+                other.patterns.count != 1 -> false,
+                _ -> {
+                    let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, dispatch.terminal, slot(other.patterns.start, 0));
+                    match entry.pattern {
+                        |exprs|::MatchPattern::Wildcard -> entry.found,
+                        |exprs|::MatchPattern::Value { value } -> {
+                            let last: u8 = boolean_pattern(@tables.expressions, value);
+                            entry.found && last != 0 && last != tag
+                        },
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Keep the true successor first for terminal Boolean dispatches even
 // when the negative arm was written first.
 public machine negative_first(
     row: @Row
 ) -> bool {
-    transition row.count > 0 {
-        false -> false,
-        true -> {
-            let selector: Selector = row.selectors[0];
-            match selector {
-                Selector::Boolean { tag,.. } -> tag == 1,
-                _ -> false
-            }
-        }
-    }
+    first_boolean(row) == 1
 }
 
 public machine covered(
