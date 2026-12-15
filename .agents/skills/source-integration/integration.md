@@ -189,3 +189,8 @@ Use `git diff --no-renames --name-only --diff-filter=AM BASE HEAD -- source`
 and compare copied files with the worktree before compiling. A plain AM
 filter skipped the move from division_evidence.omg to integer_evidence.omg
 and the application failed before scheduling any tests.
+
+For a one-based local ID guarded by `id > start`, alpha.5 could prove
+`(id - 1) - start` but lost the lower bound in `id - start - 1`. Convert
+to the zero-based table index before subtracting the owner offset. Verify
+that removing the guard still refuses and keep exact arithmetic.

@@ -99,7 +99,7 @@ machine rank(
                     || ty == |types|::TYPE_U64) {
                 true -> Rank {
                         local: id as u32,
-                        parameter: id - start - 1,
+                        parameter: (id - 1) - start,
                         carrier: ty,
                         length: length
                     },
