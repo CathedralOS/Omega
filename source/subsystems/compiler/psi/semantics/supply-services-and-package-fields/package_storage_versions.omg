@@ -102,17 +102,20 @@ public machine access_covers(
     outer: u64,
     inner: u64
 ) -> bool {
-    transition (outer == ACCESS_OWNED) {
+    transition (outer <= ACCESS_OWNED && inner <= ACCESS_OWNED) {
+        false -> false,
         true -> {
-            true
-        },
-        false -> {
-            transition (outer == ACCESS_MUTABLE) {
-                true -> {
-                    inner == ACCESS_MUTABLE || inner == ACCESS_SHARED
-                },
+            transition (outer == ACCESS_OWNED) {
+                true -> true,
                 false -> {
-                    inner == ACCESS_SHARED
+                    transition (outer == ACCESS_MUTABLE) {
+                        true -> {
+                            inner == ACCESS_MUTABLE || inner == ACCESS_SHARED
+                        },
+                        false -> {
+                            inner == ACCESS_SHARED
+                        }
+                    }
                 }
             }
         }
@@ -277,23 +280,15 @@ public machine path_has_runtime_index(
     requires step <= 16u64
     terminates by 16u64 - step
 {
-    transition (step < len && start <= 16u64 && step < 16u64) {
+    transition (start > 16u64 || len > 16u64 - start) {
+        true -> true,
         false -> {
-            false
-        },
-        true -> {
-            transition (step < 16u64 - start) {
-                false -> {
-                    false
-                },
+            transition (step < len && step < 16u64 - start) {
+                false -> false,
                 true -> {
                     transition (steps[start + step] == STEP_RUNTIME_INDEX) {
-                        true -> {
-                            true
-                        },
-                        false -> {
-                            path_has_runtime_index(steps, start, len, step + 1u64)
-                        }
+                        true -> true,
+                        false -> path_has_runtime_index(steps, start, len, step + 1u64)
                     }
                 }
             }
@@ -351,7 +346,7 @@ machine has_matching_machine_param(
     arg_access: u64,
     idx: u64
 ) -> bool
-    requires idx <= 16u64
+    requires param_len <= 16u64 && idx <= 16u64
     terminates by 16u64 - idx
 {
     transition (idx < param_len && idx < 16u64) {
@@ -383,7 +378,8 @@ public machine separate_primitive_input(
     materialized_place: u64,
     arg: CallArgRow
 ) -> bool {
-    let disjoint_places: bool = arg.path_empty && arg.place != opened.place && (!has_materialized || arg.place != materialized_place) && !subject_has_runtime_index;
+    let disjoint_places: bool = param_len <= 16u64 && arg.path_empty && arg.place != opened.place && (!has_materialized || arg.place != materialized_place)
+        && !subject_has_runtime_index;
     transition (disjoint_places) {
         false -> {
             false
@@ -471,7 +467,7 @@ machine call_args_preserve_version(
                         },
                         true -> {
                             let arg: CallArgRow = args[arg_start + step];
-                            let access_ok: bool = arg.access != ACCESS_OWNED && arg.formal_access == arg.access;
+                            let access_ok: bool = (arg.access == ACCESS_SHARED || arg.access == ACCESS_MUTABLE) && arg.formal_access == arg.access;
                             transition (access_ok) {
                                 false -> {
                                     false
@@ -645,7 +641,7 @@ public machine same_storage_version_straight_line(
     use_block: u64,
     use_offset: u64
 ) -> bool {
-    transition (read_block == use_block && read_offset < use_offset) {
+    transition (read_block == use_block && read_offset < use_offset && param_len <= 16u64 && between_len <= 16u64) {
         false -> {
             false
         },

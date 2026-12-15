@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -376,6 +375,15 @@ public machine test_uses_any_witness_and_field_needs_opening()
     assert_true(|pfg|::field_needs_opening(@types, @fields, @contracts, 7u64, fields[3u64]));
     // Package record 7: pure callable contract (field 4) -> false
     assert_true(!|pfg|::field_needs_opening(@types, @fields, @contracts, 7u64, fields[4u64]));
+    // Unknown field_kind fails closed (requires opening).
+    mutable bad_field: |pfg|::FieldDecl = fields[1u64];
+    bad_field.field_kind = 99u64;
+    assert_true(|pfg|::field_needs_opening(@types, @fields, @contracts, 7u64, bad_field));
+    // OOB aggregate field span fails closed in uses_any_witness.
+    mutable oob_types: [|pfg|::TypeRow; 32] = types;
+    oob_types[4u64].field_start = 31u64;
+    oob_types[4u64].field_len = 2u64;
+    assert_true(|pfg|::uses_any_witness(@oob_types, @fields, @contracts, |pfg|::FIELD_KIND_STRUCTURAL, 4u64, wmask));
 }
 
 public machine test_hidden_reference_field_and_check_field_accesses()
@@ -755,6 +763,37 @@ public machine test_hidden_reference_field_and_check_field_accesses()
         |pfg|::EVENT_NONE,
         false
     ) == |pfg|::CHECK_OK);
+    // Over-capacity use_len or OOB path span fails closed.
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        17u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) != |pfg|::CHECK_OK);
+    canonical_uses[0u64].path_start = 15u64;
+    canonical_uses[0u64].path_len = 2u64;
+    assert_true(|pfg|::check_field_accesses(
+        @nested,
+        @fields,
+        @contracts,
+        @indexed_path,
+        @canonical_uses,
+        1u64,
+        false,
+        0u64,
+        0u64,
+        0u64,
+        |pfg|::EVENT_NONE,
+        false
+    ) != |pfg|::CHECK_OK);
 }
 
 public machine test_package_storage_versions_and_witness_preservation()
@@ -1047,6 +1086,26 @@ public machine test_package_storage_versions_and_witness_preservation()
         1u64,
         2u64,
         2u64,
+        5u64
+    ));
+    // Unknown access tags, OOB subject path spans, and over-capacity param_len fail closed.
+    assert_true(!|psv|::access_covers(99u64, |psv|::ACCESS_SHARED));
+    assert_true(!|psv|::access_covers(|psv|::ACCESS_OWNED, 99u64));
+    assert_true(|psv|::path_has_runtime_index(@steps, 14u64, 4u64, 0u64));
+    assert_true(!|psv|::same_storage_version_straight_line(
+        @types,
+        @params,
+        17u64,
+        @steps,
+        @between,
+        2u64,
+        @args,
+        opened_static,
+        false,
+        0u64,
+        1u64,
+        2u64,
+        1u64,
         5u64
     ));
 }
