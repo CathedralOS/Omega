@@ -96,9 +96,24 @@ public machine should_register_file_import(
     has_non_product_qualifier && (has_code_qualifier || !is_build_dependency_scope)
 }
 
+public data EvidenceCollectionResult [copy] {
+    count: u32;
+    overflow: bool;
+}
+
+data EvidenceWriteResult [copy] {
+    written_count: u64;
+    overflow: bool;
+}
+
+data EvidencePushResult [copy] {
+    stack_depth: u64;
+    overflow: bool;
+}
+
 // Mirrors requirement_namespaces.rs::collect_requirements using iterative DFS
 // with a dense visited bitmap so diamond trait inheritance visits each trait once
-// in declaration order.
+// in declaration order. Sets `overflow = true` on bitmap/stack/output overflow or OOB indices.
 public machine collect_evidence_requirements(
     root_trait_index: u32,
     traits: @[EvidenceTraitNode],
@@ -107,48 +122,58 @@ public machine collect_evidence_requirements(
     visited_traits: @mutable [u64],
     work_stack: @mutable [u32],
     ordered_out: @mutable [EvidenceRequirementRow]
-) -> u32 {
+) -> EvidenceCollectionResult {
     let root_slot: u64 = root_trait_index as u64;
-    transition root_trait_index == EVIDENCE_ABSENT || root_slot >= traits.length {
-        true -> 0u32,
-        false -> {
-            let root_node: EvidenceTraitNode = traits[root_slot];
-            // Leaf trait has no parents; copy its own requirements directly
-            // without clearing the visited bitmap or touching the work stack.
-            transition root_node.refines_trait_index == EVIDENCE_ABSENT && root_node.parent_edge_count == 0u32 {
-                true -> {
-                    let count: u64 = append_requirements(
-                        requirements,
-                        root_node.requirement_start as u64,
-                        root_node.requirement_count as u64,
-                        ordered_out,
-                        0u64
-                    );
-                    clamp_u64_to_u32(count)
-                },
+    transition root_trait_index == EVIDENCE_ABSENT {
+        true -> EvidenceCollectionResult { count: 0u32, overflow: false },
+        false ->
+            match root_slot >= traits.length {
+                true -> EvidenceCollectionResult { count: 0u32, overflow: true },
                 false -> {
-                    clear_bitmap(visited_traits, 0u64);
-                    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
-                        true -> 0u32,
-                        false -> {
-                            work_stack[0u64] = root_trait_index;
-                            let count: u64 = depth_first_collect(
-                                traits,
+                    let root_node: EvidenceTraitNode = traits[root_slot];
+                    // Leaf trait has no parents; copy its own requirements directly
+                    // without clearing the visited bitmap or touching the work stack.
+                    match root_node.refines_trait_index == EVIDENCE_ABSENT && root_node.parent_edge_count == 0u32 {
+                        true -> {
+                            let res: EvidenceWriteResult = append_requirements(
                                 requirements,
-                                parent_trait_indices,
-                                visited_traits,
-                                work_stack,
-                                1u64,
-                                traits.length,
+                                root_node.requirement_start as u64,
+                                root_node.requirement_count as u64,
                                 ordered_out,
                                 0u64
                             );
-                            clamp_u64_to_u32(count)
+                            EvidenceCollectionResult {
+                                count: clamp_u64_to_u32(res.written_count),
+                                overflow: res.overflow || res.written_count > 4294967295u64
+                            }
+                        },
+                        false -> {
+                            clear_bitmap(visited_traits, 0u64);
+                            match work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
+                                true -> EvidenceCollectionResult { count: 0u32, overflow: true },
+                                false -> {
+                                    work_stack[0u64] = root_trait_index;
+                                    let res: EvidenceWriteResult = depth_first_collect(
+                                        traits,
+                                        requirements,
+                                        parent_trait_indices,
+                                        visited_traits,
+                                        work_stack,
+                                        1u64,
+                                        traits.length,
+                                        ordered_out,
+                                        0u64
+                                    );
+                                    EvidenceCollectionResult {
+                                        count: clamp_u64_to_u32(res.written_count),
+                                        overflow: res.overflow || res.written_count > 4294967295u64
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
     }
 
     machine clear_bitmap(
@@ -173,21 +198,19 @@ public machine collect_evidence_requirements(
         remaining_count: u64,
         destination: @mutable [EvidenceRequirementRow],
         written_count: u64
-    ) -> u64
+    ) -> EvidenceWriteResult
         terminates by remaining_count
     {
-        transition remaining_count == 0u64 || source_index >= source.length {
-            true -> written_count,
-            false -> {
-                let next_written: u64 = match written_count < destination.length {
+        transition remaining_count == 0u64 {
+            true -> EvidenceWriteResult { written_count: written_count, overflow: false },
+            false ->
+                match source_index < source.length && written_count < destination.length {
+                    false -> EvidenceWriteResult { written_count: written_count, overflow: true },
                     true -> {
                         destination[written_count] = source[source_index];
-                        written_count + 1u64
-                    },
-                    false -> written_count
-                };
-                append_requirements(source, source_index + 1u64, remaining_count - 1u64, destination, next_written)
-            }
+                        append_requirements(source, source_index + 1u64, remaining_count - 1u64, destination, written_count + 1u64)
+                    }
+                }
         }
     }
 
@@ -197,23 +220,24 @@ public machine collect_evidence_requirements(
         remaining_count: u64,
         stack: @mutable [u32],
         stack_depth: u64
-    ) -> u64
+    ) -> EvidencePushResult
         requires edge_start <= 4294967295u64 && remaining_count <= 4294967295u64
+        requires stack_depth <= stack.length
+        ensures result.stack_depth <= stack.length
         terminates by remaining_count
     {
         transition remaining_count == 0u64 {
-            true -> stack_depth,
+            true -> EvidencePushResult { stack_depth: stack_depth, overflow: false },
             false -> {
                 let offset: u64 = remaining_count - 1u64;
                 let edge_slot: u64 = edge_start + offset;
-                let next_depth: u64 = match edge_slot < parent_edges.length && stack_depth < stack.length {
+                match edge_slot < parent_edges.length && stack_depth < stack.length {
+                    false -> EvidencePushResult { stack_depth: stack_depth, overflow: true },
                     true -> {
                         stack[stack_depth] = parent_edges[edge_slot];
-                        stack_depth + 1u64
-                    },
-                    false -> stack_depth
-                };
-                push_parents_reverse(parent_edges, edge_start, offset, stack, next_depth)
+                        push_parents_reverse(parent_edges, edge_start, offset, stack, stack_depth + 1u64)
+                    }
+                }
             }
         }
     }
@@ -228,83 +252,105 @@ public machine collect_evidence_requirements(
         rem_unvisited: u64,
         output: @mutable [EvidenceRequirementRow],
         written_count: u64
-    ) -> u64
+    ) -> EvidenceWriteResult
         requires stack.length <= 1048576u64
         requires stack_depth <= stack.length
         requires rem_unvisited <= 1048576u64
         terminates by 1048577u64 * rem_unvisited + stack_depth
     {
         transition stack_depth == 0u64 {
-            true -> written_count,
+            true -> EvidenceWriteResult { written_count: written_count, overflow: false },
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
                 let trait_index: u32 = stack[top_slot];
                 let trait_slot: u64 = trait_index as u64;
-                transition trait_index == EVIDENCE_ABSENT || trait_slot >= trait_table.length {
+                match trait_index == EVIDENCE_ABSENT {
                     true -> depth_first_collect(trait_table, requirement_table, parent_edges, visited, stack, top_slot, rem_unvisited, output, written_count),
-                    false -> {
-                        let word_index: u64 = trait_slot >> 6u64;
-                        let bit_mask: u64 = 1u64 << (trait_slot & 63u64);
-                        let already_visited: bool = match word_index >= visited.length {
-                            true -> true,
-                            false -> (visited[word_index] & bit_mask) != 0u64
-                        };
-                        transition already_visited {
-                            true ->
-                                depth_first_collect(
-                                    trait_table,
-                                    requirement_table,
-                                    parent_edges,
-                                    visited,
-                                    stack,
-                                    top_slot,
-                                    rem_unvisited,
-                                    output,
-                                    written_count
-                                ),
+                    false ->
+                        match trait_slot >= trait_table.length {
+                            true -> EvidenceWriteResult { written_count: written_count, overflow: true },
                             false -> {
-                                visited[word_index] = visited[word_index] | bit_mask;
-                                let node: EvidenceTraitNode = trait_table[trait_slot];
-                                let next_written: u64 = append_requirements(
-                                    requirement_table,
-                                    node.requirement_start as u64,
-                                    node.requirement_count as u64,
-                                    output,
-                                    written_count
-                                );
-                                // Push requires in reverse, then refines last so refines pops first (exact pre-order).
-                                let after_requires: u64 = push_parents_reverse(
-                                    parent_edges,
-                                    node.parent_edge_start as u64,
-                                    node.parent_edge_count as u64,
-                                    stack,
-                                    top_slot
-                                );
-                                let next_depth: u64 = match node.refines_trait_index != EVIDENCE_ABSENT && after_requires < stack.length {
-                                    true -> {
-                                        stack[after_requires] = node.refines_trait_index;
-                                        after_requires + 1u64
-                                    },
-                                    false -> after_requires
-                                };
-                                transition rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
-                                    true ->
-                                        depth_first_collect(
-                                            trait_table,
-                                            requirement_table,
-                                            parent_edges,
-                                            visited,
-                                            stack,
-                                            next_depth,
-                                            rem_unvisited - 1u64,
-                                            output,
-                                            next_written
-                                        ),
-                                    false -> next_written
+                                let word_index: u64 = trait_slot >> 6u64;
+                                let bit_mask: u64 = 1u64 << (trait_slot & 63u64);
+                                match word_index >= visited.length {
+                                    true -> EvidenceWriteResult { written_count: written_count, overflow: true },
+                                    false -> {
+                                        let already_visited: bool = (visited[word_index] & bit_mask) != 0u64;
+                                        match already_visited {
+                                            true ->
+                                                depth_first_collect(
+                                                    trait_table,
+                                                    requirement_table,
+                                                    parent_edges,
+                                                    visited,
+                                                    stack,
+                                                    top_slot,
+                                                    rem_unvisited,
+                                                    output,
+                                                    written_count
+                                                ),
+                                            false -> {
+                                                visited[word_index] = visited[word_index] | bit_mask;
+                                                let node: EvidenceTraitNode = trait_table[trait_slot];
+                                                let appended: EvidenceWriteResult = append_requirements(
+                                                    requirement_table,
+                                                    node.requirement_start as u64,
+                                                    node.requirement_count as u64,
+                                                    output,
+                                                    written_count
+                                                );
+                                                match appended.overflow {
+                                                    true -> appended,
+                                                    false -> {
+                                                        // Push requires in reverse, then refines last so refines pops first (exact pre-order).
+                                                        let pushed: EvidencePushResult = push_parents_reverse(
+                                                            parent_edges,
+                                                            node.parent_edge_start as u64,
+                                                            node.parent_edge_count as u64,
+                                                            stack,
+                                                            top_slot
+                                                        );
+                                                        match pushed.overflow {
+                                                            true -> EvidenceWriteResult { written_count: appended.written_count, overflow: true },
+                                                            false ->
+                                                                match node.refines_trait_index != EVIDENCE_ABSENT && pushed.stack_depth >= stack.length {
+                                                                    true -> EvidenceWriteResult { written_count: appended.written_count, overflow: true },
+                                                                    false -> {
+                                                                        let next_depth: u64 = match node.refines_trait_index != EVIDENCE_ABSENT
+                                                                                && pushed.stack_depth < stack.length {
+                                                                            true -> {
+                                                                                stack[pushed.stack_depth] = node.refines_trait_index;
+                                                                                pushed.stack_depth + 1u64
+                                                                            },
+                                                                            false -> pushed.stack_depth
+                                                                        };
+                                                                        match rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                                                            true ->
+                                                                                depth_first_collect(
+                                                                                    trait_table,
+                                                                                    requirement_table,
+                                                                                    parent_edges,
+                                                                                    visited,
+                                                                                    stack,
+                                                                                    next_depth,
+                                                                                    rem_unvisited - 1u64,
+                                                                                    output,
+                                                                                    appended.written_count
+                                                                                ),
+                                                                            false ->
+                                                                                EvidenceWriteResult { written_count: appended.written_count, overflow: true }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
                 }
             }
         }

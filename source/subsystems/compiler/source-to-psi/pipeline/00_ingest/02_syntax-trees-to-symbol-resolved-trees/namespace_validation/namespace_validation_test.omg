@@ -227,7 +227,7 @@ public machine test_evidence_requirement_closure_and_child_alignment()
     mutable work_stack: [u32; 8];
     mutable ordered: [|evidence_and_imports|::EvidenceRequirementRow; 8];
 
-    let count: u32 = |evidence_and_imports|::collect_evidence_requirements(
+    let result: |evidence_and_imports|::EvidenceCollectionResult = |evidence_and_imports|::collect_evidence_requirements(
         0u32,
         @traits[..],
         @requirements[..],
@@ -237,7 +237,8 @@ public machine test_evidence_requirement_closure_and_child_alignment()
         @mutable ordered[..]
     );
     // Exact pre-order: Child(500), Base(501), Root(503), Extra(502) -- Root visited once!
-    assert_equal_u32(count, 4u32);
+    assert_equal_bool(result.overflow, false);
+    assert_equal_u32(result.count, 4u32);
     assert_equal_u32(ordered[0u64].requirement_symbol, 500u32);
     assert_equal_u32(ordered[1u64].requirement_symbol, 501u32);
     assert_equal_u32(ordered[2u64].requirement_symbol, 503u32);
@@ -312,7 +313,7 @@ public machine test_evidence_leaf_trait_fast_path_bypasses_traversal_scratch()
     work_stack[0u64] = 888u32;
     mutable ordered: [|evidence_and_imports|::EvidenceRequirementRow; 4];
 
-    let count: u32 = |evidence_and_imports|::collect_evidence_requirements(
+    let result: |evidence_and_imports|::EvidenceCollectionResult = |evidence_and_imports|::collect_evidence_requirements(
         0u32,
         @traits[..],
         @requirements[..],
@@ -321,10 +322,88 @@ public machine test_evidence_leaf_trait_fast_path_bypasses_traversal_scratch()
         @mutable work_stack[..],
         @mutable ordered[..]
     );
-    assert_equal_u32(count, 2u32);
+    assert_equal_bool(result.overflow, false);
+    assert_equal_u32(result.count, 2u32);
     assert_equal_u32(ordered[0u64].requirement_symbol, 700u32);
     assert_equal_u32(ordered[1u64].requirement_symbol, 701u32);
     // Both sentinel values must remain untouched because leaf fast path skipped bitmap clear and stack push.
     assert_equal_bool(visited[0u64] == 999u64, true);
     assert_equal_u32(work_stack[0u64], 888u32);
+}
+
+// 6. Evidence collection fails closed when visited bitmap, work stack, output buffer, or indices exceed capacity.
+public machine test_evidence_collection_fails_closed_on_capacity_and_bounds()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+{
+    mutable traits: [|evidence_and_imports|::EvidenceTraitNode; 2];
+    traits[0u64] = |evidence_and_imports|::EvidenceTraitNode {
+        requirement_start: 0u32,
+        requirement_count: 1u32,
+        refines_trait_index: 1u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    traits[1u64] = |evidence_and_imports|::EvidenceTraitNode {
+        requirement_start: 1u32,
+        requirement_count: 1u32,
+        refines_trait_index: |evidence_and_imports|::EVIDENCE_ABSENT,
+        parent_edge_start: 0u32,
+        parent_edge_count: 0u32
+    };
+    mutable requirements: [|evidence_and_imports|::EvidenceRequirementRow; 2];
+    requirements[0u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 800u32, name_hash: 1u64 };
+    requirements[1u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 801u32, name_hash: 2u64 };
+    mutable parent_edges: [u32; 1];
+    mutable visited: [u64; 1];
+    mutable work_stack: [u32; 4];
+    mutable ordered: [|evidence_and_imports|::EvidenceRequirementRow; 4];
+
+    // Undersized visited bitmap must fail closed instead of pretending root is already visited.
+    let bitmap_oob: |evidence_and_imports|::EvidenceCollectionResult = |evidence_and_imports|::collect_evidence_requirements(
+        0u32,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[0u64..0u64],
+        @mutable work_stack[..],
+        @mutable ordered[..]
+    );
+    assert_equal_bool(bitmap_oob.overflow, true);
+
+    // Undersized work stack must fail closed.
+    let stack_oob: |evidence_and_imports|::EvidenceCollectionResult = |evidence_and_imports|::collect_evidence_requirements(
+        0u32,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[0u64..0u64],
+        @mutable ordered[..]
+    );
+    assert_equal_bool(stack_oob.overflow, true);
+
+    // Undersized output buffer must fail closed instead of silently truncating requirements.
+    let output_oob: |evidence_and_imports|::EvidenceCollectionResult = |evidence_and_imports|::collect_evidence_requirements(
+        0u32,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable ordered[0u64..1u64]
+    );
+    assert_equal_bool(output_oob.overflow, true);
+
+    // Out-of-bounds root trait index must fail closed.
+    let bad_root: |evidence_and_imports|::EvidenceCollectionResult = |evidence_and_imports|::collect_evidence_requirements(
+        99u32,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable ordered[..]
+    );
+    assert_equal_bool(bad_root.overflow, true);
 }

@@ -170,6 +170,28 @@ public machine test_nested_callable_owner_parameter_inheritance_and_cycle_refusa
     assert_equal_u32(output[2u64], 30u32);
     assert_equal_u32(output[3u64], 40u32);
 
+    // Undersized visited bitmap must fail closed with OWNER_WALK_CAPACITY_EXCEEDED instead of misreporting a cycle.
+    let bitmap_cap_walk: |runtime_callable_scopes_and_types|::OwnerParameterWalkResult = |runtime_callable_scopes_and_types|::collect_callable_inherited_parameters(
+        @contracts[..],
+        0u32,
+        @declarations[..],
+        @parameter_pool[..],
+        @mutable visited[0u64..0u64],
+        @mutable output[..]
+    );
+    assert_equal_u32(bitmap_cap_walk.status, |runtime_callable_scopes_and_types|::OWNER_WALK_CAPACITY_EXCEEDED);
+
+    // Undersized output buffer must fail closed instead of silently truncating inherited parameters.
+    let output_cap_walk: |runtime_callable_scopes_and_types|::OwnerParameterWalkResult = |runtime_callable_scopes_and_types|::collect_callable_inherited_parameters(
+        @contracts[..],
+        0u32,
+        @declarations[..],
+        @parameter_pool[..],
+        @mutable visited[..],
+        @mutable output[0u64..2u64]
+    );
+    assert_equal_u32(output_cap_walk.status, |runtime_callable_scopes_and_types|::OWNER_WALK_CAPACITY_EXCEEDED);
+
     // Cycle in lexical_owner (contract 1 -> owner symbol 3 -> contract 1) must refuse.
     contracts[1u64] = |runtime_callable_scopes_and_types|::RuntimeCallableContractRow {
         signature_symbol: 3u32,

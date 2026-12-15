@@ -98,7 +98,17 @@ public data RequirementNormalizationResult [copy] {
 data RequirementSearchState [copy] {
     candidate_count: u32;
     first_requirement_symbol: u32;
+    incomplete: bool;
 }
+
+data PushParentsResult [copy] {
+    stack_depth: u64;
+    overflow: bool;
+}
+
+const VISIT_ABSENT: u8 = 0u8;
+const VISIT_PRESENT: u8 = 1u8;
+const VISIT_OOB: u8 = 2u8;
 
 machine clamp_u64_to_u32(
     value: u64
@@ -125,30 +135,36 @@ machine clear_visited_bitmap(
     }
 }
 
-machine visited_bitmap_contains(
-    visited_bitmap: @[u64],
+machine visited_bitmap_test_and_mark(
+    visited_bitmap: @mutable [u64],
     trait_index: u32
-) -> bool {
+) -> u8 {
     let word_index: u64 = (trait_index as u64) >> 6u64;
     let bit_offset: u64 = (trait_index as u64) & 63u64;
+    let bit_mask: u64 = 1u64 << bit_offset;
     match word_index >= visited_bitmap.length {
-        true -> true,
-        false -> (visited_bitmap[word_index] & (1u64 << bit_offset)) != 0u64
+        true -> VISIT_OOB,
+        false -> {
+            let word: u64 = visited_bitmap[word_index];
+            match (word & bit_mask) != 0u64 {
+                true -> VISIT_PRESENT,
+                false -> {
+                    visited_bitmap[word_index] = word | bit_mask;
+                    VISIT_ABSENT
+                }
+            }
+        }
     }
 }
 
-machine visited_bitmap_mark(
-    visited_bitmap: @mutable [u64],
-    trait_index: u32
-) {
-    let word_index: u64 = (trait_index as u64) >> 6u64;
-    let bit_offset: u64 = (trait_index as u64) & 63u64;
-    match word_index < visited_bitmap.length {
-        true -> {
-            visited_bitmap[word_index] = visited_bitmap[word_index] | (1u64 << bit_offset);
-        },
-        false -> {}
-    };
+machine mark_search_incomplete(
+    st: RequirementSearchState
+) -> RequirementSearchState {
+    RequirementSearchState {
+        candidate_count: st.candidate_count,
+        first_requirement_symbol: st.first_requirement_symbol,
+        incomplete: true
+    }
 }
 
 machine resolve_trait_requirement_unique(
@@ -181,14 +197,15 @@ machine resolve_trait_requirement_unique(
                     clear_visited_bitmap(visited_bitmap, 0u64);
                     let empty_state: RequirementSearchState = RequirementSearchState {
                         candidate_count: 0u32,
-                        first_requirement_symbol: PARAMETER_REQUIREMENT_ABSENT
+                        first_requirement_symbol: PARAMETER_REQUIREMENT_ABSENT,
+                        incomplete: false
                     };
                     let step_budget: u64 = match traits.length <= 65536u64 && work_stack.length <= 65536u64 {
                         true -> (traits.length + 1u64) * (work_stack.length + 1u64),
                         false -> 4294967296u64
                     };
                     let summary: RequirementSearchState = match work_stack.length == 0u64 {
-                        true -> empty_state,
+                        true -> mark_search_incomplete(empty_state),
                         false -> {
                             work_stack[0u64] = unique_trait_index;
                             depth_first_search(
@@ -204,18 +221,27 @@ machine resolve_trait_requirement_unique(
                             )
                         }
                     };
-                    match summary.candidate_count == 1u32 {
+                    match summary.incomplete {
                         true ->
                             RequirementNormalizationResult {
-                                outcome_kind: REQUIREMENT_NORMALIZE_OK,
-                                failing_symbol: traits[unique_trait_index as u64].trait_symbol,
-                                updated_count: summary.first_requirement_symbol
-                            },
-                        false ->
-                            RequirementNormalizationResult {
-                                outcome_kind: REQUIREMENT_NORMALIZE_NOT_UNIQUE,
+                                outcome_kind: REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED,
                                 failing_symbol: PARAMETER_REQUIREMENT_ABSENT,
                                 updated_count: 0u32
+                            },
+                        false ->
+                            match summary.candidate_count == 1u32 {
+                                true ->
+                                    RequirementNormalizationResult {
+                                        outcome_kind: REQUIREMENT_NORMALIZE_OK,
+                                        failing_symbol: traits[unique_trait_index as u64].trait_symbol,
+                                        updated_count: summary.first_requirement_symbol
+                                    },
+                                false ->
+                                    RequirementNormalizationResult {
+                                        outcome_kind: REQUIREMENT_NORMALIZE_NOT_UNIQUE,
+                                        failing_symbol: PARAMETER_REQUIREMENT_ABSENT,
+                                        updated_count: 0u32
+                                    }
                             }
                     }
                 }
@@ -232,31 +258,39 @@ machine resolve_trait_requirement_unique(
     ) -> RequirementSearchState
         terminates by requirement_remaining
     {
-        transition requirement_remaining == 0u64 || requirement_index >= requirement_table.length {
+        transition requirement_remaining == 0u64 {
             true -> accumulated,
-            false -> {
-                let row: TraitGraphRequirement = requirement_table[requirement_index];
-                let updated: RequirementSearchState = match row.name_hash == target_hash && row.is_visible_from_use {
-                    false -> accumulated,
-                    true -> {
-                        let next_count: u32 = match accumulated.candidate_count < 4294967295u32 {
-                            true -> accumulated.candidate_count + 1u32,
-                            false -> accumulated.candidate_count
-                        };
-                        match accumulated.candidate_count == 0u32 {
-                            true -> RequirementSearchState {
-                                    candidate_count: next_count,
-                                    first_requirement_symbol: row.requirement_symbol
-                                },
-                            false -> RequirementSearchState {
-                                    candidate_count: next_count,
-                                    first_requirement_symbol: accumulated.first_requirement_symbol
+            false ->
+                match requirement_index >= requirement_table.length {
+                    true -> mark_search_incomplete(accumulated),
+                    false -> {
+                        let row: TraitGraphRequirement = requirement_table[requirement_index];
+                        let updated: RequirementSearchState = match row.name_hash == target_hash && row.is_visible_from_use {
+                            false -> accumulated,
+                            true -> {
+                                let next_count: u32 = match accumulated.candidate_count < 4294967295u32 {
+                                    true -> accumulated.candidate_count + 1u32,
+                                    false -> accumulated.candidate_count
+                                };
+                                match accumulated.candidate_count == 0u32 {
+                                    true ->
+                                        RequirementSearchState {
+                                            candidate_count: next_count,
+                                            first_requirement_symbol: row.requirement_symbol,
+                                            incomplete: accumulated.incomplete
+                                        },
+                                    false ->
+                                        RequirementSearchState {
+                                            candidate_count: next_count,
+                                            first_requirement_symbol: accumulated.first_requirement_symbol,
+                                            incomplete: accumulated.incomplete
+                                        }
                                 }
-                        }
+                            }
+                        };
+                        scan_requirements(requirement_table, target_hash, requirement_index + 1u64, requirement_remaining - 1u64, updated)
                     }
-                };
-                scan_requirements(requirement_table, target_hash, requirement_index + 1u64, requirement_remaining - 1u64, updated)
-            }
+                }
         }
     }
 
@@ -266,21 +300,19 @@ machine resolve_trait_requirement_unique(
         edge_index: u64,
         edge_remaining: u64,
         stack_depth: u64
-    ) -> u64
+    ) -> PushParentsResult
         terminates by edge_remaining
     {
-        transition edge_remaining == 0u64 || edge_index >= parent_edges.length {
-            true -> stack_depth,
-            false -> {
-                let next_depth: u64 = match stack_depth < stack.length {
+        transition edge_remaining == 0u64 {
+            true -> PushParentsResult { stack_depth: stack_depth, overflow: false },
+            false ->
+                match edge_index < parent_edges.length && stack_depth < stack.length {
+                    false -> PushParentsResult { stack_depth: stack_depth, overflow: true },
                     true -> {
                         stack[stack_depth] = parent_edges[edge_index];
-                        stack_depth + 1u64
-                    },
-                    false -> stack_depth
-                };
-                push_parents(parent_edges, stack, edge_index + 1u64, edge_remaining - 1u64, next_depth)
-            }
+                        push_parents(parent_edges, stack, edge_index + 1u64, edge_remaining - 1u64, stack_depth + 1u64)
+                    }
+                }
         }
     }
 
@@ -297,57 +329,85 @@ machine resolve_trait_requirement_unique(
     ) -> RequirementSearchState
         terminates by remaining_steps
     {
-        transition remaining_steps == 0u64 || stack_depth == 0u64 {
+        transition stack_depth == 0u64 {
             true -> accumulated,
-            false -> {
-                let top_slot: u64 = stack_depth - 1u64;
-                transition top_slot >= stack.length {
-                    true -> accumulated,
+            false ->
+                match remaining_steps == 0u64 {
+                    true -> mark_search_incomplete(accumulated),
                     false -> {
-                        let current_trait_index: u32 = stack[top_slot];
-                        let trait_slot: u64 = current_trait_index as u64;
-                        transition trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
-                            true ->
-                                depth_first_search(
-                                    trait_table,
-                                    requirement_table,
-                                    parent_edges,
-                                    target_hash,
-                                    visited,
-                                    stack,
-                                    top_slot,
-                                    accumulated,
-                                    remaining_steps - 1u64
-                                ),
+                        let top_slot: u64 = stack_depth - 1u64;
+                        match top_slot >= stack.length {
+                            true -> mark_search_incomplete(accumulated),
                             false -> {
-                                visited_bitmap_mark(visited, current_trait_index);
-                                let trait_row: TraitGraphNode = trait_table[trait_slot];
-                                let requirement_start: u64 = trait_row.requirement_start as u64;
-                                let next_state: RequirementSearchState = scan_requirements(
-                                    requirement_table,
-                                    target_hash,
-                                    requirement_start,
-                                    trait_row.requirement_count as u64,
-                                    accumulated
-                                );
-                                let edge_start: u64 = trait_row.parent_edge_start as u64;
-                                let next_depth: u64 = push_parents(parent_edges, stack, edge_start, trait_row.parent_edge_count as u64, top_slot);
-                                depth_first_search(
-                                    trait_table,
-                                    requirement_table,
-                                    parent_edges,
-                                    target_hash,
-                                    visited,
-                                    stack,
-                                    next_depth,
-                                    next_state,
-                                    remaining_steps - 1u64
-                                )
+                                let current_trait_index: u32 = stack[top_slot];
+                                let trait_slot: u64 = current_trait_index as u64;
+                                match trait_slot >= trait_table.length {
+                                    true -> mark_search_incomplete(accumulated),
+                                    false -> {
+                                        let visit_status: u8 = visited_bitmap_test_and_mark(visited, current_trait_index);
+                                        match visit_status == VISIT_OOB {
+                                            true -> mark_search_incomplete(accumulated),
+                                            false ->
+                                                match visit_status == VISIT_PRESENT {
+                                                    true ->
+                                                        depth_first_search(
+                                                            trait_table,
+                                                            requirement_table,
+                                                            parent_edges,
+                                                            target_hash,
+                                                            visited,
+                                                            stack,
+                                                            top_slot,
+                                                            accumulated,
+                                                            remaining_steps - 1u64
+                                                        ),
+                                                    false -> {
+                                                        let trait_row: TraitGraphNode = trait_table[trait_slot];
+                                                        let requirement_start: u64 = trait_row.requirement_start as u64;
+                                                        let next_state: RequirementSearchState = scan_requirements(
+                                                            requirement_table,
+                                                            target_hash,
+                                                            requirement_start,
+                                                            trait_row.requirement_count as u64,
+                                                            accumulated
+                                                        );
+                                                        match next_state.incomplete {
+                                                            true -> next_state,
+                                                            false -> {
+                                                                let edge_start: u64 = trait_row.parent_edge_start as u64;
+                                                                let pushed: PushParentsResult = push_parents(
+                                                                    parent_edges,
+                                                                    stack,
+                                                                    edge_start,
+                                                                    trait_row.parent_edge_count as u64,
+                                                                    top_slot
+                                                                );
+                                                                match pushed.overflow {
+                                                                    true -> mark_search_incomplete(next_state),
+                                                                    false ->
+                                                                        depth_first_search(
+                                                                            trait_table,
+                                                                            requirement_table,
+                                                                            parent_edges,
+                                                                            target_hash,
+                                                                            visited,
+                                                                            stack,
+                                                                            pushed.stack_depth,
+                                                                            next_state,
+                                                                            remaining_steps - 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
         }
     }
 }

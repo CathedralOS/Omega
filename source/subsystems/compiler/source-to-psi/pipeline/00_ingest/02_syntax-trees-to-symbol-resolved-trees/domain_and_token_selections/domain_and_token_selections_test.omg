@@ -384,6 +384,34 @@ public machine test_nominal_and_trait_requirement_arguments()
     assert_equal_u32(nom_cap_err.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED);
     assert_equal_u32(nom_cap_err.failing_symbol, 10u32);
     assert_equal_u32(parameters[0u64].parameter_kind, |machine_parameter_requirements|::TYPE_PARAM_KIND_MACHINE_NOMINAL_PENDING);
+
+    // Undersized visited bitmap must fail closed with capacity exceeded instead of reporting missing requirement.
+    let bitmap_cap_err: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_nominal_machine_parameter_requirements(
+        @mutable parameters[..],
+        0u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[0u64..0u64],
+        @mutable work_stack[..],
+        @mutable nominal_staged[..]
+    );
+    assert_equal_u32(bitmap_cap_err.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED);
+    assert_equal_u32(bitmap_cap_err.failing_symbol, 10u32);
+
+    // Undersized work stack must fail closed with capacity exceeded.
+    let stack_cap_err: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_nominal_machine_parameter_requirements(
+        @mutable parameters[..],
+        0u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[0u64..0u64],
+        @mutable nominal_staged[..]
+    );
+    assert_equal_u32(stack_cap_err.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED);
+    assert_equal_u32(stack_cap_err.failing_symbol, 10u32);
 }
 
 // 3. Semantic-home, foreign-package, and primitive-family token binding rules.
