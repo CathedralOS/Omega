@@ -20,13 +20,17 @@ Native code encodes structural domains, access plans and quotient declarations t
   entry. Its publication reports that missing obligation. The receiving
   host can supply an independently authorized cohort root to the visitor.
   The visitor checks the root exists and still emits all other global and
-  body obligations. Psi execution uses `first_unreviewed_row`, while Psi
-  publication and native lowering use `first_unreviewed_publication_row` so
-  checked hardware assembly (`141`, `142`) reaches native Stage 01 target
-  checking instead of failing before target lowering. A missing boundary
-  declaration, a synchronous reentry contract or an unsupported operation
-  refuses the image.
-  Provider selection and progress checks still apply at installation.
+  body obligations. A direct call marked `suspends?` can stay on the
+  caller when the closed module contains only local operations and
+  non-waiting atomics, with matching sites and plans for every crossing.
+  Mandatory suspension and blocking remain separate obligations.
+  Psi execution uses `first_unreviewed_row`. Native lowering uses
+  `first_unreviewed_publication_row` so checked hardware assembly
+  (`141`, `142`) reaches native Stage 01 target checking.
+  Before installation, `admit_psi_publication` also permits a provider
+  choice with local candidates for the declared synchronous services.
+  Neither execution gate accepts that choice as proof of installation.
+  Missing declarations and unsupported operations still refuse the image.
 - [entry_receipt.rs](entry_receipt/entry_receipt.rs) binds an exact source declaration
   to one canonical artifact.
 
