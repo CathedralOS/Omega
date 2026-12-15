@@ -102,8 +102,7 @@ machine retain_identity(
     transition {
         generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.call_targets.length ->
             false,
-        first == 0 || !identity.found || symbol == 0 || symbol >(resolved.symbol_count as u64) || symbol > resolved.symbol_kind.length || resolved.symbol_kind[symbol - 1] != |rside|::KIND_MATHEMATICAL_DEFINITION ->
-            false,
+        first == 0 || !identity.found || !mathematical_declaration(resolved, symbol) || !mathematical_declaration(resolved, universe) -> false,
         (typed.call_targets[slot] as u64) != symbol || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
         _ -> {
             let sort: u32 = typed.expr_types[slot];
@@ -115,6 +114,22 @@ machine retain_identity(
                         |exprs|::ExpressionNode::Call { value } -> retain_pair(tables, resolved, typed, target, owner, generation, symbol, value, program),
                         _ -> false
                     }
+            }
+        }
+    }
+}
+
+machine mathematical_declaration(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u64
+) -> bool {
+    transition symbol == 0 {
+        true -> false,
+        false -> {
+            let slot: u64 = symbol - 1;
+            transition slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
+                true -> resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION,
+                false -> false
             }
         }
     }
@@ -136,8 +151,9 @@ machine retain_pair(
     let first: u64 = call.arguments.start.arena_index as u64;
     transition {
         !call.target_is_static || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> false,
-        call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length || (resolved.expr_syms[head - 1] as u64) != symbol || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) ->
+        call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length ->
             false,
+        (resolved.expr_syms[head - 1] as u64) != symbol || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) -> false,
         call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             false,
         argument == 0 || argument >(tables.expressions.static_count as u64) || argument > typed.static_types.length || call.machine_arguments.start.generation != generation ->

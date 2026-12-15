@@ -795,14 +795,28 @@ machine check_preconditions(
                 let argument: u64 = (base as u64) + (id - 1 - start);
                 transition argument < program.args.length && argument < (program.arg_count as u64) {
                     false -> |lpir|::VALUE_NONE,
-                    true -> {
-                        let value: u32 = program.args[argument];
-                        let index: u64 = value as u64;
-                        transition index > 0 && index <= program.insts.length && index <= (program.inst_count as u64) && program.insts[index - 1].type_id == carrier {
+                    true -> checked_actual(program, program.args[argument], carrier)
+                }
+            }
+        }
+    }
+
+    machine checked_actual(
+        program: @|lpir|::LoweredProgram,
+        value: u32,
+        carrier: u32
+    ) -> u32 {
+        transition value == |lpir|::VALUE_NONE {
+            true -> |lpir|::VALUE_NONE,
+            false -> {
+                let slot: u64 = (value - 1) as u64;
+                transition slot < program.insts.length && slot < (program.inst_count as u64) {
+                    false -> |lpir|::VALUE_NONE,
+                    true ->
+                        match program.insts[slot].type_id == carrier {
                             true -> value,
                             false -> |lpir|::VALUE_NONE
                         }
-                    }
                 }
             }
         }

@@ -89,68 +89,75 @@ machine identity(
 )
     crashes? Trap
 {
-    check(fact < workspace.typed.fact_values.length);
-    let term: |rel|::PageHandle = workspace.typed.fact_values[fact];
+    let term: |rel|::PageHandle = match fact == 0 {
+        true -> workspace.typed.fact_values[0],
+        false -> workspace.typed.fact_values[1]
+    };
     let index: u64 = term.arena_index as u64;
-    check(index > 0 && index <= workspace.parsed.roots.tables.expressions.nodes.length && index <= workspace.typed.call_targets.length && index <= workspace.resolved.expr_syms.length
-        && index <= workspace.typed.expr_types.length);
-    let slot: u64 = index - 1;
-    let node: |exprs|::ExpressionNode = workspace.parsed.roots.tables.expressions.nodes[slot];
-    transition node {
-        |exprs|::ExpressionNode::Binary { expression } -> {
-            let first: u32 = workspace.parsed.roots.tables.expressions.handle_count;
-            check(first <= 4294967293 && (first as u64) + 2 <= workspace.parsed.roots.tables.expressions.expression_handles.length);
-            let subjects: [|rel|::PageHandle; 2] = [expression.left, expression.right];
-            let arguments: |rel|::PageHandleSpan = |exprs|::insert_expression_handles(
-                @mutable workspace.parsed.roots.tables.expressions.expression_handles[..],
-                first,
-                term.generation,
-                @subjects[..]
-            );
-            workspace.parsed.roots.tables.expressions.handle_count = first + 2;
-            let carrier: |rel|::PageHandle = |exprs|::insert_static_argument(
-                @mutable workspace.parsed.roots.tables.expressions,
-                term.generation,
-                |exprs|::StaticMachineArgument::Name { .. }
-            );
-            let id: u64 = carrier.arena_index as u64;
-            check(id > 0 && id <= workspace.typed.static_types.length);
-            workspace.typed.static_types[id - 1] = |types|::TYPE_U64;
-            let name: |rel|::PageHandle = |exprs|::insert(
-                @mutable workspace.parsed.roots.tables.expressions,
-                term.generation,
-                |rel|::SyntaxSourceSpan { .. },
-                |exprs|::ExpressionNode::Name { .. }
-            );
-            let head: u64 = name.arena_index as u64;
-            check(head > 0 && head <= workspace.resolved.expr_syms.length);
-            let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
-                callee: name,
-                target_is_static: true,
-                operational_acknowledgement: |semantics|::ack_default(),
-                arguments: arguments,
-                machine_arguments: |rel|::PageHandleSpan { start: carrier, count: 1 },
-                ..
-            };
-            workspace.parsed.roots.tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Call { value: call };
-            let core: u32 = workspace.resolved.first_fixed_core;
-            let symbol: u32 = core +| (|builtin|::CORE_IDENTITY as u32);
-            workspace.resolved.expr_syms[slot] = symbol;
-            workspace.typed.call_targets[slot] = symbol;
-            workspace.resolved.expr_syms[head - 1] = match authenticated {
-                true -> symbol,
-                false -> core
-            };
-            workspace.typed.expr_types[slot] = |types|::intern_type(
-                @mutable workspace.typed.pool,
-                |types|::TY_KIND_MATHEMATICAL_SORT,
-                core +| (|builtin|::CORE_TYPE as u32),
-                0,
-                0
-            );
+    let first: u32 = workspace.parsed.roots.tables.expressions.handle_count;
+    let offset: u64 = first as u64;
+    let carrier: |rel|::PageHandle = |exprs|::insert_static_argument(
+        @mutable workspace.parsed.roots.tables.expressions,
+        term.generation,
+        |exprs|::StaticMachineArgument::Name { .. }
+    );
+    let argument: u64 = carrier.arena_index as u64;
+    let name: |rel|::PageHandle = |exprs|::insert(
+        @mutable workspace.parsed.roots.tables.expressions,
+        term.generation,
+        |rel|::SyntaxSourceSpan { .. },
+        |exprs|::ExpressionNode::Name { .. }
+    );
+    let head: u64 = name.arena_index as u64;
+    transition {
+        index == 0 || index > workspace.parsed.roots.tables.expressions.nodes.length || index > workspace.typed.call_targets.length || index > workspace.resolved.expr_syms.length || index > workspace.typed.expr_types.length -> {
+            crash Trap;
+        },
+        argument == 0 || argument > workspace.typed.static_types.length || head == 0 || head > workspace.resolved.expr_syms.length -> {
+            crash Trap;
+        },
+        offset >= |exprs|::EXPRESSION_HANDLE_CAPACITY - 1 || first >= 4294967294 -> {
+            crash Trap;
         },
         _ -> {
-            crash Trap;
+            let slot: u64 = index - 1;
+            let node: |exprs|::ExpressionNode = workspace.parsed.roots.tables.expressions.nodes[slot];
+            transition node {
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    workspace.parsed.roots.tables.expressions.expression_handles[offset] = expression.left;
+                    workspace.parsed.roots.tables.expressions.expression_handles[offset + 1] = expression.right;
+                    workspace.parsed.roots.tables.expressions.handle_count = first + 2;
+                    workspace.typed.static_types[argument - 1] = |types|::TYPE_U64;
+                    let arguments: |rel|::PageHandleSpan = |rel|::page_handle_span(first, first + 2, term.generation);
+                    let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+                        callee: name,
+                        target_is_static: true,
+                        operational_acknowledgement: |semantics|::ack_default(),
+                        arguments: arguments,
+                        machine_arguments: |rel|::PageHandleSpan { start: carrier, count: 1 },
+                        ..
+                    };
+                    workspace.parsed.roots.tables.expressions.nodes[slot] = |exprs|::ExpressionNode::Call { value: call };
+                    let core: u32 = workspace.resolved.first_fixed_core;
+                    let symbol: u32 = core +| (|builtin|::CORE_IDENTITY as u32);
+                    workspace.resolved.expr_syms[slot] = symbol;
+                    workspace.typed.call_targets[slot] = symbol;
+                    workspace.resolved.expr_syms[head - 1] = match authenticated {
+                        true -> symbol,
+                        false -> core
+                    };
+                    workspace.typed.expr_types[slot] = |types|::intern_type(
+                        @mutable workspace.typed.pool,
+                        |types|::TY_KIND_MATHEMATICAL_SORT,
+                        core +| (|builtin|::CORE_TYPE as u32),
+                        0,
+                        0
+                    );
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
         }
     }
 }
