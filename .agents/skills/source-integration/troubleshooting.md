@@ -133,6 +133,10 @@ bind a temporary main to the unchanged test with its normal buffer setup.
 Use `omega run --keep --psi-work-budget <units>` on that application and
 read work_used from the retained report. Report separate runs as such.
 Only claim comparison when `build --compare-tests` passes.
+A single saved artifact test crossed the allowance again when publication
+started carrying the real inherited signatures. Keep inspection and absent
+target refusal together. Emit both installed images from one retained
+artifact in the other case so a fresh publication cannot hide a mismatch.
 
 For explicit Build refusals compare a direct file, an authored Build selecting
 a renamed machine and a twin missing the third `Build::bind` argument. Check
@@ -232,6 +236,14 @@ without intervening writes and with the operands reversed. Pass each start
 to one checked append operation. Check the start and remaining space there,
 then form the slice and return its end. Confirm an unguarded twin still fails
 and test refused capacity with the original selection unchanged.
+For two spans that share a base, check and relocate each span in one helper.
+In installed entry publication, a combined guard proved the first addition
+but lost the second. Check for empty spans before committing either row.
+Keep a refused input in the test and confirm the name pool is unchanged.
+When a saved byte slice loses its bound across a mutable call, create the
+slice inside one checked helper taking the immutable retained record.
+A package --check can skip registered bodies. Confirm every expected test
+was scheduled before treating a successful package check as test coverage.
 
 When trimming a temporary parser manifest, retain whole dependency
 statements. A nested `Build::dependency(builder, ...from_source(...))`

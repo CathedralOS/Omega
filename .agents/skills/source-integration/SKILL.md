@@ -17,6 +17,12 @@ case cannot establish that PE or Mach-O forwards the same failure. Keep the
 last passing consumer in the next batch and replace its input with the real
 upstream producer. Record cross-target byte checks separately from execution.
 
+After rebasing, compare changed source imports as well as manifest edits.
+A newly used dependency can already exist in the repository manifest and
+be absent from a previous projection. Restore each affected package’s direct
+edges before checking it. Count only results that passed on both engines.
+Both engines crashing can also print `comparison agrees`.
+
 Derive each temporary manifest from its own root. For all retained packages,
 keep the original direct dependencies between them, even without a matching
 import. Accessing a field through another package can require its declaring

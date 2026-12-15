@@ -1526,6 +1526,9 @@ public machine test_canonical_entry_contracts(
     crashes? Trap
 {
     unit_program(bufs);
+    let before_names: u64 = bufs.input.name_len;
+    require_ok(!|canon|::append_toolchain_entry(@mutable bufs.input, "linux_x86_64", sample_digest(7), "Entry", "App", "truncated"));
+    require_ok(bufs.input.name_len == before_names && bufs.input.interfaces.entry_count == 0 && bufs.input.interfaces.schema_count == 0);
     |entry_fixture|::add_contracts(@mutable bufs.input, sample_digest(7), sample_digest(9));
     let linux: |ssw|::ByteSpan = bufs.input.interfaces.entries[0].target;
     let windows: |ssw|::ByteSpan = bufs.input.interfaces.entries[1].target;
@@ -2300,22 +2303,12 @@ public machine test_canonical_publish_crash_routes(
         }
     );
 
-    // Negative twin 2: guard crashes Trap with crash_mask = 0 (undeclared crash) -> refused.
+    // Restore the caller. A reachable undeclared crash in the callee
+    // must fail during publication, before inspection can see an artifact.
+    bufs.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
     bufs.input.machines[1u64].promises.crash_mask = 0u8;
     let bad_guard: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
-    let bad_guard_len: u64 = bad_guard.written;
-    require_ok(
-        bad_guard.ok && bad_guard_len <= 8192u64 && match |si|::read_with_arguments(
-                @bufs.artifact[0u64..bad_guard_len],
-                |cm|::default_load_limits(),
-                @mutable bufs.parameters[..],
-                @mutable bufs.operations[..],
-                @mutable bufs.arguments[..]
-            ) {
-            |si|::Inspection::Program { summary as _ } -> false,
-            _ -> true
-        }
-    );
+    require_ok(!bad_guard.ok && bad_guard.written == 0);
 }
 
 public machine test_canonical_publish_structural_types_and_native_layouts(
