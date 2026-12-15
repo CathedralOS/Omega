@@ -572,11 +572,16 @@ public machine entered_machine(
 
 public machine is_finite_family_machine_value(
     type_references: @[|ifam|::TypeRefNode],
-    finite_contract_mask: u64,
+    finite_contract_words: @[u64],
     carrier: u32
 ) -> bool {
-    let resolved: |contracts|::CallableContractResult = |contracts|::resolve_callable_contract(type_references, carrier);
-    resolved.found && bit_set(finite_contract_mask, resolved.contract_handle)
+    // Bit positions are arena indices. Bit zero is reserved for the invalid handle.
+    let contract: u64 = |contracts|::resolve_callable_contract(type_references, carrier) as u64;
+    let word_index: u64 = contract / 64u64;
+    match contract != 0u64 && word_index < finite_contract_words.length {
+        true -> ((finite_contract_words[word_index] >>(contract % 64u64)) & 1u64) != 0u64,
+        false -> false
+    }
 }
 
 public data ExprNodeRow [copy] {
@@ -620,117 +625,87 @@ public data DiscoveredSite [copy] {
     selected_otherwise: bool;
 }
 
-machine record_expr_site(
-    exprs: @[ExprNodeRow],
-    type_refs: @[|ifam|::TypeRefNode],
-    finite_contract_mask: u64,
+machine record_expression_site(
+    expressions: @[ExprNodeRow],
+    type_references: @[|ifam|::TypeRefNode],
+    finite_contract_words: @[u64],
     handle: u32,
-    out: @mutable [DiscoveredSite],
-    out_len: u64
+    sites: @mutable [DiscoveredSite],
+    site_count: u64
 ) -> u64
-    requires out_len <= out.length
-    ensures result <= out.length
+    requires site_count <= sites.length
+    ensures result <= sites.length
 {
-    let idx: u64 = handle as u64;
-    match idx < exprs.length && out_len < out.length {
-        false -> out_len,
-        _ -> {
-            let e: ExprNodeRow = exprs[idx];
-            match e.kind == EXPR_KIND_CALL {
+    let position: u64 = handle as u64;
+    match position < expressions.length && site_count < sites.length {
+        false -> site_count,
+        true -> {
+            let expression: ExprNodeRow = expressions[position];
+            let is_call: bool = expression.kind == EXPR_KIND_CALL;
+            let is_machine_value: bool = expression.kind == EXPR_KIND_MACHINE_VALUE && ((expression.has_application && expression.has_app_args)
+                || is_finite_family_machine_value(type_references, finite_contract_words, expression.type_reference));
+            match is_call || is_machine_value {
+                false -> site_count,
                 true -> {
-                    out[out_len] = DiscoveredSite {
-                        kind: SITE_KIND_EXPRESSION,
-                        handle: handle,
-                        target_symbol: e.target_symbol,
-                        application: e.application,
-                        has_application: e.has_application,
-                        selected_otherwise: e.dispatch_elsewhere
-                    };
-                    out_len + 1u64
-                },
-                _ ->
-                    match e.kind == EXPR_KIND_MACHINE_VALUE {
-                        true -> {
-                            let keep: bool = (e.has_application && e.has_app_args) || is_finite_family_machine_value(
-                                type_refs,
-                                finite_contract_mask,
-                                e.type_reference
-                            );
-                            match keep {
-                                true -> {
-                                    out[out_len] = DiscoveredSite {
-                                        kind: SITE_KIND_MACHINE_VALUE,
-                                        handle: handle,
-                                        target_symbol: e.target_symbol,
-                                        application: e.application,
-                                        has_application: e.has_application,
-                                        selected_otherwise: false
-                                    };
-                                    out_len + 1u64
-                                },
-                                _ -> out_len
-                            }
+                    sites[site_count] = DiscoveredSite {
+                        kind: match is_call {
+                            true -> SITE_KIND_EXPRESSION,
+                            false -> SITE_KIND_MACHINE_VALUE
                         },
-                        _ -> out_len
-                    }
+                        handle: handle,
+                        target_symbol: expression.target_symbol,
+                        application: expression.application,
+                        has_application: expression.has_application,
+                        selected_otherwise: is_call && expression.dispatch_elsewhere
+                    };
+                    site_count + 1u64
+                }
             }
         }
     }
 }
 
-machine scan_stmt_sites_pass(
-    stmts: @[StmtNodeRow],
-    exprs: @[ExprNodeRow],
-    type_refs: @[|ifam|::TypeRefNode],
-    finite_contract_mask: u64,
-    out: @mutable [DiscoveredSite]
+machine scan_statement_sites(
+    statements: @[StmtNodeRow],
+    expressions: @[ExprNodeRow],
+    type_references: @[|ifam|::TypeRefNode],
+    finite_contract_words: @[u64],
+    position: u64,
+    sites: @mutable [DiscoveredSite],
+    site_count: u64
 ) -> u64
-    requires stmts.length <= 4294967295u64
-    ensures result <= out.length
+    requires statements.length <= 4294967295u64
+    requires position <= statements.length, site_count <= sites.length
+    ensures result <= sites.length
+    terminates by statements.length - position
 {
-    walk(stmts, exprs, type_refs, finite_contract_mask, 0u64, out, 0u64)
-
-    machine walk(
-        stmts: @[StmtNodeRow],
-        exprs: @[ExprNodeRow],
-        type_refs: @[|ifam|::TypeRefNode],
-        finite_contract_mask: u64,
-        si: u64,
-        out: @mutable [DiscoveredSite],
-        out_len: u64
-    ) -> u64
-        requires stmts.length <= 4294967295u64 && si <= stmts.length && out_len <= out.length
-        ensures result <= out.length
-        terminates by stmts.length - si
-    {
-        transition si < stmts.length {
-            true -> {
-                let st: StmtNodeRow = stmts[si];
-                let len1: u64 = match st.kind == STMT_KIND_CALL && out_len < out.length {
-                    true -> {
-                        out[out_len] = DiscoveredSite {
-                            kind: SITE_KIND_STATEMENT,
-                            handle: si as u32,
-                            target_symbol: st.target_symbol,
-                            application: st.application,
-                            has_application: st.has_application,
-                            selected_otherwise: st.dispatch_elsewhere
-                        };
-                        out_len + 1u64
-                    },
-                    _ -> out_len
-                };
-                let len2: u64 = match st.has_root_expr {
-                    true -> record_expr_site(exprs, type_refs, finite_contract_mask, st.root_expr, out, len1),
-                    _ -> len1
-                };
-                let len3: u64 = match st.kind == STMT_KIND_TRANSITION && st.has_pattern_cond {
-                    true -> record_expr_site(exprs, type_refs, finite_contract_mask, st.pattern_cond_expr, out, len2),
-                    _ -> len2
-                };
-                walk(stmts, exprs, type_refs, finite_contract_mask, si + 1u64, out, len3)
-            },
-            _ -> out_len
+    transition position < statements.length && site_count < sites.length {
+        false -> site_count,
+        true -> {
+            let statement: StmtNodeRow = statements[position];
+            let after_statement: u64 = match statement.kind == STMT_KIND_CALL {
+                true -> {
+                    sites[site_count] = DiscoveredSite {
+                        kind: SITE_KIND_STATEMENT,
+                        handle: position as u32,
+                        target_symbol: statement.target_symbol,
+                        application: statement.application,
+                        has_application: statement.has_application,
+                        selected_otherwise: statement.dispatch_elsewhere
+                    };
+                    site_count + 1u64
+                },
+                false -> site_count
+            };
+            let after_root: u64 = match statement.has_root_expr {
+                true -> record_expression_site(expressions, type_references, finite_contract_words, statement.root_expr, sites, after_statement),
+                false -> after_statement
+            };
+            let after_pattern: u64 = match statement.kind == STMT_KIND_TRANSITION && statement.has_pattern_cond {
+                true -> record_expression_site(expressions, type_references, finite_contract_words, statement.pattern_cond_expr, sites, after_root),
+                false -> after_root
+            };
+            scan_statement_sites(statements, expressions, type_references, finite_contract_words, position + 1u64, sites, after_pattern)
         }
     }
 }
@@ -808,20 +783,23 @@ machine scan_clause_sites_pass(
 // Discovers statement calls, expression/transition-pattern call & machine-value
 // sites, and clause sites (scanning machine-level clauses once rather than per state).
 public machine collect_machine_call_sites(
-    stmts: @[StmtNodeRow],
-    exprs: @[ExprNodeRow],
-    type_refs: @[|ifam|::TypeRefNode],
+    statements: @[StmtNodeRow],
+    expressions: @[ExprNodeRow],
+    type_references: @[|ifam|::TypeRefNode],
     symbols: @[SymbolEntry],
     machine_summaries: @[MachineParamSummary],
     clauses: @[ClauseExprRow],
-    finite_contract_mask: u64,
-    out: @mutable [DiscoveredSite]
+    finite_contract_words: @[u64],
+    sites: @mutable [DiscoveredSite]
 ) -> u64
-    requires stmts.length <= 4294967295u64
-    ensures result <= out.length
+    requires statements.length <= 4294967295u64
+    ensures result <= sites.length
 {
-    let after_stmts: u64 = scan_stmt_sites_pass(stmts, exprs, type_refs, finite_contract_mask, out);
-    scan_clause_sites_pass(exprs, symbols, machine_summaries, clauses, out, after_stmts)
+    let after_statements: u64 = scan_statement_sites(statements, expressions, type_references, finite_contract_words, 0u64, sites, 0u64);
+    match after_statements == sites.length {
+        true -> after_statements,
+        false -> scan_clause_sites_pass(expressions, symbols, machine_summaries, clauses, sites, after_statements)
+    }
 }
 
 public data RuntimeArgPlan [copy] {

@@ -426,13 +426,10 @@ fn contract_is_finite_family(
     program: &TypedTrees,
     contract: crate::source_state::callable_values::RuntimeCallableContractHandle,
 ) -> bool {
-    program.runtime_callable_contracts.is_valid(contract)
-        && !program
-            .runtime_callable_contracts
-            .get(contract)
-            .signature
-            .type_parameters
-            .is_empty()
+    let Some(declaration) = program.runtime_callable_contracts.try_get(contract) else {
+        return false;
+    };
+    !declaration.signature.type_parameters.is_empty()
         && matches!(program.finite_callable_family(contract), Ok(Some(_)))
 }
 
@@ -602,6 +599,97 @@ mod tests {
         assert_eq!(entered_machine(&program, root), None);
         assert_eq!(entered_machine(&program, machine), Some((machine, false)));
         assert_eq!(entered_machine(&program, state), Some((machine, true)));
+    }
+
+    #[test]
+    fn finite_family_discovery_reaches_contracts_beyond_the_first_word() {
+        use crate::source_state::callable_values::{
+            RuntimeCallableContract, RuntimeCallableContractHandle,
+        };
+        use crate::source_state::data::TypeParameter;
+        use crate::source_state::expression::{
+            BinaryOperator, TableBinaryExpression, TableNamePath,
+        };
+        use crate::source_state::name::Identifier;
+        use crate::source_state::signature::{
+            SignatureContract, SignatureContractKind, StateSignature,
+        };
+
+        let mut program = TypedTrees::default();
+        let boolean = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Named {
+                name: Identifier::generated_static("bool"),
+                symbol: SymbolHandle::invalid(),
+            });
+        let enabled = SymbolHandle::from_parts(1, 1);
+        let type_parameters = program.data_type_parameters.insert_many([TypeParameter {
+            symbol: enabled,
+            name: Identifier::generated_static("enabled"),
+            kind: TypeParameterKind::Value {
+                type_reference: boolean,
+            },
+            ..Default::default()
+        }]);
+        let parameter = program
+            .expression_table
+            .insert(ExpressionNode::Name(TableNamePath {
+                symbol: enabled,
+                head_symbol: enabled,
+                ..Default::default()
+            }));
+        let value = program
+            .expression_table
+            .insert(ExpressionNode::Boolean(true));
+        let predicate =
+            program
+                .expression_table
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    left: parameter,
+                    right: value,
+                    operator: BinaryOperator::Equal,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    policy_operands: None,
+                    negation: false,
+                }));
+        let facts = program
+            .proof_facts
+            .insert_many([ProofFact::Expression(predicate)]);
+        let contracts = program.signature_contracts.insert_many([SignatureContract {
+            kind: SignatureContractKind::Requires,
+            facts,
+            ..Default::default()
+        }]);
+        let ordinary = program
+            .runtime_callable_contracts
+            .insert_many(std::iter::repeat_with(RuntimeCallableContract::default).take(128));
+        let contract = program
+            .runtime_callable_contracts
+            .insert(RuntimeCallableContract {
+                signature: StateSignature {
+                    type_parameters,
+                    contracts,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        assert_eq!(contract.arena_index(), 129);
+        let callable = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Callable { contract });
+        let carrier = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Constrained {
+                base_type: callable,
+                constraints: Default::default(),
+            });
+        assert!(is_finite_family_machine_value(&program, carrier));
+        assert!(!contract_is_finite_family(&program, ordinary.start()));
+        let stale = RuntimeCallableContractHandle::from_parts(
+            contract.arena_index(),
+            contract.generation() + 1,
+        );
+        assert!(!contract_is_finite_family(&program, stale));
     }
 
     #[test]

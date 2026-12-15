@@ -597,10 +597,8 @@ public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
     require_true(d_ambig.status == |qp|::SPEC_ERR_AMBIGUOUS_DEFAULT);
 
     // Callable contract peeling through `Constrained(Callable(77))`:
-    let peel_ok: |qp|::CallableContractResult = |qp|::resolve_callable_contract(@type_refs[..], 3u32);
-    require_true(peel_ok.found && peel_ok.contract_handle == 77u32);
-    let peel_no: |qp|::CallableContractResult = |qp|::resolve_callable_contract(@type_refs[..], 1u32);
-    require_true(!peel_no.found);
+    require_true(|qp|::resolve_callable_contract(@type_refs[..], 3u32) == 77u32);
+    require_true(|qp|::resolve_callable_contract(@type_refs[..], 1u32) == 0u32);
 }
 
 public machine test_callback_binder_conformance_closure_requirements_and_providers()
@@ -865,14 +863,35 @@ public machine test_deep_callable_carrier_at_discovery_and_specialization()
     mutable nodes: [|ifam|::TypeRefNode; 41];
     fill_constrained_chain(@mutable nodes, 0u64);
     nodes[40] = |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 7u32, .. };
-    let finite_mask: u64 = 1u64 << 7u64;
-    let resolved: |qp|::CallableContractResult = |qp|::resolve_callable_contract(@nodes[..], 0u32);
-    require_true(resolved.found && resolved.contract_handle == 7u32);
-    require_true(|hsrf|::is_finite_family_machine_value(@nodes[..], finite_mask, 0u32));
-    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], 0u64, 0u32));
-    require_true(!|qp|::resolve_callable_contract(@nodes[..40], 0u32).found);
+    let finite_contract_words: [u64; 1] = [1u64 << 7u64];
+    require_true(|qp|::resolve_callable_contract(@nodes[..], 0u32) == 7u32);
+    require_true(|hsrf|::is_finite_family_machine_value(@nodes[..], @finite_contract_words[..], 0u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], @finite_contract_words[..0], 0u32));
+    require_true(|qp|::resolve_callable_contract(@nodes[..40], 0u32) == 0u32);
     nodes[40] = |ifam|::TypeRefNode { tag: |ifam|::TY_CONSTRAINED, inner_ref: 35u32, .. };
-    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], finite_mask, 0u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], @finite_contract_words[..], 0u32));
+}
+
+public machine test_finite_contract_word_boundaries()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let nodes: [|ifam|::TypeRefNode; 6] = [
+        |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 0u32, .. },
+        |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 63u32, .. },
+        |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 64u32, .. },
+        |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 1u32, .. },
+        |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 129u32, .. },
+        |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 4294967295u32, .. }
+    ];
+    let words: [u64; 3] = [(1u64 << 63u64) | 1u64, 1u64, 2u64];
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], @words[..], 0u32));
+    require_true(|hsrf|::is_finite_family_machine_value(@nodes[..], @words[..], 1u32));
+    require_true(|hsrf|::is_finite_family_machine_value(@nodes[..], @words[..], 2u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], @words[..], 3u32));
+    require_true(|hsrf|::is_finite_family_machine_value(@nodes[..], @words[..], 4u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], @words[..2], 4u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@nodes[..], @words[..], 5u32));
 }
 
 public machine test_headers_call_sites_application_classification_and_reflected_fields()
@@ -1001,11 +1020,11 @@ public machine test_headers_call_sites_application_classification_and_reflected_
     require_true(root_out[0] == 30u32 && root_out[1] == 31u32 && root_out[2] == 40u32);
 
     // 2. Call-site discovery, finite-family lookup, and runtime argument promotion.
-    let type_refs: [|ifam|::TypeRefNode; 4] = [
-        // 0: Callable contract 7 (finite)
+    let type_references: [|ifam|::TypeRefNode; 4] = [
+        // 0: Callable contract 129 (finite)
         |ifam|::TypeRefNode {
             tag: |ifam|::TY_CALLABLE,
-            symbol: 7u32,
+            symbol: 129u32,
             arg_start: 0u32,
             arg_len: 0u32,
             lifetime_len: 0u32,
@@ -1037,22 +1056,22 @@ public machine test_headers_call_sites_application_classification_and_reflected_
         },
         |ifam|::type_ref_unit()
     ];
-    let finite_mask: u64 = 1u64 << 7u64;
-    require_true(|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 0u32));
-    require_true(|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 1u32));
-    require_true(!|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 2u32));
-    require_true(!|hsrf|::is_finite_family_machine_value(@type_refs[..], finite_mask, 3u32));
+    let finite_contract_words: [u64; 3] = [0u64, 0u64, 2u64];
+    require_true(|hsrf|::is_finite_family_machine_value(@type_references[..], @finite_contract_words[..], 0u32));
+    require_true(|hsrf|::is_finite_family_machine_value(@type_references[..], @finite_contract_words[..], 1u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@type_references[..], @finite_contract_words[..], 2u32));
+    require_true(!|hsrf|::is_finite_family_machine_value(@type_references[..], @finite_contract_words[..], 3u32));
 
-    let syms: [|hsrf|::SymbolEntry; 4] = [
+    let symbols: [|hsrf|::SymbolEntry; 4] = [
         |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_OTHER, parent: 0u32 },
         |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_MACHINE, parent: 0u32 },
         |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_STATE, parent: 1u32 },
         |hsrf|::SymbolEntry { kind: |hsrf|::SYM_KIND_MACHINE, parent: 0u32 }
     ];
-    let ent_state: |hsrf|::EnteredMachine = |hsrf|::entered_machine(@syms[..], 2u32);
-    require_true(ent_state.valid && ent_state.machine_symbol == 1u32 && ent_state.names_state);
+    let entered_state: |hsrf|::EnteredMachine = |hsrf|::entered_machine(@symbols[..], 2u32);
+    require_true(entered_state.valid && entered_state.machine_symbol == 1u32 && entered_state.names_state);
 
-    let exprs: [|hsrf|::ExprNodeRow; 4] = [
+    let expressions: [|hsrf|::ExprNodeRow; 4] = [
         // 0: ordinary call to state 2 (machine 1)
         |hsrf|::ExprNodeRow {
             kind: |hsrf|::EXPR_KIND_CALL,
@@ -1063,7 +1082,7 @@ public machine test_headers_call_sites_application_classification_and_reflected_
             type_reference: 3u32,
             dispatch_elsewhere: false
         },
-        // 1: finite-family MachineValue (type_ref 1 -> Constrained(Callable 7))
+        // 1: finite-family MachineValue (type_ref 1 -> Constrained(Callable 129))
         |hsrf|::ExprNodeRow {
             kind: |hsrf|::EXPR_KIND_MACHINE_VALUE,
             target_symbol: 1u32,
@@ -1094,7 +1113,7 @@ public machine test_headers_call_sites_application_classification_and_reflected_
             dispatch_elsewhere: false
         }
     ];
-    let stmts: [|hsrf|::StmtNodeRow; 2] = [
+    let statements: [|hsrf|::StmtNodeRow; 2] = [
         |hsrf|::StmtNodeRow {
             kind: |hsrf|::STMT_KIND_CALL,
             root_expr: 1u32,
@@ -1118,7 +1137,7 @@ public machine test_headers_call_sites_application_classification_and_reflected_
             dispatch_elsewhere: false
         }
     ];
-    let m_summaries: [|hsrf|::MachineParamSummary; 4] = [
+    let machine_summaries: [|hsrf|::MachineParamSummary; 4] = [
         |hsrf|::MachineParamSummary { param_len: 0u32, all_type_or_scalar_const: true },
         |hsrf|::MachineParamSummary { param_len: 2u32, all_type_or_scalar_const: true },
         |hsrf|::MachineParamSummary { param_len: 0u32, all_type_or_scalar_const: true },
@@ -1147,13 +1166,13 @@ public machine test_headers_call_sites_application_classification_and_reflected_
         zero_site
     ];
     let site_count: u64 = |hsrf|::collect_machine_call_sites(
-        @stmts[..],
-        @exprs[..],
-        @type_refs[..],
-        @syms[..],
-        @m_summaries[..],
+        @statements[..],
+        @expressions[..],
+        @type_references[..],
+        @symbols[..],
+        @machine_summaries[..],
         @clauses[..],
-        finite_mask,
+        @finite_contract_words[..],
         @mutable found_sites[..]
     );
     // Expect: stmt 0 call, expr 1 finite machine value, expr 0 transition pattern cond, expr 2 clause call.
@@ -1162,6 +1181,21 @@ public machine test_headers_call_sites_application_classification_and_reflected_
     require_true(found_sites[1].kind == |hsrf|::SITE_KIND_MACHINE_VALUE && found_sites[1].handle == 1u32);
     require_true(found_sites[2].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[2].handle == 0u32);
     require_true(found_sites[3].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[3].handle == 2u32);
+    // Without the third word, omit only the machine value. Stop at the output boundary.
+    found_sites[2].handle = 99u32;
+    let limited_count: u64 = |hsrf|::collect_machine_call_sites(
+        @statements[..],
+        @expressions[..],
+        @type_references[..],
+        @symbols[..],
+        @machine_summaries[..],
+        @clauses[..],
+        @finite_contract_words[..2],
+        @mutable found_sites[..2]
+    );
+    require_true(limited_count == 2u64 && found_sites[0].kind == |hsrf|::SITE_KIND_STATEMENT);
+    require_true(found_sites[1].kind == |hsrf|::SITE_KIND_EXPRESSION && found_sites[1].handle == 0u32);
+    require_true(found_sites[2].handle == 99u32);
 
     let static_kinds: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
     let static_expressions: [u32; 2] = [10u32, 20u32];
@@ -1197,12 +1231,12 @@ public machine test_headers_call_sites_application_classification_and_reflected_
     require_true(|hsrf|::classify_application_site(application, @parameters[..], @runtime_bindings[..]) == |hsrf|::APP_ACTION_REJECT_RUNTIME_IN_STATIC);
 
     // 4. Reflected field target lookup and expansion planning (`reflected_fields.rs`).
-    let rtargets: [|hsrf|::ReflectionTargetEntry; 2] = [
+    let reflection_targets: [|hsrf|::ReflectionTargetEntry; 2] = [
         |hsrf|::ReflectionTargetEntry { symbol: 2u32, operation: |hsrf|::REFLECT_VISIT_MUT },
         |hsrf|::ReflectionTargetEntry { symbol: 8u32, operation: |hsrf|::REFLECT_INSPECT }
     ];
-    let rmatch: |hsrf|::ReflectionSiteMatch = |hsrf|::find_reflection_site(@stmts[..], @rtargets[..]);
-    require_true(rmatch.found && rmatch.stmt_index == 0u64 && rmatch.operation == |hsrf|::REFLECT_VISIT_MUT);
+    let reflection_site: |hsrf|::ReflectionSiteMatch = |hsrf|::find_reflection_site(@statements[..], @reflection_targets[..]);
+    require_true(reflection_site.found && reflection_site.stmt_index == 0u64 && reflection_site.operation == |hsrf|::REFLECT_VISIT_MUT);
 
     let rfields: [|hsrf|::ReflectedFieldSpec; 3] = [
         |hsrf|::ReflectedFieldSpec { field_symbol: 100u32, is_variant: false, is_erased: false },
