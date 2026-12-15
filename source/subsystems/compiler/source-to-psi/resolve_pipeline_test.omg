@@ -598,3 +598,29 @@ public machine test_check_case_tag_and_payload_order()
     |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
 }
+
+public machine test_reference_binding_and_referent_have_distinct_write_access()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let fields: @[u8] = "data Plan { first: u64; value: u64; } machine update(p: @mutable Plan, a: @mutable [u64; 2]) { p.value = 7; a[1] = 9; }";
+    require_ok(|envelope|::parse_through_check_text(fields, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let local: @[u8] = "machine f(p: @u64, q: @u64) { mutable x: @u64 = p; x = q; }";
+    require_ok(|envelope|::parse_through_check_text(local, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    reject_rebinding("machine f(p: @mutable u64, q: @mutable u64) { p = q; }", @mutable workspace);
+    reject_rebinding("machine f(p: @write u64, q: @write u64) { p = q; }", @mutable workspace);
+    reject_rebinding("machine f(p: @u64, q: @u64) { p = q; }", @mutable workspace);
+
+    machine reject_rebinding(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_through_check_text(source, workspace) {
+            |envelope|::ParseThroughCheckResult::LowerRefused { refusal } -> require_ok(refusal.kind == |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE),
+            _ -> require_ok(false)
+        };
+    }
+}
