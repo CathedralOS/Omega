@@ -1546,6 +1546,37 @@ public machine test_publish_integer_constant_words(
     ));
 }
 
+public machine test_shared_entry_record(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    mutable key: |entry_signatures|::Signature = |entry_signatures|::Signature { id: 7, parameter_count: 2, .. };
+    key.parameters[0].identity = 17;
+    key.parameters[1].identity = 19;
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
+    key.checked_extent = true;
+    let names: u64 = bufs.input.name_len;
+    bufs.input.structural_field_count = bufs.input.structural_fields.length - 1;
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(bufs.input.structural_type_count == 0 && bufs.input.name_len == names && bufs.input.interfaces.calling.parameter_count == 0);
+    bufs.input.structural_field_count = 0;
+    require_ok(|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(bufs.input.structural_type_count == 3 && bufs.input.structural_field_count == 2);
+    require_ok(bufs.input.structural_types[2].multiplicity == |decl_tags|::MULTIPLICITY_LINEAR && bufs.input.structural_types[2].owns_linear_claim);
+    require_ok(bufs.input.interfaces.calling.parameters[0].structural_type == 3 && bufs.input.interfaces.calling.parameters[1].structural_type == 3);
+    require_ok(bufs.input.structural_fields[0].inline_carrier == 1 && bufs.input.structural_fields[1].inline_carrier == 2);
+    // Isolate the record writer from the calling catalog. The two fields
+    // have equal widths but different scalar kinds.
+    bufs.input.interfaces.calling.abi_count = 0;
+    bufs.input.interfaces.calling.parameter_count = 0;
+    require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[0].inline_carrier = 2;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+}
+
 public machine test_physical_entry_storage(
     bufs: @mutable PublishTestBufs
 )
@@ -1571,12 +1602,12 @@ public machine test_physical_entry_storage(
         identity: 19,
         type_name: |ssw|::ByteSpan { start: address_start, len: 19 }
     };
-    require_ok(!|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
     require_ok(bufs.input.name_len == before && bufs.input.structural_type_count == 0);
     require_ok(bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
     key.parameters[1].type_name = address_span;
-    require_ok(|canon|::append_physical_abi(@mutable bufs.input, key));
-    require_ok(!|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
     require_ok(bufs.input.structural_type_count == 2 && bufs.input.interfaces.calling.parameter_count == 2);
     require_ok(bufs.input.interfaces.calling.abis[0].result_type == 1 && bufs.input.interfaces.calling.abis[0].parameters.count == 2);
     require_ok(bufs.input.structural_types[0].primitive_scalar.sub_tag == |places|::INT_WIRE_SIGNED && bufs.input.structural_types[0].primitive_scalar.width_bits == 32);
