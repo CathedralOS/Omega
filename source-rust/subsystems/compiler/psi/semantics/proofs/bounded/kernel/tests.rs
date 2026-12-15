@@ -174,3 +174,50 @@ fn mathematical_term_depth_is_refused_before_recursive_formation() {
         )),
     );
 }
+
+#[test]
+fn quotient_reconstruction_checks_every_operand_and_nonzero_divisor() {
+    use semantic_vocabulary::{ScalarType, ValueId};
+    let integer = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let dividend_id = ValueId::new(1).unwrap();
+    let other_id = ValueId::new(2).unwrap();
+    let context = PropositionContext::from_value_types([
+        (dividend_id, ScalarType::Integer(integer)),
+        (other_id, ScalarType::Integer(integer)),
+    ])
+    .unwrap();
+    let variable = |value| IntegerMathTerm::MathValue {
+        source_type: integer,
+        value,
+    };
+    let literal = |number| IntegerMathTerm::literal(IntegerValue::Signed(number));
+    let dividend = variable(dividend_id);
+    let accepts = |goal: Proposition| {
+        decide_primitive(&context, &goal, PrimitiveJudgment::ClosedIntegerRelation).is_ok()
+    };
+    for divisor in [literal(7), literal(-7), literal(0), variable(other_id)] {
+        let valid = divisor == literal(7) || divisor == literal(-7);
+        let quotient =
+            IntegerMathTerm::Quotient(Box::new(dividend.clone()), Box::new(divisor.clone()));
+        let product =
+            IntegerMathTerm::Multiply(Box::new(quotient.clone()), Box::new(divisor.clone()));
+        let remainder =
+            IntegerMathTerm::Remainder(Box::new(dividend.clone()), Box::new(divisor.clone()));
+        let sum = |product, remainder| IntegerMathTerm::Add(Box::new(product), Box::new(remainder));
+        let goal = |expression| Proposition::IntegerMathEqual(dividend.clone(), expression);
+        assert_eq!(
+            accepts(goal(sum(product.clone(), remainder.clone()))),
+            valid
+        );
+        let reversed =
+            IntegerMathTerm::Multiply(Box::new(divisor.clone()), Box::new(quotient.clone()));
+        assert_eq!(accepts(goal(sum(remainder.clone(), reversed))), valid);
+        let wrong_product = IntegerMathTerm::Multiply(Box::new(quotient), Box::new(literal(8)));
+        assert!(!accepts(goal(sum(wrong_product, remainder))));
+        let different = IntegerMathTerm::Remainder(Box::new(variable(other_id)), Box::new(divisor));
+        assert!(!accepts(goal(sum(product.clone(), different))));
+        let wrong_divisor =
+            IntegerMathTerm::Remainder(Box::new(dividend.clone()), Box::new(literal(8)));
+        assert!(!accepts(goal(sum(product, wrong_divisor))));
+    }
+}

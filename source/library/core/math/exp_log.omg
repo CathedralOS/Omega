@@ -1,3 +1,5 @@
+use {omega}/language/core/numeric/integer.omg;
+
 // exp(argument / 10^9) is approximately coefficient * 2^power / 10^18.
 // Keeping the exponent separate avoids overflow and underflow on the full
 // signed input domain. See samples/programs/verification/exp_log.
@@ -41,12 +43,13 @@ machine reduce(
     }
 }
 
+// Account for the exact discarded part of each fixed-point multiplication.
 machine product(
     left: u64,
     right: u64
 ) -> u64
     requires left <= 2500000000000000000, right <= 700000000000000000
-    ensures result <= 1750000000000000000
+    ensures result <= 1750000000000000000, embed(left) * embed(right) == embed(result) * 1000000000000000000 + |integer|::remainder(embed(left) * embed(right), 1000000000000000000)
 {
     let wide: u128 = (left as u128) * (right as u128);
     transition {
@@ -194,7 +197,7 @@ machine log_product(
     right: u64
 ) -> u64
     requires left <= 2000000000000000000, right <= 500000000000000000
-    ensures result <= 1000000000000000000
+    ensures result <= 1000000000000000000, embed(left) * embed(right) == embed(result) * 1000000000000000000 + |integer|::remainder(embed(left) * embed(right), 1000000000000000000)
 {
     let wide: u128 = (left as u128) * (right as u128);
     transition {
@@ -316,7 +319,9 @@ machine rounded_endpoint(
 machine round_product(
     coefficient: u64,
     multiplier: u64
-) -> u128 {
+) -> u128
+    ensures embed(coefficient) * embed(multiplier) + 500000000 == embed(result) * 1000000000 + |integer|::remainder(embed(coefficient) * embed(multiplier) + 500000000, 1000000000)
+{
     let wide: u128 = (coefficient as u128) * (multiplier as u128);
     transition {
         _ -> ((wide + 500000000) / 1000000000)
