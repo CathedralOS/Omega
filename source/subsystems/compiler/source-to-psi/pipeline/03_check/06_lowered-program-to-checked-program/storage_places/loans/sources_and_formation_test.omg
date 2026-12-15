@@ -1277,7 +1277,7 @@ public machine test_site_effects_indices_concurrent_earlier_and_touch_classifica
     assert_true(post_built.status == |sources_formation_mod|::STATUS_OK && post_built.invocation_count == 3u64);
 
     mutable earlier_output: [u64; 8];
-    let earlier_count: u64 = |sources_formation_mod|::collect_concurrent_earlier_loans(
+    let earlier_res: |sources_formation_mod|::ConcurrentEarlierResult = |sources_formation_mod|::collect_concurrent_earlier_loans(
         2u64,
         loan_two,
         @live_positions[..],
@@ -1294,7 +1294,116 @@ public machine test_site_effects_indices_concurrent_earlier_and_touch_classifica
         post_built.invocation_count,
         @mutable earlier_output[..]
     );
-    assert_true(earlier_count == 2u64 && earlier_output[0u64] == 0u64 && earlier_output[1u64] == 1u64);
+    assert_true(earlier_res.status == |sources_formation_mod|::STATUS_OK && earlier_res.count == 2u64 && earlier_output[0u64] == 0u64 && earlier_output[1u64] == 1u64);
+
+    // Negative twin: undersized out_earlier fails closed with STATUS_BUFFER_TOO_SMALL instead of truncating.
+    mutable tiny_earlier: [u64; 1];
+    let overflow_earlier: |sources_formation_mod|::ConcurrentEarlierResult = |sources_formation_mod|::collect_concurrent_earlier_loans(
+        2u64,
+        loan_two,
+        @live_positions[..],
+        @holders[..],
+        @holding_positions[..],
+        @holding_ranges[..],
+        @holding_indices[..],
+        post_built.holding_bucket_count,
+        @formed_positions[..],
+        @formed_ranges[..],
+        @formed_indices[..],
+        post_built.formed_bucket_count,
+        @by_invocation[..],
+        post_built.invocation_count,
+        @mutable tiny_earlier[..]
+    );
+    assert_true(overflow_earlier.status == |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL);
+
+    // Negative twin: malformed holding bucket range fails closed with STATUS_FOREIGN_IDENTITY.
+    mutable bad_holding_ranges: [|sources_formation_mod|::PositionBucketRange; 8] = holding_ranges;
+    bad_holding_ranges[2u64] = |sources_formation_mod|::PositionBucketRange { start_index: 2u64, end_index: 99u64 };
+    let bad_bucket_earlier: |sources_formation_mod|::ConcurrentEarlierResult = |sources_formation_mod|::collect_concurrent_earlier_loans(
+        2u64,
+        loan_two,
+        @live_positions[..],
+        @holders[..],
+        @holding_positions[..],
+        @bad_holding_ranges[..],
+        @holding_indices[..],
+        post_built.holding_bucket_count,
+        @formed_positions[..],
+        @formed_ranges[..],
+        @formed_indices[..],
+        post_built.formed_bucket_count,
+        @by_invocation[..],
+        post_built.invocation_count,
+        @mutable earlier_output[..]
+    );
+    assert_true(bad_bucket_earlier.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // Negative twin: OOB live_positions span on a lifetime loan fails closed in both collect and post-retention build.
+    mutable bad_span_loan: |sources_formation_mod|::FormedLoanRecord = loan_two;
+    bad_span_loan.has_lifetime = true;
+    bad_span_loan.live_start = 10u64;
+    bad_span_loan.live_count = 1u64;
+    let bad_span_earlier: |sources_formation_mod|::ConcurrentEarlierResult = |sources_formation_mod|::collect_concurrent_earlier_loans(
+        2u64,
+        bad_span_loan,
+        @live_positions[..],
+        @holders[..],
+        @holding_positions[..],
+        @holding_ranges[..],
+        @holding_indices[..],
+        post_built.holding_bucket_count,
+        @formed_positions[..],
+        @formed_ranges[..],
+        @formed_indices[..],
+        post_built.formed_bucket_count,
+        @by_invocation[..],
+        post_built.invocation_count,
+        @mutable earlier_output[..]
+    );
+    assert_true(bad_span_earlier.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    let bad_records: [|sources_formation_mod|::FormedLoanRecord; 1] = [bad_span_loan];
+    let bad_post: |sources_formation_mod|::PostRetentionBuildResult = |sources_formation_mod|::build_post_retention_index(
+        @bad_records[..],
+        1u64,
+        @live_positions[..],
+        @holders[..],
+        @mutable scratch_holding[..],
+        @mutable holding_positions[..],
+        @mutable holding_ranges[..],
+        @mutable holding_indices[..],
+        @mutable scratch_formed[..],
+        @mutable formed_positions[..],
+        @mutable formed_ranges[..],
+        @mutable formed_indices[..],
+        @mutable by_invocation[..]
+    );
+    assert_true(bad_post.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
+
+    // Negative twin: build_active_loan_index fails closed on tiny by_obligation and OOB holder span.
+    mutable tiny_by_obligation: [u64; 1];
+    let ob_overflow: |sources_formation_mod|::ActiveIndexBuildResult = |sources_formation_mod|::build_active_loan_index(
+        @formed_records[..],
+        3u64,
+        @holders[..],
+        @mutable tiny_by_obligation[..],
+        @mutable active_entries[..]
+    );
+    assert_true(ob_overflow.status == |sources_formation_mod|::STATUS_BUFFER_TOO_SMALL);
+    mutable bad_holder_loan: |sources_formation_mod|::FormedLoanRecord = loan_two;
+    bad_holder_loan.has_lifetime = true;
+    bad_holder_loan.holder_start = 10u64;
+    bad_holder_loan.holder_count = 1u64;
+    let bad_holder_records: [|sources_formation_mod|::FormedLoanRecord; 1] = [bad_holder_loan];
+    let bad_holder_active: |sources_formation_mod|::ActiveIndexBuildResult = |sources_formation_mod|::build_active_loan_index(
+        @bad_holder_records[..],
+        1u64,
+        @holders[..],
+        @mutable by_obligation[..],
+        @mutable active_entries[..]
+    );
+    assert_true(bad_holder_active.status == |sources_formation_mod|::STATUS_FOREIGN_IDENTITY);
 
     // LoanCheckEvent ordering, block site layout, release preparation, and cleanup lookup.
     let release_event: |sources_formation_mod|::LoanCheckEventKey = |sources_formation_mod|::LoanCheckEventKey {
