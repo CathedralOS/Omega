@@ -115,6 +115,18 @@ public machine test_init_builtins_and_type_reference_lowering()
     // Canonical deduplication: interning the same array type returns the exact same TypeId.
     let arr_ty_dup: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 4u32, 0u32);
     require_ok(arr_ty_dup == arr_ty);
+
+    let last: u64 = tables.type_references.nodes.length - 1u64;
+    tables.type_references.count = tables.type_references.nodes.length;
+    tables.type_references.nodes[last] = tables.type_references.nodes[0];
+    resolved.type_syms[last] = u64_sym;
+    require_ok(|typer|::lower_type_reference(@tables, @resolved, make_handle(last), @mutable typed) == |tside|::TYPE_U64);
+    require_ok(typed.type_ref_types[last] == |tside|::TYPE_U64);
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(typed.type_ref_types[last] == |tside|::TYPE_NONE);
+    tables.type_references.count = last;
+    require_ok(|typer|::lower_type_reference(@tables, @resolved, make_handle(last), @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
 public machine test_type_data_fields_and_const_mismatch()
@@ -174,9 +186,10 @@ public machine test_type_data_fields_and_const_mismatch()
         ..
     };
 
-    // Expr 0: Boolean(true) used to initialize a u64 constant -> must fail closed!
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
-    tables.expressions.count = 1u64;
+    // The mismatch must be diagnosed even at the end of the expression page.
+    let last: u64 = tables.expressions.nodes.length - 1u64;
+    tables.expressions.nodes[last] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = tables.expressions.nodes.length;
 
     mutable typed: |tside|::TypedSyntaxSideTable;
     |typer|::init_typed_side_table(@resolved, @mutable typed);
@@ -188,7 +201,7 @@ public machine test_type_data_fields_and_const_mismatch()
         is_public: true,
         name: make_ident(0u64, 5u64),
         type_reference: make_handle(0u64),
-        initializer: make_handle(0u64),
+        initializer: make_handle(last),
         ..
     };
     |typer|::type_const_declaration(source, @tables, @resolved, bad_const, bad_const_sym, @mutable typed);

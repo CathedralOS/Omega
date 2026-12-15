@@ -446,7 +446,7 @@ public machine lower_type_reference(
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                             true -> {
                                 let slot: u64 = (work.handle.arena_index - 1u32) as u64;
-                                match slot < tables.type_references.count && slot < |types|::TYPE_REFERENCE_CAPACITY && slot < |tside|::MAX_TYPE_REF_TYPES {
+                                match slot < tables.type_references.count && slot < tables.type_references.nodes.length && slot < |tside|::MAX_TYPE_REF_TYPES {
                                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                                     true -> {
                                         match {

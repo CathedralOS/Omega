@@ -30,7 +30,7 @@ public machine test_static_name_capacity_and_reuse()
     check(file.roots.tables.type_references.used == 0);
 
     // Removing the last ::T must fill the name page exactly on retry.
-    mutable source: [u8; |types|::TYPE_REFERENCE_CAPACITY * 3 + 11];
+    mutable source: [u8; |types|::TYPE_PATH_MEMBER_CAPACITY * 3 + 11];
     let last: u64 = source.length - 1;
     write_path(@mutable source[..last], 0);
     source[last] = 59u8;
@@ -41,9 +41,9 @@ public machine test_static_name_capacity_and_reuse()
     check(file.roots.tables.type_references.used == file.roots.tables.type_references.names.length);
     match file.roots.tables.type_references.nodes[0] {
         |types|::TypeReferenceNode::Named { name } -> {
-            check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && (name.path.count as u64) == |types|::TYPE_REFERENCE_CAPACITY);
+            check(name.path.start.arena_index == 1 && name.path.start.generation == 1 && (name.path.count as u64) == |types|::TYPE_PATH_MEMBER_CAPACITY);
             check(file.roots.tables.type_references.names[0].source_span.span.start == 9);
-            check(file.roots.tables.type_references.names[|types|::TYPE_REFERENCE_CAPACITY - 1].source_span.span.end == last - 3);
+            check(file.roots.tables.type_references.names[|types|::TYPE_PATH_MEMBER_CAPACITY - 1].source_span.span.end == last - 3);
         },
         _ -> {
             crash Trap;
@@ -339,4 +339,36 @@ public machine test_angles_close_lists_and_grouped_shifts_stay_operators()
     };
     check(|syntax|::parse_text("data A = T in D<1 + 2> & E;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.constraint_count == 2 && file.roots.tables.type_references.argument_count == 1);
+}
+
+public machine test_type_arguments_accumulate_across_declarations()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable source: [u8; 4096];
+    let used: u64 = write_aliases(@mutable source[..], 0, 65);
+    check(|syntax|::parse_text(@source[0..used], @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.argument_count == 130);
+    check(file.roots.tables.type_references.arguments[129].arena_index == 194);
+    check(|syntax|::parse_text("data A = Pair<u8, u64>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.type_references.argument_count == 2);
+
+    machine write_aliases(
+        out: @mutable [u8],
+        start: u64,
+        remaining: u64
+    ) -> u64
+        requires start <= out.length
+        ensures result <= out.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> start,
+            false -> {
+                let next: u64 = |src|::append_bytes(out, start, "data A = Pair<u8, u64>;");
+                write_aliases(out, next, remaining - 1)
+            }
+        }
+    }
 }

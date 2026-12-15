@@ -4,11 +4,14 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
+
 public const MAX_NAME_BYTES: u64 = 4096u64;
 public const MAX_NAMES: u64 = 512u64;
 public const MAX_SYMBOLS: u64 = 512u64;
-public const MAX_TYPE_SYMS: u64 = 512u64;
-public const MAX_EXPR_SYMS: u64 = 2048u64;
+public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
+public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
 public const MAX_WALK_DEPTH: u64 = 64u64;
 
 public const SYMBOL_NONE: u32 = 0u32;
@@ -112,33 +115,17 @@ public machine record_refusal(
     }
 }
 
-machine zero_type_syms(
-    table: @mutable [u32; MAX_TYPE_SYMS],
+machine clear_syms(
+    table: @mutable [u32],
     index: u64
 )
-    requires index <= MAX_TYPE_SYMS
-    terminates by MAX_TYPE_SYMS - index
+    requires index <= table.length
+    terminates by table.length - index
 {
-    transition index < MAX_TYPE_SYMS {
+    transition index < table.length {
         true -> {
             table[index] = SYMBOL_NONE;
-            zero_type_syms(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_expr_syms(
-    table: @mutable [u32; MAX_EXPR_SYMS],
-    index: u64
-)
-    requires index <= MAX_EXPR_SYMS
-    terminates by MAX_EXPR_SYMS - index
-{
-    transition index < MAX_EXPR_SYMS {
-        true -> {
-            table[index] = SYMBOL_NONE;
-            zero_expr_syms(table, index + 1u64)
+            clear_syms(table, index + 1u64)
         },
         false -> {}
     }
@@ -600,8 +587,8 @@ public machine init_side_table(
         existing_symbol: 0u32,
         related_symbol: 0u32
     };
-    zero_type_syms(@mutable resolved.type_syms, 0u64);
-    zero_expr_syms(@mutable resolved.expr_syms, 0u64);
+    clear_syms(@mutable resolved.type_syms[..], 0u64);
+    clear_syms(@mutable resolved.expr_syms[..], 0u64);
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);

@@ -131,6 +131,23 @@ public machine test_index_data_and_resolve_fields_and_duplicates()
     let u64_sym: u32 = |resolver|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, u64_name, |resolver|::NS_TYPE);
     require_ok(resolved.type_syms[0] == u64_sym);
 
+    // Name positions and node positions are independent. Reuse the
+    // first spelling from the final syntax slot, then clear the file.
+    let last: u64 = tables.type_references.nodes.length - 1u64;
+    tables.type_references.nodes[last] = tables.type_references.nodes[0];
+    tables.type_references.count = tables.type_references.nodes.length;
+    let final_sym: u32 = |resolver|::resolve_type_reference(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(last),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved
+    );
+    require_ok(final_sym != |resolver|::SYMBOL_NONE && final_sym == resolved.type_syms[0]);
+    require_ok(resolved.type_syms[last] == final_sym);
+
     // Negative twin 1: duplicate data declaration fails closed.
     let dup_sym: u32 = |resolver|::index_data_definition(source, @tables, point_def, 1u32, @mutable resolved);
     require_ok(dup_sym == |resolver|::SYMBOL_NONE);
@@ -257,6 +274,13 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     require_ok(resolved.expr_syms[0] != |resolver|::SYMBOL_NONE);
     require_ok(resolved.expr_syms[1] != |resolver|::SYMBOL_NONE);
     require_ok(resolved.expr_syms[0] != resolved.expr_syms[1]);
+
+    let last: u64 = tables.expressions.nodes.length - 1u64;
+    tables.expressions.nodes[last] = tables.expressions.nodes[0];
+    tables.expressions.count = tables.expressions.nodes.length;
+    let last_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(last), add_sym, @mutable resolved);
+    require_ok(last_sym != |resolver|::SYMBOL_NONE && last_sym == resolved.expr_syms[0]);
+    require_ok(resolved.expr_syms[last] == last_sym);
 
     // Negative twin: undeclared identifier fails closed with exact span.
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {

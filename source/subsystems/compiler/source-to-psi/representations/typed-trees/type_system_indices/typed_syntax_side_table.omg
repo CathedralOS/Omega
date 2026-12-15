@@ -1,14 +1,17 @@
 // Additive zero-copy Stage 03 typed side-table representation.
 //
 // Shared across Stage 03 (writer) and Stage 04+ (immutable readers) via the
-// `typed_trees_type_system_indices` leaf representation package so numbered
+// `typed_trees_type_system_indices` representation package so numbered
 // pipeline stages never import each other (`check-boundary`).
+
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
 
 public const MAX_TYPES: u64 = 512u64;
 public const MAX_TYPE_ARGS: u64 = 1024u64;
 public const MAX_TYPED_SYMBOLS: u64 = 512u64;
-public const MAX_TYPE_REF_TYPES: u64 = 512u64;
-public const MAX_EXPR_TYPES: u64 = 2048u64;
+public const MAX_TYPE_REF_TYPES: u64 = |types|::TYPE_NODE_CAPACITY;
+public const MAX_EXPR_TYPES: u64 = |values|::EXPRESSION_CAPACITY;
 
 public const TYPE_NONE: u32 = 0u32;
 
@@ -135,33 +138,17 @@ public machine record_refusal(
     }
 }
 
-machine zero_u32_512(
-    table: @mutable [u32; 512],
+machine clear_types(
+    table: @mutable [u32],
     index: u64
 )
-    requires index <= 512u64
-    terminates by 512u64 - index
+    requires index <= table.length
+    terminates by table.length - index
 {
-    transition index < 512u64 {
+    transition index < table.length {
         true -> {
             table[index] = TYPE_NONE;
-            zero_u32_512(table, index + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine zero_u32_2048(
-    table: @mutable [u32; 2048],
-    index: u64
-)
-    requires index <= 2048u64
-    terminates by 2048u64 - index
-{
-    transition index < 2048u64 {
-        true -> {
-            table[index] = TYPE_NONE;
-            zero_u32_2048(table, index + 1u64)
+            clear_types(table, index + 1u64)
         },
         false -> {}
     }
@@ -462,11 +449,11 @@ public machine init_typed_side_table(
         expected_type: TYPE_NONE,
         found_type: TYPE_NONE
     };
-    zero_u32_512(@mutable typed.sym_types, 0u64);
-    zero_u32_512(@mutable typed.variant_owner, 0u64);
-    zero_u32_512(@mutable typed.variant_arity, 0u64);
-    zero_u32_512(@mutable typed.type_ref_types, 0u64);
-    zero_u32_2048(@mutable typed.expr_types, 0u64);
+    clear_types(@mutable typed.sym_types[..], 0u64);
+    clear_types(@mutable typed.variant_owner[..], 0u64);
+    clear_types(@mutable typed.variant_arity[..], 0u64);
+    clear_types(@mutable typed.type_ref_types[..], 0u64);
+    clear_types(@mutable typed.expr_types[..], 0u64);
 
     // Seed canonical builtin types in exact 1..18 order matching TYPE_* constants.
     _ = intern_type(@mutable typed.pool, TY_KIND_UNIT, 0u32, 0u32, 0u32);

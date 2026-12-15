@@ -137,7 +137,7 @@ public data ExpressionQualifier [copy] {
 // packed_128_operation_spec alone passes 3,300 arguments across its calls.
 // The operands still fit the node page with room for the enclosing calls.
 public const EXPRESSION_HANDLE_CAPACITY: u64 = 3584u64;
-const EXPRESSION_CAPACITY: u64 = 4096u64;
+public const EXPRESSION_CAPACITY: u64 = 4096u64;
 // A qualified call can use several path members per expression.
 // The system provider manifest has over 500 static applications in one file.
 const PATH_MEMBER_CAPACITY: u64 = 6144u64;
