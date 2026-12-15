@@ -148,7 +148,7 @@ public machine image_address_fields_shifted(
                     },
                 _ -> OptImageAddressFields { found: false, value: fields }
             },
-        _ ->
+        2u8 ->
             match fields.offset_a <= U64_MAX - by && fields.offset_b <= U64_MAX - by {
                 true ->
                     OptImageAddressFields {
@@ -160,7 +160,8 @@ public machine image_address_fields_shifted(
                         }
                     },
                 _ -> OptImageAddressFields { found: false, value: fields }
-            }
+            },
+        _ -> OptImageAddressFields { found: false, value: fields }
     }
 }
 
@@ -183,7 +184,7 @@ public machine image_address_fields_unshifted(
                     },
                 _ -> OptImageAddressFields { found: false, value: fields }
             },
-        _ ->
+        2u8 ->
             match fields.offset_a >= by && fields.offset_b >= by {
                 true ->
                     OptImageAddressFields {
@@ -195,7 +196,8 @@ public machine image_address_fields_unshifted(
                         }
                     },
                 _ -> OptImageAddressFields { found: false, value: fields }
-            }
+            },
+        _ -> OptImageAddressFields { found: false, value: fields }
     }
 }
 
@@ -228,12 +230,13 @@ public machine image_address_fields_encode_identity(
             write_le_u64(@mutable out[..], 1u64, fields.offset_a);
             EncodedIdentityBuf { len: 9u64, bytes: out }
         },
-        _ -> {
+        2u8 -> {
             out[0u64] = 2u8;
             write_le_u64(@mutable out[..], 1u64, fields.offset_a);
             write_le_u64(@mutable out[..], 9u64, fields.offset_b);
             EncodedIdentityBuf { len: 17u64, bytes: out }
-        }
+        },
+        _ -> EncodedIdentityBuf { len: 0u64, bytes: out }
     }
 }
 

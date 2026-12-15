@@ -109,7 +109,19 @@ public machine select_layout_rules(
                 thread_direct_branches: false,
                 elide_fallthrough_jumps: false
             },
-        false -> select_layout_rules_loop(opts, len, 0u64, arch, false, false, false)
+        false -> {
+            transition (len > opts.length) {
+                true ->
+                    SelectedLayoutRules {
+                        status: LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION,
+                        error_opt: 0u16,
+                        relax_conditional_branches: false,
+                        thread_direct_branches: false,
+                        elide_fallthrough_jumps: false
+                    },
+                false -> select_layout_rules_loop(opts, len, 0u64, arch, false, false, false)
+            }
+        }
     }
 }
 
