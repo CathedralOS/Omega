@@ -2952,7 +2952,7 @@ machine resolve_byte_view(
                 false -> SYMBOL_NONE,
                 true -> {
                     let leaf: u32 = |declarations|::simple_static_name(source, tables, constraint.name, resolved);
-                    |declarations|::byte_view_domain(resolved, leaf, resolved.domain_count, SYMBOL_NONE)
+                    |declarations|::byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, SYMBOL_NONE)
                 }
             }
         }
@@ -3547,6 +3547,14 @@ machine drain_worklist(
                                 push_work(stack, WORK_EXPR, expression.target, scope_symbol, resolved);
                             },
                             |exprs|::ExpressionNode::Cast { expression } -> {
+                                let base: u64 = expression.value.arena_index as u64;
+                                match |semantics|::cast_form_has_entry(expression.form) && base > 0 && base <= tables.expressions.count && base <= tables.expressions.nodes.length
+                                        && tables.expressions.nodes[base - 1] in |exprs|::ExpressionNode::String {
+                                    true -> {
+                                        resolved.expr_syms[slot] = |declarations|::byte_cast_domain(source, tables, expression.semantic_domain.name, resolved);
+                                    },
+                                    false -> {}
+                                };
                                 push_work(stack, WORK_TYPE, expression.target_type, scope_symbol, resolved);
                                 push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
                             },

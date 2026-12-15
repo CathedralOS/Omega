@@ -518,7 +518,8 @@ machine push_struct_field_exprs(
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 // A record cast is accounted once the receiving field is known.
-                let operand: |rel|::PageHandle = |record_casts|::operand(@tables.expressions, tables.expressions.fields[base + offset].value);
+                let field: |rel|::PageHandle = tables.expressions.fields[base + offset].value;
+                let operand: |rel|::PageHandle = |record_casts|::byte_operand(@tables.expressions, |record_casts|::operand(@tables.expressions, field));
                 push_expr_work(stack, WORK_EXPR_EXPAND, operand, 0u32, 0u32, typed);
                 loop (tables, base, offset + 1u64, count, stack, typed)
             },
@@ -1594,7 +1595,21 @@ machine check_struct_literal_fields(
                             operand,
                             typed
                         ),
-                    false -> {}
+                    false ->
+                        match |record_casts|::byte_field(tables, resolved, field_sym as u64, expected_ty, field_init.value, typed) {
+                            true -> {},
+                            false -> {
+                                let got: u32 = get_expr_type(typed, field_init.value);
+                                |tside|::record_refusal(
+                                    typed,
+                                    |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                    expr_span_start(tables, field_init.value),
+                                    expr_span_end(tables, field_init.value),
+                                    expected_ty,
+                                    got
+                                );
+                            }
+                        }
                 };
                 let actual_ty: u32 = destination_type(tables, resolved, field_init.value, expected_ty, typed);
                 match |tside|::types_compatible(@typed.pool, expected_ty, actual_ty) {

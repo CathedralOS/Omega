@@ -673,8 +673,39 @@ public machine direct_byte_domain(
     }
 }
 
+// Resolve an authored byte cast on its own page. A same-package
+// alias can see a private declaration. A foreign import cannot.
+public machine byte_cast_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let first: u64 = name.path.start.arena_index as u64;
+    transition {
+        name.path.count != 1 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length -> 0,
+        _ -> {
+            let leaf: u32 = identifier_name(source, @tables.type_references.generated_names, tables.type_references.names[first - 1], false, resolved);
+            transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING {
+                true -> byte_view_domain(resolved, resolved.active_module, leaf, resolved.domain_count, 0),
+                false -> {
+                    let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
+                    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+                    let sym: u32 = byte_view_domain(resolved, file.scope, leaf, resolved.domain_count, 0);
+                    transition alias != 0 && file.scope != 0 && sym != 0 && (sym as u64) <= resolved.symbol_is_public.length && (file.same_instance
+                            || resolved.symbol_is_public[(sym - 1) as u64]) {
+                        true -> sym,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine byte_view_domain(
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    scope: u32,
     leaf: u32,
     remaining: u64,
     selected: u32
@@ -687,11 +718,11 @@ public machine byte_view_domain(
         _ -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
             let id: u64 = item.symbol as u64;
-            let applicable: bool = item.byte_slice && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length && resolved.symbol_parent[id - 1] == resolved.active_module;
+            let applicable: bool = item.byte_slice && item.leaf_name == leaf && id > 0 && id <= resolved.symbol_parent.length && resolved.symbol_parent[id - 1] == scope;
             transition {
-                !applicable -> byte_view_domain(resolved, leaf, remaining - 1, selected),
+                !applicable -> byte_view_domain(resolved, scope, leaf, remaining - 1, selected),
                 selected != |rside|::SYMBOL_NONE -> |rside|::SYMBOL_NONE,
-                _ -> byte_view_domain(resolved, leaf, remaining - 1, item.symbol)
+                _ -> byte_view_domain(resolved, scope, leaf, remaining - 1, item.symbol)
             }
         }
     }
