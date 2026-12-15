@@ -68,6 +68,25 @@ fn local_slot_region<'function, 'frame>(
     ))
 }
 
+// Independently check the submitted reservation against the unconsumed
+// suffix boundary of the last alignment gap. A later slot cannot claim the
+// same bytes again, even if its alignment is weaker.
+fn check_padding_use(
+    gap: &mut std::ops::Range<u64>,
+    offset: u64,
+    size: u64,
+    alignment: u64,
+) -> Result<bool, Error> {
+    if size > gap.end - gap.start || !(gap.end - size).is_multiple_of(alignment) {
+        return Ok(false);
+    }
+    if offset < gap.start || offset.checked_add(size) != Some(gap.end) {
+        return Err(Error::ArtifactMismatch);
+    }
+    gap.end = offset;
+    Ok(true)
+}
+
 pub fn validate_frame_root(
     machine: &std::sync::Arc<PostAllocationMachinePlan>,
     frame: Option<&TargetFrameLayoutPlan>,
@@ -135,6 +154,7 @@ pub fn validate_frame_root(
                 machine.selected.function(source.machine),
             );
             let mut strictly_increasing = true;
+            let mut gap = 0..0;
             for (index, (placed, local)) in row
                 .local_storage_slots
                 .iter()
@@ -162,6 +182,10 @@ pub fn validate_frame_root(
                     }
                     continue;
                 }
+                let reserved = placed.reserved_size_bytes(row.abi_stack_alignment_bytes);
+                if check_padding_use(&mut gap, placed.frame_offset_bytes, reserved, eff_align)? {
+                    continue;
+                }
                 if placed
                     .frame_offset_bytes
                     .checked_sub(local_end)
@@ -169,9 +193,12 @@ pub fn validate_frame_root(
                 {
                     return Err(Error::ArtifactMismatch);
                 }
+                if placed.frame_offset_bytes > local_end {
+                    gap = local_end..placed.frame_offset_bytes;
+                }
                 local_end = placed
                     .frame_offset_bytes
-                    .checked_add(placed.reserved_size_bytes(row.abi_stack_alignment_bytes))
+                    .checked_add(reserved)
                     .filter(|end| *end <= row.frame_size_bytes)
                     .ok_or(Error::ArtifactMismatch)?;
             }
@@ -833,6 +860,18 @@ fn incoming_frame_base_bytes(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn padding_requires_an_exact_aligned_reservation() {
+        let mut gap = 8..16;
+        assert!(!super::check_padding_use(&mut gap, 32, 4, 8).unwrap());
+        assert!(super::check_padding_use(&mut gap, 8, 4, 4).is_err());
+        assert!(super::check_padding_use(&mut gap, 32, 4, 4).is_err());
+        assert!(super::check_padding_use(&mut gap, 12, 4, 4).unwrap());
+        assert!(super::check_padding_use(&mut gap, 12, 4, 4).is_err());
+        assert!(super::check_padding_use(&mut gap, 8, 4, 4).unwrap());
+        assert!(!super::check_padding_use(&mut gap, 32, 4, 4).unwrap());
+    }
+
     use selected_instructions::{
         LocalStorageSlotId, MachineAlternative, MachineAlternativeApplicability,
         MachineAlternativeFamily, MachineAlternativeKey, MachineEncodedEffects,
