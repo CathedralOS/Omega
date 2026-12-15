@@ -13,6 +13,7 @@
 //   invalid handles, or table capacity overflow.
 
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/builtin_function.omg as functions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -322,7 +323,42 @@ public machine init_side_table(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     |rside|::init_side_table(resolved);
+    seed_functions(resolved, 0);
     seed_core(resolved, 0);
+    address_member(resolved);
+
+    // source_symbols/builtin.rs installs the function roster before fixed
+    // declarations. The call resolver consults it only after lexical lookup.
+    machine seed_functions(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        index: u64
+    )
+        requires index <= |functions|::BUILTIN_FUNCTION_COUNT
+        terminates by |functions|::BUILTIN_FUNCTION_COUNT - index
+    {
+        transition index < |functions|::BUILTIN_FUNCTION_COUNT && is_ok(resolved) {
+            true -> {
+                let name: u32 = |rside|::intern_name(@mutable resolved.names, |functions|::builtin_fn_name(index));
+                _ = insert_symbol_raw(resolved, |rside|::KIND_BUILTIN_FUNCTION, ROOT_SYMBOL, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+                seed_functions(resolved, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine address_member(
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) {
+        let atom: u32 = lookup_name_id(@resolved.names, "address");
+        let owner: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, atom, NS_TYPE);
+        match owner > 0 && (owner as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_BUILTIN_TYPE {
+            true -> {
+                let name: u32 = |rside|::intern_name(@mutable resolved.names, "Bound");
+                _ = insert_symbol_raw(resolved, |rside|::KIND_MATHEMATICAL_DEFINITION, owner, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+            },
+            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+        };
+    }
 
     // FixedCoreDeclaration::ALL reserves one root slot per kernel declaration.
     // Only an import of the installed foundation makes those slots addressable.
@@ -1896,9 +1932,13 @@ machine direct_call_group(
                             // Lexical lookup walks newest first. Every member
                             // points back to the first declaration of its group.
                             let member: u32 = |rside|::lexical_candidate(resolved, scope, id, NS_VALUE | NS_TYPE);
-                            match member > 0 && (member as u64) <= MAX_SYMBOLS {
-                                true -> resolved.machine_overloads[(member - 1) as u64].group,
-                                false -> SYMBOL_NONE
+                            transition {
+                                member > 0 && (member as u64) <= MAX_SYMBOLS -> resolved.machine_overloads[(member - 1) as u64].group,
+                                // Mathematical calls have no runtime overload group. Keep
+                                // the actual builtin declaration on the call node.
+                                member == SYMBOL_NONE && id != 0 && scope > 0 && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |rside|::KIND_MATHEMATICAL_DEFINITION ->
+                                    find_direct_child_in_namespace(resolved, ROOT_SYMBOL, id, |rside|::NS_BUILTIN_FUNCTION),
+                                _ -> SYMBOL_NONE
                             }
                         }
                     }
@@ -1991,7 +2031,12 @@ machine resolve_name_expression(
                 transition member_name == 0u32 || !is_ok(resolved) {
                     true -> SYMBOL_NONE,
                     false -> {
-                        let child_sym: u32 = find_direct_child_in_namespace(resolved, current_symbol, member_name, NS_VALUE | NS_TYPE);
+                        let child_sym: u32 = find_direct_child_in_namespace(
+                            resolved,
+                            current_symbol,
+                            member_name,
+                            NS_VALUE | NS_TYPE | |rside|::NS_MATHEMATICAL
+                        );
                         transition child_sym == SYMBOL_NONE {
                             true -> {
                                 record_refusal(
