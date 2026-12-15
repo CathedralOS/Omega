@@ -203,6 +203,22 @@ public machine compare_u64(
     }
 }
 
+machine compare_i64_bits(
+    a: u64,
+    b: u64
+) -> u64 {
+    let sa: u64 = a ^ 9223372036854775808u64;
+    let sb: u64 = b ^ 9223372036854775808u64;
+    compare_u64(sa, sb)
+}
+
+machine fact_valid(
+    f: ScalarFact
+) -> bool {
+    f.kind <= FACT_OBSERVATION && f.scalar_type <= SCALAR_I64 && (f.kind != FACT_BOUNDED_UNSIGNED || f.bound_min <= f.bound_max) && (f.kind != FACT_LITERAL
+        || f.scalar_type != SCALAR_BOOL || f.id_or_val <= 1u64)
+}
+
 /// 1:1 port of `comparison::from_values`.
 public machine from_values(
     left: ScalarFact,
@@ -210,7 +226,7 @@ public machine from_values(
     order: u64,
     positive: bool
 ) -> u64 {
-    transition (left.scalar_type != right.scalar_type) {
+    transition (order > ORDER_GREATER || left.scalar_type != right.scalar_type || !fact_valid(left) || !fact_valid(right)) {
         true -> DECISION_UNKNOWN,
         false -> {
             transition (scalar_fact_eq(left, right)) {
@@ -218,7 +234,10 @@ public machine from_values(
                 false -> {
                     transition (left.kind == FACT_LITERAL && right.kind == FACT_LITERAL) {
                         true -> {
-                            let actual: u64 = compare_u64(left.id_or_val, right.id_or_val);
+                            let actual: u64 = match left.scalar_type == SCALAR_I64 {
+                                true -> compare_i64_bits(left.id_or_val, right.id_or_val),
+                                false -> compare_u64(left.id_or_val, right.id_or_val)
+                            };
                             decision_from_bool(accepts_order(actual, order, positive))
                         },
                         false -> {
@@ -248,15 +267,20 @@ machine from_bounds(
     order: u64,
     positive: bool
 ) -> u64 {
-    transition (order == ORDER_LESS) {
-        true -> resolve_possible_certain(lmin < rmax, lmax < rmin, positive),
+    transition (order > ORDER_GREATER || lmin > lmax || rmin > rmax) {
+        true -> DECISION_UNKNOWN,
         false -> {
-            transition (order == ORDER_GREATER) {
-                true -> resolve_possible_certain(lmax > rmin, lmin > rmax, positive),
+            transition (order == ORDER_LESS) {
+                true -> resolve_possible_certain(lmin < rmax, lmax < rmin, positive),
                 false -> {
-                    let possible: bool = lmin <= rmax && rmin <= lmax;
-                    let certain: bool = lmin == lmax && lmax == rmin && rmin == rmax;
-                    resolve_possible_certain(possible, certain, positive)
+                    transition (order == ORDER_GREATER) {
+                        true -> resolve_possible_certain(lmax > rmin, lmin > rmax, positive),
+                        false -> {
+                            let possible: bool = lmin <= rmax && rmin <= lmax;
+                            let certain: bool = lmin == lmax && lmax == rmin && rmin == rmax;
+                            resolve_possible_certain(possible, certain, positive)
+                        }
+                    }
                 }
             }
         }
@@ -281,7 +305,7 @@ public machine assumption_permits(
     right: ScalarFact,
     candidate: u64
 ) -> bool {
-    transition (!guard.valid) {
+    transition (!guard.valid || guard.order > ORDER_GREATER || candidate > ORDER_GREATER) {
         true -> true,
         false -> {
             transition (scalar_fact_eq(guard.left, left) && scalar_fact_eq(guard.right, right)) {
@@ -341,7 +365,7 @@ public machine at_order(
     candidate: u64,
     clause: PropClause
 ) -> u64 {
-    transition (clause.kind == PROP_OTHER) {
+    transition (clause.kind >= PROP_OTHER || candidate > ORDER_GREATER) {
         true -> DECISION_UNKNOWN,
         false -> {
             let direct: bool = fact_matches_term(left, clause.lhs_kind, clause.lhs_type, clause.lhs_val) && fact_matches_term(
@@ -492,7 +516,7 @@ public machine decided(
     witness: @[Assumption],
     obligations: @[PropClause]
 ) -> u64 {
-    transition (left.scalar_type != right.scalar_type) {
+    transition (order > ORDER_GREATER || left.scalar_type != right.scalar_type || !fact_valid(left) || !fact_valid(right)) {
         true -> DECISION_UNKNOWN,
         false -> {
             let direct: u64 = from_values(left, right, order, positive);
@@ -634,7 +658,7 @@ public machine assumption_of_operation(
             transition (op_kind == OP_BOOLEAN_EQUAL) {
                 true -> assumption_of_boolean_equal(lhs_val, rhs_val, lhs_has_pred, lhs_pred, rhs_has_pred, rhs_pred),
                 false -> {
-                    transition (op_kind == OP_COMPARE) {
+                    transition (op_kind == OP_COMPARE && cmp_order <= ORDER_GREATER) {
                         true -> Assumption {
                                 valid: true,
                                 left: lhs_val,
@@ -788,7 +812,10 @@ public machine cell_update_has_next(
                                 || (upd.operand.kind == FACT_LITERAL && prior.kind == FACT_LITERAL)
                         },
                         false -> {
-                            scalar_fact_eq(upd.operand, prior) || (upd.operand.kind == FACT_LITERAL && prior.kind == FACT_LITERAL)
+                            transition (upd.kind == UPDATE_BITWISE_AND || upd.kind == UPDATE_BITWISE_OR) {
+                                true -> scalar_fact_eq(upd.operand, prior) || (upd.operand.kind == FACT_LITERAL && prior.kind == FACT_LITERAL),
+                                false -> false
+                            }
                         }
                     }
                 }
@@ -815,28 +842,38 @@ public machine cell_update_next(
                             }
                         },
                         false -> {
-                            transition (scalar_fact_eq(upd.operand, prior)) {
-                                true -> prior,
-                                false -> {
-                                    transition (upd.kind == UPDATE_BITWISE_AND) {
-                                        true ->
-                                            ScalarFact {
-                                                kind: FACT_LITERAL,
-                                                scalar_type: prior.scalar_type,
-                                                id_or_val: prior.id_or_val & upd.operand.id_or_val,
-                                                bound_min: 0u64,
-                                                bound_max: 0u64,
-                                                pending_provider: false
-                                            },
-                                        false ->
-                                            ScalarFact {
-                                                kind: FACT_LITERAL,
-                                                scalar_type: prior.scalar_type,
-                                                id_or_val: prior.id_or_val | upd.operand.id_or_val,
-                                                bound_min: 0u64,
-                                                bound_max: 0u64,
-                                                pending_provider: false
+                            transition (upd.kind == UPDATE_BITWISE_AND || upd.kind == UPDATE_BITWISE_OR) {
+                                false -> empty_fact(),
+                                true -> {
+                                    transition (scalar_fact_eq(upd.operand, prior)) {
+                                        true -> prior,
+                                        false -> {
+                                            transition (upd.operand.kind == FACT_LITERAL && prior.kind == FACT_LITERAL) {
+                                                false -> empty_fact(),
+                                                true -> {
+                                                    transition (upd.kind == UPDATE_BITWISE_AND) {
+                                                        true ->
+                                                            ScalarFact {
+                                                                kind: FACT_LITERAL,
+                                                                scalar_type: prior.scalar_type,
+                                                                id_or_val: prior.id_or_val & upd.operand.id_or_val,
+                                                                bound_min: 0u64,
+                                                                bound_max: 0u64,
+                                                                pending_provider: false
+                                                            },
+                                                        false ->
+                                                            ScalarFact {
+                                                                kind: FACT_LITERAL,
+                                                                scalar_type: prior.scalar_type,
+                                                                id_or_val: prior.id_or_val | upd.operand.id_or_val,
+                                                                bound_min: 0u64,
+                                                                bound_max: 0u64,
+                                                                pending_provider: false
+                                                            }
+                                                    }
+                                                }
                                             }
+                                        }
                                     }
                                 }
                             }

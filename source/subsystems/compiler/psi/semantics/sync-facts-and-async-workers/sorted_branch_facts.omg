@@ -498,7 +498,7 @@ public machine branch_facts_join_pages(
     transition (left_present && right_present) {
         true -> {
             transition (left_same_ptr) {
-                true -> PageJoinResult { present: true, page: left },
+                true -> PageJoinResult { present: left.len > 0u64, page: left },
                 false -> {
                     let merged: SortedPage = merge_page_by_mode(left, right, is_union);
                     PageJoinResult { present: merged.len > 0u64, page: merged }
@@ -507,11 +507,11 @@ public machine branch_facts_join_pages(
         },
         false -> {
             transition (!left_present && right_present && is_union) {
-                true -> PageJoinResult { present: true, page: right },
+                true -> PageJoinResult { present: right.len > 0u64, page: right },
                 false -> {
                     transition (!right_present && !is_union) {
                         true -> PageJoinResult { present: false, page: empty_page() },
-                        false -> PageJoinResult { present: left_present, page: left }
+                        false -> PageJoinResult { present: left_present && left.len > 0u64, page: left }
                     }
                 }
             }

@@ -242,12 +242,17 @@ public machine callee_reach_state(
     callee_terminates: bool,
     callee_in_call_cycle: bool
 ) -> u64 {
-    transition (call_state == REACH_ENTRY_MUST) {
-        false -> call_state,
-        true -> {
-            transition (callee_terminates || !callee_in_call_cycle) {
-                true -> REACH_ENTRY_MUST,
-                false -> REACH_WAIT_GATED
+    transition (call_state > REACH_ENTRY_MUST) {
+        true -> REACH_UNREACHABLE,
+        false -> {
+            transition (call_state == REACH_ENTRY_MUST) {
+                false -> call_state,
+                true -> {
+                    transition (callee_terminates || !callee_in_call_cycle) {
+                        true -> REACH_ENTRY_MUST,
+                        false -> REACH_WAIT_GATED
+                    }
+                }
             }
         }
     }
@@ -257,9 +262,14 @@ public machine merge_reach_state(
     a: u64,
     b: u64
 ) -> u64 {
-    transition (a >= b) {
-        true -> a,
-        false -> b
+    transition (a > REACH_ENTRY_MUST || b > REACH_ENTRY_MUST) {
+        true -> REACH_UNREACHABLE,
+        false -> {
+            transition (a >= b) {
+                true -> a,
+                false -> b
+            }
+        }
     }
 }
 
@@ -272,7 +282,7 @@ public machine match_unique_borrowed_actual(
 ) -> u64
     requires actual_types.length == actual_is_owned.length
 {
-    match_unique_loop(formal_ty, actual_types, actual_is_owned, 0u64, NO_UNIQUE_ACTUAL)
+    match_unique_loop(formal_ty, actual_types, actual_is_owned, 0u64, 0u64, NO_UNIQUE_ACTUAL)
 }
 
 machine match_unique_loop(
@@ -280,6 +290,7 @@ machine match_unique_loop(
     actual_types: @[u64],
     actual_is_owned: @[bool],
     idx: u64,
+    found_count: u64,
     found: u64
 ) -> u64
     requires actual_types.length == actual_is_owned.length
@@ -287,15 +298,20 @@ machine match_unique_loop(
     terminates by actual_types.length - idx
 {
     transition (idx < actual_types.length) {
-        false -> found,
+        false -> {
+            transition (found_count == 1u64) {
+                true -> found,
+                false -> NO_UNIQUE_ACTUAL
+            }
+        },
         true -> {
             let owned: bool = actual_is_owned[idx];
             let aty: u64 = actual_types[idx];
             transition (!owned && aty == formal_ty) {
-                false -> match_unique_loop(formal_ty, actual_types, actual_is_owned, idx + 1u64, found),
+                false -> match_unique_loop(formal_ty, actual_types, actual_is_owned, idx + 1u64, found_count, found),
                 true -> {
-                    transition (found == NO_UNIQUE_ACTUAL) {
-                        true -> match_unique_loop(formal_ty, actual_types, actual_is_owned, idx + 1u64, idx),
+                    transition (found_count == 0u64) {
+                        true -> match_unique_loop(formal_ty, actual_types, actual_is_owned, idx + 1u64, 1u64, idx),
                         false -> NO_UNIQUE_ACTUAL
                     }
                 }
@@ -602,7 +618,7 @@ public machine compute_block_reach_states(
     entry_slot: u64,
     caller_state: u64
 ) -> u64 {
-    transition (entry_slot >= blocks.length || entry_slot >= 32u64) {
+    transition (blocks.length > 32u64 || caller_state > REACH_ENTRY_MUST || entry_slot >= blocks.length || entry_slot >= 32u64) {
         true -> 0u64,
         false -> {
             let init_reached: u64 = bit_set(0u64, entry_slot);
