@@ -58,6 +58,14 @@ by two, then subtract one or multiply by negative one to require refusal.
 Check zero multiplication, cancellation, and the i64 minimum independently.
 Use the full checker test manifest before the two scoped application builds.
 
+For wrapping shifts vary the left operand and count independently. Shift
+a signed byte left across the sign bit, then shift a negative value right
+with a wider count. Compare counts of -1, the width, and width plus one.
+The count wraps modulo the left width. Check arithmetic sign extension
+against unsigned zero fill. Pair a Boolean count with the valid integer
+case and require an exact shift by the width to fail. Inspect the Psi
+operand rule for shifts before assuming both operands need the same type.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with

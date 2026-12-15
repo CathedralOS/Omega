@@ -323,6 +323,36 @@ machine require_signed_publication(
     ) in |application|::Outcome::Ready);
 }
 
+public machine test_checked_signed_wrapping_shifts(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 64i8; value = value <<% 1u8; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; value = value >>% 1u16; transition value == (0i8 -% 64i8) { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 1i8; value = value <<% (0i8 -% 1i8); transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 127i8; value = value >>% 8u8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i64 = 1i64; value = value <<% 63u32; value = value >>% 63u8; transition value == (0i64 -% 1i64) { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    let invalid: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 64i8; value = value <<% false; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(invalid, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::TypeRefused);
+}
+
 public machine test_checked_signed_integer_operations(
     buffers: @mutable SourceToNativeTestBuffers
 )
