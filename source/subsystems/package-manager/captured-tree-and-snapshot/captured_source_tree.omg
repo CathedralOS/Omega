@@ -251,11 +251,58 @@ machine bsearch_slot_loop(
     }
 }
 
+machine is_valid_node_kind(
+    kind: u64
+) -> bool {
+    kind == NODE_DIRECTORY || kind == NODE_FILE || kind == NODE_SYMLINK
+}
+
+machine tree_entries_valid_loop(
+    entries: @[TreeEntry; 16],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 16u64
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let entry: TreeEntry = entries[idx];
+            transition (!is_valid_node_kind(entry.kind) || validate_entry_path(entry.path) != TREE_OK) {
+                true -> false,
+                false -> {
+                    transition (idx == 0u64) {
+                        true -> tree_entries_valid_loop(entries, len, idx + 1u64),
+                        false -> {
+                            transition (cmp_path32(entries[idx - 1u64].path, entry.path) == 0u64) {
+                                false -> false,
+                                true -> tree_entries_valid_loop(entries, len, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine tree_entries_strictly_sorted_and_valid(
+    entries: @[TreeEntry; 16],
+    len: u64
+) -> bool {
+    transition (len <= 16u64) {
+        false -> false,
+        true -> tree_entries_valid_loop(entries, len, 0u64)
+    }
+}
+
 public machine tree_find(
     tree: @CapturedTree,
     path: Path32
 ) -> u64 {
-    match tree.len == 0u64 || tree.len > 16u64 {
+    match tree.len == 0u64 || tree.len > 16u64 || path.len == 0u64 || path.len > 32u64 || !tree_entries_strictly_sorted_and_valid(@tree.entries, tree.len) {
         true -> NONE_SLOT,
         false -> {
             let first_ord: u64 = cmp_path32(tree.entries[0u64].path, path);
@@ -307,8 +354,7 @@ machine shift_right_loop(
             entries[idx] = entries[idx - 1u64];
             shift_right_loop(entries, idx - 1u64, slot)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -319,8 +365,7 @@ machine bump_fast_pushes(
         true -> {
             tree.sorted_fast_pushes = tree.sorted_fast_pushes + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -331,8 +376,7 @@ machine bump_binary_searches(
         true -> {
             tree.binary_searches = tree.binary_searches + 1u64;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -341,13 +385,12 @@ public machine tree_insert(
     entry: TreeEntry
 ) {
     transition (tree.err != TREE_OK) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let path_err: u64 = validate_entry_path(entry.path);
-            transition (path_err != TREE_OK) {
+            transition (path_err != TREE_OK || !is_valid_node_kind(entry.kind)) {
                 true -> {
-                    tree.err = path_err;
+                    tree.err = ERR_INVALID_INPUT;
                 },
                 false -> {
                     transition (tree.len >= 16u64) {
@@ -436,8 +479,7 @@ machine copy_prefix_loop(
             dst.bytes[idx] = src[idx];
             copy_prefix_loop(src, dst, idx + 1u64, len)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -507,7 +549,7 @@ public machine tree_verify_parents_with_sibling_reuse(
     transition (tree.err != TREE_OK) {
         true -> ParentVerifyOutcome { err: tree.err, binary_searches: 0u64 },
         false -> {
-            transition (tree.len <= 16u64) {
+            transition (tree.len <= 16u64 && tree_entries_strictly_sorted_and_valid(@tree.entries, tree.len)) {
                 true -> verify_parents_with_reuse_loop(tree, 0u64, false, empty_path32(), 0u64),
                 false -> ParentVerifyOutcome { err: ERR_INVALID_INPUT, binary_searches: 0u64 }
             }
@@ -607,12 +649,17 @@ machine verify_parents_monotonic_stack_loop(
             let parent: Path32 = parent_path32(entry.path);
             transition parent.len == 0u64 {
                 true -> {
-                    transition entry.kind == NODE_DIRECTORY && stack_length < 16u64 {
+                    transition entry.kind == NODE_DIRECTORY {
+                        false -> verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, stack_length),
                         true -> {
-                            open_directories[stack_length] = entry.path;
-                            verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, stack_length + 1u64)
-                        },
-                        false -> verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, stack_length)
+                            transition stack_length < 16u64 {
+                                false -> ERR_INVALID_INPUT,
+                                true -> {
+                                    open_directories[stack_length] = entry.path;
+                                    verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, stack_length + 1u64)
+                                }
+                            }
+                        }
                     }
                 },
                 false -> {
@@ -620,12 +667,17 @@ machine verify_parents_monotonic_stack_loop(
                     transition unwound.matched {
                         false -> ERR_INVALID_INPUT,
                         true -> {
-                            transition entry.kind == NODE_DIRECTORY && unwound.stack_length < 16u64 {
+                            transition entry.kind == NODE_DIRECTORY {
+                                false -> verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, unwound.stack_length),
                                 true -> {
-                                    open_directories[unwound.stack_length] = entry.path;
-                                    verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, unwound.stack_length + 1u64)
-                                },
-                                false -> verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, unwound.stack_length)
+                                    transition unwound.stack_length < 16u64 {
+                                        false -> ERR_INVALID_INPUT,
+                                        true -> {
+                                            open_directories[unwound.stack_length] = entry.path;
+                                            verify_parents_monotonic_stack_loop(tree, entry_index + 1u64, open_directories, unwound.stack_length + 1u64)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -643,7 +695,7 @@ public machine tree_verify_parents_monotonic_stack(
     transition tree.err != TREE_OK {
         true -> tree.err,
         false -> {
-            transition tree.len <= 16u64 {
+            transition tree.len <= 16u64 && tree_entries_strictly_sorted_and_valid(@tree.entries, tree.len) {
                 false -> ERR_INVALID_INPUT,
                 true -> {
                     let empty_path: Path32 = empty_path32();

@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -133,6 +132,30 @@ public machine test_entry_path_validation_and_sorted_insert_fast_path()
     assert_true(|ct|::tree_find(@t, file_ac) == 2u64);
     assert_true(|ct|::tree_find(@t, file_m) == 4u64);
     assert_true(|ct|::tree_find(@t, path_z) == |ct|::NONE_SLOT);
+
+    // Negative twins: unknown node kind, overlong lookup path, and unsorted tree fail closed.
+    mutable bad_kind_tree: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable bad_kind_tree, |ct|::TreeEntry { path: dir_a, kind: 99u64, symlink_target: |ct|::empty_path32() });
+    assert_true(bad_kind_tree.err == |ct|::ERR_INVALID_INPUT);
+
+    let overlong_path: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u64);
+    assert_true(|ct|::tree_find(@t, overlong_path) == |ct|::NONE_SLOT);
+
+    mutable unsorted_tree: |ct|::CapturedTree = |ct|::tree_new();
+    unsorted_tree.entries[0u64] = |ct|::TreeEntry {
+        path: file_m,
+        kind: |ct|::NODE_FILE,
+        symlink_target: |ct|::empty_path32()
+    };
+    unsorted_tree.entries[1u64] = |ct|::TreeEntry {
+        path: dir_a,
+        kind: |ct|::NODE_DIRECTORY,
+        symlink_target: |ct|::empty_path32()
+    };
+    unsorted_tree.len = 2u64;
+    assert_true(|ct|::tree_find(@unsorted_tree, file_m) == |ct|::NONE_SLOT);
+    assert_true(|ct|::tree_verify_parents(@unsorted_tree) == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::tree_verify_parents_monotonic_stack(@unsorted_tree) == |ct|::ERR_INVALID_INPUT);
 }
 
 public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
@@ -270,6 +293,18 @@ public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     assert_true(dec.identity_allocs == 1u64);
     assert_true(dec.identity[0u64] == 48u8);
     assert_true(dec.identity[10u64] == 97u8);
+
+    // Full 64-bit values (> 2^32) round-trip without 32-bit truncation, and upper-byte id_len corruption fails closed.
+    let big_files: u64 = 4294967297u64;
+    let big_bytes: u64 = 1099511627779u64;
+    let enc_big: |sm|::EncodedMeta = |sm|::encode_local_snapshot_metadata(big_files, big_bytes, @id64);
+    let dec_big: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@enc_big.bytes, enc_big.len);
+    assert_true(dec_big.err == |sm|::META_OK && dec_big.file_count == big_files && dec_big.byte_count == big_bytes);
+
+    mutable bad_id_len: [u8; 96] = enc.bytes;
+    bad_id_len[24u64] = 1u8;
+    let dec_bad_id_len: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@bad_id_len, enc.len);
+    assert_true(dec_bad_id_len.err == |sm|::ERR_INVALID_IDENTITY && dec_bad_id_len.identity_allocs == 0u64);
 
     // Trailing byte rejected BEFORE allocating owned identity (identity_allocs == 0)!
     let trailing: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@enc.bytes, 93u64);
