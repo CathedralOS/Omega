@@ -132,6 +132,11 @@ machine finalize_owner_row(
     }
 }
 
+data WorklistPushResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine enqueue_reverse_callers_step(
     caller_edge_index: u64,
     caller_edge_end: u64,
@@ -140,42 +145,50 @@ machine enqueue_reverse_callers_step(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32],
     worklist_length: u64
-) -> u64
+) -> WorklistPushResult
     requires caller_edge_end <= reverse_callers.length
     requires caller_edge_index <= caller_edge_end
     requires owner_count <= in_worklist.length
     requires worklist_length <= worklist.length
+    ensures result.len <= worklist.length
     terminates by caller_edge_end - caller_edge_index
 {
     transition caller_edge_index == caller_edge_end {
-        true -> worklist_length,
+        true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
             let caller_index: u64 = reverse_callers[caller_edge_index] as u64;
-            match caller_index < owner_count && caller_index < in_worklist.length && !in_worklist[caller_index] && worklist_length < worklist.length
-                    && caller_index <= 4294967295u64 {
-                true -> {
-                    in_worklist[caller_index] = true;
-                    worklist[worklist_length] = caller_index as u32;
-                    enqueue_reverse_callers_step(
-                        caller_edge_index + 1u64,
-                        caller_edge_end,
-                        owner_count,
-                        reverse_callers,
-                        in_worklist,
-                        worklist,
-                        worklist_length + 1u64
-                    )
-                },
-                false ->
-                    enqueue_reverse_callers_step(
-                        caller_edge_index + 1u64,
-                        caller_edge_end,
-                        owner_count,
-                        reverse_callers,
-                        in_worklist,
-                        worklist,
-                        worklist_length
-                    )
+            match caller_index < owner_count && caller_index < in_worklist.length {
+                false -> WorklistPushResult { ok: false, len: worklist_length },
+                true ->
+                    match !in_worklist[caller_index] {
+                        true ->
+                            match worklist_length < worklist.length && caller_index <= 4294967295u64 {
+                                true -> {
+                                    in_worklist[caller_index] = true;
+                                    worklist[worklist_length] = caller_index as u32;
+                                    enqueue_reverse_callers_step(
+                                        caller_edge_index + 1u64,
+                                        caller_edge_end,
+                                        owner_count,
+                                        reverse_callers,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length + 1u64
+                                    )
+                                },
+                                false -> WorklistPushResult { ok: false, len: worklist_length }
+                            },
+                        false ->
+                            enqueue_reverse_callers_step(
+                                caller_edge_index + 1u64,
+                                caller_edge_end,
+                                owner_count,
+                                reverse_callers,
+                                in_worklist,
+                                worklist,
+                                worklist_length
+                            )
+                    }
             }
         }
     }
@@ -224,7 +237,7 @@ machine initial_round_specializations_step(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32],
     worklist_length: u64
-) -> u64
+) -> WorklistPushResult
     requires owner_count <= 256u64
     requires owner_count <= specs.length
     requires owner_count + 1u64 <= reverse_offsets.length
@@ -232,37 +245,21 @@ machine initial_round_specializations_step(
     requires owner_count <= in_worklist.length
     requires owner_index <= owner_count
     requires worklist_length <= worklist.length
+    ensures result.len <= worklist.length
     terminates by owner_count - owner_index
 {
     transition owner_index == owner_count {
-        true -> worklist_length,
+        true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
-            let next_row: StagedDependencyRow = eval_single_owner(owner_index, owner_count, apply_conservative, specs, forwarded_calls, rows);
-            let current_row: StagedDependencyRow = rows[owner_index];
-            match row_equal(current_row, next_row) {
-                true ->
-                    initial_round_specializations_step(
-                        owner_index + 1u64,
-                        owner_count,
-                        apply_conservative,
-                        specs,
-                        forwarded_calls,
-                        reverse_offsets,
-                        reverse_callers,
-                        rows,
-                        in_worklist,
-                        worklist,
-                        worklist_length
-                    ),
-                false -> {
-                    rows[owner_index] = next_row;
-                    let r_start: u64 = reverse_offsets[owner_index] as u64;
-                    let r_end: u64 = reverse_offsets[owner_index + 1u64] as u64;
-                    let next_length: u64 = match r_start <= r_end && r_end <= reverse_callers.length {
-                        true -> enqueue_reverse_callers_step(r_start, r_end, owner_count, reverse_callers, in_worklist, worklist, worklist_length),
-                        false -> worklist_length
-                    };
-                    match next_length <= worklist.length {
+            let spec: StagedOwnerSpec = specs[owner_index];
+            let f_start: u64 = spec.forwarded_start as u64;
+            let f_end: u64 = spec.forwarded_end as u64;
+            match f_start <= f_end && f_end <= forwarded_calls.length {
+                false -> WorklistPushResult { ok: false, len: worklist_length },
+                true -> {
+                    let next_row: StagedDependencyRow = eval_single_owner(owner_index, owner_count, apply_conservative, specs, forwarded_calls, rows);
+                    let current_row: StagedDependencyRow = rows[owner_index];
+                    match row_equal(current_row, next_row) {
                         true ->
                             initial_round_specializations_step(
                                 owner_index + 1u64,
@@ -275,9 +272,44 @@ machine initial_round_specializations_step(
                                 rows,
                                 in_worklist,
                                 worklist,
-                                next_length
+                                worklist_length
                             ),
-                        false -> worklist_length
+                        false -> {
+                            rows[owner_index] = next_row;
+                            let r_start: u64 = reverse_offsets[owner_index] as u64;
+                            let r_end: u64 = reverse_offsets[owner_index + 1u64] as u64;
+                            match r_start <= r_end && r_end <= reverse_callers.length {
+                                false -> WorklistPushResult { ok: false, len: worklist_length },
+                                true -> {
+                                    let pushed: WorklistPushResult = enqueue_reverse_callers_step(
+                                        r_start,
+                                        r_end,
+                                        owner_count,
+                                        reverse_callers,
+                                        in_worklist,
+                                        worklist,
+                                        worklist_length
+                                    );
+                                    match pushed.ok && pushed.len <= worklist.length {
+                                        true ->
+                                            initial_round_specializations_step(
+                                                owner_index + 1u64,
+                                                owner_count,
+                                                apply_conservative,
+                                                specs,
+                                                forwarded_calls,
+                                                reverse_offsets,
+                                                reverse_callers,
+                                                rows,
+                                                in_worklist,
+                                                worklist,
+                                                pushed.len
+                                            ),
+                                        false -> WorklistPushResult { ok: false, len: worklist_length }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -312,52 +344,70 @@ machine specializations_worklist_loop(
             let remaining_length: u64 = worklist_length - 1u64;
             let owner_index: u64 = worklist[remaining_length] as u64;
             match owner_index < owner_count && owner_index + 1u64 < reverse_offsets.length {
-                false ->
-                    specializations_worklist_loop(
-                        budget - 1u64,
-                        remaining_length,
-                        owner_count,
-                        apply_conservative,
-                        specs,
-                        forwarded_calls,
-                        reverse_offsets,
-                        reverse_callers,
-                        rows,
-                        in_worklist,
-                        worklist
-                    ),
+                false -> 1u64,
                 true -> {
                     in_worklist[owner_index] = false;
-                    let next_row: StagedDependencyRow = eval_single_owner(owner_index, owner_count, apply_conservative, specs, forwarded_calls, rows);
-                    let current_row: StagedDependencyRow = rows[owner_index];
-                    let next_length: u64 = match row_equal(current_row, next_row) {
-                        true -> remaining_length,
-                        false -> {
-                            rows[owner_index] = next_row;
-                            let r_start: u64 = reverse_offsets[owner_index] as u64;
-                            let r_end: u64 = reverse_offsets[owner_index + 1u64] as u64;
-                            match r_start <= r_end && r_end <= reverse_callers.length {
-                                true -> enqueue_reverse_callers_step(r_start, r_end, owner_count, reverse_callers, in_worklist, worklist, remaining_length),
-                                false -> remaining_length
+                    let spec: StagedOwnerSpec = specs[owner_index];
+                    let f_start: u64 = spec.forwarded_start as u64;
+                    let f_end: u64 = spec.forwarded_end as u64;
+                    match f_start <= f_end && f_end <= forwarded_calls.length {
+                        false -> 1u64,
+                        true -> {
+                            let next_row: StagedDependencyRow = eval_single_owner(owner_index, owner_count, apply_conservative, specs, forwarded_calls, rows);
+                            let current_row: StagedDependencyRow = rows[owner_index];
+                            match row_equal(current_row, next_row) {
+                                true ->
+                                    specializations_worklist_loop(
+                                        budget - 1u64,
+                                        remaining_length,
+                                        owner_count,
+                                        apply_conservative,
+                                        specs,
+                                        forwarded_calls,
+                                        reverse_offsets,
+                                        reverse_callers,
+                                        rows,
+                                        in_worklist,
+                                        worklist
+                                    ),
+                                false -> {
+                                    rows[owner_index] = next_row;
+                                    let r_start: u64 = reverse_offsets[owner_index] as u64;
+                                    let r_end: u64 = reverse_offsets[owner_index + 1u64] as u64;
+                                    match r_start <= r_end && r_end <= reverse_callers.length {
+                                        false -> 1u64,
+                                        true -> {
+                                            let pushed: WorklistPushResult = enqueue_reverse_callers_step(
+                                                r_start,
+                                                r_end,
+                                                owner_count,
+                                                reverse_callers,
+                                                in_worklist,
+                                                worklist,
+                                                remaining_length
+                                            );
+                                            match pushed.ok && pushed.len <= worklist.length {
+                                                true ->
+                                                    specializations_worklist_loop(
+                                                        budget - 1u64,
+                                                        pushed.len,
+                                                        owner_count,
+                                                        apply_conservative,
+                                                        specs,
+                                                        forwarded_calls,
+                                                        reverse_offsets,
+                                                        reverse_callers,
+                                                        rows,
+                                                        in_worklist,
+                                                        worklist
+                                                    ),
+                                                false -> 1u64
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                    };
-                    match next_length <= worklist.length {
-                        true ->
-                            specializations_worklist_loop(
-                                budget - 1u64,
-                                next_length,
-                                owner_count,
-                                apply_conservative,
-                                specs,
-                                forwarded_calls,
-                                reverse_offsets,
-                                reverse_callers,
-                                rows,
-                                in_worklist,
-                                worklist
-                            ),
-                        false -> remaining_length
                     }
                 }
             }
@@ -385,6 +435,8 @@ machine clear_worklist_flags(
 
 // Mirrors `specializations::propagate_closed`: runs round 1 + reverse-caller
 // CSR worklist for a single phase (`apply_conservative = false` or `true`).
+// Returns `0` on full convergence and non-zero on overflow, budget exhaustion,
+// out-of-bounds indices, or malformed CSR/forwarded-call spans.
 public machine propagate_closed_specializations_worklist(
     owner_count: u64,
     apply_conservative: bool,
@@ -404,7 +456,7 @@ public machine propagate_closed_specializations_worklist(
     requires owner_count <= worklist.length
 {
     _ = clear_worklist_flags(0u64, owner_count, in_worklist);
-    let seeded_length: u64 = initial_round_specializations_step(
+    let seeded: WorklistPushResult = initial_round_specializations_step(
         0u64,
         owner_count,
         apply_conservative,
@@ -418,11 +470,11 @@ public machine propagate_closed_specializations_worklist(
         0u64
     );
     let budget: u64 = (owner_count * 197u64) + 1u64;
-    match seeded_length <= worklist.length {
+    match seeded.ok && seeded.len <= worklist.length {
         true ->
             specializations_worklist_loop(
                 budget,
-                seeded_length,
+                seeded.len,
                 owner_count,
                 apply_conservative,
                 specs,
@@ -433,7 +485,7 @@ public machine propagate_closed_specializations_worklist(
                 in_worklist,
                 worklist
             ),
-        false -> 0u64
+        false -> 1u64
     }
 }
 
