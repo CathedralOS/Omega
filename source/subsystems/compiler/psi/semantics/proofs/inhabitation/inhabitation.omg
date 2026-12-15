@@ -1,0 +1,568 @@
+// Bounded version of the value-domain solver in psi/semantics/src/proofs/inhabitation.rs.
+// A false requirement or an empty owned field can exclude a type or case.
+// Cycles and sums without cases supply no exclusion by themselves.
+
+public const MAX_TYPES: u64 = 64u64;
+public const MAX_CASES: u64 = 128u64;
+public const MAX_EDGES: u64 = 256u64;
+// One-based field positions. A zero-filled head ends the chain.
+public const NO_LINK: u64 = 0u64;
+
+public const INHAB_OK: u32 = 0u32;
+public const INHAB_ERR_UNORDERED: u32 = 1u32;
+public const INHAB_ERR_MISSING_TYPE: u32 = 2u32;
+public const INHAB_ERR_INVALID_CASE: u32 = 3u32;
+public const INHAB_ERR_CAPACITY: u32 = 4u32;
+
+public data TypeContractDesc [copy] {
+    id: u64;
+    is_sum: bool;
+    case_count: u64;
+    requires_false: bool;
+    excluded_case_mask: u64;
+}
+
+public data OwnedFieldEdge [copy] {
+    owner_idx: u64;
+    is_case: bool;
+    case_idx: u64;
+    child_id: u64;
+}
+
+public data SolveResult [copy] {
+    status: u32;
+    offending_id: u64;
+    empty_type_mask: u64;
+}
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
+
+/// Resolve an ID in a strictly increasing sequence of nonzero type IDs.
+/// Row position is a lower bound on its one-based ID. A gap can only
+/// move an ID to an earlier slot. MAX_TYPES denotes a miss.
+public machine find_type_index(
+    types: @[TypeContractDesc],
+    num_types: u64,
+    id: u64
+) -> u64
+    requires num_types <= MAX_TYPES && num_types <= types.length
+    ensures result <= MAX_TYPES
+{
+    transition {
+        num_types == 0u64 || id == 0u64 -> MAX_TYPES,
+        id <= num_types -> {
+            let slot: u64 = id - 1u64;
+            match types[slot].id == id {
+                true -> slot,
+                false -> search_types(types, id, 0u64, slot)
+            }
+        },
+        id < types[0].id || id > types[num_types - 1u64].id -> MAX_TYPES,
+        _ -> search_types(types, id, 0u64, num_types)
+    }
+
+    machine search_types(
+        types: @[TypeContractDesc],
+        target_id: u64,
+        first: u64,
+        end: u64
+    ) -> u64
+        requires first <= end && end <= MAX_TYPES && end <= types.length
+        ensures result <= MAX_TYPES
+        terminates by end - first
+    {
+        transition first == end {
+            true -> MAX_TYPES,
+            false -> {
+                let middle: u64 = first + (end - first) / 2u64;
+                let middle_id: u64 = types[middle].id;
+                transition {
+                    middle_id == target_id -> middle,
+                    end - (middle + 1u64) >= end - first || middle - first >= end - first -> MAX_TYPES,
+                    middle_id < target_id -> search_types(types, target_id, middle + 1u64, end),
+                    _ -> search_types(types, target_id, first, middle)
+                }
+            }
+        }
+    }
+}
+
+// The bounded tables have 64 types, 128 cases and 256 fields. Only
+// one-based field handles need more than a byte.
+data Propagation {
+    type_empty: [bool; 64];
+    cases_left: [u8; 64];
+    queue: [u8; 64];
+    first_link: [u16; 64];
+    previous_link: [u16; 256];
+}
+
+/// Check every type and edge before writing the caller's output.
+/// The active cases are packed in declaration order. A whole-type proof
+/// covers every case in its range. An error leaves the output unchanged.
+public machine solve_inhabitation(
+    types: @[TypeContractDesc],
+    num_types: u64,
+    edges: @[OwnedFieldEdge],
+    num_edges: u64,
+    out_case_empty: @mutable [bool]
+) -> SolveResult
+    requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && out_case_empty.length == MAX_CASES
+{
+    mutable first_case: [u8; 65];
+    let id_check: SolveResult = index_cases(types, num_types, @mutable first_case[..], 0u64, 0u64, 0u64);
+    match id_check.status != INHAB_OK {
+        true -> id_check,
+        _ -> {
+            let edge_check: SolveResult = check_edges(types, num_types, edges, num_edges, 0u64);
+            match edge_check.status != INHAB_OK {
+                true -> edge_check,
+                _ -> run_solver(types, num_types, edges, num_edges, @first_case[..], out_case_empty)
+            }
+        }
+    }
+
+    machine index_cases(
+        types: @[TypeContractDesc],
+        num_types: u64,
+        first_case: @mutable [u8],
+        index: u64,
+        previous_id: u64,
+        cursor: u64
+    ) -> SolveResult
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires first_case.length == MAX_TYPES + 1u64
+        requires index <= num_types && cursor <= MAX_CASES
+        terminates by num_types - index
+    {
+        first_case[index] = cursor as u8;
+        transition index == num_types {
+            true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
+            false -> {
+                let row: TypeContractDesc = types[index];
+                let count: u64 = match row.is_sum {
+                    true -> row.case_count,
+                    false -> 0u64
+                };
+                transition {
+                    row.id <= previous_id -> SolveResult {
+                            status: INHAB_ERR_UNORDERED,
+                            offending_id: row.id,
+                            empty_type_mask: 0u64
+                        },
+                    count > MAX_CASES - cursor -> SolveResult {
+                            status: INHAB_ERR_CAPACITY,
+                            offending_id: row.id,
+                            empty_type_mask: 0u64
+                        },
+                    _ -> index_cases(types, num_types, first_case, index + 1u64, row.id, cursor + count)
+                }
+            }
+        }
+    }
+
+    machine check_edges(
+        types: @[TypeContractDesc],
+        num_types: u64,
+        edges: @[OwnedFieldEdge],
+        num_edges: u64,
+        edge_index: u64
+    ) -> SolveResult
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires num_edges <= MAX_EDGES && num_edges <= edges.length && edge_index <= num_edges
+        terminates by num_edges - edge_index
+    {
+        transition edge_index == num_edges {
+            true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
+            false -> {
+                let edge: OwnedFieldEdge = edges[edge_index];
+                transition {
+                    edge.owner_idx >= num_types -> SolveResult {
+                            status: INHAB_ERR_MISSING_TYPE,
+                            offending_id: edge.owner_idx,
+                            empty_type_mask: 0u64
+                        },
+                    _ -> {
+                        let owner: TypeContractDesc = types[edge.owner_idx];
+                        transition {
+                            edge.is_case && (!owner.is_sum || edge.case_idx >= owner.case_count) ->
+                                SolveResult {
+                                    status: INHAB_ERR_INVALID_CASE,
+                                    offending_id: owner.id,
+                                    empty_type_mask: 0u64
+                                },
+                            find_type_index(types, num_types, edge.child_id) >= num_types ->
+                                SolveResult {
+                                    status: INHAB_ERR_MISSING_TYPE,
+                                    offending_id: edge.child_id,
+                                    empty_type_mask: 0u64
+                                },
+                            _ -> check_edges(types, num_types, edges, num_edges, edge_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_solver(
+        types: @[TypeContractDesc],
+        num_types: u64,
+        edges: @[OwnedFieldEdge],
+        num_edges: u64,
+        first_case: @[u8],
+        case_empty: @mutable [bool]
+    ) -> SolveResult
+        requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && case_empty.length == MAX_CASES
+        requires first_case.length == MAX_TYPES + 1u64
+    {
+        mutable propagation: Propagation;
+        init_types(types, num_types, @mutable propagation, first_case, case_empty, 0u64);
+        let wired_length: u64 = wire_edges(types, num_types, edges, num_edges, @mutable propagation, first_case, case_empty, 0u64, 0u64);
+        let _: u64 = drain_queue(edges, first_case, @mutable propagation, case_empty, 0u64, wired_length);
+        let mask: u64 = publish_exclusions(@propagation, first_case, case_empty, num_types, 0u64, 0u64);
+        SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: mask }
+    }
+
+    machine exclude_type(
+        type_index: u64,
+        propagation: @mutable Propagation,
+        queue_length: u64
+    ) -> u64
+        requires queue_length <= MAX_TYPES
+        ensures result <= MAX_TYPES
+    {
+        transition {
+            type_index >= MAX_TYPES -> queue_length,
+            propagation.type_empty[type_index] -> queue_length,
+            _ -> {
+                propagation.type_empty[type_index] = true;
+                // Fields wired after this point see the proof directly.
+                // The queue only needs children with waiting dependents.
+                match (propagation.first_link[type_index] as u64) != NO_LINK && queue_length < MAX_TYPES {
+                    true -> {
+                        propagation.queue[queue_length] = type_index as u8;
+                        queue_length + 1u64
+                    },
+                    false -> queue_length
+                }
+            }
+        }
+    }
+
+    machine notify_case(
+        owner: u64,
+        case_index: u64,
+        propagation: @mutable Propagation,
+        case_empty: @mutable [bool],
+        queue_length: u64
+    ) -> u64
+        requires case_empty.length == MAX_CASES
+        requires queue_length <= MAX_TYPES
+        ensures result <= MAX_TYPES
+    {
+        transition {
+            owner >= MAX_TYPES || case_index >= MAX_CASES -> queue_length,
+            case_empty[case_index] -> queue_length,
+            _ -> {
+                case_empty[case_index] = true;
+                transition {
+                    propagation.cases_left[owner] == 0u8 -> queue_length,
+                    _ -> {
+                        let remaining: u8 = propagation.cases_left[owner] - 1u8;
+                        propagation.cases_left[owner] = remaining;
+                        match remaining == 0u8 {
+                            true -> exclude_type(owner, propagation, queue_length),
+                            false -> queue_length
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Apply one bit per declared case. After the mask runs out every
+    // remaining case is live unless a field later proves it empty.
+    machine initialize_cases(
+        case_empty: @mutable [bool],
+        first: u64,
+        end: u64,
+        mask: u64,
+        remaining: u64
+    ) -> u64
+        requires first <= end && end <= case_empty.length
+        ensures result <= remaining
+        terminates by end - first
+    {
+        transition first == end {
+            true -> remaining,
+            false -> {
+                let excluded: bool = (mask & 1u64) != 0u64;
+                case_empty[first] = excluded;
+                let next: u64 = match excluded && remaining != 0u64 {
+                    true -> remaining - 1u64,
+                    false -> remaining
+                };
+                initialize_cases(case_empty, first + 1u64, end, mask >> 1u64, next)
+            }
+        }
+    }
+
+    machine init_types(
+        types: @[TypeContractDesc],
+        num_types: u64,
+        propagation: @mutable Propagation,
+        first_case: @[u8],
+        case_empty: @mutable [bool],
+        index: u64
+    )
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires first_case.length == MAX_TYPES + 1u64
+        requires case_empty.length == MAX_CASES
+        requires index <= num_types
+        terminates by num_types - index
+    {
+        transition index < num_types {
+            true -> {
+                let row: TypeContractDesc = types[index];
+                let first: u64 = first_case[index] as u64;
+                let end: u64 = first_case[index + 1u64] as u64;
+                propagation.type_empty[index] = row.requires_false;
+                match !row.requires_false && first < end && end <= MAX_CASES {
+                    true -> {
+                        let remaining: u64 = initialize_cases(case_empty, first, end, row.excluded_case_mask, end - first);
+                        propagation.cases_left[index] = remaining as u8;
+                        propagation.type_empty[index] = remaining == 0u64;
+                    },
+                    false -> {}
+                };
+                init_types(types, num_types, propagation, first_case, case_empty, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine case_slot(
+        edge: OwnedFieldEdge,
+        first_case: @[u8]
+    ) -> u64
+        requires edge.owner_idx < MAX_TYPES && first_case.length == MAX_TYPES + 1u64
+        ensures result <= MAX_CASES
+    {
+        let first: u64 = first_case[edge.owner_idx] as u64;
+        let end: u64 = first_case[edge.owner_idx + 1u64] as u64;
+        match edge.case_idx < MAX_CASES && first + edge.case_idx < end && first + edge.case_idx < MAX_CASES {
+            true -> first + edge.case_idx,
+            false -> MAX_CASES
+        }
+    }
+
+    // A reverse link names the original field edge, including its case.
+    machine notify_edge(
+        edge: OwnedFieldEdge,
+        first_case: @[u8],
+        propagation: @mutable Propagation,
+        case_empty: @mutable [bool],
+        queue_length: u64
+    ) -> u64
+        requires first_case.length == MAX_TYPES + 1u64
+        requires case_empty.length == MAX_CASES
+        requires queue_length <= MAX_TYPES
+        ensures result <= MAX_TYPES
+    {
+        transition {
+            edge.owner_idx >= MAX_TYPES -> queue_length,
+            propagation.type_empty[edge.owner_idx] -> queue_length,
+            !edge.is_case -> exclude_type(edge.owner_idx, propagation, queue_length),
+            _ -> notify_case(edge.owner_idx, case_slot(edge, first_case), propagation, case_empty, queue_length)
+        }
+    }
+
+    machine wire_edge(
+        types: @[TypeContractDesc],
+        num_types: u64,
+        edges: @[OwnedFieldEdge],
+        num_edges: u64,
+        propagation: @mutable Propagation,
+        first_case: @[u8],
+        case_empty: @mutable [bool],
+        edge_index: u64,
+        queue_length: u64
+    ) -> u64
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires num_edges <= MAX_EDGES && num_edges <= edges.length
+        requires first_case.length == MAX_TYPES + 1u64
+        requires case_empty.length == MAX_CASES
+        requires queue_length <= MAX_TYPES
+        requires edge_index < num_edges
+        ensures result <= MAX_TYPES
+    {
+        let edge: OwnedFieldEdge = edges[edge_index];
+        // Validation already checked every child. Resolve it again only
+        // when its exclusion can still change the owner or its case.
+        let pending: bool = match {
+            edge.owner_idx >= MAX_TYPES -> false,
+            propagation.type_empty[edge.owner_idx] -> false,
+            !edge.is_case -> true,
+            _ -> {
+                let slot: u64 = case_slot(edge, first_case);
+                slot < MAX_CASES && !case_empty[slot]
+            }
+        };
+        let child: u64 = match pending {
+            true -> find_type_index(types, num_types, edge.child_id),
+            false -> MAX_TYPES
+        };
+        transition {
+            child >= MAX_TYPES -> queue_length,
+            propagation.type_empty[child] -> notify_edge(edge, first_case, propagation, case_empty, queue_length),
+            _ -> {
+                propagation.previous_link[edge_index] = propagation.first_link[child];
+                propagation.first_link[child] = (edge_index + 1u64) as u16;
+                queue_length
+            }
+        }
+    }
+
+    machine wire_edges(
+        types: @[TypeContractDesc],
+        num_types: u64,
+        edges: @[OwnedFieldEdge],
+        num_edges: u64,
+        propagation: @mutable Propagation,
+        first_case: @[u8],
+        case_empty: @mutable [bool],
+        edge_index: u64,
+        queue_length: u64
+    ) -> u64
+        requires num_types <= MAX_TYPES && num_types <= types.length
+        requires num_edges <= MAX_EDGES && num_edges <= edges.length
+        requires first_case.length == MAX_TYPES + 1u64
+        requires case_empty.length == MAX_CASES
+        requires queue_length <= MAX_TYPES
+        requires edge_index <= num_edges
+        ensures result <= MAX_TYPES
+        terminates by num_edges - edge_index
+    {
+        transition edge_index == num_edges {
+            true -> queue_length,
+            false -> {
+                let next_length: u64 = wire_edge(types, num_types, edges, num_edges, propagation, first_case, case_empty, edge_index, queue_length);
+                wire_edges(types, num_types, edges, num_edges, propagation, first_case, case_empty, edge_index + 1u64, next_length)
+            }
+        }
+    }
+
+    machine walk_links(
+        link: u64,
+        edges: @[OwnedFieldEdge],
+        first_case: @[u8],
+        propagation: @mutable Propagation,
+        case_empty: @mutable [bool],
+        queue_length: u64
+    ) -> u64
+        requires first_case.length == MAX_TYPES + 1u64
+        requires case_empty.length == MAX_CASES
+        requires queue_length <= MAX_TYPES
+        ensures result <= MAX_TYPES
+        terminates by link
+    {
+        transition link == NO_LINK || link > MAX_EDGES || link > edges.length {
+            true -> queue_length,
+            false -> {
+                let edge_index: u64 = link - 1u64;
+                let previous: u64 = propagation.previous_link[edge_index] as u64;
+                let next_length: u64 = notify_edge(edges[edge_index], first_case, propagation, case_empty, queue_length);
+                match previous != NO_LINK && previous < link {
+                    true -> walk_links(previous, edges, first_case, propagation, case_empty, next_length),
+                    false -> next_length
+                }
+            }
+        }
+    }
+
+    machine drain_queue(
+        edges: @[OwnedFieldEdge],
+        first_case: @[u8],
+        propagation: @mutable Propagation,
+        case_empty: @mutable [bool],
+        cursor: u64,
+        queue_length: u64
+    ) -> u64
+        requires first_case.length == MAX_TYPES + 1u64
+        requires case_empty.length == MAX_CASES
+        requires queue_length <= MAX_TYPES
+        requires cursor <= MAX_TYPES
+        terminates by MAX_TYPES - cursor
+    {
+        transition cursor < queue_length {
+            true -> {
+                let child: u64 = propagation.queue[cursor] as u64;
+                let next_length: u64 = match child < MAX_TYPES {
+                    true -> walk_links(propagation.first_link[child] as u64, edges, first_case, propagation, case_empty, queue_length),
+                    false -> queue_length
+                };
+                drain_queue(edges, first_case, propagation, case_empty, cursor + 1u64, next_length)
+            },
+            false -> queue_length
+        }
+    }
+
+    // A proof about the whole owner covers every declared case, including
+    // owners excluded before their payload dependencies were visited.
+    machine mark_empty_cases(
+        case_empty: @mutable [bool],
+        first: u64,
+        end: u64
+    )
+        requires first <= end && end <= case_empty.length
+        terminates by end - first
+    {
+        transition first < end {
+            true -> {
+                case_empty[first] = true;
+                mark_empty_cases(case_empty, first + 1u64, end)
+            },
+            false -> {}
+        }
+    }
+
+    machine publish_exclusions(
+        propagation: @Propagation,
+        first_case: @[u8],
+        case_empty: @mutable [bool],
+        num_types: u64,
+        index: u64,
+        mask: u64
+    ) -> u64
+        requires num_types <= MAX_TYPES && index <= num_types
+        requires first_case.length == MAX_TYPES + 1u64
+        terminates by num_types - index
+    {
+        transition index == num_types {
+            true -> mask,
+            false -> {
+                let next_mask: u64 = match propagation.type_empty[index] {
+                    true -> {
+                        let first: u64 = first_case[index] as u64;
+                        let end: u64 = first_case[index + 1u64] as u64;
+                        match first < end && end <= case_empty.length {
+                            true -> mark_empty_cases(case_empty, first, end),
+                            false -> {}
+                        };
+                        mask | bit_u64(index)
+                    },
+                    false -> mask
+                };
+                publish_exclusions(propagation, first_case, case_empty, num_types, index + 1u64, next_mask)
+            }
+        }
+    }
+}

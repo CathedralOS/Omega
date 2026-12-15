@@ -11,7 +11,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/default-integer-layouts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/module-analyses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/supply/module-analyses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/declaration-encoding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "access/capabilities" }));

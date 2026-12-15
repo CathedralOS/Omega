@@ -25,8 +25,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../interfaces/service-contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types/qualifications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types/values" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/control-graph" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access-lifecycles" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access-referent" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/execution/control-graph" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access/access-lifecycles" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access/access-referent" }));
     _ = builder.tests.group::<|verify_test|::PsiVerifyTests::run, |verify_test|::with_verify_test_buffers>();
 }

@@ -278,9 +278,9 @@ impl Packages<'_> {
             // Canonical Psi semantics verifiers compose leaf subpackages under compiler/psi/semantics
             // without pulling back the enclosing psi/semantics umbrella.
             Some(
-                "source/subsystems/compiler/psi/semantics/callables_packages_and_content_verifier"
-                | "source/subsystems/compiler/psi/semantics/dataflow_and_cells_verifier"
-                | "source/subsystems/compiler/psi/semantics/ownership_and_sync_verifier",
+                "source/subsystems/compiler/psi/semantics/verifiers/callables-packages-and-content-verifier"
+                | "source/subsystems/compiler/psi/semantics/verifiers/dataflow-and-cells-verifier"
+                | "source/subsystems/compiler/psi/semantics/verifiers/ownership-and-sync-verifier",
             ) => {
                 dependency != "source/subsystems/compiler/psi/semantics"
                     && under(dependency, &["source/subsystems/compiler/psi/semantics"])
@@ -352,7 +352,7 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
     ),
     (
         "source/subsystems/compiler/psi/artifact/wire",
-        "source/subsystems/compiler/psi/semantics/control-graph",
+        "source/subsystems/compiler/psi/semantics/execution/control-graph",
     ),
     (
         "source/subsystems/compiler/source-to-psi/driver/parse_source_batch",
