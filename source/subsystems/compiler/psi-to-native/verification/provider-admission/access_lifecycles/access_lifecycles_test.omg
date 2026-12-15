@@ -140,6 +140,15 @@ public machine test_require_image_contract()
     require_true(|al|::require_image_contract(@schemas, 4, @view_plan).status == |al|::STATUS_ERR_VIEW_CONTENT_INVALID);
     view_plan.view_content_valid = true;
     require_true(|al|::require_image_contract(@schemas, 4, @view_plan).status == |al|::STATUS_OK);
+
+    // Unknown schema shape_kind and unknown operation_kind fail closed.
+    mutable bad_shape_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
+    bad_shape_schemas[3].shape_kind = 99;
+    require_true(|al|::require_image_contract(@bad_shape_schemas, 4, @plan).status == |al|::STATUS_ERR_SCHEMA_ABSENT);
+
+    mutable bad_op_plan: |al|::AccessLifecyclePlanRow = plan;
+    bad_op_plan.operation_kind = 99;
+    require_true(|al|::require_image_contract(@schemas, 4, @bad_op_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
 }
 
 public machine test_selected_profile_call()
@@ -251,6 +260,11 @@ public machine test_profile_binding_and_traces()
 
     require_true(|al|::bind_profile(@input) == |al|::STATUS_OK);
 
+    // Unknown lifecycle operation_kind fails closed in bind_profile.
+    mutable bad_op_input: |al|::ProfileBindingInput = input;
+    bad_op_input.plan.operation_kind = 99;
+    require_true(|al|::bind_profile(@bad_op_input) == |al|::STATUS_ERR_CONTRACT_REFUSED);
+
     // Storage changed since move is refused.
     mutable changed_move: |al|::ProfileBindingInput = input;
     changed_move.move_steps[0].unchanged_since_move = false;
@@ -309,7 +323,13 @@ public machine test_settle_native_lifecycles()
 
     // Missing installation refused.
     let no_install: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans, 1, @schemas, 1, @sites, 2, false);
-    require_true(no_install.status == |al|::STATUS_ERR_NO_INSTALLATION);
+    require_true(no_install.status == |al|::STATUS_ERR_NO_INSTALLATION && no_install.settlement_count == 0);
+
+    // Failure on second site clears partial settlements.
+    mutable failing_sites: [|al|::LifecycleCallSiteRow; 16] = sites;
+    failing_sites[1].profile_binding_ok = false;
+    let partial_fail: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans, 1, @schemas, 1, @failing_sites, 2, true);
+    require_true(partial_fail.status == |al|::STATUS_ERR_EXTENT_MISMATCH && partial_fail.settlement_count == 0);
 }
 
 public machine test_settle_empty_releases()
@@ -347,11 +367,17 @@ public machine test_settle_empty_releases()
     require_true(settled.settlements[0].boundary_id == 10 && settled.settlements[0].mechanism_kind == |al|::CHECKED_EXECUTION_EMPTY_RUN_RELEASE);
     require_true(settled.settlements[1].boundary_id == 30 && settled.settlements[1].mechanism_kind == |al|::CHECKED_EXECUTION_ZEROED_RUN);
 
-    // Missing Terminal declaration refuses.
+    // Missing Terminal declaration refuses and clears partial settlements.
     mutable missing_decl: [|al|::EmptyReleaseBoundaryRow; 16] = boundaries;
     missing_decl[2].declared = false;
     let refused: |al|::EmptyReleaseSettlementResult = |al|::settle_empty_releases(@reached, 4, @missing_decl, 3);
-    require_true(refused.status == |al|::STATUS_ERR_BOUNDARY_ABSENT && refused.error_boundary_id == 30);
+    require_true(refused.status == |al|::STATUS_ERR_BOUNDARY_ABSENT && refused.error_boundary_id == 30 && refused.settlement_count == 0);
+
+    // Unknown execution kind refuses with zeroed settlement_count.
+    mutable bad_exec: [|al|::EmptyReleaseBoundaryRow; 16] = boundaries;
+    bad_exec[2].execution_kind = 99;
+    let bad_exec_res: |al|::EmptyReleaseSettlementResult = |al|::settle_empty_releases(@reached, 4, @bad_exec, 3);
+    require_true(bad_exec_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && bad_exec_res.error_boundary_id == 30 && bad_exec_res.settlement_count == 0);
 }
 
 public machine test_settle_native_accessors()
@@ -396,7 +422,14 @@ public machine test_settle_native_accessors()
     mutable unstable: [|al|::GeneratedAccessorRow; 16] = accessors;
     unstable[1].uses_stable_observation = false;
     let refused: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@unstable, 2, @already_settled, 1, @reached, 3);
-    require_true(refused.status == |al|::STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY && refused.error_boundary_id == 200);
+    require_true(refused.status == |al|::STATUS_ERR_ACCESSOR_UNSTABLE_CUSTODY && refused.error_boundary_id == 200 && refused.settlement_count == 0);
+
+    // Unknown accessor_kind refuses and clears partial settlements when first candidate succeeded.
+    mutable bad_kind: [|al|::GeneratedAccessorRow; 16] = accessors;
+    bad_kind[1].accessor_kind = 99;
+    let empty_settled: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let bad_kind_res: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@bad_kind, 2, @empty_settled, 0, @reached, 3);
+    require_true(bad_kind_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && bad_kind_res.error_boundary_id == 200 && bad_kind_res.settlement_count == 0);
 
     // All accessors already settled takes fast path.
     mutable both_settled: [u64; 16];

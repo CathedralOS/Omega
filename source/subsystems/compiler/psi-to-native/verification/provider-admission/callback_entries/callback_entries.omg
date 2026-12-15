@@ -228,6 +228,12 @@ public machine project_native_callback_arguments(
         _ -> {
             mutable seen_placements: [bool; 32];
             step(applications, application_count, placements, placement_count, occurrences, occurrence_count, @mutable seen_placements, 0, @mutable out);
+            match out.status != STATUS_OK {
+                true -> {
+                    out.count = 0;
+                },
+                _ -> {}
+            };
             out
         }
     }
@@ -341,6 +347,7 @@ public machine prepare_callback_entries(
             };
             transition !bodies_ok {
                 true -> {
+                    idx.machine_order_count = 0;
                     idx.status = STATUS_DUPLICATE_BODY_ID;
                     idx
                 },
@@ -359,6 +366,8 @@ public machine prepare_callback_entries(
                             idx.occurrence_order_count = oc;
                             match oc > 1 && occurrences_have_dup(ctx, @idx.occurrence_order, oc, 1) {
                                 true -> {
+                                    idx.machine_order_count = 0;
+                                    idx.occurrence_order_count = 0;
                                     idx.status = STATUS_DUPLICATE_PLACEMENT;
                                     idx
                                 },
@@ -366,6 +375,8 @@ public machine prepare_callback_entries(
                                     let apps_unique: bool = check_applications_unique(ctx, @idx.occurrence_order, oc);
                                     match !apps_unique {
                                         true -> {
+                                            idx.machine_order_count = 0;
+                                            idx.occurrence_order_count = 0;
                                             idx.status = STATUS_DUPLICATE_APPLICATION;
                                             idx
                                         },
@@ -378,6 +389,9 @@ public machine prepare_callback_entries(
                                             idx.calling_order_count = cc;
                                             match cc > 1 && calling_have_dup(ctx, @idx.calling_order, cc, 1) {
                                                 true -> {
+                                                    idx.machine_order_count = 0;
+                                                    idx.occurrence_order_count = 0;
+                                                    idx.calling_order_count = 0;
                                                     idx.status = STATUS_DUPLICATE_CALLING;
                                                     idx
                                                 },
@@ -866,20 +880,22 @@ machine find_occurrence_slot(
 ) -> u64
     ensures result <= MAX_OCCURRENCES
 {
-    let oc: u64 = match index.occurrence_order_count > MAX_OCCURRENCES {
+    match index.occurrence_order_count > MAX_OCCURRENCES || ctx.occurrence_count > MAX_OCCURRENCES {
         true -> MAX_OCCURRENCES,
-        _ -> index.occurrence_order_count
-    };
-    let pos: u64 = pp(ctx, index, 0, oc, placement_index);
-    match pos < oc {
-        true -> {
-            let slot: u64 = index.occurrence_order[pos];
-            match slot < MAX_OCCURRENCES && ctx.occurrences[slot].placement_index == placement_index {
-                true -> slot,
+        _ -> {
+            let oc: u64 = index.occurrence_order_count;
+            let pos: u64 = pp(ctx, index, 0, oc, placement_index);
+            match pos < oc {
+                true -> {
+                    let slot: u64 = index.occurrence_order[pos];
+                    match slot < ctx.occurrence_count && ctx.occurrences[slot].placement_index == placement_index {
+                        true -> slot,
+                        _ -> MAX_OCCURRENCES
+                    }
+                },
                 _ -> MAX_OCCURRENCES
             }
-        },
-        _ -> MAX_OCCURRENCES
+        }
     }
 
     machine pp(
@@ -919,20 +935,22 @@ machine find_machine_slot(
 ) -> u64
     ensures result <= MAX_MACHINES
 {
-    let mc: u64 = match index.machine_order_count > MAX_MACHINES {
+    match index.machine_order_count > MAX_MACHINES || ctx.machine_count > MAX_MACHINES {
         true -> MAX_MACHINES,
-        _ -> index.machine_order_count
-    };
-    let pos: u64 = pp(ctx, index, 0, mc, machine_id);
-    match pos < mc {
-        true -> {
-            let slot: u64 = index.machine_order[pos];
-            match slot < MAX_MACHINES && ctx.machines[slot].machine_id == machine_id {
-                true -> slot,
+        _ -> {
+            let mc: u64 = index.machine_order_count;
+            let pos: u64 = pp(ctx, index, 0, mc, machine_id);
+            match pos < mc {
+                true -> {
+                    let slot: u64 = index.machine_order[pos];
+                    match slot < ctx.machine_count && ctx.machines[slot].machine_id == machine_id {
+                        true -> slot,
+                        _ -> MAX_MACHINES
+                    }
+                },
                 _ -> MAX_MACHINES
             }
-        },
-        _ -> MAX_MACHINES
+        }
     }
 
     machine pp(
@@ -971,14 +989,16 @@ machine find_boundary_abi(
 ) -> BoundaryAbiLookup {
     match ctx.boundary_abi_count > 32 {
         true -> BoundaryAbiLookup { found: false, abi_id: 0 },
-        _ -> scan(ctx, ctx.boundary_abi_count, boundary_id, 0)
+        _ -> scan(ctx, ctx.boundary_abi_count, boundary_id, 0, false, 0)
     }
 
     machine scan(
         ctx: @AdmissionContext,
         bc: u64,
         boundary_id: u64,
-        i: u64
+        i: u64,
+        found: bool,
+        abi_id: u64
     ) -> BoundaryAbiLookup
         requires bc <= 32, i <= bc
         terminates by bc - i
@@ -986,10 +1006,14 @@ machine find_boundary_abi(
         transition i < bc {
             true ->
                 match ctx.boundary_abis[i].boundary_id == boundary_id {
-                    true -> BoundaryAbiLookup { found: true, abi_id: ctx.boundary_abis[i].abi_id },
-                    _ -> scan(ctx, bc, boundary_id, i + 1)
+                    true ->
+                        match found {
+                            true -> BoundaryAbiLookup { found: false, abi_id: 0 },
+                            _ -> scan(ctx, bc, boundary_id, i + 1, true, ctx.boundary_abis[i].abi_id)
+                        },
+                    _ -> scan(ctx, bc, boundary_id, i + 1, found, abi_id)
                 },
-            _ -> BoundaryAbiLookup { found: false, abi_id: 0 }
+            _ -> BoundaryAbiLookup { found: found, abi_id: abi_id }
         }
     }
 }
@@ -1002,24 +1026,26 @@ machine find_calling_slot(
 ) -> u64
     ensures result <= MAX_CALLING
 {
-    let cc: u64 = match index.calling_order_count > MAX_CALLING {
+    match index.calling_order_count > MAX_CALLING || ctx.calling_count > MAX_CALLING {
         true -> MAX_CALLING,
-        _ -> index.calling_order_count
-    };
-    mutable needle: InstalledCalling;
-    needle.abi_id = abi_id;
-    needle.has_owner = true;
-    needle.owner_id = owner_id;
-    let pos: u64 = pp(ctx, index, 0, cc, needle);
-    match pos < cc {
-        true -> {
-            let slot: u64 = index.calling_order[pos];
-            match slot < MAX_CALLING && calling_key_eq(ctx.calling[slot], needle) {
-                true -> slot,
+        _ -> {
+            let cc: u64 = index.calling_order_count;
+            mutable needle: InstalledCalling;
+            needle.abi_id = abi_id;
+            needle.has_owner = true;
+            needle.owner_id = owner_id;
+            let pos: u64 = pp(ctx, index, 0, cc, needle);
+            match pos < cc {
+                true -> {
+                    let slot: u64 = index.calling_order[pos];
+                    match slot < ctx.calling_count && calling_key_eq(ctx.calling[slot], needle) {
+                        true -> slot,
+                        _ -> MAX_CALLING
+                    }
+                },
                 _ -> MAX_CALLING
             }
-        },
-        _ -> MAX_CALLING
+        }
     }
 
     machine pp(
@@ -1087,13 +1113,22 @@ public machine admit_callback_entries(
             out
         },
         _ ->
-            match ctx.application_count > MAX_APPLICATIONS || ctx.boundary_abi_count > 32 {
+            match ctx.machine_count > MAX_MACHINES || ctx.occurrence_count > MAX_OCCURRENCES || ctx.calling_count > MAX_CALLING || ctx.application_count > MAX_APPLICATIONS
+                    || ctx.boundary_abi_count > 32 || index.machine_order_count > MAX_MACHINES || index.occurrence_order_count > MAX_OCCURRENCES
+                    || index.calling_order_count > MAX_CALLING {
                 true -> {
                     out.status = STATUS_CAPACITY_EXCEEDED;
                     out
                 },
                 _ -> {
-                    step(ctx, index, proposals, proposal_count, 0, @mutable out);
+                    mutable seen_occ_slots: [bool; 32];
+                    step(ctx, index, proposals, proposal_count, @mutable seen_occ_slots, 0, @mutable out);
+                    match out.status != STATUS_OK {
+                        true -> {
+                            out.count = 0;
+                        },
+                        _ -> {}
+                    };
                     out
                 }
             }
@@ -1104,6 +1139,7 @@ public machine admit_callback_entries(
         index: @PreparedEntriesIndex,
         proposals: @[ProjectedCallbackArgument; 32],
         proposal_count: u64,
+        seen_occ_slots: @mutable [bool; 32],
         i: u64,
         out: @mutable AdmissionResult
     )
@@ -1118,33 +1154,41 @@ public machine admit_callback_entries(
                     true -> {
                         out.status = STATUS_ABSENT_OCCURRENCE;
                     },
-                    _ -> {
-                        let occ: CallbackOccurrence = ctx.occurrences[occ_slot];
-                        match occ.terminal_operation != prop.terminal_operation || occ.callback_thunk_id != prop.callback_function {
+                    _ ->
+                        match seen_occ_slots[occ_slot] {
                             true -> {
-                                out.status = STATUS_OCCURRENCE_DRIFT;
+                                out.status = STATUS_DUPLICATE_PLACEMENT;
                             },
                             _ -> {
-                                let ac: u64 = ctx.application_count;
-                                match occ.application_index >= ac {
+                                seen_occ_slots[occ_slot] = true;
+                                let occ: CallbackOccurrence = ctx.occurrences[occ_slot];
+                                match occ.terminal_operation != prop.terminal_operation || occ.callback_thunk_id != prop.callback_function {
                                     true -> {
-                                        out.status = STATUS_ABSENT_APPLICATION;
+                                        out.status = STATUS_OCCURRENCE_DRIFT;
                                     },
                                     _ -> {
-                                        let cb: CallbackApplication = ctx.applications[occ.application_index];
-                                        match prop.registrar_machine != cb.registrar_machine {
+                                        let ac: u64 = ctx.application_count;
+                                        match occ.application_index >= ac {
                                             true -> {
-                                                out.status = STATUS_REGISTRAR_MACHINE_DRIFT;
+                                                out.status = STATUS_ABSENT_APPLICATION;
                                             },
                                             _ -> {
-                                                let st: u8 = admit_one(ctx, index, cb, occ, @mutable out.entries[i]);
-                                                match st != STATUS_OK {
+                                                let cb: CallbackApplication = ctx.applications[occ.application_index];
+                                                match prop.registrar_machine != cb.registrar_machine {
                                                     true -> {
-                                                        out.status = st;
+                                                        out.status = STATUS_REGISTRAR_MACHINE_DRIFT;
                                                     },
                                                     _ -> {
-                                                        out.count = i + 1;
-                                                        step(ctx, index, proposals, proposal_count, i + 1, out)
+                                                        let st: u8 = admit_one(ctx, index, cb, occ, @mutable out.entries[i]);
+                                                        match st != STATUS_OK {
+                                                            true -> {
+                                                                out.status = st;
+                                                            },
+                                                            _ -> {
+                                                                out.count = i + 1;
+                                                                step(ctx, index, proposals, proposal_count, seen_occ_slots, i + 1, out)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1153,7 +1197,6 @@ public machine admit_callback_entries(
                                 }
                             }
                         }
-                    }
                 }
             },
             _ -> {
