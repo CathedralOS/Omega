@@ -69,11 +69,19 @@ public data MemoryAccessEntry [copy] {
     place_id: u32;
 }
 
+public data PtrEscapeMasks [copy] {
+    escaped_locals_mask: u64;
+    escaped_incoming_mask: u64;
+    escaped_owned_places_mask: u64;
+    has_untrackable_escape: bool;
+}
+
 public data PtrOriginSummary [copy] {
     origins: [PtrOrigin; 32];
     escaped_locals_mask: u64;
     escaped_incoming_mask: u64;
     escaped_owned_places_mask: u64;
+    has_untrackable_escape: bool;
 }
 
 public data LoopWriteSummary [copy] {
@@ -94,17 +102,44 @@ machine bit_if_small(
     }
 }
 
+machine is_single_def_vreg(
+    vreg: u64,
+    multi_def_mask: u64
+) -> bool {
+    match vreg < 64u64 {
+        true -> (multi_def_mask & |licm|::bit_u64(vreg)) == 0u64,
+        false -> false
+    }
+}
+
 // =========================================================================
 // RPO backedge DAG fast-path (`has_rpo_backedge_in_cfg`)
 // =========================================================================
 
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= buf.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            buf[idx] = false;
+            clear_bool_prefix(buf, idx + 1u64, count)
+        }
+    }
+}
+
 machine next_unvisited_succ(
     succ_mask: u64,
     num_blocks: u64,
-    visited: @[bool; 16],
+    visited: @[bool],
     cursor: u64
 ) -> u64
-    requires num_blocks <= MAX_CFG_BLOCKS && cursor <= num_blocks
+    requires num_blocks <= 64u64 && num_blocks <= visited.length && cursor <= num_blocks
     terminates by num_blocks - cursor
 {
     transition cursor < num_blocks {
@@ -114,81 +149,102 @@ machine next_unvisited_succ(
                 false -> next_unvisited_succ(succ_mask, num_blocks, visited, cursor + 1u64)
             }
         },
-        _ -> MAX_CFG_BLOCKS
+        _ -> num_blocks
     }
 }
 
+data DfsPostorderResult [copy] {
+    post_len: u64;
+    incomplete: bool;
+}
+
 machine dfs_postorder_loop(
-    succ_masks: @[u64; 16],
-    num_blocks: u64,
-    visited: @mutable [bool; 16],
-    stack_nodes: @mutable [u64; 16],
-    stack_cursor: @mutable [u64; 16],
+    succ_masks: @[u64],
+    visited: @mutable [bool],
+    stack_nodes: @mutable [u64],
+    stack_cursor: @mutable [u64],
     stack_depth: u64,
-    postorder: @mutable [u64; 16],
+    postorder: @mutable [u64],
     post_len: u64,
     remaining_steps: u64
-) -> u64
-    requires num_blocks <= MAX_CFG_BLOCKS && stack_depth <= MAX_CFG_BLOCKS && post_len <= MAX_CFG_BLOCKS
-    ensures result <= MAX_CFG_BLOCKS
+) -> DfsPostorderResult
+    requires succ_masks.length <= 64u64
+    requires succ_masks.length <= visited.length
+    requires succ_masks.length <= stack_nodes.length
+    requires succ_masks.length <= stack_cursor.length
+    requires succ_masks.length <= postorder.length
+    requires stack_depth <= stack_nodes.length && stack_depth <= stack_cursor.length && post_len <= postorder.length
+    ensures result.post_len <= postorder.length
     terminates by remaining_steps
 {
     transition remaining_steps > 0u64 && stack_depth > 0u64 {
         true -> {
+            let num_blocks: u64 = succ_masks.length;
             let top_slot: u64 = stack_depth - 1u64;
             let cur_node: u64 = stack_nodes[top_slot];
             let cur_scan: u64 = stack_cursor[top_slot];
             let next_v: u64 = match cur_node < num_blocks && cur_scan <= num_blocks {
                 true -> next_unvisited_succ(succ_masks[cur_node], num_blocks, visited, cur_scan),
-                false -> MAX_CFG_BLOCKS
+                false -> num_blocks
             };
-            match next_v < num_blocks && stack_depth < MAX_CFG_BLOCKS {
-                true -> {
-                    stack_cursor[top_slot] = next_v + 1u64;
-                    visited[next_v] = true;
-                    stack_nodes[stack_depth] = next_v;
-                    stack_cursor[stack_depth] = 0u64;
-                    dfs_postorder_loop(
-                        succ_masks,
-                        num_blocks,
-                        visited,
-                        stack_nodes,
-                        stack_cursor,
-                        stack_depth + 1u64,
-                        postorder,
-                        post_len,
-                        remaining_steps - 1u64
-                    )
-                },
+            match next_v < num_blocks {
+                true ->
+                    match stack_depth < stack_nodes.length && stack_depth < stack_cursor.length {
+                        true -> {
+                            stack_cursor[top_slot] = next_v + 1u64;
+                            visited[next_v] = true;
+                            stack_nodes[stack_depth] = next_v;
+                            stack_cursor[stack_depth] = 0u64;
+                            dfs_postorder_loop(
+                                succ_masks,
+                                visited,
+                                stack_nodes,
+                                stack_cursor,
+                                stack_depth + 1u64,
+                                postorder,
+                                post_len,
+                                remaining_steps - 1u64
+                            )
+                        },
+                        false -> DfsPostorderResult { post_len: post_len, incomplete: true }
+                    },
                 false -> {
-                    let next_post_len: u64 = match post_len < MAX_CFG_BLOCKS {
+                    match post_len < postorder.length {
                         true -> {
                             postorder[post_len] = cur_node;
-                            post_len + 1u64
+                            dfs_postorder_loop(
+                                succ_masks,
+                                visited,
+                                stack_nodes,
+                                stack_cursor,
+                                top_slot,
+                                postorder,
+                                post_len + 1u64,
+                                remaining_steps - 1u64
+                            )
                         },
-                        _ -> post_len
-                    };
-                    dfs_postorder_loop(succ_masks, num_blocks, visited, stack_nodes, stack_cursor, top_slot, postorder, next_post_len, remaining_steps - 1u64)
+                        false -> DfsPostorderResult { post_len: post_len, incomplete: true }
+                    }
                 }
             }
         },
-        _ -> post_len
+        _ -> DfsPostorderResult { post_len: post_len, incomplete: stack_depth > 0u64 }
     }
 }
 
 machine assign_rpo_positions_loop(
-    postorder: @[u64; 16],
+    postorder: @[u64],
     post_len: u64,
     step_index: u64,
-    rpo_pos: @mutable [u64; 16]
+    rpo_pos: @mutable [u64]
 )
-    requires post_len <= MAX_CFG_BLOCKS && step_index <= post_len
+    requires post_len <= postorder.length && step_index <= post_len
     terminates by post_len - step_index
 {
     transition step_index < post_len {
         true -> {
             let node: u64 = postorder[post_len - 1u64 - step_index];
-            match node < MAX_CFG_BLOCKS {
+            match node < rpo_pos.length {
                 true -> {
                     rpo_pos[node] = step_index;
                 },
@@ -204,11 +260,11 @@ machine check_node_backedge_loop(
     succ_mask: u64,
     u_rpo: u64,
     num_blocks: u64,
-    visited: @[bool; 16],
-    rpo_pos: @[u64; 16],
+    visited: @[bool],
+    rpo_pos: @[u64],
     v: u64
 ) -> bool
-    requires num_blocks <= MAX_CFG_BLOCKS && v <= num_blocks
+    requires num_blocks <= 64u64 && num_blocks <= visited.length && num_blocks <= rpo_pos.length && v <= num_blocks
     terminates by num_blocks - v
 {
     transition v < num_blocks {
@@ -223,58 +279,95 @@ machine check_node_backedge_loop(
 }
 
 machine check_any_backedge_loop(
-    succ_masks: @[u64; 16],
-    num_blocks: u64,
-    visited: @[bool; 16],
-    rpo_pos: @[u64; 16],
+    succ_masks: @[u64],
+    visited: @[bool],
+    rpo_pos: @[u64],
     u: u64
 ) -> bool
-    requires num_blocks <= MAX_CFG_BLOCKS && u <= num_blocks
-    terminates by num_blocks - u
+    requires succ_masks.length <= 64u64 && succ_masks.length <= visited.length && succ_masks.length <= rpo_pos.length && u <= succ_masks.length
+    terminates by succ_masks.length - u
 {
-    transition u < num_blocks {
+    transition u < succ_masks.length {
         true -> {
-            match visited[u] && check_node_backedge_loop(succ_masks[u], rpo_pos[u], num_blocks, visited, rpo_pos, 0u64) {
+            match visited[u] && check_node_backedge_loop(succ_masks[u], rpo_pos[u], succ_masks.length, visited, rpo_pos, 0u64) {
                 true -> true,
-                false -> check_any_backedge_loop(succ_masks, num_blocks, visited, rpo_pos, u + 1u64)
+                false -> check_any_backedge_loop(succ_masks, visited, rpo_pos, u + 1u64)
             }
         },
         _ -> false
     }
 }
 
-public machine has_rpo_backedge_in_cfg(
-    succ_masks: @[u64; 16],
-    num_blocks: u64,
-    entry_idx: u64
-) -> bool
-    requires num_blocks <= MAX_CFG_BLOCKS
-{
-    match num_blocks == 0u64 || entry_idx >= num_blocks {
+public machine has_rpo_backedge_in_cfg_with_scratch(
+    succ_masks: @[u64],
+    entry_idx: u64,
+    visited: @mutable [bool],
+    stack_nodes: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    postorder: @mutable [u64],
+    rpo_pos: @mutable [u64]
+) -> bool {
+    let n: u64 = succ_masks.length;
+    match n == 0u64 || entry_idx >= n {
         true -> false,
-        false -> {
-            mutable visited: [bool; 16];
-            mutable stack_nodes: [u64; 16];
-            mutable stack_cursor: [u64; 16];
-            mutable postorder: [u64; 16];
-            visited[entry_idx] = true;
-            stack_nodes[0u64] = entry_idx;
-            stack_cursor[0u64] = 0u64;
-            let post_len: u64 = dfs_postorder_loop(
-                succ_masks,
-                num_blocks,
-                @mutable visited,
-                @mutable stack_nodes,
-                @mutable stack_cursor,
-                1u64,
-                @mutable postorder,
-                0u64,
-                64u64
-            );
-            mutable rpo_pos: [u64; 16];
-            assign_rpo_positions_loop(@postorder, post_len, 0u64, @mutable rpo_pos);
-            check_any_backedge_loop(succ_masks, num_blocks, @visited, @rpo_pos, 0u64)
-        }
+        false ->
+            // Fail closed (assume a backedge exists) if CFG exceeds 64-bit mask width or scratch capacity.
+            match n > 64u64 || visited.length < n || stack_nodes.length < n || stack_cursor.length < n || postorder.length < n || rpo_pos.length < n {
+                true -> true,
+                false -> {
+                    clear_bool_prefix(visited, 0u64, n);
+                    visited[entry_idx] = true;
+                    stack_nodes[0u64] = entry_idx;
+                    stack_cursor[0u64] = 0u64;
+                    let budget: u64 = (n * 2u64) + 2u64;
+                    let dfs: DfsPostorderResult = dfs_postorder_loop(
+                        succ_masks,
+                        visited,
+                        stack_nodes,
+                        stack_cursor,
+                        1u64,
+                        postorder,
+                        0u64,
+                        budget
+                    );
+                    match dfs.incomplete {
+                        true -> true,
+                        false -> {
+                            assign_rpo_positions_loop(postorder, dfs.post_len, 0u64, rpo_pos);
+                            check_any_backedge_loop(succ_masks, visited, rpo_pos, 0u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine has_rpo_backedge_in_cfg(
+    succ_masks: @[u64],
+    entry_idx: u64
+) -> bool {
+    match succ_masks.length == 0u64 || entry_idx >= succ_masks.length {
+        true -> false,
+        false ->
+            match succ_masks.length > 64u64 {
+                true -> true,
+                false -> {
+                    mutable visited: [bool; 64];
+                    mutable stack_nodes: [u64; 64];
+                    mutable stack_cursor: [u64; 64];
+                    mutable postorder: [u64; 64];
+                    mutable rpo_pos: [u64; 64];
+                    has_rpo_backedge_in_cfg_with_scratch(
+                        succ_masks,
+                        entry_idx,
+                        @mutable visited[..],
+                        @mutable stack_nodes[..],
+                        @mutable stack_cursor[..],
+                        @mutable postorder[..],
+                        @mutable rpo_pos[..]
+                    )
+                }
+            }
     }
 }
 
@@ -283,22 +376,21 @@ public machine has_rpo_backedge_in_cfg(
 // =========================================================================
 
 machine seed_inst_origins_loop(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
+    insts: @[PtrAnalysisInst],
     inst_index: u64,
     multi_def_mask: u64,
-    origins: @mutable [PtrOrigin; 32]
+    origins: @mutable [PtrOrigin]
 )
-    requires inst_count <= MAX_INSTS && inst_index <= inst_count
-    terminates by inst_count - inst_index
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition inst_index < inst_count {
+    transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match inst.has_dst {
                 true -> {
                     let dst: u64 = inst.dst_vreg as u64;
-                    match dst < MAX_VREGS && (multi_def_mask & bit_if_small(dst)) == 0u64 {
+                    match dst < origins.length && is_single_def_vreg(dst, multi_def_mask) {
                         true -> {
                             match inst.kind_tag == OP_IMAGE_ADDRESS {
                                 true -> {
@@ -338,24 +430,23 @@ machine seed_inst_origins_loop(
                 },
                 _ -> {}
             };
-            seed_inst_origins_loop(insts, inst_count, inst_index + 1u64, multi_def_mask, origins)
+            seed_inst_origins_loop(insts, inst_index + 1u64, multi_def_mask, origins)
         },
         _ -> {}
     }
 }
 
 machine propagate_origins_once(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
+    insts: @[PtrAnalysisInst],
     inst_index: u64,
     multi_def_mask: u64,
-    origins: @mutable [PtrOrigin; 32],
+    origins: @mutable [PtrOrigin],
     changed: bool
 ) -> bool
-    requires inst_count <= MAX_INSTS && inst_index <= inst_count
-    terminates by inst_count - inst_index
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition inst_index < inst_count {
+    transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             let is_prop: bool = inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET;
@@ -363,7 +454,7 @@ machine propagate_origins_once(
                 true -> {
                     let src: u64 = inst.operand_0 as u64;
                     let dst: u64 = inst.dst_vreg as u64;
-                    match src < MAX_VREGS && dst < MAX_VREGS && (multi_def_mask & bit_if_small(dst)) == 0u64 {
+                    match src < origins.length && dst < origins.length && is_single_def_vreg(dst, multi_def_mask) {
                         true -> {
                             let src_orig: PtrOrigin = origins[src];
                             let dst_orig: PtrOrigin = origins[dst];
@@ -394,27 +485,25 @@ machine propagate_origins_once(
                 },
                 false -> false
             };
-            propagate_origins_once(insts, inst_count, inst_index + 1u64, multi_def_mask, origins, changed || did_add)
+            propagate_origins_once(insts, inst_index + 1u64, multi_def_mask, origins, changed || did_add)
         },
         _ -> changed
     }
 }
 
 machine propagate_origins_rounds(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
+    insts: @[PtrAnalysisInst],
     multi_def_mask: u64,
-    origins: @mutable [PtrOrigin; 32],
+    origins: @mutable [PtrOrigin],
     remaining_rounds: u64
 )
-    requires inst_count <= MAX_INSTS
     terminates by remaining_rounds
 {
     transition remaining_rounds > 0u64 {
         true -> {
-            let changed: bool = propagate_origins_once(insts, inst_count, 0u64, multi_def_mask, origins, false);
+            let changed: bool = propagate_origins_once(insts, 0u64, multi_def_mask, origins, false);
             match changed {
-                true -> propagate_origins_rounds(insts, inst_count, multi_def_mask, origins, remaining_rounds - 1u64),
+                true -> propagate_origins_rounds(insts, multi_def_mask, origins, remaining_rounds - 1u64),
                 _ -> {}
             }
         },
@@ -424,38 +513,56 @@ machine propagate_origins_rounds(
 
 machine mark_root_escaped(
     orig: PtrOrigin,
-    summary: @mutable PtrOriginSummary
+    escapes: @mutable PtrEscapeMasks
 ) {
-    let bit: u64 = bit_if_small(orig.root_id as u64);
+    let id64: u64 = orig.root_id as u64;
+    let bit: u64 = bit_if_small(id64);
     match orig.root_kind == PTR_LOCAL {
-        true -> {
-            summary.escaped_locals_mask = summary.escaped_locals_mask | bit;
-        },
-        false -> {
-            match orig.root_kind == PTR_INCOMING {
+        true ->
+            match id64 < 64u64 {
                 true -> {
-                    summary.escaped_incoming_mask = summary.escaped_incoming_mask | bit;
+                    escapes.escaped_locals_mask = escapes.escaped_locals_mask | bit;
                 },
                 false -> {
-                    match orig.root_kind == PTR_STRUCTURAL_OWNED {
-                        true -> {
-                            summary.escaped_owned_places_mask = summary.escaped_owned_places_mask | bit;
-                        },
-                        _ -> {}
-                    };
+                    escapes.has_untrackable_escape = true;
                 }
-            };
-        }
+            },
+        false ->
+            match orig.root_kind == PTR_INCOMING {
+                true ->
+                    match id64 < 64u64 {
+                        true -> {
+                            escapes.escaped_incoming_mask = escapes.escaped_incoming_mask | bit;
+                        },
+                        false -> {
+                            escapes.has_untrackable_escape = true;
+                        }
+                    },
+                false ->
+                    match orig.root_kind == PTR_STRUCTURAL_OWNED {
+                        true ->
+                            match id64 < 64u64 {
+                                true -> {
+                                    escapes.escaped_owned_places_mask = escapes.escaped_owned_places_mask | bit;
+                                },
+                                false -> {
+                                    escapes.has_untrackable_escape = true;
+                                }
+                            },
+                        _ -> {}
+                    }
+            }
     }
 }
 
 machine is_safe_ptr_use(
     inst: PtrAnalysisInst,
     operand_position: u8,
-    origins: @[PtrOrigin; 32]
+    origins: @[PtrOrigin]
 ) -> bool {
-    let safe_copy_or_offset: bool = (inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET) && inst.has_dst && (inst.dst_vreg as u64) < MAX_VREGS
-        && origins[inst.dst_vreg as u64].root_kind != PTR_NONE;
+    let dst_idx: u64 = inst.dst_vreg as u64;
+    let safe_copy_or_offset: bool = (inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET) && inst.has_dst && dst_idx < origins.length
+        && origins[dst_idx].root_kind != PTR_NONE;
     let safe_pos0: bool = operand_position == 0u8 && (safe_copy_or_offset || inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PTR_STORE || inst.kind_tag == OP_PTR_LOAD
         || inst.kind_tag == OP_PACKED_MEM_OP);
     let safe_pos1: bool = operand_position == 1u8 && (inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PACKED_MEM_OP);
@@ -463,26 +570,26 @@ machine is_safe_ptr_use(
 }
 
 machine scan_escapes_loop(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
+    insts: @[PtrAnalysisInst],
     inst_index: u64,
-    summary: @mutable PtrOriginSummary
+    origins: @[PtrOrigin],
+    escapes: @mutable PtrEscapeMasks
 )
-    requires inst_count <= MAX_INSTS && inst_index <= inst_count
-    terminates by inst_count - inst_index
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition inst_index < inst_count {
+    transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match inst.has_operand_0 {
                 true -> {
                     let v0: u64 = inst.operand_0 as u64;
-                    match v0 < MAX_VREGS && !is_safe_ptr_use(inst, 0u8, @summary.origins) {
+                    match v0 < origins.length && !is_safe_ptr_use(inst, 0u8, origins) {
                         true -> {
-                            let o0: PtrOrigin = summary.origins[v0];
+                            let o0: PtrOrigin = origins[v0];
                             match o0.root_kind != PTR_NONE {
                                 true -> {
-                                    mark_root_escaped(o0, summary);
+                                    mark_root_escaped(o0, escapes);
                                 },
                                 _ -> {}
                             };
@@ -495,12 +602,12 @@ machine scan_escapes_loop(
             match inst.has_operand_1 {
                 true -> {
                     let v1: u64 = inst.operand_1 as u64;
-                    match v1 < MAX_VREGS && !is_safe_ptr_use(inst, 1u8, @summary.origins) {
+                    match v1 < origins.length && !is_safe_ptr_use(inst, 1u8, origins) {
                         true -> {
-                            let o1: PtrOrigin = summary.origins[v1];
+                            let o1: PtrOrigin = origins[v1];
                             match o1.root_kind != PTR_NONE {
                                 true -> {
-                                    mark_root_escaped(o1, summary);
+                                    mark_root_escaped(o1, escapes);
                                 },
                                 _ -> {}
                             };
@@ -510,43 +617,63 @@ machine scan_escapes_loop(
                 },
                 _ -> {}
             };
-            scan_escapes_loop(insts, inst_count, inst_index + 1u64, summary)
+            scan_escapes_loop(insts, inst_index + 1u64, origins, escapes)
         },
         _ -> {}
     }
 }
 
-public machine build_pointer_origins(
-    initial_origins: @[PtrOrigin; 32],
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
-    multi_def_mask: u64
-) -> PtrOriginSummary
-    requires inst_count <= MAX_INSTS
+machine copy_or_zero_origins_loop(
+    src: @[PtrOrigin],
+    idx: u64,
+    dst: @mutable [PtrOrigin]
+)
+    requires idx <= dst.length
+    terminates by dst.length - idx
 {
-    mutable summary: PtrOriginSummary;
-    copy_initial_origins_loop(initial_origins, 0u64, @mutable summary.origins);
-    seed_inst_origins_loop(insts, inst_count, 0u64, multi_def_mask, @mutable summary.origins);
-    propagate_origins_rounds(insts, inst_count, multi_def_mask, @mutable summary.origins, inst_count);
-    scan_escapes_loop(insts, inst_count, 0u64, @mutable summary);
-    summary
-
-    machine copy_initial_origins_loop(
-        src: @[PtrOrigin; 32],
-        idx: u64,
-        dst: @mutable [PtrOrigin; 32]
-    )
-        requires idx <= MAX_VREGS
-        terminates by MAX_VREGS - idx
-    {
-        transition idx < MAX_VREGS {
-            true -> {
-                dst[idx] = src[idx];
-                copy_initial_origins_loop(src, idx + 1u64, dst)
-            },
-            _ -> {}
-        }
+    transition idx < dst.length {
+        true -> {
+            dst[idx] = match idx < src.length {
+                true -> src[idx],
+                false -> PtrOrigin { root_kind: PTR_NONE, root_id: 0u32, byte_offset: 0u32 }
+            };
+            copy_or_zero_origins_loop(src, idx + 1u64, dst)
+        },
+        _ -> {}
     }
+}
+
+public machine build_pointer_origins_into(
+    initial_origins: @[PtrOrigin],
+    insts: @[PtrAnalysisInst],
+    multi_def_mask: u64,
+    origins_out: @mutable [PtrOrigin]
+) -> PtrEscapeMasks {
+    copy_or_zero_origins_loop(initial_origins, 0u64, origins_out);
+    seed_inst_origins_loop(insts, 0u64, multi_def_mask, origins_out);
+    propagate_origins_rounds(insts, multi_def_mask, origins_out, insts.length);
+    mutable escapes: PtrEscapeMasks;
+    scan_escapes_loop(insts, 0u64, origins_out, @mutable escapes);
+    escapes
+}
+
+public machine build_pointer_origins(
+    initial_origins: @[PtrOrigin],
+    insts: @[PtrAnalysisInst],
+    multi_def_mask: u64
+) -> PtrOriginSummary {
+    mutable summary: PtrOriginSummary;
+    let escapes: PtrEscapeMasks = build_pointer_origins_into(
+        initial_origins,
+        insts,
+        multi_def_mask,
+        @mutable summary.origins[..]
+    );
+    summary.escaped_locals_mask = escapes.escaped_locals_mask;
+    summary.escaped_incoming_mask = escapes.escaped_incoming_mask;
+    summary.escaped_owned_places_mask = escapes.escaped_owned_places_mask;
+    summary.has_untrackable_escape = escapes.has_untrackable_escape;
+    summary
 }
 
 // =========================================================================
@@ -554,21 +681,20 @@ public machine build_pointer_origins(
 // =========================================================================
 
 machine inst_has_rostered_write(
-    accesses: @[MemoryAccessEntry; 16],
-    access_count: u64,
+    accesses: @[MemoryAccessEntry],
     access_index: u64,
     target_id: u32
 ) -> bool
-    requires access_count <= MAX_MEM_ACCESSES && access_index <= access_count
-    terminates by access_count - access_index
+    requires access_index <= accesses.length
+    terminates by accesses.length - access_index
 {
-    transition access_index < access_count {
+    transition access_index < accesses.length {
         true -> {
             let entry: MemoryAccessEntry = accesses[access_index];
             let is_write: bool = entry.role == MEM_ROLE_WRITE_LOCAL || entry.role == MEM_ROLE_WRITE_PLACE || entry.role == MEM_ROLE_WRITE_BACKING;
             match entry.instruction_id == target_id && is_write {
                 true -> true,
-                false -> inst_has_rostered_write(accesses, access_count, access_index + 1u64, target_id)
+                false -> inst_has_rostered_write(accesses, access_index + 1u64, target_id)
             }
         },
         _ -> false
@@ -578,16 +704,13 @@ machine inst_has_rostered_write(
 machine record_ptr_write_origin(
     inst_id: u32,
     ptr_vreg: u32,
-    origins: @[PtrOrigin; 32],
-    accesses: @[MemoryAccessEntry; 16],
-    access_count: u64,
+    origins: @[PtrOrigin],
+    accesses: @[MemoryAccessEntry],
     summary: @mutable LoopWriteSummary
-)
-    requires access_count <= MAX_MEM_ACCESSES
-{
+) {
     summary.has_any_write = true;
     let idx: u64 = ptr_vreg as u64;
-    match idx < MAX_VREGS {
+    match idx < origins.length {
         true -> {
             let orig: PtrOrigin = origins[idx];
             let id64: u64 = orig.root_id as u64;
@@ -634,7 +757,7 @@ machine record_ptr_write_origin(
                                             summary.has_unknown_write = true;
                                         },
                                         false -> {
-                                            match !inst_has_rostered_write(accesses, access_count, 0u64, inst_id) {
+                                            match !inst_has_rostered_write(accesses, 0u64, inst_id) {
                                                 true -> {
                                                     summary.has_unknown_write = true;
                                                 },
@@ -650,7 +773,7 @@ machine record_ptr_write_origin(
             };
         },
         false -> {
-            match !inst_has_rostered_write(accesses, access_count, 0u64, inst_id) {
+            match !inst_has_rostered_write(accesses, 0u64, inst_id) {
                 true -> {
                     summary.has_unknown_write = true;
                 },
@@ -668,20 +791,19 @@ machine is_known_non_writing_inst_kind(
 }
 
 machine inst_is_in_loop_lookup(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
+    insts: @[PtrAnalysisInst],
     inst_index: u64,
     target_id: u32
 ) -> bool
-    requires inst_count <= MAX_INSTS && inst_index <= inst_count
-    terminates by inst_count - inst_index
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition inst_index < inst_count {
+    transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match inst.in_loop && inst.instruction_id == target_id {
                 true -> true,
-                false -> inst_is_in_loop_lookup(insts, inst_count, inst_index + 1u64, target_id)
+                false -> inst_is_in_loop_lookup(insts, inst_index + 1u64, target_id)
             }
         },
         _ -> false
@@ -689,22 +811,20 @@ machine inst_is_in_loop_lookup(
 }
 
 machine scan_loop_inst_writes_loop(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
+    insts: @[PtrAnalysisInst],
     inst_index: u64,
-    origins: @[PtrOrigin; 32],
-    accesses: @[MemoryAccessEntry; 16],
-    access_count: u64,
+    origins: @[PtrOrigin],
+    accesses: @[MemoryAccessEntry],
     summary: @mutable LoopWriteSummary
 )
-    requires inst_count <= MAX_INSTS && inst_index <= inst_count && access_count <= MAX_MEM_ACCESSES
-    terminates by inst_count - inst_index
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition inst_index < inst_count {
+    transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
             match !inst.in_loop {
-                true -> scan_loop_inst_writes_loop(insts, inst_count, inst_index + 1u64, origins, accesses, access_count, summary),
+                true -> scan_loop_inst_writes_loop(insts, inst_index + 1u64, origins, accesses, summary),
                 false -> {
                     match inst.kind_tag == OP_DIRECT_FRAME_STORE_LOCAL {
                         true -> {
@@ -749,7 +869,6 @@ machine scan_loop_inst_writes_loop(
                                                                 inst.operand_1,
                                                                 origins,
                                                                 accesses,
-                                                                access_count,
                                                                 summary
                                                             );
                                                         },
@@ -769,7 +888,6 @@ machine scan_loop_inst_writes_loop(
                                                                         inst.operand_0,
                                                                         origins,
                                                                         accesses,
-                                                                        access_count,
                                                                         summary
                                                                     );
                                                                 },
@@ -797,7 +915,7 @@ machine scan_loop_inst_writes_loop(
                             };
                         }
                     };
-                    scan_loop_inst_writes_loop(insts, inst_count, inst_index + 1u64, origins, accesses, access_count, summary)
+                    scan_loop_inst_writes_loop(insts, inst_index + 1u64, origins, accesses, summary)
                 }
             }
         },
@@ -806,20 +924,18 @@ machine scan_loop_inst_writes_loop(
 }
 
 machine scan_loop_mem_accesses_loop(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
-    accesses: @[MemoryAccessEntry; 16],
-    access_count: u64,
+    insts: @[PtrAnalysisInst],
+    accesses: @[MemoryAccessEntry],
     access_index: u64,
     summary: @mutable LoopWriteSummary
 )
-    requires inst_count <= MAX_INSTS && access_count <= MAX_MEM_ACCESSES && access_index <= access_count
-    terminates by access_count - access_index
+    requires access_index <= accesses.length
+    terminates by accesses.length - access_index
 {
-    transition access_index < access_count {
+    transition access_index < accesses.length {
         true -> {
             let entry: MemoryAccessEntry = accesses[access_index];
-            match inst_is_in_loop_lookup(insts, inst_count, 0u64, entry.instruction_id) {
+            match inst_is_in_loop_lookup(insts, 0u64, entry.instruction_id) {
                 true -> {
                     let pid: u64 = entry.place_id as u64;
                     let sid: u64 = entry.slot_id as u64;
@@ -882,23 +998,19 @@ machine scan_loop_mem_accesses_loop(
                 },
                 _ -> {}
             };
-            scan_loop_mem_accesses_loop(insts, inst_count, accesses, access_count, access_index + 1u64, summary)
+            scan_loop_mem_accesses_loop(insts, accesses, access_index + 1u64, summary)
         },
         _ -> {}
     }
 }
 
 public machine analyze_loop_writes(
-    insts: @[PtrAnalysisInst; 16],
-    inst_count: u64,
-    origins: @[PtrOrigin; 32],
-    accesses: @[MemoryAccessEntry; 16],
-    access_count: u64
-) -> LoopWriteSummary
-    requires inst_count <= MAX_INSTS && access_count <= MAX_MEM_ACCESSES
-{
+    insts: @[PtrAnalysisInst],
+    origins: @[PtrOrigin],
+    accesses: @[MemoryAccessEntry]
+) -> LoopWriteSummary {
     mutable summary: LoopWriteSummary;
-    scan_loop_inst_writes_loop(insts, inst_count, 0u64, origins, accesses, access_count, @mutable summary);
-    scan_loop_mem_accesses_loop(insts, inst_count, accesses, access_count, 0u64, @mutable summary);
+    scan_loop_inst_writes_loop(insts, 0u64, origins, accesses, @mutable summary);
+    scan_loop_mem_accesses_loop(insts, accesses, 0u64, @mutable summary);
     summary
 }
