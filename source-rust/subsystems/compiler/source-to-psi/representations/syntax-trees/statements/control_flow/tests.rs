@@ -58,7 +58,7 @@ fn statement_table_stores_transition_payloads_as_handles() {
         arguments,
         lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),
-        evidence_arguments: Box::default(),
+        evidence_arguments: Default::default(),
         operational_acknowledgement: language_core::CallOperationalAcknowledgement {
             block_modality: language_core::OperationalModality::May,
             ..Default::default()

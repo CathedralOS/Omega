@@ -126,7 +126,7 @@ fn asm_intrinsic_call(
             lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments,
-            evidence_arguments: Box::default(),
+            evidence_arguments: Default::default(),
             operational_acknowledgement: Default::default(),
         })));
     syntax_trees
@@ -154,7 +154,7 @@ fn asm_intrinsic_result_assignment(
             lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments,
-            evidence_arguments: Box::default(),
+            evidence_arguments: Default::default(),
             operational_acknowledgement: Default::default(),
         })));
     syntax_trees
@@ -1038,7 +1038,7 @@ pub(super) fn prepare_instruction(
                     lifetime_arguments: Box::default(),
                     machine_arguments: machine_arguments.into_boxed_slice(),
                     arguments,
-                    evidence_arguments: Box::default(),
+                    evidence_arguments: Default::default(),
                     operational_acknowledgement: Default::default(),
                 })));
             syntax_trees

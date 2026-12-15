@@ -397,6 +397,19 @@ impl ExpressionTable {
             .insert_many(selection.selected_members_in(&self.static_members).cloned())
     }
 
+    /// Evidence terms share the expression identifier pages with paths.
+    /// Publish the entire lane only after its closing parenthesis is read.
+    pub fn try_insert_evidence_arguments<E>(
+        &mut self,
+        write: impl FnOnce(&mut ArenaSpanInserter<'_, Identifier>) -> Result<(), E>,
+    ) -> Result<HandleSpan<Identifier>, E> {
+        self.identifier_path_members.try_insert_many_with(write)
+    }
+
+    pub fn evidence_arguments(&self, span: HandleSpan<Identifier>) -> &[Identifier] {
+        self.identifier_path_members.span_or_empty(span)
+    }
+
     pub fn append_identifier_path_member(&mut self, member: Identifier) -> Handle<Identifier> {
         self.identifier_path_members.append(member)
     }
@@ -776,7 +789,7 @@ pub struct TableCallExpression {
     pub lifetime_arguments: Box<[Identifier]>,
     pub machine_arguments: Box<[StaticMachineArgument]>,
     pub arguments: HandleSpan<ExpressionHandle>,
-    pub evidence_arguments: Box<[Identifier]>,
+    pub evidence_arguments: HandleSpan<Identifier>,
     pub operational_acknowledgement: language_core::CallOperationalAcknowledgement,
 }
 

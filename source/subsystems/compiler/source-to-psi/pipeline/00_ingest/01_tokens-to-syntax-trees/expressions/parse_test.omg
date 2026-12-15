@@ -111,6 +111,16 @@ machine test_evidence_terms_require_a_complete_argument_lane()
     truncated.end = 4;
     check(|calls|::finish_argument_lanes(@stream, truncated, 7u32, @mutable table) in |calls|::Lanes::Expected);
     check(table.evidence_count == 1);
+    truncated.end = 5;
+    check(|calls|::finish_argument_lanes(@stream, truncated, 7u32, @mutable table) in |calls|::Lanes::Expected);
+    check(table.evidence_count == 1 && table.evidence[0].source_span.span.start == 42);
+    mutable closing_only: |input|::ParserCursor = start;
+    closing_only.pos = 5;
+    match |calls|::finish_argument_lanes(@stream, closing_only, 7u32, @mutable table) {
+        |calls|::Lanes::Closed { evidence, closing } -> check(evidence.start.arena_index == 0 && evidence.count == 0 && closing.pos == 5),
+        _ -> check(false)
+    };
+    check(table.evidence_count == 1);
     match |calls|::finish_argument_lanes(@stream, start, 7u32, @mutable table) {
         |calls|::Lanes::Closed { evidence, closing } -> {
             check(evidence.start.arena_index == 2 && evidence.start.generation == 7 && evidence.count == 2 && closing.pos == 5);

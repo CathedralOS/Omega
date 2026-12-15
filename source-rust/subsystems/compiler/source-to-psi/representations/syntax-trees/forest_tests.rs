@@ -1004,6 +1004,9 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
             position: None,
             case_variant: None,
         }));
+    let proof = file
+        .expressions
+        .append_identifier_path_member(Identifier::generated("non_negative"));
     let expression = file
         .expressions
         .insert(ExpressionNode::Call(Box::new(TableCallExpression {
@@ -1014,7 +1017,7 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
             lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments: HandleSpan::from_parts(argument, 1),
-            evidence_arguments: Box::default(),
+            evidence_arguments: HandleSpan::from_parts(proof, 1),
             operational_acknowledgement: Default::default(),
         })));
     let call = file.statements.insert(StatementNode::Call(TableCall {
@@ -1038,6 +1041,13 @@ fn syntax_trees_extend_from_preserves_statement_call_arguments() {
         panic!("expected call statement");
     };
     let call = call.call(&assembled);
+    let [evidence] = assembled
+        .expressions
+        .evidence_arguments(call.evidence_arguments)
+    else {
+        panic!("one evidence argument")
+    };
+    assert_eq!(evidence.as_str(&assembled), "non_negative");
     assert_eq!(
         assembled.display_expression_name(call.callee),
         "self.take_non_negative"
@@ -1101,7 +1111,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
                 lifetime_arguments: Box::default(),
                 machine_arguments: Box::default(),
                 arguments: nested_arguments,
-                evidence_arguments: Box::default(),
+                evidence_arguments: Default::default(),
                 operational_acknowledgement: Default::default(),
             })));
 
@@ -1128,7 +1138,7 @@ fn syntax_trees_extend_from_preserves_nested_expression_argument_spans() {
             lifetime_arguments: Box::default(),
             machine_arguments: Box::default(),
             arguments: max_arguments,
-            evidence_arguments: Box::default(),
+            evidence_arguments: Default::default(),
             operational_acknowledgement: Default::default(),
         })));
 

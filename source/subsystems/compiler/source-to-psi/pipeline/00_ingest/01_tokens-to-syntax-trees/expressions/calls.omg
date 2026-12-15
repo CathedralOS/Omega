@@ -28,7 +28,7 @@ public machine finish_argument_lanes(
             let base: u32 = table.evidence_count;
             transition |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN {
                 true -> Lanes::EmptyEvidence { site: first },
-                false -> evidence_terms(stream, first, generation, base, table, |tokens|::COMPACT_MAX_TOKENS)
+                false -> evidence_terms(stream, first, generation, base, table)
             }
         },
         _ -> Lanes::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: cursor }
@@ -42,16 +42,15 @@ machine evidence_terms(
     cursor: |input|::ParserCursor,
     generation: u32,
     slot: u32,
-    table: @mutable |values|::ExpressionTable,
-    remaining: u64
+    table: @mutable |values|::ExpressionTable
 ) -> Lanes
-    terminates by remaining
+    terminates by 4294967295u32 - slot
 {
     let base: u32 = table.evidence_count;
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Lanes::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
-            transition slot >= base && slot < 4294967295u32 && (slot as u64) < table.evidence.length && remaining > 0 {
+            transition slot >= base && slot < 4294967295u32 && (slot as u64) < table.evidence.length {
                 false -> Lanes::Full,
                 true -> {
                     table.evidence[slot as u64] = member;
@@ -62,10 +61,11 @@ machine evidence_terms(
                     };
                     transition {
                         |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN -> {
-                            let count: u64 = ((slot + 1u32) - base) as u64;
+                            let end: u32 = slot + 1u32;
+                            let count: u64 = (end - base) as u64;
                             transition count <= 4294967295u64 - (base as u64) {
                                 true -> {
-                                    table.evidence_count = slot + 1u32;
+                                    table.evidence_count = end;
                                     Lanes::Closed {
                                         evidence: |values|::appended_span(base, generation, count),
                                         closing: next
@@ -74,7 +74,7 @@ machine evidence_terms(
                                 false -> Lanes::Full
                             }
                         },
-                        comma -> evidence_terms(stream, next, generation, slot + 1u32, table, remaining - 1),
+                        comma -> evidence_terms(stream, next, generation, slot + 1u32, table),
                         _ -> Lanes::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: next }
                     }
                 }

@@ -18,11 +18,14 @@ fn evidence_terms_require_a_complete_argument_lane() {
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
         let input = Input::new(source_id, &tokens, &mut syntax);
-        let ((terms, closing), rest) = finish_argument_lanes(input).unwrap();
+        let ((terms, closing), rest) = finish_argument_lanes(&mut syntax, input).unwrap();
         assert!(rest.is_empty());
+        assert_eq!(terms.start().is_valid(), !expected.is_empty());
         assert_eq!(&source[closing.span.start..closing.span.end], ")");
         assert!(
-            terms
+            syntax
+                .expressions
+                .evidence_arguments(terms)
                 .iter()
                 .map(|term| term.as_str(&syntax))
                 .eq(expected.iter().copied())
@@ -35,7 +38,22 @@ fn evidence_terms_require_a_complete_argument_lane() {
         let source_id = source_text::SourceId(7);
         let mut syntax = SyntaxTrees::new(source_id);
         let input = Input::new(source_id, &tokens, &mut syntax);
-        assert!(finish_argument_lanes(input).is_err(), "{source}");
+        let before = syntax
+            .expressions
+            .append_identifier_path_member(Identifier::generated("before"));
+        assert!(
+            finish_argument_lanes(&mut syntax, input).is_err(),
+            "{source}"
+        );
+        let after = syntax
+            .expressions
+            .append_identifier_path_member(Identifier::generated("after"));
+        assert_eq!(after.arena_index(), before.arena_index() + 1, "{source}");
+        let names = syntax
+            .expressions
+            .identifier_path_members(HandleSpan::from_parts(before, 2));
+        assert_eq!(names[0].as_str(&syntax), "before");
+        assert_eq!(names[1].as_str(&syntax), "after");
     }
 }
 

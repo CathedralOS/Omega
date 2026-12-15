@@ -338,8 +338,13 @@ mod statement_nodes {
                             .into_boxed_slice(),
                         machine_arguments,
                         arguments,
-                        evidence_arguments: lower_names(syntax_trees, &call.evidence_arguments)
-                            .into_boxed_slice(),
+                        evidence_arguments: lower_names(
+                            syntax_trees,
+                            syntax_trees
+                                .expressions
+                                .evidence_arguments(call.evidence_arguments),
+                        )
+                        .into_boxed_slice(),
                         operational_acknowledgement: call.operational_acknowledgement,
                         discards_result: statement.discards_result,
                         authored_call_selection: None,
@@ -744,8 +749,13 @@ mod statement_nodes {
                             std::iter::empty(),
                         ),
                         arguments,
-                        evidence_arguments: lower_names(syntax_trees, &call.evidence_arguments)
-                            .into_boxed_slice(),
+                        evidence_arguments: lower_names(
+                            syntax_trees,
+                            syntax_trees
+                                .expressions
+                                .evidence_arguments(call.evidence_arguments),
+                        )
+                        .into_boxed_slice(),
                         source_span: call.target.source_span(),
                         authored_call_selection: None,
                     },
