@@ -259,7 +259,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         return meter_status(error);
                     }
                     already_charged = true;
-                    if let Some(flow) = self.try_execute_compiled_op(compiled_op)? {
+                    if let Some(flow) = self.try_execute_compiled_op(compiled_op, &program)? {
                         match flow {
                             OperationFlow::Advance => {}
                             OperationFlow::Redispatch => {
@@ -320,7 +320,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         && self.call_observations.is_none()
                         && self.awaiting_effect.is_none()
                         && self.owned_step.is_none()
-                        && let Some(flow) = self.try_execute_compiled_op(compiled_op)?
+                        && let Some(flow) = self.try_execute_compiled_op(compiled_op, &program)?
                     {
                         match flow {
                             OperationFlow::Advance => {

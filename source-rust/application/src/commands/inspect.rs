@@ -189,6 +189,13 @@ pub(crate) fn run(arguments: InspectTerminalArguments, diagnostics: DiagnosticOu
             .closed_module()
             .synchronization_projection()
     );
+    println!(
+        "{}",
+        inspection
+            .artifact
+            .closed_module()
+            .synchronization_control()
+    );
     let fingerprint = std::fmt::from_fn(|formatter| {
         for byte in inspection
             .artifact

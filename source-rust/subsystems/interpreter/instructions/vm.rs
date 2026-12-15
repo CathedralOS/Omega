@@ -1564,6 +1564,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn try_execute_compiled_op(
         &mut self,
         compiled_op: &CompiledOp,
+        program: &AdmittedTerminalProgram<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         match compiled_op {
             CompiledOp::IntegerConstant {
@@ -1812,7 +1813,10 @@ impl TerminalExecution<'_> {
                 {
                     return Ok(None);
                 }
-                let callee = self.program.compiled_machine(*callee_idx)?;
+                if !std::ptr::eq(program, self.program.as_ref()) {
+                    return Err(malformed());
+                }
+                let callee = program.compiled_machine(*callee_idx)?;
                 if args.len() != callee.scalar_params.len() {
                     return Ok(None);
                 }
@@ -1886,7 +1890,10 @@ impl TerminalExecution<'_> {
                 {
                     return Ok(None);
                 }
-                let callee = self.program.compiled_machine(*callee_idx)?;
+                if !std::ptr::eq(program, self.program.as_ref()) {
+                    return Err(malformed());
+                }
+                let callee = program.compiled_machine(*callee_idx)?;
                 if scalar_args.len() != callee.scalar_params.len()
                     || structural_args.len() != callee.structural_params.len()
                 {
@@ -2809,6 +2816,106 @@ mod tests {
     }
 
     #[test]
+    fn vm_checks_the_call_and_continuation_even_on_a_recursive_edge() {
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        let mut other = module.machines[0].clone();
+        other.id = MachineId::new(2).unwrap();
+        module.machines.push(other);
+        let target = module.machines[0].id;
+        let r = val_decl(1);
+        module.machines[0].contract.result = TerminalMachineResult::Scalar(r);
+        module.machines[0].blocks[0]
+            .operations
+            .push(Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(r),
+                OperationKind::Call {
+                    callee: target,
+                    arguments: vec![],
+                    erased_arguments: vec![],
+                    erased_proof_arguments: vec![],
+                    requirement_obligations: vec![],
+                    crash_continuations: vec![],
+                },
+            ));
+        module.machines[0].blocks[0].terminator = Terminator::Return {
+            edge: EdgeId::new(1).unwrap(),
+            value: r.id,
+            cleanup_actions: vec![],
+        };
+        let compiled = CompiledProgram::compile(&program);
+        let checked = compiled.machine(&program, 0).unwrap();
+        assert!(matches!(
+            checked.blocks[0].ops[0],
+            CompiledOp::PureScalarCall { callee_idx: 0, .. }
+        ));
+        assert!(compiled.machines[1].get().is_none());
+        assert!(compiled.machine(&program, usize::MAX).is_err());
+
+        let reject = |edit: fn(&mut CompiledMachine)| {
+            let mut code = compiled.compile_machine(&program, 0);
+            edit(&mut code);
+            assert!(control::CheckedMachine::check(&program.catalogs, 0, code).is_none());
+        };
+        reject(|code| code.id = MachineId::new(2).unwrap());
+        reject(|code| code.entry_block_id = BlockId::new(2).unwrap());
+        reject(|code| code.blocks.clear());
+        reject(|code| code.blocks[0].ops.clear());
+        reject(|code| {
+            code.blocks[0].ops[0] = CompiledOp::BooleanConstant {
+                dst: 0,
+                value: true,
+            }
+        });
+        reject(|code| {
+            let CompiledOp::PureScalarCall { callee_idx, .. } = &mut code.blocks[0].ops[0] else {
+                unreachable!()
+            };
+            *callee_idx = 1;
+        });
+        reject(|code| {
+            let CompiledOp::PureScalarCall { dst, .. } = &mut code.blocks[0].ops[0] else {
+                unreachable!()
+            };
+            *dst = Some((1, ValueId::new(2).unwrap()));
+        });
+        reject(|code| {
+            code.blocks[0].terminator = CompiledTerminator::FastReturnUnit {
+                has_structural_locals: false,
+            }
+        });
+
+        let code = compiled.compile_machine(&program, 0);
+        let mut source = (**program.catalogs).clone();
+        source.machines[0].blocks[0].operations[0].suspension_crossing =
+            Some(semantic_vocabulary::SuspensionCrossingId::new(1).unwrap());
+        assert!(control::CheckedMachine::check(&source, 0, code).is_none());
+    }
+
+    #[test]
+    fn vm_caches_rejection_and_does_not_skip_return_cleanup() {
+        let mut program = empty_program();
+        let compiled = CompiledProgram::compile(&program);
+        let code = compiled.compile_machine(&program, 0);
+        let source = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        let Terminator::ReturnUnit {
+            cleanup_actions, ..
+        } = &mut source.machines[0].blocks[0].terminator
+        else {
+            unreachable!()
+        };
+        cleanup_actions.push(terminal_psi::TerminalAffineCleanupAction::DiscardRoot(
+            PlaceId::new(1).unwrap(),
+        ));
+        assert!(control::CheckedMachine::check(source, 0, code).is_none());
+        source.machines[0].entry = BlockId::new(2).unwrap();
+        assert!(compiled.machine(&program, 0).is_err());
+        assert!(matches!(compiled.machines[0].get(), Some(None)));
+        assert!(compiled.machine(&program, 0).is_err());
+    }
+
+    #[test]
     fn lazy_vm_compilation_compiles_only_visited_machines_and_handles_overflow_ids() {
         let mut program = empty_program();
         let module = std::sync::Arc::get_mut(&mut program)
@@ -3041,6 +3148,56 @@ mod tests {
             }
             other => panic!("expected FastConditional, got {other:?}"),
         }
+
+        let reject = |edit: fn(&mut CompiledMachine)| {
+            let mut code = compiled.compile_machine(&program, 0);
+            edit(&mut code);
+            assert!(control::CheckedMachine::check(&module, 0, code).is_none());
+        };
+        reject(|code| {
+            let CompiledTerminator::FastJump(edge) = &mut code.blocks[0].terminator else {
+                unreachable!()
+            };
+            edge.target_block_idx = 2;
+        });
+        reject(|code| {
+            let CompiledTerminator::FastConditional {
+                when_true,
+                when_false,
+                ..
+            } = &mut code.blocks[1].terminator
+            else {
+                unreachable!()
+            };
+            std::mem::swap(when_true, when_false);
+        });
+        reject(|code| {
+            let CompiledTerminator::FastConditional { cond_slot, .. } =
+                &mut code.blocks[1].terminator
+            else {
+                unreachable!()
+            };
+            *cond_slot += 1;
+        });
+        let mut extra_cleanup = module.clone();
+        let Terminator::Conditional { when_false, .. } =
+            &mut extra_cleanup.machines[0].blocks[1].terminator
+        else {
+            unreachable!()
+        };
+        when_false
+            .cleanup_actions
+            .push(terminal_psi::TerminalAffineCleanupAction::DiscardRoot(
+                PlaceId::new(1).unwrap(),
+            ));
+        assert!(
+            control::CheckedMachine::check(
+                &extra_cleanup,
+                0,
+                compiled.compile_machine(&program, 0)
+            )
+            .is_none()
+        );
 
         // After 1 swap, loop_a=30, loop_b=10 -> 30 - 10 = 20.
         assert_eq!(

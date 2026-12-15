@@ -88,6 +88,110 @@ impl crate::ClosedTerminalModule {
         line.push_str(&map);
         line
     }
+
+    /// Project the control instruction at each position of the ordinary
+    /// synchronization report. No source names or guest strings appear here.
+    /// A question mark keeps a site outside the checked cursor profile.
+    pub fn synchronization_control(&self) -> String {
+        use std::fmt::Write as _;
+        let mut out = String::from("psi control-v1 ");
+        for (i, m) in self.module().machines.iter().enumerate() {
+            if i != 0 {
+                out.push(';');
+            }
+            write!(out, "{}:{}:", m.id.get(), m.entry.get()).unwrap();
+            if m.published_may_suspend || m.declared_must_block || m.declared_must_suspend {
+                out.push('?');
+            } else {
+                out.push(if m.published_may_block { '1' } else { '0' });
+            }
+            for block in &m.blocks {
+                write!(out, "/{}", block.id.get()).unwrap();
+                for op in &block.operations {
+                    out.push(',');
+                    if op.suspension_crossing.is_some() {
+                        out.push('?');
+                    } else if let Some(call) = op.module_invocation() {
+                        if call.crash_continuations.is_empty() {
+                            write!(out, "c:{}", call.callee.get()).unwrap();
+                        } else {
+                            out.push('?');
+                        }
+                    } else {
+                        match operation(&op.kind) {
+                            SynchronizationRow::Other(0) => out.push('l'),
+                            SynchronizationRow::BoundaryCall(id) => {
+                                write!(out, "b:{}", id.get()).unwrap()
+                            }
+                            row @ SynchronizationRow::Atomic(_) => {
+                                write!(out, "e:{}", row.tag()).unwrap()
+                            }
+                            _ => out.push('?'),
+                        }
+                    }
+                }
+                out.push(',');
+                control_terminator(&mut out, block);
+            }
+        }
+        out
+    }
+}
+
+// Local disposal may fail, but cannot invoke another machine. A cleanup
+// with a nested call requires its own continuation before we can admit it.
+fn control_terminator(out: &mut String, block: &terminal_psi::Block) {
+    use std::fmt::Write as _;
+    use terminal_psi::TerminalAffineCleanupAction as Cleanup;
+    if block.assembly_exit.is_some()
+        || block.terminator.cleanup_rosters().any(|(_, actions)| {
+            actions.iter().any(|a| match a {
+                Cleanup::InvokeOwned(_) => true,
+                Cleanup::RetireHome(_) | Cleanup::DiscardRoot(_) | Cleanup::DiscardResidual(_) => {
+                    false
+                }
+            })
+        })
+    {
+        out.push('?');
+        return;
+    }
+    match &block.terminator {
+        Terminator::Jump { edge, target, .. } => {
+            write!(out, "j:{}:{}", edge.get(), target.get()).unwrap()
+        }
+        Terminator::Conditional {
+            when_true: yes,
+            when_false: no,
+            ..
+        } => write!(
+            out,
+            "q:{}:{}:{}:{}",
+            yes.edge.get(),
+            yes.target.get(),
+            no.edge.get(),
+            no.target.get()
+        )
+        .unwrap(),
+        Terminator::StructuralCase { cases, .. } => {
+            out.push('s');
+            for arm in cases {
+                write!(out, ":{}:{}", arm.edge.get(), arm.target.get()).unwrap();
+            }
+        }
+        Terminator::Return { .. } | Terminator::ReturnStructural { .. } => out.push('r'),
+        Terminator::ReturnUnit { .. } => out.push('u'),
+        Terminator::Crash { .. } => out.push('a'),
+        Terminator::ExternalCompletion {
+            kind: ExternalCompletionKind::ProcessExit,
+            boundary,
+            ..
+        } => write!(out, "x:{}", boundary.get()).unwrap(),
+        Terminator::ExternalCompletion { .. }
+        | Terminator::PrivilegeExit { .. }
+        | Terminator::EliminateEmpty { .. }
+        | Terminator::InvokeNoNormal { .. } => out.push('?'),
+    }
 }
 
 /// Only a may-block declaration can be discharged by inspecting all
