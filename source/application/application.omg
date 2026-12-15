@@ -139,17 +139,21 @@ public machine run()
     mutable argument: [u8; 4096];
     mutable names: |compile|::TargetNames = |compile|::TargetNames { .. };
     mutable inputs: |capture|::Inventory = |capture|::Inventory { .. };
-    let command: |args|::Invocation = |args|::parse(@mutable argument[..], @mutable names, @mutable inputs);
+    let command: |args|::Invocation = blocks? |args|::parse(@mutable argument[..], @mutable names, @mutable inputs);
     match command {
         |args|::Invocation::Help -> {
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            let success: bool = blocks? |compile_cmd|::run_build(request, @names, @inputs);
+            let success: bool = blocks? |compile_cmd|::run_build(request, @names, @inputs, @mutable argument[..]);
             match success {
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(1)
             };
+        },
+        |args|::Invocation::DiscoveryFailed -> {
+            |usage|::help(true);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::InputUsage { issue } -> {
             |capture|::report(@inputs, issue);

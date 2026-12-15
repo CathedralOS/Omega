@@ -242,6 +242,7 @@ public data BuildOptions {
     tests: bool;
     compare_tests: bool;
     root_arg_index: u64;
+    discovered_length: u64;
     directory_arg_index: u64;
     input: PsiInput;
 }
@@ -311,9 +312,9 @@ public machine finish_build_arguments(
         options.help -> BuildDecision::Help,
         mode in CompileFlagValidation::FloorOnlyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::FloorOnly },
         mode in CompileFlagValidation::VerifyRequiresCheck -> BuildDecision::Refused { reason: BuildRefusal::Verify },
-        // A pathless check would first run project root discovery.
-        options.root_arg_index == 0 && options.check_only -> BuildDecision::DiscoverRoot,
-        options.root_arg_index == 0 -> BuildDecision::Refused { reason: BuildRefusal::MissingRoot },
+        // Discovery precedes mode checks and can leave a path in the argument buffer.
+        options.root_arg_index == 0 && options.check_only && options.discovered_length == 0 -> BuildDecision::DiscoverRoot,
+        options.root_arg_index == 0 && !options.check_only -> BuildDecision::Refused { reason: BuildRefusal::MissingRoot },
         mode in CompileFlagValidation::CompareTestsInvalidMode ->
             BuildDecision::Refused {
                 reason: match options.compare_tests {
@@ -343,6 +344,7 @@ public machine finish_build_arguments(
                     psi: options.psi,
                     input: options.input,
                     root_arg_index: options.root_arg_index,
+                    discovered_length: options.discovered_length,
                     directory_arg_index: options.directory_arg_index,
                     offline: options.offline,
                     tests: options.tests || options.compare_tests,
@@ -360,6 +362,7 @@ public data ProjectBuildRequest [copy] {
     psi: PsiOutput;
     input: PsiInput;
     root_arg_index: u64;
+    discovered_length: u64;
     directory_arg_index: u64;
     offline: bool;
     tests: bool;
