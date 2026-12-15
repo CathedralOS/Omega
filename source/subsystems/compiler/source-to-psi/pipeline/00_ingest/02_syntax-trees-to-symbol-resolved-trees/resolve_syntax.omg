@@ -2501,13 +2501,48 @@ public machine resolve_domain_declaration(
                 SYMBOL_NONE
             ),
         false -> {
-            // The stack visits the target first, then the written indices in source order.
+            // Push in reverse so const annotations resolve before the carrier and indices.
             mutable stack: WorkStack;
             stack.len = 0u64;
             enqueue_handle_slice(@tables.type_references.arguments[..used], arguments, WORK_TYPE, sym, @mutable stack, resolved);
             push_work(@mutable stack, WORK_TYPE, declaration.target_type, sym, resolved);
+            let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+            enqueue_annotations(@tables.generics, binders.start.arena_index, binders.count, sym, @mutable stack, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
             resolve_domain_facts(source, tables, signatures, parameters, clauses, declaration.requires_facts, sym, 0, 0, @mutable stack, resolved);
+        }
+    }
+
+    machine enqueue_annotations(
+        page: @|decl|::GenericParameterPage,
+        first: u32,
+        remaining: u32,
+        scope: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || !is_ok(resolved) -> {},
+            first == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+            _ -> {
+                let slot: u64 = ((first - 1) as u64) + ((remaining - 1) as u64);
+                transition slot < (page.type_count as u64) && slot < page.types.length {
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+                    true -> {
+                        match page.types[slot].kind {
+                            |decl|::TypeParameterKind::Const { type_reference } ->
+                                match type_reference.arena_index == 0 {
+                                    true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+                                    false -> push_work(stack, WORK_TYPE, type_reference, scope, resolved)
+                                },
+                            _ -> {}
+                        };
+                        enqueue_annotations(page, first, remaining - 1, scope, stack, resolved)
+                    }
+                }
+            }
         }
     }
 }
