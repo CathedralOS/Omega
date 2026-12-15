@@ -975,6 +975,20 @@ public machine compiler_import_process_exit(
     }
 }
 
+// Mirrors `CompilerImport::process_exit_for_target` (`#16042`).
+public machine compiler_import_process_exit_for_target(
+    target: |tp|::NativeTarget
+) -> u8 {
+    match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_X64, target), target) {
+        true -> COMPILER_IMPORT_WINDOWS_PROCESS_EXIT,
+        false ->
+            match |tp|::native_target_eq(|tp|::profile_native_target(|tp|::PROFILE_WINDOWS_ARM64, target), target) {
+                true -> COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT,
+                false -> COMPILER_IMPORT_NONE
+            }
+    }
+}
+
 public machine compiler_import_target(
     imp: u8
 ) -> u8 {
