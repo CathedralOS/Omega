@@ -71,7 +71,8 @@ operand rule for shifts before assuming both operands need the same type.
 A selected main machine alone cannot authorize a saved application. If
 `--emit-psi` reports no unique checked entry, inspect the program entry rows,
 the selected target and the admitted calling policy together. Keep the
-verifier strict. Use `test_checked_saved_application_targets` and
+verifier strict. Run `test_checked_saved_application_targets`,
+`test_checked_saved_application_inspection` and
 `test_checked_saved_application_refusals` together to isolate the
 consumer. Its checked source supplies the body. Installed source selection
 supplies target names, digests, applications and service surfaces. Compare

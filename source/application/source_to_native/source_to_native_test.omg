@@ -304,10 +304,9 @@ public machine test_checked_saved_application_refusals(
     require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) in |application|::Outcome::PublicationFailed);
 }
 
-public machine test_checked_saved_application_targets(
+machine retain_saved_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
-    satisfies SourceToNativeTests::run
     crashes? Trap
 {
     let entry_machine_id: u64 = prepare_saved_targets(buffers);
@@ -320,8 +319,38 @@ public machine test_checked_saved_application_targets(
         _ -> require_ok(false)
     };
     require_ok(buffers.retained.length == publication.written && buffers.retained.length <= buffers.retained.bytes.length);
+}
+
+public machine test_checked_saved_application_inspection(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    retain_saved_targets(buffers);
+    require_ok(buffers.retained.length <= buffers.retained.bytes.length);
     let bytes: @[u8] = @buffers.retained.bytes[..buffers.retained.length];
     require_ok(|application|::inspect_saved_application(bytes, buffers.retained.manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
+    buffers.image_output[0] = 33;
+    require_ok(|application|::emit_saved_application(
+        bytes,
+        buffers.retained.manifest,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::MissingEntryContract);
+    require_ok(buffers.image_output[0] == 33);
+}
+
+public machine test_checked_saved_application_targets(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    retain_saved_targets(buffers);
+    require_ok(buffers.retained.length <= buffers.retained.bytes.length);
+    let bytes: @[u8] = @buffers.retained.bytes[..buffers.retained.length];
     require_ok(|application|::emit_saved_application(
         bytes,
         buffers.retained.manifest,
@@ -338,15 +367,6 @@ public machine test_checked_saved_application_targets(
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
     require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
-    buffers.image_output[0] = 33;
-    require_ok(|application|::emit_saved_application(
-        bytes,
-        buffers.retained.manifest,
-        |target_profile_mod|::PROFILE_LINUX_ARM64,
-        @mutable buffers.application_workspace,
-        @mutable buffers.image_output[..]
-    ) in |application|::Outcome::MissingEntryContract);
-    require_ok(buffers.image_output[0] == 33);
 }
 
 public machine test_checked_application_batch_and_entry_refusals(

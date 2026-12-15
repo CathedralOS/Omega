@@ -133,6 +133,10 @@ bind a temporary main to the unchanged test with its normal buffer setup.
 Use `omega run --keep --psi-work-budget <units>` on that application and
 read work_used from the retained report. Report separate runs as such.
 Only claim comparison when `build --compare-tests` passes.
+A single saved artifact test crossed the allowance again when publication
+started carrying the real inherited signatures. Keep inspection and absent
+target refusal together. Emit both installed images from one retained
+artifact in the other case so a fresh publication cannot hide a mismatch.
 
 For explicit Build refusals compare a direct file, an authored Build selecting
 a renamed machine and a twin missing the third `Build::bind` argument. Check
