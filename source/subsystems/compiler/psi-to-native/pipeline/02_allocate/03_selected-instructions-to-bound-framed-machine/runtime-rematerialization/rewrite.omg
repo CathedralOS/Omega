@@ -164,8 +164,7 @@ machine rewrite_inst_ops_step(
                                                 source_vreg_id: victim_vreg
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     let next_rc: u64 = match op.has_fixed_view && st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs.length {
                                         true -> {
@@ -330,8 +329,7 @@ machine rewrite_term_ops_step(
                                                         source_vreg_id: victim_vreg
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             let next_rc: u64 = match st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs.length {
                                                 true -> {
@@ -386,8 +384,7 @@ machine rewrite_term_ops_step(
                                                         source_vreg_id: victim_vreg
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                             term_operands[tidx].vreg = copy_reg;
                                             SingleState {
@@ -473,8 +470,7 @@ machine rewrite_succ_bindings_step(
                                         source_vreg_id: victim_vreg
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             succ_bindings[idx].argument_vreg = copy_reg;
                             SingleState {
@@ -496,6 +492,227 @@ machine rewrite_succ_bindings_step(
     }
 }
 
+data PreflightState [copy] {
+    status: u64;
+    needed_copies: u64;
+    reuse_count: u64;
+    has_eob: bool;
+}
+
+machine preflight_inst_ops_step(
+    victim_vreg: u64,
+    operands: @[|adm|::SelectedOperandInfo],
+    op_start: u64,
+    op_len: u64,
+    reuse_views: @mutable [u64],
+    reuse_vregs_len: u64,
+    offset: u64,
+    st: PreflightState
+) -> PreflightState
+    requires offset <= op_len
+    terminates by op_len - offset
+{
+    match st.status != |adm|::REMAT_OK || offset >= op_len {
+        true -> st,
+        false ->
+            match op_start > operands.length || offset >= operands.length - op_start {
+                true -> PreflightState {
+                        status: |adm|::ERR_SOURCE_MISMATCH,
+                        needed_copies: st.needed_copies,
+                        reuse_count: st.reuse_count,
+                        has_eob: st.has_eob
+                    },
+                false -> {
+                    let op: |adm|::SelectedOperandInfo = operands[op_start + offset];
+                    let next_st: PreflightState = match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                        false -> st,
+                        true ->
+                            match op.has_fixed_view {
+                                true -> {
+                                    let seen: ReuseLookup = find_reuse_step(reuse_views, reuse_views, st.reuse_count, op.fixed_view, 0u64);
+                                    match seen.found {
+                                        true -> st,
+                                        false ->
+                                            match st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs_len {
+                                                false ->
+                                                    PreflightState {
+                                                        status: |adm|::ERR_IDENTITY_OVERFLOW,
+                                                        needed_copies: st.needed_copies,
+                                                        reuse_count: st.reuse_count,
+                                                        has_eob: st.has_eob
+                                                    },
+                                                true -> {
+                                                    reuse_views[st.reuse_count] = op.fixed_view;
+                                                    PreflightState {
+                                                        status: |adm|::REMAT_OK,
+                                                        needed_copies: |adm|::sat_add_u64(st.needed_copies, 1u64),
+                                                        reuse_count: |adm|::sat_add_u64(st.reuse_count, 1u64),
+                                                        has_eob: st.has_eob
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    PreflightState {
+                                        status: |adm|::REMAT_OK,
+                                        needed_copies: |adm|::sat_add_u64(st.needed_copies, 1u64),
+                                        reuse_count: st.reuse_count,
+                                        has_eob: st.has_eob
+                                    }
+                            }
+                    };
+                    preflight_inst_ops_step(victim_vreg, operands, op_start, op_len, reuse_views, reuse_vregs_len, offset + 1u64, next_st)
+                }
+            }
+    }
+}
+
+machine preflight_block_insts_step(
+    block_index: u64,
+    victim_vreg: u64,
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @[|adm|::SelectedOperandInfo],
+    reuse_views: @mutable [u64],
+    reuse_vregs_len: u64,
+    idx: u64,
+    st: PreflightState
+) -> PreflightState
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    match st.status != |adm|::REMAT_OK || idx >= insts.length {
+        true -> st,
+        false -> {
+            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let next_st: PreflightState = match inst.block_index == block_index {
+                false -> st,
+                true ->
+                    preflight_inst_ops_step(
+                        victim_vreg,
+                        operands,
+                        inst.operand_start,
+                        inst.operand_len,
+                        reuse_views,
+                        reuse_vregs_len,
+                        0u64,
+                        PreflightState {
+                            status: |adm|::REMAT_OK,
+                            needed_copies: st.needed_copies,
+                            reuse_count: 0u64,
+                            has_eob: st.has_eob
+                        }
+                    )
+            };
+            preflight_block_insts_step(block_index, victim_vreg, insts, operands, reuse_views, reuse_vregs_len, idx + 1u64, next_st)
+        }
+    }
+}
+
+machine preflight_term_ops_step(
+    victim_vreg: u64,
+    term_start: u64,
+    term_len: u64,
+    term_operands: @[|adm|::SelectedOperandInfo],
+    reuse_views: @mutable [u64],
+    reuse_vregs_len: u64,
+    offset: u64,
+    st: PreflightState
+) -> PreflightState
+    requires offset <= term_len
+    terminates by term_len - offset
+{
+    match st.status != |adm|::REMAT_OK || offset >= term_len {
+        true -> st,
+        false ->
+            match term_start > term_operands.length || offset >= term_operands.length - term_start {
+                true -> PreflightState {
+                        status: |adm|::ERR_SOURCE_MISMATCH,
+                        needed_copies: st.needed_copies,
+                        reuse_count: st.reuse_count,
+                        has_eob: st.has_eob
+                    },
+                false -> {
+                    let op: |adm|::SelectedOperandInfo = term_operands[term_start + offset];
+                    let next_st: PreflightState = match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                        false -> st,
+                        true ->
+                            match op.has_fixed_view {
+                                true -> {
+                                    let seen: ReuseLookup = find_reuse_step(reuse_views, reuse_views, st.reuse_count, op.fixed_view, 0u64);
+                                    match seen.found {
+                                        true -> st,
+                                        false ->
+                                            match st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs_len {
+                                                false ->
+                                                    PreflightState {
+                                                        status: |adm|::ERR_IDENTITY_OVERFLOW,
+                                                        needed_copies: st.needed_copies,
+                                                        reuse_count: st.reuse_count,
+                                                        has_eob: st.has_eob
+                                                    },
+                                                true -> {
+                                                    reuse_views[st.reuse_count] = op.fixed_view;
+                                                    PreflightState {
+                                                        status: |adm|::REMAT_OK,
+                                                        needed_copies: |adm|::sat_add_u64(st.needed_copies, 1u64),
+                                                        reuse_count: |adm|::sat_add_u64(st.reuse_count, 1u64),
+                                                        has_eob: st.has_eob
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                false ->
+                                    match st.has_eob {
+                                        true -> st,
+                                        false ->
+                                            PreflightState {
+                                                status: |adm|::REMAT_OK,
+                                                needed_copies: |adm|::sat_add_u64(st.needed_copies, 1u64),
+                                                reuse_count: st.reuse_count,
+                                                has_eob: true
+                                            }
+                                    }
+                            }
+                    };
+                    preflight_term_ops_step(victim_vreg, term_start, term_len, term_operands, reuse_views, reuse_vregs_len, offset + 1u64, next_st)
+                }
+            }
+    }
+}
+
+machine preflight_succ_bindings_step(
+    block_index: u64,
+    victim_vreg: u64,
+    succ_bindings: @[|adm|::SuccessorBindingInfo],
+    idx: u64,
+    st: PreflightState
+) -> PreflightState
+    requires idx <= succ_bindings.length
+    terminates by succ_bindings.length - idx
+{
+    match st.status != |adm|::REMAT_OK || idx >= succ_bindings.length {
+        true -> st,
+        false -> {
+            let bind: |adm|::SuccessorBindingInfo = succ_bindings[idx];
+            let matches: bool = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
+                && bind.argument_vreg == victim_vreg;
+            let next_st: PreflightState = match matches && !st.has_eob {
+                true ->
+                    PreflightState {
+                        status: |adm|::REMAT_OK,
+                        needed_copies: |adm|::sat_add_u64(st.needed_copies, 1u64),
+                        reuse_count: st.reuse_count,
+                        has_eob: true
+                    },
+                false -> st
+            };
+            preflight_succ_bindings_step(block_index, victim_vreg, succ_bindings, idx + 1u64, next_st)
+        }
+    }
+}
+
 public machine rewrite_block_single(
     block_index: u64,
     victim_vreg: u64,
@@ -511,51 +728,102 @@ public machine rewrite_block_single(
     reuse_views: @mutable [u64],
     reuse_vregs: @mutable [u64]
 ) -> RewriteSummary {
-    let init: SingleState = SingleState {
-        emitted: 0u64,
-        rewritten_ops: 0u64,
-        rewritten_term: 0u64,
-        rewritten_succ: 0u64,
-        next_inst: first_instruction,
-        next_reg: first_register,
-        reuse_count: 0u64,
-        has_eob: false,
-        eob_vreg: 0u64
-    };
-    let after_insts: SingleState = rewrite_block_insts_step(block_index, victim_vreg, insts, operands, out_copies, reuse_views, reuse_vregs, 0u64, init);
-    let after_term: SingleState = rewrite_term_ops_step(
+    let pf_insts: PreflightState = preflight_block_insts_step(
         block_index,
+        victim_vreg,
+        insts,
+        operands,
+        reuse_views,
+        reuse_vregs.length,
+        0u64,
+        PreflightState {
+            status: |adm|::REMAT_OK,
+            needed_copies: 0u64,
+            reuse_count: 0u64,
+            has_eob: false
+        }
+    );
+    let pf_term: PreflightState = preflight_term_ops_step(
         victim_vreg,
         term_start,
         term_len,
         term_operands,
-        out_copies,
         reuse_views,
-        reuse_vregs,
+        reuse_vregs.length,
         0u64,
-        SingleState {
-            emitted: after_insts.emitted,
-            rewritten_ops: after_insts.rewritten_ops,
-            rewritten_term: after_insts.rewritten_term,
-            rewritten_succ: after_insts.rewritten_succ,
-            next_inst: after_insts.next_inst,
-            next_reg: after_insts.next_reg,
+        PreflightState {
+            status: pf_insts.status,
+            needed_copies: pf_insts.needed_copies,
             reuse_count: 0u64,
-            has_eob: after_insts.has_eob,
-            eob_vreg: after_insts.eob_vreg
+            has_eob: pf_insts.has_eob
         }
     );
-    let final_st: SingleState = rewrite_succ_bindings_step(block_index, victim_vreg, succ_bindings, out_copies, 0u64, after_term);
-    RewriteSummary {
-        status: |adm|::REMAT_OK,
-        emitted_copies: final_st.emitted,
-        rewritten_operands: final_st.rewritten_ops,
-        rewritten_term_operands: final_st.rewritten_term,
-        rewritten_succ_bindings: final_st.rewritten_succ,
-        next_instruction: final_st.next_inst,
-        next_register: final_st.next_reg,
-        has_end_of_block_shared: final_st.has_eob,
-        end_of_block_shared_vreg: final_st.eob_vreg
+    let pf: PreflightState = preflight_succ_bindings_step(block_index, victim_vreg, succ_bindings, 0u64, pf_term);
+    let cap_bad: bool = pf.needed_copies > out_copies.length || first_instruction > |adm|::U64_MAX - pf.needed_copies || first_register > |adm|::U64_MAX - pf.needed_copies;
+    match pf.status != |adm|::REMAT_OK || cap_bad {
+        true ->
+            RewriteSummary {
+                status: match pf.status != |adm|::REMAT_OK {
+                    true -> pf.status,
+                    false -> |adm|::ERR_IDENTITY_OVERFLOW
+                },
+                emitted_copies: 0u64,
+                rewritten_operands: 0u64,
+                rewritten_term_operands: 0u64,
+                rewritten_succ_bindings: 0u64,
+                next_instruction: first_instruction,
+                next_register: first_register,
+                has_end_of_block_shared: false,
+                end_of_block_shared_vreg: 0u64
+            },
+        false -> {
+            let init: SingleState = SingleState {
+                emitted: 0u64,
+                rewritten_ops: 0u64,
+                rewritten_term: 0u64,
+                rewritten_succ: 0u64,
+                next_inst: first_instruction,
+                next_reg: first_register,
+                reuse_count: 0u64,
+                has_eob: false,
+                eob_vreg: 0u64
+            };
+            let after_insts: SingleState = rewrite_block_insts_step(block_index, victim_vreg, insts, operands, out_copies, reuse_views, reuse_vregs, 0u64, init);
+            let after_term: SingleState = rewrite_term_ops_step(
+                block_index,
+                victim_vreg,
+                term_start,
+                term_len,
+                term_operands,
+                out_copies,
+                reuse_views,
+                reuse_vregs,
+                0u64,
+                SingleState {
+                    emitted: after_insts.emitted,
+                    rewritten_ops: after_insts.rewritten_ops,
+                    rewritten_term: after_insts.rewritten_term,
+                    rewritten_succ: after_insts.rewritten_succ,
+                    next_inst: after_insts.next_inst,
+                    next_reg: after_insts.next_reg,
+                    reuse_count: 0u64,
+                    has_eob: after_insts.has_eob,
+                    eob_vreg: after_insts.eob_vreg
+                }
+            );
+            let final_st: SingleState = rewrite_succ_bindings_step(block_index, victim_vreg, succ_bindings, out_copies, 0u64, after_term);
+            RewriteSummary {
+                status: |adm|::REMAT_OK,
+                emitted_copies: final_st.emitted,
+                rewritten_operands: final_st.rewritten_ops,
+                rewritten_term_operands: final_st.rewritten_term,
+                rewritten_succ_bindings: final_st.rewritten_succ,
+                next_instruction: final_st.next_inst,
+                next_register: final_st.next_reg,
+                has_end_of_block_shared: final_st.has_eob,
+                end_of_block_shared_vreg: final_st.eob_vreg
+            }
+        }
     }
 }
 
@@ -567,8 +835,7 @@ machine clear_bools_step(
     terminates by buf.length - idx
 {
     match idx < buf.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             buf[idx] = false;
             clear_bools_step(buf, idx + 1u64)
@@ -586,16 +853,14 @@ machine mark_affected_blocks_step(
     terminates by count - idx
 {
     match idx < count && idx < use_blocks.length {
-        false -> {
-        },
+        false -> {},
         true -> {
             let blk: u64 = use_blocks[idx];
             match blk < affected.length {
                 true -> {
                     affected[blk] = true;
                 },
-                false -> {
-                }
+                false -> {}
             };
             mark_affected_blocks_step(use_blocks, count, affected, idx + 1u64)
         }
@@ -638,7 +903,7 @@ machine admit_batch_list_step(
         false -> st,
         true -> {
             let vid: u64 = candidates[idx];
-            let can_try: bool = vid < vregs.length && vid < by_reg_admitted.length && vid < by_reg_slot.length;
+            let can_try: bool = vid < vregs.length && vid < by_reg_admitted.length && vid < by_reg_slot.length && st.total < admitted_initializers.length;
             let next_st: BatchAdmitState = match can_try {
                 false -> st,
                 true ->
@@ -670,13 +935,7 @@ machine admit_batch_list_step(
                                 true -> {
                                     by_reg_admitted[vid] = true;
                                     by_reg_slot[vid] = st.total;
-                                    match st.total < admitted_initializers.length {
-                                        true -> {
-                                            admitted_initializers[st.total] = res.initializer_inst;
-                                        },
-                                        false -> {
-                                        }
-                                    };
+                                    admitted_initializers[st.total] = res.initializer_inst;
                                     mark_affected_blocks_step(scratch_use_blocks, res.use_block_count, affected_blocks, 0u64);
                                     BatchAdmitState {
                                         primary: match is_headroom {
@@ -724,6 +983,29 @@ machine admit_batch_list_step(
                 idx + 1u64,
                 next_st
             )
+        }
+    }
+}
+
+machine check_batch_inst_spans_step(
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @[|adm|::SelectedOperandInfo],
+    affected_blocks: @[bool],
+    idx: u64
+) -> bool
+    requires idx <= insts.length
+    terminates by insts.length - idx
+{
+    match idx < insts.length {
+        false -> true,
+        true -> {
+            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let active: bool = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
+            let span_ok: bool = !active || (inst.operand_start <= operands.length && inst.operand_len <= operands.length - inst.operand_start);
+            match span_ok {
+                false -> false,
+                true -> check_batch_inst_spans_step(insts, operands, affected_blocks, idx + 1u64)
+            }
         }
     }
 }
@@ -777,8 +1059,7 @@ machine rewrite_batch_ops_step(
                                                 source_vreg_id: op.vreg
                                             };
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     operands[oidx].vreg = copy_reg;
                                     BatchRewriteState {
@@ -857,48 +1138,14 @@ public machine rematerialize_local_batch_with_headroom(
     clear_bools_step(by_reg_admitted, 0u64);
     clear_bools_step(affected_blocks, 0u64);
 
-    let after_primary: BatchAdmitState = admit_batch_list_step(
-        vregs,
-        primary_candidates,
-        false,
-        0u64,
-        insts,
-        operands,
-        term_starts,
-        term_lens,
-        term_operands,
-        succ_bindings,
-        accesses,
-        inst_offsets,
-        inst_accesses,
-        op_write_indices,
-        meta,
-        row,
-        arch,
-        block_count,
-        dom_matrix,
-        by_reg_slot,
-        by_reg_admitted,
-        admitted_initializers,
-        affected_blocks,
-        scratch_use_blocks,
-        0u64,
-        BatchAdmitState {
-            primary: 0u64,
-            headroom: 0u64,
-            total: 0u64,
-            uses: 0u64,
-            any_clobbers: false
-        }
-    );
-    match after_primary.primary < 2u64 {
+    match block_count > affected_blocks.length {
         true ->
             BatchRewriteSummary {
                 applied: false,
-                admitted_primary: after_primary.primary,
+                admitted_primary: 0u64,
                 admitted_headroom: 0u64,
-                total_admitted: after_primary.total,
-                total_uses: after_primary.uses,
+                total_admitted: 0u64,
+                total_uses: 0u64,
                 checked_live_units: false,
                 emitted_copies: 0u64,
                 skipped_initializers: 0u64,
@@ -906,84 +1153,137 @@ public machine rematerialize_local_batch_with_headroom(
                 next_register: meta.first_register
             },
         false -> {
-            let after_headroom: BatchAdmitState = match max_headroom > 0u64 {
-                true ->
-                    admit_batch_list_step(
-                        vregs,
-                        headroom_candidates,
-                        true,
-                        max_headroom,
-                        insts,
-                        operands,
-                        term_starts,
-                        term_lens,
-                        term_operands,
-                        succ_bindings,
-                        accesses,
-                        inst_offsets,
-                        inst_accesses,
-                        op_write_indices,
-                        meta,
-                        row,
-                        arch,
-                        block_count,
-                        dom_matrix,
-                        by_reg_slot,
-                        by_reg_admitted,
-                        admitted_initializers,
-                        affected_blocks,
-                        scratch_use_blocks,
-                        0u64,
-                        after_primary
-                    ),
-                false -> after_primary
-            };
-            let steps: u64 = |adm|::sat_add_u64(
-                |adm|::sat_add_u64(meta.base_scan, |adm|::sat_add_u64(after_headroom.uses, after_headroom.uses)),
-                |adm|::sat_add_u64(block_count, block_count)
+            let after_primary: BatchAdmitState = admit_batch_list_step(
+                vregs,
+                primary_candidates,
+                false,
+                0u64,
+                insts,
+                operands,
+                term_starts,
+                term_lens,
+                term_operands,
+                succ_bindings,
+                accesses,
+                inst_offsets,
+                inst_accesses,
+                op_write_indices,
+                meta,
+                row,
+                arch,
+                block_count,
+                dom_matrix,
+                by_reg_slot,
+                by_reg_admitted,
+                admitted_initializers,
+                affected_blocks,
+                scratch_use_blocks,
+                0u64,
+                BatchAdmitState {
+                    primary: 0u64,
+                    headroom: 0u64,
+                    total: 0u64,
+                    uses: 0u64,
+                    any_clobbers: false
+                }
             );
-            match steps > meta.budget_limit || (after_headroom.any_clobbers && !live_units_preserved) {
+            match after_primary.primary < 2u64 {
                 true ->
                     BatchRewriteSummary {
                         applied: false,
-                        admitted_primary: after_headroom.primary,
-                        admitted_headroom: after_headroom.headroom,
-                        total_admitted: after_headroom.total,
-                        total_uses: after_headroom.uses,
-                        checked_live_units: after_headroom.any_clobbers && steps <= meta.budget_limit,
+                        admitted_primary: after_primary.primary,
+                        admitted_headroom: 0u64,
+                        total_admitted: after_primary.total,
+                        total_uses: after_primary.uses,
+                        checked_live_units: false,
                         emitted_copies: 0u64,
                         skipped_initializers: 0u64,
                         next_instruction: meta.first_instruction,
                         next_register: meta.first_register
                     },
                 false -> {
-                    let rw_st: BatchRewriteState = rewrite_batch_insts_step(
-                        insts,
-                        operands,
-                        by_reg_slot,
-                        by_reg_admitted,
-                        admitted_initializers,
-                        affected_blocks,
-                        out_copies,
-                        0u64,
-                        BatchRewriteState {
-                            emitted: 0u64,
-                            skipped_inits: 0u64,
-                            next_inst: meta.first_instruction,
-                            next_reg: meta.first_register
-                        }
+                    let after_headroom: BatchAdmitState = match max_headroom > 0u64 {
+                        true ->
+                            admit_batch_list_step(
+                                vregs,
+                                headroom_candidates,
+                                true,
+                                max_headroom,
+                                insts,
+                                operands,
+                                term_starts,
+                                term_lens,
+                                term_operands,
+                                succ_bindings,
+                                accesses,
+                                inst_offsets,
+                                inst_accesses,
+                                op_write_indices,
+                                meta,
+                                row,
+                                arch,
+                                block_count,
+                                dom_matrix,
+                                by_reg_slot,
+                                by_reg_admitted,
+                                admitted_initializers,
+                                affected_blocks,
+                                scratch_use_blocks,
+                                0u64,
+                                after_primary
+                            ),
+                        false -> after_primary
+                    };
+                    let steps: u64 = |adm|::sat_add_u64(
+                        |adm|::sat_add_u64(meta.base_scan, |adm|::sat_add_u64(after_headroom.uses, after_headroom.uses)),
+                        |adm|::sat_add_u64(block_count, block_count)
                     );
-                    BatchRewriteSummary {
-                        applied: true,
-                        admitted_primary: after_headroom.primary,
-                        admitted_headroom: after_headroom.headroom,
-                        total_admitted: after_headroom.total,
-                        total_uses: after_headroom.uses,
-                        checked_live_units: after_headroom.any_clobbers,
-                        emitted_copies: rw_st.emitted,
-                        skipped_initializers: rw_st.skipped_inits,
-                        next_instruction: rw_st.next_inst,
-                        next_register: rw_st.next_reg
+                    let rewrite_cap_bad: bool = after_headroom.uses > out_copies.length || meta.first_instruction > |adm|::U64_MAX - after_headroom.uses
+                        || meta.first_register > |adm|::U64_MAX - after_headroom.uses || !check_batch_inst_spans_step(insts, operands, affected_blocks, 0u64);
+                    match steps > meta.budget_limit || (after_headroom.any_clobbers && !live_units_preserved) || rewrite_cap_bad {
+                        true ->
+                            BatchRewriteSummary {
+                                applied: false,
+                                admitted_primary: after_headroom.primary,
+                                admitted_headroom: after_headroom.headroom,
+                                total_admitted: after_headroom.total,
+                                total_uses: after_headroom.uses,
+                                checked_live_units: after_headroom.any_clobbers && steps <= meta.budget_limit,
+                                emitted_copies: 0u64,
+                                skipped_initializers: 0u64,
+                                next_instruction: meta.first_instruction,
+                                next_register: meta.first_register
+                            },
+                        false -> {
+                            let rw_st: BatchRewriteState = rewrite_batch_insts_step(
+                                insts,
+                                operands,
+                                by_reg_slot,
+                                by_reg_admitted,
+                                admitted_initializers,
+                                affected_blocks,
+                                out_copies,
+                                0u64,
+                                BatchRewriteState {
+                                    emitted: 0u64,
+                                    skipped_inits: 0u64,
+                                    next_inst: meta.first_instruction,
+                                    next_reg: meta.first_register
+                                }
+                            );
+                            BatchRewriteSummary {
+                                applied: true,
+                                admitted_primary: after_headroom.primary,
+                                admitted_headroom: after_headroom.headroom,
+                                total_admitted: after_headroom.total,
+                                total_uses: after_headroom.uses,
+                                checked_live_units: after_headroom.any_clobbers,
+                                emitted_copies: rw_st.emitted,
+                                skipped_initializers: rw_st.skipped_inits,
+                                next_instruction: rw_st.next_inst,
+                                next_register: rw_st.next_reg
+                            }
+                        }
                     }
                 }
             }
