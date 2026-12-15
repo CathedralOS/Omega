@@ -2492,3 +2492,102 @@ fn decode_vex_vec_use_def(bytes: &[u8]) -> Option<(u16, u16)> {
         _ => None,
     }
 }
+
+impl MemAddr {
+    fn base_and_offset(&self) -> Option<(u8, i64)> {
+        if self.rex_x != 0 || !matches!(self.sib, None | Some(0x24)) {
+            return None;
+        }
+        let offset = match self.disp_len {
+            0 => 0,
+            1 => i64::from(i8::from_le_bytes([self.disp[0]])),
+            4 => i64::from(i32::from_le_bytes(self.disp)),
+            _ => return None,
+        };
+        Some((self.rm_low | self.rex_b << 3, offset))
+    }
+}
+
+fn insert_high_lane(dst: u8, low: u8, high: u8) -> Vec<u8> {
+    // VINSERTF128 ymm_dst, ymm_low, xmm_high, 1 (AVX, like the reload).
+    let mut bytes = Vec::with_capacity(6);
+    VexPrefix {
+        r: dst >> 3,
+        x: 0,
+        b: high >> 3,
+        map: 3,
+        w: 0,
+        vvvv: low,
+        l: 1,
+        pp: 1,
+        opcode: 0x18,
+        modrm_idx: 4,
+    }
+    .emit(&mut bytes);
+    bytes.extend([0xc0 | (dst & 7) << 3 | (high & 7), 1]);
+    bytes
+}
+
+fn vector_move(bytes: &[u8]) -> Option<(u8, u8, i64, u8)> {
+    let vex = VexPrefix::parse(bytes)?;
+    if vex.map != 1
+        || vex.pp != 0
+        || vex.vvvv != 0
+        || !matches!((vex.opcode, vex.l), (0x11, 0) | (0x10, 1))
+    {
+        return None;
+    }
+    let (reg, addr, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+    let (base, offset) = addr.base_and_offset()?;
+    (end == bytes.len()).then_some((vex.opcode, base, offset, reg | vex.r << 3))
+}
+
+/// Avoid a wide reload spanning multiple stores. Keep the stores observable.
+/// Only walk consecutive, ascending XMM stack stores followed by unaligned
+/// YMM loads through the stack address just materialized by LEA.
+pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) -> bool {
+    let mut changed = false;
+    for i in 0..rows.len() {
+        let Some((ptr, addr)) = match_lea64(&rows[i].bytes) else {
+            continue;
+        };
+        let Some((4, start)) = addr.base_and_offset() else {
+            continue;
+        };
+        if ptr == 4 || start < 0 {
+            continue;
+        }
+        let mut lanes = [0u8; 16];
+        let mut count = 0usize;
+        let mut overwritten = 0u16;
+        for row in &mut rows[i + 1..] {
+            match vector_move(&row.bytes) {
+                Some((0x11, 4, offset, src))
+                    if overwritten == 0
+                        && count < lanes.len()
+                        && offset == start + 16 * count as i64 =>
+                {
+                    lanes[count] = src;
+                    count += 1;
+                }
+                Some((0x10, base, offset, dst))
+                    if base == ptr && offset >= 0 && offset % 16 == 0 =>
+                {
+                    let lane = (offset / 16) as usize;
+                    if lane + 1 >= count {
+                        break;
+                    }
+                    let (low, high) = (lanes[lane], lanes[lane + 1]);
+                    if overwritten & ((1 << low) | (1 << high)) != 0 {
+                        break;
+                    }
+                    row.bytes = insert_high_lane(dst, low, high);
+                    overwritten |= 1 << dst;
+                    changed = true;
+                }
+                _ => break,
+            }
+        }
+    }
+    changed
+}
