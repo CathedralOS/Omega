@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -194,4 +193,69 @@ public machine test_conditional_predicates_and_successor_work_invariant()
     assert_true(res_bad.status == |fo|::ERR_ARTIFACT_MISMATCH);
     assert_true(|fo|::validate_successor_provenance(sem_succ, sem_succ) == |fo|::STATUS_OK);
     assert_true(|fo|::validate_successor_provenance(bad_internal_succ, bad_internal_succ) == |fo|::ERR_ARTIFACT_MISMATCH);
+
+    // Distinct provenance mapping for OperationTrap and PrivilegeExit, and refusal of unknown term/inst/role/owner tags.
+    let trap_term: |fo|::BlockTerminatorInfo = |fo|::BlockTerminatorInfo {
+        kind: |fo|::TERM_OPERATION_TRAP,
+        instruction: 6u64,
+        psi_edge_or_op: 41u64,
+        taken: sem_succ,
+        fallthrough: ok_internal_succ
+    };
+    let res_trap: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+        @calls[..],
+        true,
+        @fcalls[..],
+        trap_term,
+        6u64,
+        |fo|::INST_ORDINARY,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(res_trap.status == |fo|::STATUS_OK && res_trap.provenance_kind == |fo|::PROV_OPERATION_TRAP && res_trap.target_or_edge == 41u64);
+
+    let priv_term: |fo|::BlockTerminatorInfo = |fo|::BlockTerminatorInfo {
+        kind: |fo|::TERM_PRIVILEGE_EXIT,
+        instruction: 7u64,
+        psi_edge_or_op: 42u64,
+        taken: sem_succ,
+        fallthrough: ok_internal_succ
+    };
+    let res_priv: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
+        @calls[..],
+        true,
+        @fcalls[..],
+        priv_term,
+        7u64,
+        |fo|::INST_ORDINARY,
+        0u64,
+        0u64,
+        0u64
+    );
+    assert_true(res_priv.status == |fo|::STATUS_OK && res_priv.provenance_kind == |fo|::PROV_PRIVILEGE_EXIT && res_priv.target_or_edge == 42u64);
+
+    let bad_term: |fo|::BlockTerminatorInfo = |fo|::BlockTerminatorInfo {
+        kind: 99u64,
+        instruction: 8u64,
+        psi_edge_or_op: 43u64,
+        taken: sem_succ,
+        fallthrough: ok_internal_succ
+    };
+    assert_true(|fo|::resolve_control_provenance(@calls[..], true, @fcalls[..], bad_term, 8u64, |fo|::INST_ORDINARY, 0u64, 0u64, 0u64).status == |fo|::ERR_ARTIFACT_MISMATCH);
+    assert_true(|fo|::resolve_control_provenance(@calls[..], true, @fcalls[..], trap_term, 6u64, 99u64, 0u64, 0u64, 0u64).status == |fo|::ERR_ARTIFACT_MISMATCH);
+
+    let bad_role_succ: |fo|::SuccessorInfo = |fo|::SuccessorInfo {
+        role: 99u64,
+        psi_edge: 13u64,
+        block: 3u64,
+        source_target: 4u64,
+        bindings_hash: 5u64,
+        work_len: 0u64,
+        work_hash: 0u64
+    };
+    assert_true(|fo|::validate_successor_provenance(bad_role_succ, bad_role_succ) == |fo|::ERR_ARTIFACT_MISMATCH);
+
+    let bad_owner_calls: [|fo|::CallSiteRow; 1] = [|fo|::CallSiteRow { instruction: 50u64, target: 1u64, owner_kind: 99u64, owner_id: 1u64 }];
+    assert_true(|fo|::resolve_control_provenance(@bad_owner_calls[..], true, @fcalls[..], trap_term, 50u64, |fo|::INST_INTERNAL_CALL, 1u64, 0u64, 0u64).status == |fo|::ERR_ARTIFACT_MISMATCH);
 }

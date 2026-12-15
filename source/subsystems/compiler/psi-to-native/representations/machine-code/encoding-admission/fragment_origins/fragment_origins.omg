@@ -227,7 +227,7 @@ public machine find_unique_call_site(
     sorted: bool,
     inst_id: u64
 ) -> UniqueCallLookup {
-    match sorted {
+    match sorted && calls_are_sorted(calls) {
         true -> bs_call_site(calls, inst_id, 0u64, calls.length),
         false -> linear_unique_call(calls, inst_id, 0u64, false, 0u64)
     }
@@ -237,9 +237,9 @@ public machine validate_successor_provenance(
     source: SuccessorInfo,
     actual: SuccessorInfo
 ) -> u64 {
-    let ok: bool = actual.role == source.role && actual.psi_edge == source.psi_edge && (actual.role == ROLE_SEMANTIC || actual.work_len == 0u64)
-        && actual.block == source.block && actual.source_target == source.source_target && actual.bindings_hash == source.bindings_hash && actual.work_len == source.work_len
-        && actual.work_hash == source.work_hash;
+    let role_ok: bool = actual.role == ROLE_SEMANTIC || (actual.role == ROLE_INTERNAL && actual.work_len == 0u64);
+    let ok: bool = actual.role == source.role && actual.psi_edge == source.psi_edge && role_ok && actual.block == source.block && actual.source_target == source.source_target
+        && actual.bindings_hash == source.bindings_hash && actual.work_len == source.work_len && actual.work_hash == source.work_hash;
     match ok {
         true -> STATUS_OK,
         false -> ERR_ARTIFACT_MISMATCH
@@ -253,21 +253,25 @@ public machine check_import_free(
     ordinal: u64,
     foreign_calls: @[ForeignCallRow]
 ) -> ImportFreeResult {
-    match inst_kind != INST_NORMALIZED_FOREIGN_CALL {
-        true -> ImportFreeResult { status: STATUS_OK, import_free: false },
+    match inst_kind > INST_BRANCH_IF_ZERO_I64 {
+        true -> ImportFreeResult { status: ERR_ROOT_MISMATCH, import_free: false },
         false ->
-            match ordinal < foreign_calls.length {
-                false -> ImportFreeResult { status: ERR_ROOT_MISMATCH, import_free: false },
-                true -> {
-                    let row: ForeignCallRow = foreign_calls[ordinal];
-                    match row.instruction == inst_id && row.boundary == boundary {
+            match inst_kind != INST_NORMALIZED_FOREIGN_CALL {
+                true -> ImportFreeResult { status: STATUS_OK, import_free: false },
+                false ->
+                    match ordinal < foreign_calls.length {
                         false -> ImportFreeResult { status: ERR_ROOT_MISMATCH, import_free: false },
-                        true -> ImportFreeResult {
-                                status: STATUS_OK,
-                                import_free: !row.has_import_locator && !row.has_fixed_activation
+                        true -> {
+                            let row: ForeignCallRow = foreign_calls[ordinal];
+                            match row.instruction == inst_id && row.boundary == boundary {
+                                false -> ImportFreeResult { status: ERR_ROOT_MISMATCH, import_free: false },
+                                true -> ImportFreeResult {
+                                        status: STATUS_OK,
+                                        import_free: !row.has_import_locator && !row.has_fixed_activation
+                                    }
                             }
+                        }
                     }
-                }
             }
     }
 }
@@ -287,7 +291,7 @@ machine err_control(
 machine successor_valid(
     s: SuccessorInfo
 ) -> bool {
-    s.role == ROLE_SEMANTIC || s.work_len == 0u64
+    s.role == ROLE_SEMANTIC || (s.role == ROLE_INTERNAL && s.work_len == 0u64)
 }
 
 public machine resolve_control_provenance(
@@ -301,220 +305,261 @@ public machine resolve_control_provenance(
     foreign_boundary: u64,
     foreign_ordinal: u64
 ) -> ControlProvenanceResult {
-    let is_call: bool = inst_kind == INST_INTERNAL_CALL || inst_kind == INST_TAIL_CALL || inst_kind == INST_INVOKE_NO_NORMAL;
-    match is_call {
-        true -> {
-            let lookup: UniqueCallLookup = find_unique_call_site(calls, calls_sorted, inst_id);
-            match lookup.found && lookup.index < calls.length {
-                false -> err_control(),
+    match inst_kind > INST_BRANCH_IF_ZERO_I64 {
+        true -> err_control(),
+        false -> {
+            let is_call: bool = inst_kind == INST_INTERNAL_CALL || inst_kind == INST_TAIL_CALL || inst_kind == INST_INVOKE_NO_NORMAL;
+            match is_call {
                 true -> {
-                    let row: CallSiteRow = calls[lookup.index];
-                    match row.target == call_target {
+                    let lookup: UniqueCallLookup = find_unique_call_site(calls, calls_sorted, inst_id);
+                    match lookup.found && lookup.index < calls.length {
                         false -> err_control(),
-                        true ->
-                            match inst_kind == INST_TAIL_CALL {
+                        true -> {
+                            let row: CallSiteRow = calls[lookup.index];
+                            match row.target == call_target {
+                                false -> err_control(),
                                 true ->
-                                    match term.kind == TERM_TAIL_CALL && term.instruction == inst_id && row.owner_kind == OWNER_OPERATION {
+                                    match inst_kind == INST_TAIL_CALL {
+                                        true ->
+                                            match term.kind == TERM_TAIL_CALL && term.instruction == inst_id && row.owner_kind == OWNER_OPERATION {
+                                                false -> err_control(),
+                                                true ->
+                                                    ControlProvenanceResult {
+                                                        status: STATUS_OK,
+                                                        provenance_kind: PROV_TAIL_CALL,
+                                                        predicate: PRED_NONE,
+                                                        target_or_edge: term.psi_edge_or_op,
+                                                        owner_kind: row.owner_kind,
+                                                        owner_id: row.owner_id
+                                                    }
+                                            },
+                                        false ->
+                                            match inst_kind == INST_INVOKE_NO_NORMAL {
+                                                true -> {
+                                                    let exp_owner_kind: u64 = match term.kind == TERM_INVOKE_NO_NORMAL {
+                                                        true -> OWNER_INVOKE_NO_NORMAL,
+                                                        false ->
+                                                            match term.kind == TERM_OPERATION_INVOKE_NO_NORMAL {
+                                                                true -> OWNER_INSTALLATION_WORK,
+                                                                false -> 0u64
+                                                            }
+                                                    };
+                                                    match exp_owner_kind != 0u64 && term.instruction == inst_id && row.owner_kind == exp_owner_kind
+                                                            && row.owner_id == term.psi_edge_or_op {
+                                                        false -> err_control(),
+                                                        true ->
+                                                            ControlProvenanceResult {
+                                                                status: STATUS_OK,
+                                                                provenance_kind: PROV_INTERNAL_CALL,
+                                                                predicate: PRED_NONE,
+                                                                target_or_edge: call_target,
+                                                                owner_kind: row.owner_kind,
+                                                                owner_id: row.owner_id
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    match row.owner_kind == OWNER_OPERATION || row.owner_kind == OWNER_EXTERNAL_COMPLETION {
+                                                        false -> err_control(),
+                                                        true ->
+                                                            ControlProvenanceResult {
+                                                                status: STATUS_OK,
+                                                                provenance_kind: PROV_INTERNAL_CALL,
+                                                                predicate: PRED_NONE,
+                                                                target_or_edge: call_target,
+                                                                owner_kind: row.owner_kind,
+                                                                owner_id: row.owner_id
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match inst_kind == INST_NORMALIZED_FOREIGN_CALL {
+                        true ->
+                            match foreign_ordinal < foreign_calls.length {
+                                false -> err_control(),
+                                true -> {
+                                    let frow: ForeignCallRow = foreign_calls[foreign_ordinal];
+                                    match frow.instruction == inst_id && frow.boundary == foreign_boundary {
                                         false -> err_control(),
                                         true ->
                                             ControlProvenanceResult {
                                                 status: STATUS_OK,
-                                                provenance_kind: PROV_TAIL_CALL,
+                                                provenance_kind: PROV_NORMALIZED_FOREIGN_CALL,
                                                 predicate: PRED_NONE,
-                                                target_or_edge: term.psi_edge_or_op,
-                                                owner_kind: row.owner_kind,
-                                                owner_id: row.owner_id
-                                            }
-                                    },
-                                false ->
-                                    match inst_kind == INST_INVOKE_NO_NORMAL {
-                                        true -> {
-                                            let exp_owner_kind: u64 = match term.kind == TERM_INVOKE_NO_NORMAL {
-                                                true -> OWNER_INVOKE_NO_NORMAL,
-                                                false ->
-                                                    match term.kind == TERM_OPERATION_INVOKE_NO_NORMAL {
-                                                        true -> OWNER_INSTALLATION_WORK,
-                                                        false -> 0u64
-                                                    }
-                                            };
-                                            match exp_owner_kind != 0u64 && term.instruction == inst_id && row.owner_kind == exp_owner_kind && row.owner_id == term.psi_edge_or_op {
-                                                false -> err_control(),
-                                                true ->
-                                                    ControlProvenanceResult {
-                                                        status: STATUS_OK,
-                                                        provenance_kind: PROV_INTERNAL_CALL,
-                                                        predicate: PRED_NONE,
-                                                        target_or_edge: call_target,
-                                                        owner_kind: row.owner_kind,
-                                                        owner_id: row.owner_id
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match row.owner_kind == OWNER_INVOKE_NO_NORMAL || row.owner_kind == OWNER_INSTALLATION_WORK {
-                                                true -> err_control(),
-                                                false ->
-                                                    ControlProvenanceResult {
-                                                        status: STATUS_OK,
-                                                        provenance_kind: PROV_INTERNAL_CALL,
-                                                        predicate: PRED_NONE,
-                                                        target_or_edge: call_target,
-                                                        owner_kind: row.owner_kind,
-                                                        owner_id: row.owner_id
-                                                    }
+                                                target_or_edge: frow.invocation_site,
+                                                owner_kind: 0u64,
+                                                owner_id: foreign_ordinal
                                             }
                                     }
-                            }
-                    }
-                }
-            }
-        },
-        false ->
-            match inst_kind == INST_NORMALIZED_FOREIGN_CALL {
-                true ->
-                    match foreign_ordinal < foreign_calls.length {
-                        false -> err_control(),
-                        true -> {
-                            let frow: ForeignCallRow = foreign_calls[foreign_ordinal];
-                            match frow.instruction == inst_id && frow.boundary == foreign_boundary {
-                                false -> err_control(),
+                                }
+                            },
+                        false ->
+                            match term.instruction != inst_id {
                                 true ->
                                     ControlProvenanceResult {
                                         status: STATUS_OK,
-                                        provenance_kind: PROV_NORMALIZED_FOREIGN_CALL,
+                                        provenance_kind: PROV_NONE,
                                         predicate: PRED_NONE,
-                                        target_or_edge: frow.invocation_site,
+                                        target_or_edge: 0u64,
                                         owner_kind: 0u64,
-                                        owner_id: foreign_ordinal
-                                    }
-                            }
-                        }
-                    },
-                false ->
-                    match term.instruction != inst_id {
-                        true ->
-                            ControlProvenanceResult {
-                                status: STATUS_OK,
-                                provenance_kind: PROV_NONE,
-                                predicate: PRED_NONE,
-                                target_or_edge: 0u64,
-                                owner_kind: 0u64,
-                                owner_id: 0u64
-                            },
-                        false ->
-                            match term.kind == TERM_TAIL_CALL || term.kind == TERM_INVOKE_NO_NORMAL || term.kind == TERM_OPERATION_INVOKE_NO_NORMAL {
-                                true -> err_control(),
+                                        owner_id: 0u64
+                                    },
                                 false ->
-                                    match term.kind == TERM_JUMP {
-                                        true ->
-                                            match successor_valid(term.taken) {
-                                                false -> err_control(),
-                                                true ->
-                                                    ControlProvenanceResult {
-                                                        status: STATUS_OK,
-                                                        provenance_kind: PROV_JUMP,
-                                                        predicate: PRED_NONE,
-                                                        target_or_edge: term.taken.psi_edge,
-                                                        owner_kind: 0u64,
-                                                        owner_id: 0u64
-                                                    }
-                                            },
+                                    match term.kind == TERM_TAIL_CALL || term.kind == TERM_INVOKE_NO_NORMAL || term.kind == TERM_OPERATION_INVOKE_NO_NORMAL {
+                                        true -> err_control(),
                                         false ->
-                                            match term.kind == TERM_RETURN {
+                                            match term.kind == TERM_JUMP {
                                                 true ->
-                                                    ControlProvenanceResult {
-                                                        status: STATUS_OK,
-                                                        provenance_kind: PROV_RETURN,
-                                                        predicate: PRED_NONE,
-                                                        target_or_edge: term.psi_edge_or_op,
-                                                        owner_kind: 0u64,
-                                                        owner_id: 0u64
-                                                    },
-                                                false ->
-                                                    match term.kind == TERM_HOSTED_EXIT_PROCESS {
+                                                    match successor_valid(term.taken) {
+                                                        false -> err_control(),
                                                         true ->
                                                             ControlProvenanceResult {
                                                                 status: STATUS_OK,
-                                                                provenance_kind: PROV_HOSTED_EXIT_PROCESS,
+                                                                provenance_kind: PROV_JUMP,
+                                                                predicate: PRED_NONE,
+                                                                target_or_edge: term.taken.psi_edge,
+                                                                owner_kind: 0u64,
+                                                                owner_id: 0u64
+                                                            }
+                                                    },
+                                                false ->
+                                                    match term.kind == TERM_RETURN {
+                                                        true ->
+                                                            ControlProvenanceResult {
+                                                                status: STATUS_OK,
+                                                                provenance_kind: PROV_RETURN,
                                                                 predicate: PRED_NONE,
                                                                 target_or_edge: term.psi_edge_or_op,
                                                                 owner_kind: 0u64,
                                                                 owner_id: 0u64
                                                             },
                                                         false ->
-                                                            match term.kind == TERM_CRASH {
+                                                            match term.kind == TERM_HOSTED_EXIT_PROCESS {
                                                                 true ->
                                                                     ControlProvenanceResult {
                                                                         status: STATUS_OK,
-                                                                        provenance_kind: PROV_CRASH,
+                                                                        provenance_kind: PROV_HOSTED_EXIT_PROCESS,
                                                                         predicate: PRED_NONE,
                                                                         target_or_edge: term.psi_edge_or_op,
                                                                         owner_kind: 0u64,
                                                                         owner_id: 0u64
                                                                     },
                                                                 false ->
-                                                                    match term.kind == TERM_COND_NONZERO || term.kind == TERM_COND_ZERO || term.kind == TERM_COND_U64_LT
-                                                                            || term.kind == TERM_COND_I64_LT || term.kind == TERM_COND_U64_GE
-                                                                            || term.kind == TERM_COND_I64_GE || term.kind == TERM_COND_U64_LE
-                                                                            || term.kind == TERM_COND_U64_GT {
-                                                                        false ->
+                                                                    match term.kind == TERM_CRASH {
+                                                                        true ->
                                                                             ControlProvenanceResult {
                                                                                 status: STATUS_OK,
-                                                                                provenance_kind: PROV_ELIMINATE_EMPTY,
+                                                                                provenance_kind: PROV_CRASH,
                                                                                 predicate: PRED_NONE,
                                                                                 target_or_edge: term.psi_edge_or_op,
                                                                                 owner_kind: 0u64,
                                                                                 owner_id: 0u64
                                                                             },
-                                                                        true ->
-                                                                            match successor_valid(term.taken) && successor_valid(term.fallthrough) {
-                                                                                false -> err_control(),
-                                                                                true -> {
-                                                                                    let pred: u64 = match term.kind == TERM_COND_NONZERO {
+                                                                        false ->
+                                                                            match term.kind == TERM_ELIMINATE_EMPTY {
+                                                                                true ->
+                                                                                    ControlProvenanceResult {
+                                                                                        status: STATUS_OK,
+                                                                                        provenance_kind: PROV_ELIMINATE_EMPTY,
+                                                                                        predicate: PRED_NONE,
+                                                                                        target_or_edge: term.psi_edge_or_op,
+                                                                                        owner_kind: 0u64,
+                                                                                        owner_id: 0u64
+                                                                                    },
+                                                                                false ->
+                                                                                    match term.kind == TERM_OPERATION_TRAP {
                                                                                         true ->
-                                                                                            match inst_kind == INST_BRANCH_IF_NONZERO_I64 {
-                                                                                                true -> PRED_BRANCH_IF_NONZERO_I64_V1,
-                                                                                                false -> PRED_NONZERO_V1
+                                                                                            ControlProvenanceResult {
+                                                                                                status: STATUS_OK,
+                                                                                                provenance_kind: PROV_OPERATION_TRAP,
+                                                                                                predicate: PRED_NONE,
+                                                                                                target_or_edge: term.psi_edge_or_op,
+                                                                                                owner_kind: 0u64,
+                                                                                                owner_id: 0u64
                                                                                             },
                                                                                         false ->
-                                                                                            match term.kind == TERM_COND_ZERO {
+                                                                                            match term.kind == TERM_PRIVILEGE_EXIT {
                                                                                                 true ->
-                                                                                                    match inst_kind == INST_BRANCH_IF_ZERO_I64 {
-                                                                                                        true -> PRED_BRANCH_IF_ZERO_I64_V1,
-                                                                                                        false -> PRED_ZERO_V1
+                                                                                                    ControlProvenanceResult {
+                                                                                                        status: STATUS_OK,
+                                                                                                        provenance_kind: PROV_PRIVILEGE_EXIT,
+                                                                                                        predicate: PRED_NONE,
+                                                                                                        target_or_edge: term.psi_edge_or_op,
+                                                                                                        owner_kind: 0u64,
+                                                                                                        owner_id: 0u64
                                                                                                     },
                                                                                                 false ->
-                                                                                                    match term.kind == TERM_COND_U64_LT {
-                                                                                                        true -> PRED_U64_LT_V1,
-                                                                                                        false ->
-                                                                                                            match term.kind == TERM_COND_I64_LT {
-                                                                                                                true -> PRED_I64_LT_V1,
-                                                                                                                false ->
-                                                                                                                    match term.kind == TERM_COND_U64_GE {
-                                                                                                                        true -> PRED_U64_GE_V1,
+                                                                                                    match term.kind == TERM_COND_NONZERO || term.kind == TERM_COND_ZERO
+                                                                                                            || term.kind == TERM_COND_U64_LT || term.kind == TERM_COND_I64_LT
+                                                                                                            || term.kind == TERM_COND_U64_GE || term.kind == TERM_COND_I64_GE
+                                                                                                            || term.kind == TERM_COND_U64_LE || term.kind == TERM_COND_U64_GT {
+                                                                                                        false -> err_control(),
+                                                                                                        true ->
+                                                                                                            match successor_valid(term.taken)
+                                                                                                                    && successor_valid(term.fallthrough) {
+                                                                                                                false -> err_control(),
+                                                                                                                true -> {
+                                                                                                                    let pred: u64 = match term.kind == TERM_COND_NONZERO {
+                                                                                                                        true ->
+                                                                                                                            match inst_kind == INST_BRANCH_IF_NONZERO_I64 {
+                                                                                                                                true ->
+                                                                                                                                    PRED_BRANCH_IF_NONZERO_I64_V1,
+                                                                                                                                false -> PRED_NONZERO_V1
+                                                                                                                            },
                                                                                                                         false ->
-                                                                                                                            match term.kind == TERM_COND_I64_GE {
-                                                                                                                                true -> PRED_I64_GE_V1,
+                                                                                                                            match term.kind == TERM_COND_ZERO {
+                                                                                                                                true ->
+                                                                                                                                    match inst_kind == INST_BRANCH_IF_ZERO_I64 {
+                                                                                                                                        true ->
+                                                                                                                                            PRED_BRANCH_IF_ZERO_I64_V1,
+                                                                                                                                        false -> PRED_ZERO_V1
+                                                                                                                                    },
                                                                                                                                 false ->
-                                                                                                                                    match term.kind == TERM_COND_U64_LE {
-                                                                                                                                        true -> PRED_U64_LE_V1,
-                                                                                                                                        false -> PRED_U64_GT_V1
+                                                                                                                                    match term.kind == TERM_COND_U64_LT {
+                                                                                                                                        true -> PRED_U64_LT_V1,
+                                                                                                                                        false ->
+                                                                                                                                            match term.kind == TERM_COND_I64_LT {
+                                                                                                                                                true ->
+                                                                                                                                                    PRED_I64_LT_V1,
+                                                                                                                                                false ->
+                                                                                                                                                    match term.kind == TERM_COND_U64_GE {
+                                                                                                                                                        true ->
+                                                                                                                                                            PRED_U64_GE_V1,
+                                                                                                                                                        false ->
+                                                                                                                                                            match term.kind == TERM_COND_I64_GE {
+                                                                                                                                                                true ->
+                                                                                                                                                                    PRED_I64_GE_V1,
+                                                                                                                                                                false ->
+                                                                                                                                                                    match term.kind == TERM_COND_U64_LE {
+                                                                                                                                                                        true ->
+                                                                                                                                                                            PRED_U64_LE_V1,
+                                                                                                                                                                        false ->
+                                                                                                                                                                            PRED_U64_GT_V1
+                                                                                                                                                                    }
+                                                                                                                                                            }
+                                                                                                                                                    }
+                                                                                                                                            }
                                                                                                                                     }
                                                                                                                             }
+                                                                                                                    };
+                                                                                                                    ControlProvenanceResult {
+                                                                                                                        status: STATUS_OK,
+                                                                                                                        provenance_kind: PROV_CONDITIONAL_BRANCH,
+                                                                                                                        predicate: pred,
+                                                                                                                        target_or_edge: term.taken.psi_edge,
+                                                                                                                        owner_kind: 0u64,
+                                                                                                                        owner_id: 0u64
                                                                                                                     }
+                                                                                                                }
                                                                                                             }
                                                                                                     }
                                                                                             }
-                                                                                    };
-                                                                                    ControlProvenanceResult {
-                                                                                        status: STATUS_OK,
-                                                                                        provenance_kind: PROV_CONDITIONAL_BRANCH,
-                                                                                        predicate: pred,
-                                                                                        target_or_edge: term.taken.psi_edge,
-                                                                                        owner_kind: 0u64,
-                                                                                        owner_id: 0u64
                                                                                     }
-                                                                                }
                                                                             }
                                                                     }
                                                             }
@@ -524,5 +569,6 @@ public machine resolve_control_provenance(
                             }
                     }
             }
+        }
     }
 }

@@ -671,7 +671,7 @@ machine u64_16_is_sorted(
 {
     transition i < n {
         true ->
-            match i > 0 && arr[i] < arr[i - 1] {
+            match i > 0 && arr[i] <= arr[i - 1] {
                 true -> false,
                 _ -> u64_16_is_sorted(arr, i + 1, n)
             },
@@ -689,7 +689,7 @@ machine u64_32_is_sorted(
 {
     transition i < n {
         true ->
-            match i > 0 && arr[i] < arr[i - 1] {
+            match i > 0 && arr[i] <= arr[i - 1] {
                 true -> false,
                 _ -> u64_32_is_sorted(arr, i + 1, n)
             },
@@ -809,15 +809,22 @@ public machine admit_scope_source(
                             },
                         _ ->
                             match root.kind == ROOT_SHARED_LIBRARY {
-                                true -> {
-                                    out.status = NES_OK;
-                                    out.artifact_id = auth_artifact_id;
-                                    out.root = $root;
-                                    out.selection_digest = selection_digest;
-                                    out.adapters_digest = adapters_digest;
-                                    out.native_bindings_digest = native_bindings_digest;
-                                    out
-                                },
+                                true ->
+                                    match root.shared_extra_count > MAX_ROOTS {
+                                        true -> {
+                                            out.status = NES_ERR_CAPACITY_EXCEEDED;
+                                            out
+                                        },
+                                        _ -> {
+                                            out.status = NES_OK;
+                                            out.artifact_id = auth_artifact_id;
+                                            out.root = $root;
+                                            out.selection_digest = selection_digest;
+                                            out.adapters_digest = adapters_digest;
+                                            out.native_bindings_digest = native_bindings_digest;
+                                            out
+                                        }
+                                    },
                                 _ -> {
                                     out.status = NES_ERR_UNKNOWN_ROOT_KIND;
                                     out
@@ -938,97 +945,104 @@ public machine bind_target_reach(
             out
         },
         _ ->
-            match input.asm_return_count > MAX_PLANS || input.asm_hw_count > MAX_PLANS || input.worker_count > MAX_WORKERS || input.emitted_boundary_count > MAX_BOUNDARIES
-                    || input.emitted_machine_count > MAX_MACHINES || input.direct_only_count > MAX_PLANS {
+            match input.artifact_id != source.artifact_id {
                 true -> {
-                    out.status = NES_ERR_CAPACITY_EXCEEDED;
+                    out.status = NES_ERR_ARTIFACT_MISMATCH;
                     out
                 },
-                _ -> {
-                    let asm_ret_n: u64 = input.asm_return_count;
-                    let asm_hw_n: u64 = input.asm_hw_count;
-                    let workers_n: u64 = input.worker_count;
-                    let em_b_n: u64 = input.emitted_boundary_count;
-                    let em_m_n: u64 = input.emitted_machine_count;
-                    let dir_n: u64 = input.direct_only_count;
-                    let sorted_ok: bool = u64_16_is_sorted(@input.emitted_boundaries, 0, em_b_n) && u64_32_is_sorted(@input.emitted_machines, 0, em_m_n)
-                        && u64_16_is_sorted(@input.direct_only, 0, dir_n);
-                    match !sorted_ok {
+                _ ->
+                    match input.asm_return_count > MAX_PLANS || input.asm_hw_count > MAX_PLANS || input.worker_count > MAX_WORKERS || input.emitted_boundary_count > MAX_BOUNDARIES
+                            || input.emitted_machine_count > MAX_MACHINES || input.direct_only_count > MAX_PLANS {
                         true -> {
-                            out.status = NES_ERR_UNSORTED_INPUT;
+                            out.status = NES_ERR_CAPACITY_EXCEEDED;
                             out
                         },
                         _ -> {
-                            mutable asm_rets: [AssemblyCallingPlan; 16] = input.asm_returns;
-                            match asm_ret_n > 1 && !asm_ret_is_sorted(@asm_rets, 1, asm_ret_n) {
-                                true -> sort_asm_ret_heapsort(@mutable asm_rets, asm_ret_n),
-                                _ -> {}
-                            };
-                            mutable asm_hws: [AssemblyHardwareEntryPlan; 16] = input.asm_hw_entries;
-                            match asm_hw_n > 1 && !asm_hw_is_sorted(@asm_hws, 1, asm_hw_n) {
-                                true -> sort_asm_hw_heapsort(@mutable asm_hws, asm_hw_n),
-                                _ -> {}
-                            };
-                            match asm_ret_has_duplicates(@asm_rets, 0, asm_ret_n) || asm_hw_has_duplicates(@asm_hws, 0, asm_hw_n) {
+                            let asm_ret_n: u64 = input.asm_return_count;
+                            let asm_hw_n: u64 = input.asm_hw_count;
+                            let workers_n: u64 = input.worker_count;
+                            let em_b_n: u64 = input.emitted_boundary_count;
+                            let em_m_n: u64 = input.emitted_machine_count;
+                            let dir_n: u64 = input.direct_only_count;
+                            let sorted_ok: bool = u64_16_is_sorted(@input.emitted_boundaries, 0, em_b_n) && u64_32_is_sorted(@input.emitted_machines, 0, em_m_n)
+                                && u64_16_is_sorted(@input.direct_only, 0, dir_n);
+                            match !sorted_ok {
                                 true -> {
-                                    out.status = NES_ERR_DUPLICATE_PLAN;
+                                    out.status = NES_ERR_UNSORTED_INPUT;
                                     out
                                 },
                                 _ -> {
-                                    mutable workers: [PreparedWorkerRow; 16] = input.workers;
-                                    mutable workers_ok: bool = true;
-                                    match workers_n > 0 {
-                                        true -> {
-                                            match workers_n > 1 && !workers_is_sorted(@workers, 1, workers_n) {
-                                                true -> sort_workers_heapsort(@mutable workers, workers_n),
-                                                _ -> {}
-                                            };
-                                            workers_ok = workers_valid_loop(
-                                                @workers,
-                                                0,
-                                                workers_n,
-                                                input.artifact_id,
-                                                @input.emitted_boundaries,
-                                                em_b_n,
-                                                @input.emitted_machines,
-                                                em_m_n
-                                            );
-                                        },
+                                    mutable asm_rets: [AssemblyCallingPlan; 16] = input.asm_returns;
+                                    match asm_ret_n > 1 && !asm_ret_is_sorted(@asm_rets, 1, asm_ret_n) {
+                                        true -> sort_asm_ret_heapsort(@mutable asm_rets, asm_ret_n),
                                         _ -> {}
                                     };
-                                    match !workers_ok {
+                                    mutable asm_hws: [AssemblyHardwareEntryPlan; 16] = input.asm_hw_entries;
+                                    match asm_hw_n > 1 && !asm_hw_is_sorted(@asm_hws, 1, asm_hw_n) {
+                                        true -> sort_asm_hw_heapsort(@mutable asm_hws, asm_hw_n),
+                                        _ -> {}
+                                    };
+                                    match asm_ret_has_duplicates(@asm_rets, 0, asm_ret_n) || asm_hw_has_duplicates(@asm_hws, 0, asm_hw_n) {
                                         true -> {
-                                            out.status = NES_ERR_PREPARED_WORKER_INVALID;
+                                            out.status = NES_ERR_DUPLICATE_PLAN;
                                             out
                                         },
                                         _ -> {
-                                            out.status = NES_OK;
-                                            out.artifact_id = source.artifact_id;
-                                            out.entry_machine = input.entry_machine;
-                                            out.target_profile = source.root.target_profile;
-                                            out.program_entry = !input.has_parent;
-                                            out.selection_digest = source.selection_digest;
-                                            out.adapters_digest = source.adapters_digest;
-                                            out.selected_provider_closure = match input.has_parent {
-                                                true -> input.parent_closure_digest,
-                                                _ -> source.selection_digest
+                                            mutable workers: [PreparedWorkerRow; 16] = input.workers;
+                                            mutable workers_ok: bool = true;
+                                            match workers_n > 0 {
+                                                true -> {
+                                                    match workers_n > 1 && !workers_is_sorted(@workers, 1, workers_n) {
+                                                        true -> sort_workers_heapsort(@mutable workers, workers_n),
+                                                        _ -> {}
+                                                    };
+                                                    workers_ok = workers_valid_loop(
+                                                        @workers,
+                                                        0,
+                                                        workers_n,
+                                                        source.artifact_id,
+                                                        @input.emitted_boundaries,
+                                                        em_b_n,
+                                                        @input.emitted_machines,
+                                                        em_m_n
+                                                    );
+                                                },
+                                                _ -> {}
                                             };
-                                            out.direct_only_count = dir_n;
-                                            out.direct_only = input.direct_only;
-                                            out.asm_return_count = asm_ret_n;
-                                            out.asm_returns = asm_rets;
-                                            out.asm_hw_count = asm_hw_n;
-                                            out.asm_hw_entries = asm_hws;
-                                            out.worker_count = workers_n;
-                                            out.workers = workers;
-                                            out
+                                            match !workers_ok {
+                                                true -> {
+                                                    out.status = NES_ERR_PREPARED_WORKER_INVALID;
+                                                    out
+                                                },
+                                                _ -> {
+                                                    out.status = NES_OK;
+                                                    out.artifact_id = source.artifact_id;
+                                                    out.entry_machine = input.entry_machine;
+                                                    out.target_profile = source.root.target_profile;
+                                                    out.program_entry = !input.has_parent;
+                                                    out.selection_digest = source.selection_digest;
+                                                    out.adapters_digest = source.adapters_digest;
+                                                    out.selected_provider_closure = match input.has_parent {
+                                                        true -> input.parent_closure_digest,
+                                                        _ -> source.selection_digest
+                                                    };
+                                                    out.direct_only_count = dir_n;
+                                                    out.direct_only = input.direct_only;
+                                                    out.asm_return_count = asm_ret_n;
+                                                    out.asm_returns = asm_rets;
+                                                    out.asm_hw_count = asm_hw_n;
+                                                    out.asm_hw_entries = asm_hws;
+                                                    out.worker_count = workers_n;
+                                                    out.workers = workers;
+                                                    out
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
     }
 }
@@ -1101,10 +1115,14 @@ public machine require_source_input(
     selection_digest: u64,
     adapters_digest: u64
 ) -> u64 {
-    transition artifact_id != scope.artifact_id || entry_machine != scope.entry_machine || target_profile != scope.target_profile || selection_digest != scope.selection_digest
-            || adapters_digest != scope.adapters_digest {
-        true -> NES_ERR_SOURCE_INPUT_DRIFT,
-        _ -> NES_OK
+    transition scope.status != NES_OK {
+        true -> NES_ERR_INVALID_SOURCE,
+        _ ->
+            match artifact_id != scope.artifact_id || entry_machine != scope.entry_machine || target_profile != scope.target_profile || selection_digest != scope.selection_digest
+                    || adapters_digest != scope.adapters_digest {
+                true -> NES_ERR_SOURCE_INPUT_DRIFT,
+                _ -> NES_OK
+            }
     }
 }
 
@@ -1112,12 +1130,16 @@ public machine require_source(
     scope: @NativeExecutionScope,
     source: @NativeScopeSource
 ) -> u64 {
-    transition scope.target_profile != source.root.target_profile {
-        true -> NES_ERR_TARGET_MISMATCH,
+    transition scope.status != NES_OK || source.status != NES_OK {
+        true -> NES_ERR_INVALID_SOURCE,
         _ ->
-            match scope.artifact_id != source.artifact_id || scope.selection_digest != source.selection_digest || scope.adapters_digest != source.adapters_digest {
-                true -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
-                _ -> NES_OK
+            match scope.target_profile != source.root.target_profile {
+                true -> NES_ERR_TARGET_MISMATCH,
+                _ ->
+                    match scope.artifact_id != source.artifact_id || scope.selection_digest != source.selection_digest || scope.adapters_digest != source.adapters_digest {
+                        true -> NES_ERR_SOURCE_CONTEXT_MISMATCH,
+                        _ -> NES_OK
+                    }
             }
     }
 }
