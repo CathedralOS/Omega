@@ -706,3 +706,142 @@ public machine squared_approximants(
 ) -> |cauchy|::Sequence<Argument, squared_partial_sum> {
     |cauchy|::Sequence { state: argument }
 }
+
+// All four errors are zero at order zero. The term and the sum
+// both start at the fixed-point unit over denominator one.
+public machine initial_bounds(
+    unit: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(unit, |nat|::add(|nat|::mul(unit, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }), |nat|::Nat::Zero))
+{
+    |nat|::add_zero_right(unit);
+    |nat|::mul_comm(unit, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+}
+
+// Keep the previous sum and the final term over the same denominator.
+// At order k use factor = index and divisor = 512 * k. Each step
+// multiplies the old sum's numerator and both errors by the divisor
+// before adding the new numerator and its two directed errors.
+public machine advance_sum(
+    exact: |nat|::Nat,
+    scale: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat,
+    next_lower: |nat|::Nat,
+    next_upper: |nat|::Nat,
+    discarded: |nat|::Nat,
+    added: |nat|::Nat,
+    total: |nat|::Nat,
+    sum_lower: |nat|::Nat,
+    sum_upper: |nat|::Nat,
+    sum_below: |nat|::Nat,
+    sum_above: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(exact, |nat|::add(|nat|::mul(lower, scale), below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, scale), |nat|::add(exact, above)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(lower, factor), |nat|::add(|nat|::mul(next_lower, divisor), discarded)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, divisor), |nat|::add(|nat|::mul(upper, factor), added)), |proof|::Identity::<|nat|::Nat>(total, |nat|::add(|nat|::mul(sum_lower, scale), sum_below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sum_upper, scale), |nat|::add(total, sum_above))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(next_lower, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(next_upper, |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(exact, factor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale)))), |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(total, divisor), |nat|::mul(exact, factor)), |nat|::add(|nat|::mul(|nat|::add(sum_lower, next_lower), |nat|::mul(divisor, scale)), |nat|::add(|nat|::mul(sum_below, divisor), |nat|::add(|nat|::mul(discarded, scale), |nat|::mul(below, factor))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(sum_upper, next_upper), |nat|::mul(divisor, scale)), |nat|::add(|nat|::add(|nat|::mul(total, divisor), |nat|::mul(exact, factor)), |nat|::add(|nat|::mul(sum_above, divisor), |nat|::add(|nat|::mul(above, factor), |nat|::mul(added, scale)))))
+{
+    advance_bounds(exact, scale, factor, divisor, lower, upper, below, above, next_lower, next_upper, discarded, added);
+}
+
+machine finish_extension(
+    base: |nat|::Nat,
+    rest: |nat|::Nat,
+    unused: |nat|::Nat,
+    scale: |nat|::Nat,
+    total: |nat|::Nat,
+    term: |nat|::Nat,
+    sum_lower: |nat|::Nat,
+    sum_upper: |nat|::Nat,
+    last_upper: |nat|::Nat,
+    sum_below: |nat|::Nat,
+    sum_above: |nat|::Nat,
+    term_room: |nat|::Nat,
+    center: |nat|::Nat,
+    half: |nat|::Nat,
+    left_margin: |nat|::Nat,
+    right_margin: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(base, |nat|::add(rest, unused)), |proof|::Identity::<|nat|::Nat>(total, |nat|::add(|nat|::mul(sum_lower, scale), sum_below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sum_upper, scale), |nat|::add(total, sum_above)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(last_upper, scale), |nat|::add(term, term_room)), |proof|::Identity::<|nat|::Nat>(|nat|::add(square(sum_lower), half), |nat|::add(center, |nat|::Nat::Succ { prev: left_margin })), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(square(|nat|::add(sum_upper, last_upper)), |nat|::Nat::Succ { prev: right_margin }))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::mul(half, square(|nat|::mul(scale, base)))), |nat|::add(|nat|::mul(center, square(|nat|::mul(scale, base))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(|nat|::mul(scale, base))), |nat|::mul(|nat|::add(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)), |nat|::mul(sum_lower, |nat|::mul(scale, base))), |nat|::add(|nat|::mul(sum_below, base), |nat|::mul(term, rest)))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(|nat|::mul(scale, base))), |nat|::add(square(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, base)), |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), base), |nat|::mul(term, unused))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(|nat|::mul(scale, base))))))
+{
+    square_difference(
+        |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)),
+        |nat|::mul(sum_lower, |nat|::mul(scale, base)),
+        |nat|::add(|nat|::mul(sum_below, base), |nat|::mul(term, rest))
+    );
+    square_difference(
+        |nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, base)),
+        |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)),
+        |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), base), |nat|::mul(term, unused))
+    );
+    transfer_square_margins(
+        sum_lower,
+        |nat|::add(sum_upper, last_upper),
+        center,
+        half,
+        |nat|::Nat::Succ { prev: left_margin },
+        |nat|::Nat::Succ { prev: right_margin },
+        |nat|::mul(scale, base),
+        |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)),
+        |nat|::mul(
+            |nat|::add(|nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest)), |nat|::mul(sum_lower, |nat|::mul(scale, base))),
+            |nat|::add(|nat|::mul(sum_below, base), |nat|::mul(term, rest))
+        ),
+        |nat|::mul(
+            |nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, base)), |nat|::add(|nat|::mul(total, base), |nat|::mul(term, rest))),
+            |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), base), |nat|::mul(term, unused))
+        )
+    );
+}
+
+// The bounded prefix and term use the same denominator scale. The
+// verifier counts last_upper twice, once in sum_upper and once for
+// the whole remaining tail. Keep the two original successor margins
+// after clearing both the prefix and continuation denominators.
+public machine finish_sum(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat,
+    scale: |nat|::Nat,
+    total: |nat|::Nat,
+    term: |nat|::Nat,
+    sum_lower: |nat|::Nat,
+    sum_upper: |nat|::Nat,
+    last_upper: |nat|::Nat,
+    sum_below: |nat|::Nat,
+    sum_above: |nat|::Nat,
+    term_room: |nat|::Nat,
+    center: |nat|::Nat,
+    half: |nat|::Nat,
+    left_margin: |nat|::Nat,
+    right_margin: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(total, |nat|::add(|nat|::mul(sum_lower, scale), sum_below)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sum_upper, scale), |nat|::add(total, sum_above)), |proof|::Identity::<|nat|::Nat>(|nat|::mul(last_upper, scale), |nat|::add(term, term_room)), |proof|::Identity::<|nat|::Nat>(|nat|::add(square(sum_lower), half), |nat|::add(center, |nat|::Nat::Succ { prev: left_margin })), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(square(|nat|::add(sum_upper, last_upper)), |nat|::Nat::Succ { prev: right_margin }))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::mul(half, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit))))), |nat|::add(|nat|::mul(center, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::add(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))), |nat|::mul(sum_lower, |nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(sum_below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))), |nat|::add(square(|nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::add(|nat|::mul(|nat|::add(sum_upper, last_upper), |nat|::mul(scale, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(total, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(|nat|::add(sum_above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(|nat|::mul(scale, denominator(depth, factor, gap, stride, unit)))))))
+{
+    bounded(depth, factor, gap, stride, unit);
+    finish_extension(
+        denominator(depth, factor, gap, stride, unit),
+        tail(depth, factor, gap, stride, unit),
+        slack(depth, factor, gap, stride, unit),
+        scale,
+        total,
+        term,
+        sum_lower,
+        sum_upper,
+        last_upper,
+        sum_below,
+        sum_above,
+        term_room,
+        center,
+        half,
+        left_margin,
+        right_margin
+    );
+}

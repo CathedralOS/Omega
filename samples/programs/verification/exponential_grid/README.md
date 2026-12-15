@@ -44,6 +44,17 @@ natural-number identities with nonnegative remainders to express inequalities.
 * `advance_bounds` transports a term enclosure through multiplication by the
   index and division by 512 times the order. The executable checks both
   directed cross-products for all 16 terms at the current index.
+  After each check, `remainders` constructs the two nonnegative differences
+  and proves the exact equations for `discarded` and `added` over core Nat.
+* `initial_bounds` starts the term and sum at 10^15 over denominator one.
+  `advance_sum` carries both enclosures forward. For divisor D and current
+  denominator P, the new denominator is DP. The old sum numerator and
+  both sum errors are multiplied by D before adding the new term and
+  its errors. This avoids rounding the exact sum at each step.
+* `finish_sum` takes those bounds and the two positive margins. For a tail
+  with denominator Q it preserves each margin multiplied by (PQ)², plus
+  a nonnegative remainder. The upper endpoint includes one extra copy
+  of the upper bound on the last term.
 * `squared_enclosure` uses `bounded` through `extend_enclosure`. Take the
   partial sum to be lower + below, its upper bound to be that sum + above,
   and the upper bound on its last term to be term + term_room. After clearing
@@ -79,9 +90,9 @@ fields are the predecessors of the strict gaps. Omega checks both
 `Identity<Nat>` contracts using the actual endpoints and answer. Adding
 one to each field gives the positive margin used by `stable_rounding`.
 
-The executable and recursive proofs still run separately. Connecting the
-term bounds to the recursive witnesses and identifying the limit with
-the real exponential remain mathematical steps outside those checks.
+Omega checks the base case, the general step and the tail bound separately.
+It does not yet instantiate the recursive proof with all 16 executable
+steps in one theorem or identify the real limit with the exponential.
 The independent theorem below covers the real-valued error of the full grid.
 
 [Exponential.lean](Exponential.lean) proves a strict error below 1/2000000000 for the
