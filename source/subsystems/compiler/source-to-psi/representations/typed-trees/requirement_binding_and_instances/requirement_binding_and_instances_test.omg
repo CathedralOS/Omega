@@ -1,3 +1,4 @@
+use {symbol_table}/storage.omg;
 use requirement_and_nominal_binding.omg as rnb;
 use machine_instance_matching.omg as mim;
 
@@ -13,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -73,6 +73,39 @@ public machine test_requirement_and_nominal_binding()
 
     let m_same: |rnb|::NominalScopeMatchResult = |rnb|::match_nominal_callback_scope(10u64, 10u64, true, 1u64, false, false);
     require_true(m_same.outcome == |rnb|::NOM_MATCH && !m_same.inspected_const_args);
+}
+
+public machine test_specialization_binding_follows_the_templates_lexical_inheritance_path()
+    satisfies RequirementBindingAndInstancesTests::run
+    crashes? Trap
+{
+    let owner: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 1u32, generation: 7u32 };
+    let helper: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 2u32, generation: 7u32 };
+    let template: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 3u32, generation: 7u32 };
+    let unrelated: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 4u32, generation: 7u32 };
+    let instance: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 5u32, generation: 7u32 };
+    let stale: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 1u32, generation: 6u32 };
+    let symbols: [|storage|::SymbolNode; 5] = [
+        |storage|::SymbolNode { name_id: 55u32, .. },
+        |storage|::SymbolNode { parent: owner, .. },
+        |storage|::SymbolNode { parent: helper, .. },
+        |storage|::SymbolNode { name_id: 55u32, .. },
+        |storage|::SymbolNode { parent: unrelated, .. }
+    ];
+    let direct: |storage|::SymbolHandle = |mim|::specialization_binding_owner(@symbols[..], 7u32, template, instance, template, unrelated);
+    let enclosing: |storage|::SymbolHandle = |mim|::specialization_binding_owner(@symbols[..], 7u32, template, instance, owner, unrelated);
+    require_true(direct.arena_index == template.arena_index && direct.generation == template.generation);
+    require_true(enclosing.arena_index == owner.arena_index && enclosing.generation == owner.generation);
+
+    // The supplier and the instance's parent cannot substitute for a template ancestor.
+    let foreign: |storage|::SymbolHandle = |mim|::specialization_binding_owner(@symbols[..], 7u32, template, instance, unrelated, unrelated);
+    let expired: |storage|::SymbolHandle = |mim|::specialization_binding_owner(@symbols[..], 7u32, template, instance, stale, unrelated);
+    let missing: |storage|::SymbolHandle = |mim|::specialization_binding_owner(@symbols[..4], 7u32, template, instance, owner, unrelated);
+    let stale_supplier: |storage|::SymbolHandle = |mim|::specialization_binding_owner(@symbols[..], 7u32, template, instance, owner, stale);
+    let invalid: |storage|::SymbolHandle = |mim|::specialization_binding_owner(@symbols[..], 7u32, stale, instance, owner, unrelated);
+    require_true(!|storage|::sym_handle_is_valid_shape(foreign) && !|storage|::sym_handle_is_valid_shape(expired));
+    require_true(!|storage|::sym_handle_is_valid_shape(missing) && !|storage|::sym_handle_is_valid_shape(stale_supplier));
+    require_true(!|storage|::sym_handle_is_valid_shape(invalid));
 }
 
 public machine test_machine_instance_matching()
