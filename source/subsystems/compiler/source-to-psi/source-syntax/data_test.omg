@@ -3,6 +3,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -471,4 +472,100 @@ public machine test_schema_refusals_rewind_both_scopes()
     check(|syntax|::parse_text("data A { retired #2; #0 case A(retired #0, #0 x: T); }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.data_member_count == 0 && file.roots.tables.payload_field_count == 0);
     check(file.roots.tables.retired_members.count == 0 && file.roots.tables.retired_payload_fields.count == 0);
+}
+
+machine quotient_of(
+    root: |parser|::Root
+) -> |decl|::QuotientDefinition
+    crashes? Trap
+{
+    transition root {
+        |parser|::Root::Data { item } -> {
+            transition item {
+                |records|::DataItem::Definition { definition } -> {
+                    check(definition.members.count == 0 && definition.quotient.carrier.arena_index != 0);
+                    definition.quotient
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine application_arguments(
+    page: @|types|::TypeReferenceTable,
+    handle: |spans|::PageHandle
+) -> |spans|::PageHandleSpan
+    crashes? Trap
+{
+    let slot: u64 = handle.arena_index as u64;
+    transition handle.generation == 1 && slot != 0 && slot <= page.nodes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            transition page.nodes[slot - 1] {
+                |types|::TypeReferenceNode::Generic { arguments,.. } -> arguments,
+                _ -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine test_quotient_retains_its_carrier_and_qualified_relation()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data Carrier { case Value; } data Quotient = Carrier % Laws::equivalent; data Alias = Carrier;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let quotient: |decl|::QuotientDefinition = quotient_of(file.roots.items[1]);
+    check(quotient.carrier.arena_index == 1 && quotient.relation.arena_index == 2);
+    check(quotient.equivalence.relation.arena_index == 0 && file.roots.count == 3);
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::Named { name } -> check(name.path.count == 2),
+        _ -> check(false)
+    };
+    match file.roots.items[2] {
+        |parser|::Root::Data { item } -> check(item in |records|::DataItem::Alias),
+        _ -> check(false)
+    };
+}
+
+public machine test_quotient_keeps_disjoint_relation_trait_and_map_arguments()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data SequenceLength<T> = Seq<T> % same_length<T> requires same_length<T> satisfies MereEquivalence<Seq<T>, same_length<T>> as SameLength<T>;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let quotient: |decl|::QuotientDefinition = quotient_of(file.roots.items[0]);
+    let selected: |decl|::QuotientEquivalenceSelection = quotient.equivalence;
+    let carrier: |spans|::PageHandleSpan = application_arguments(@file.roots.tables.type_references, quotient.carrier);
+    let relation: |spans|::PageHandleSpan = application_arguments(@file.roots.tables.type_references, quotient.relation);
+    let evidence: |spans|::PageHandleSpan = application_arguments(@file.roots.tables.type_references, selected.relation);
+    let witness: |spans|::PageHandleSpan = application_arguments(@file.roots.tables.type_references, selected.trait_reference);
+    let mapping: |spans|::PageHandleSpan = application_arguments(@file.roots.tables.type_references, selected.conformance);
+    check(carrier.count == 1 && relation.count == 1 && evidence.count == 1 && witness.count == 2 && mapping.count == 1);
+    check(carrier.start.arena_index < relation.start.arena_index && relation.start.arena_index < evidence.start.arena_index);
+    check(evidence.start.arena_index < witness.start.arena_index && (witness.start.arena_index as u64) + 1u64 < (mapping.start.arena_index as u64));
+}
+
+public machine test_quotient_rejects_malformed_equivalence_selections_and_rewinds()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data Q = X % R requires R satisfies T<'a, X, R> as Laws;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Q = X % R<'a>;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Q = X % R requires R satisfies T<X, R> as M::Laws;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Q = X % R requires R satisfies T<X, R> as Laws<T,>;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.used == 0);
 }

@@ -13,7 +13,7 @@ use {source_parser_expressions}/membership.omg;
 // one stack frame per open argument list.
 public data NamedPostCheck [copy] {
     authored: |input|::ParserCursor;
-    trait_application: bool;
+    application_only: bool;
     domain_target: bool;
     checkpoint: |trees|::OperandCheckpoint;
 }

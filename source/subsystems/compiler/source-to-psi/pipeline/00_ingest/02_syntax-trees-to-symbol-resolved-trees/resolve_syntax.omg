@@ -2567,6 +2567,23 @@ public machine resolve_data_types(
     data_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    // A quotient has a carrier in the data scope, but no record fields.
+    // Keep the first carrier error. Until we can resolve its mathematical
+    // relation, never publish a successful empty record to the typer.
+    match definition.quotient.carrier.arena_index != 0 && is_ok(resolved) {
+        true -> {
+            _ = resolve_type_reference(source, tables, signatures, parameters, definition.quotient.carrier, data_sym, resolved);
+            record_refusal(
+                resolved,
+                |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
+                definition.name.source_span.span.start,
+                definition.name.source_span.span.end,
+                data_sym,
+                SYMBOL_NONE
+            );
+        },
+        false -> {}
+    };
     let members_span: |rel|::PageHandleSpan = definition.members;
     transition members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
         true -> {

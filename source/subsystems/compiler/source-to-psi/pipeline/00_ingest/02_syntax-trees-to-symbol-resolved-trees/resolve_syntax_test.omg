@@ -306,3 +306,40 @@ public machine test_resolve_machine_parameters_locals_and_undeclared_identifier(
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
     require_ok(resolved.refusal.span_start == 16u64 && resolved.refusal.span_end == 23u64);
 }
+
+public machine test_quotient_resolves_its_carrier_before_refusing_the_relation()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "Q u64 Missing R";
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0;
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.names[0] = make_ident(2, 5);
+    tables.type_references.names[1] = make_ident(14, 15);
+    tables.type_references.used = 2;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(1, 1),.. } };
+    tables.type_references.count = 2;
+    let definition: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0, 1),
+        quotient: |decl|::QuotientDefinition { carrier: make_handle(0), relation: make_handle(1), .. },
+        ..
+    };
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let sym: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, definition, sym, @mutable resolved);
+    require_ok(resolved.type_syms[0] != |resolver|::SYMBOL_NONE);
+    require_ok(resolved.refusal.kind == |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS);
+
+    tables.type_references.names[0] = make_ident(6, 13);
+    |resolver|::init_side_table(@mutable resolved);
+    let retry: u32 = |resolver|::index_data_definition(source, @tables, definition, 0, @mutable resolved);
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, definition, retry, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+    require_ok(resolved.refusal.span_start == 6 && resolved.refusal.span_end == 13);
+}
