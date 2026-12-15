@@ -374,3 +374,85 @@ public machine test_fail_closed_oob_edges_duplicate_callee_and_nonzero_csr_start
     require_ok(!|ipra|::compute_csr_sccs(2u64, @bad_start_offsets[..], @targets[..], @mutable scc_root[..], @mutable scc_size[..]));
     require_ok(scc_root[0u64] == 0u32 && scc_size[0u64] == 0u32 && scc_root[1u64] == 0u32 && scc_size[1u64] == 0u32);
 }
+
+public machine test_csr_sccs_with_scratch_above_512_dirty_scratch_and_fail_closed()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+{
+    // 520 nodes (> 512): cycle 0 -> 1 -> ... -> 518 -> 0 (size 519) + singleton 519 (size 1).
+    mutable offsets: [u64; 521];
+    mutable targets: [u32; 519];
+    fill_large_cycle(@mutable offsets[..], @mutable targets[..], 0u64);
+    offsets[520u64] = 519u64;
+
+    mutable scc_root: [u32; 520];
+    mutable scc_size: [u32; 520];
+    mutable indices: [u32; 520];
+    mutable lowlink: [u32; 520];
+    mutable on_stack: [bool; 520];
+    mutable tarjan_stack: [u32; 520];
+    mutable frames: [|ipra|::TarjanFrame; 520];
+    indices[0u64] = 77u32;
+    on_stack[519u64] = true;
+    scc_root[519u64] = 99u32;
+
+    require_ok(|ipra|::compute_csr_sccs_with_scratch(
+        520u64,
+        @offsets[..],
+        @targets[..],
+        @mutable scc_root[..],
+        @mutable scc_size[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable frames[..]
+    ));
+    require_ok(scc_root[0u64] == 0u32 && scc_root[518u64] == 0u32 && scc_size[0u64] == 519u32);
+    require_ok(scc_root[519u64] == 519u32 && scc_size[519u64] == 1u32);
+
+    // Undersized scratch fails closed with zeroed outputs.
+    mutable tiny_frames: [|ipra|::TarjanFrame; 8];
+    require_ok(!|ipra|::compute_csr_sccs_with_scratch(
+        520u64,
+        @offsets[..],
+        @targets[..],
+        @mutable scc_root[..],
+        @mutable scc_size[..],
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable tiny_frames[..]
+    ));
+    require_ok(scc_root[519u64] == 0u32 && scc_size[0u64] == 0u32);
+
+    machine fill_large_cycle(
+        offs: @mutable [u64],
+        tgts: @mutable [u32],
+        i: u64
+    )
+        requires offs.length == 521u64 && tgts.length == 519u64 && i <= 520u64
+        terminates by 520u64 - i
+    {
+        transition i < 520u64 {
+            false -> {},
+            true -> {
+                match i < 519u64 {
+                    true -> {
+                        offs[i] = i;
+                        tgts[i] = match i == 518u64 {
+                            true -> 0u32,
+                            false -> (i + 1u64) as u32
+                        };
+                    },
+                    false -> {
+                        offs[i] = 519u64;
+                    }
+                };
+                fill_large_cycle(offs, tgts, i + 1u64)
+            }
+        }
+    }
+}
+

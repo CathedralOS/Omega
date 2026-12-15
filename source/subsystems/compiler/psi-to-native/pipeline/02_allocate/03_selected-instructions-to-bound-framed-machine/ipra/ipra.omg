@@ -1106,32 +1106,40 @@ public machine build_call_graph_csr(
 }
 
 // Iterative O(V + E) Tarjan SCC over a flat CSR adjacency list (`adj_offsets[0..=node_count]`,
-// `adj_targets`), recording each node's canonical SCC root in `component_root` and member count
-// in `component_size`. Returns false (with zeroed outputs) on corrupt CSR inputs or overflow.
-public machine compute_csr_sccs(
+// `adj_targets`) using caller-supplied scratch slices, recording each node's canonical SCC root
+// in `component_root` and member count in `component_size`. Returns false (with zeroed outputs)
+// on corrupt CSR inputs, undersized scratch, or overflow.
+public machine compute_csr_sccs_with_scratch(
     node_count: u64,
     adj_offsets: @[u64],
     adj_targets: @[u32],
     component_root: @mutable [u32],
-    component_size: @mutable [u32]
+    component_size: @mutable [u32],
+    indices: @mutable [u32],
+    lowlink: @mutable [u32],
+    on_stack: @mutable [bool],
+    tarjan_stack: @mutable [u32],
+    frames: @mutable [TarjanFrame]
 ) -> bool
-    requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
+    requires node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
 {
     zero_outputs(node_count, component_root, component_size, 0u64);
-    match adj_targets.length <= 262144u64 && adj_offsets[0u64] == 0u64 && csr_offsets_valid(node_count, adj_offsets, adj_targets.length, 0u64)
+    let scratch_ok: bool = node_count <= 4294967294u64
+        && node_count <= indices.length
+        && node_count <= lowlink.length
+        && node_count <= on_stack.length
+        && node_count <= tarjan_stack.length
+        && node_count <= frames.length
+        && adj_targets.length <= 18446744073709551614u64 - node_count * 2u64;
+    match scratch_ok && adj_offsets[0u64] == 0u64 && csr_offsets_valid(node_count, adj_offsets, adj_targets.length, 0u64)
             && csr_targets_valid(node_count, adj_targets, 0u64) {
         false -> false,
         true -> {
-            mutable indices: [u32; 512];
-            mutable lowlink: [u32; 512];
-            mutable on_stack: [bool; 512];
-            mutable tarjan_stack: [u32; 512];
-            mutable frames: [TarjanFrame; 512];
             mutable next_index: u32 = 0u32;
             mutable tarjan_len: u64 = 0u64;
             mutable frame_len: u64 = 0u64;
-            init_u32_unvisited(@mutable indices[..], node_count, 0u64);
-            init_bool_false(@mutable on_stack[..], node_count, 0u64);
+            init_u32_unvisited(indices, node_count, 0u64);
+            init_bool_false(on_stack, node_count, 0u64);
             let step_budget: u64 = node_count * 2u64 + adj_targets.length + 1u64;
             let ok: bool = walk_roots(
                 node_count,
@@ -1139,11 +1147,11 @@ public machine compute_csr_sccs(
                 step_budget,
                 adj_offsets,
                 adj_targets,
-                @mutable indices,
-                @mutable lowlink,
-                @mutable on_stack,
-                @mutable tarjan_stack,
-                @mutable frames,
+                indices,
+                lowlink,
+                on_stack,
+                tarjan_stack,
+                frames,
                 @mutable next_index,
                 @mutable tarjan_len,
                 @mutable frame_len,
@@ -1219,21 +1227,25 @@ public machine compute_csr_sccs(
     machine enter_node(
         node_idx: u64,
         adj_offsets: @[u64],
-        indices: @mutable [u32; 512],
-        lowlink: @mutable [u32; 512],
-        on_stack: @mutable [bool; 512],
-        tarjan_stack: @mutable [u32; 512],
-        frames: @mutable [TarjanFrame; 512],
+        indices: @mutable [u32],
+        lowlink: @mutable [u32],
+        on_stack: @mutable [bool],
+        tarjan_stack: @mutable [u32],
+        frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
         tarjan_len: @mutable u64,
         frame_len: @mutable u64
     ) -> bool
-        requires node_idx < 512u64 && node_idx < adj_offsets.length
+        requires node_idx <= 4294967294u64
+            && node_idx < adj_offsets.length
+            && node_idx < indices.length
+            && node_idx < lowlink.length
+            && node_idx < on_stack.length
     {
         let top: u64 = $tarjan_len;
         let ftop: u64 = $frame_len;
         let stamp: u32 = $next_index;
-        match top < 512u64 && ftop < 512u64 && stamp < 4294967294u32 {
+        match top < tarjan_stack.length && ftop < frames.length && stamp < 4294967294u32 {
             true -> {
                 $next_index = stamp + 1u32;
                 indices[node_idx] = stamp;
@@ -1252,29 +1264,29 @@ public machine compute_csr_sccs(
     machine pop_component(
         root: u32,
         node_count: u64,
-        tarjan_stack: @[u32; 512],
+        tarjan_stack: @[u32],
         tarjan_len: @mutable u64,
-        on_stack: @mutable [bool; 512],
+        on_stack: @mutable [bool],
         component_root: @mutable [u32],
         component_size: @mutable [u32],
         remaining: u64
     ) -> bool
-        requires node_count <= 512u64 && node_count <= component_root.length && node_count <= component_size.length
+        requires node_count <= on_stack.length && node_count <= component_root.length && node_count <= component_size.length
         terminates by remaining
     {
         let depth: u64 = $tarjan_len;
-        transition remaining > 0u64 && depth > 0u64 && depth <= 512u64 {
+        transition remaining > 0u64 && depth > 0u64 && depth <= tarjan_stack.length {
             true -> {
                 let at: u64 = depth - 1u64;
                 let member: u32 = tarjan_stack[at];
                 let member_idx: u64 = member as u64;
                 $tarjan_len = at;
-                match member_idx < node_count && member_idx < 512u64 && member_idx < component_root.length {
+                match member_idx < node_count && member_idx < on_stack.length && member_idx < component_root.length {
                     true -> {
                         on_stack[member_idx] = false;
                         component_root[member_idx] = root;
                         let root_idx: u64 = root as u64;
-                        match root_idx < node_count && root_idx < 512u64 && root_idx < component_size.length && component_size[root_idx] < 4294967295u32 {
+                        match root_idx < node_count && root_idx < component_size.length && component_size[root_idx] < 4294967295u32 {
                             true -> {
                                 component_size[root_idx] = component_size[root_idx] + 1u32;
                                 transition member == root {
@@ -1297,29 +1309,37 @@ public machine compute_csr_sccs(
         remaining: u64,
         adj_offsets: @[u64],
         adj_targets: @[u32],
-        indices: @mutable [u32; 512],
-        lowlink: @mutable [u32; 512],
-        on_stack: @mutable [bool; 512],
-        tarjan_stack: @mutable [u32; 512],
-        frames: @mutable [TarjanFrame; 512],
+        indices: @mutable [u32],
+        lowlink: @mutable [u32],
+        on_stack: @mutable [bool],
+        tarjan_stack: @mutable [u32],
+        frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
         tarjan_len: @mutable u64,
         frame_len: @mutable u64,
         component_root: @mutable [u32],
         component_size: @mutable [u32]
     ) -> bool
-        requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
+        requires node_count <= 4294967294u64
+            && node_count < adj_offsets.length
+            && node_count <= component_root.length
+            && node_count <= component_size.length
+            && node_count <= indices.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= frames.length
         terminates by remaining
     {
         let fcount: u64 = $frame_len;
         transition {
             fcount == 0u64 -> true,
-            remaining == 0u64 || fcount > 512u64 -> false,
+            remaining == 0u64 || fcount > frames.length -> false,
             _ -> {
                 let top: u64 = fcount - 1u64;
                 let cur: TarjanFrame = frames[top];
                 let node_idx: u64 = cur.node as u64;
-                match node_idx < node_count {
+                match node_idx < node_count && node_idx + 1u64 < adj_offsets.length && node_idx < indices.length && node_idx < lowlink.length {
                     false -> false,
                     true -> {
                         let edge_end: u64 = adj_offsets[node_idx + 1u64];
@@ -1330,7 +1350,12 @@ public machine compute_csr_sccs(
                                     true -> {
                                         frames[top] = TarjanFrame { node: cur.node, edge_scan: cur.edge_scan + 1u64 };
                                         let target_idx: u64 = adj_targets[cur.edge_scan] as u64;
-                                        match target_idx < node_count && target_idx < 512u64 && target_idx < adj_offsets.length {
+                                        match target_idx < node_count
+                                                && target_idx <= 4294967294u64
+                                                && target_idx < adj_offsets.length
+                                                && target_idx < indices.length
+                                                && target_idx < lowlink.length
+                                                && target_idx < on_stack.length {
                                             false -> false,
                                             true -> {
                                                 let target_stamp: u32 = indices[target_idx];
@@ -1365,7 +1390,7 @@ public machine compute_csr_sccs(
                                                 pop_component(
                                                     cur.node,
                                                     node_count,
-                                                    tarjan_stack,
+                                                    @tarjan_stack[..],
                                                     tarjan_len,
                                                     on_stack,
                                                     component_root,
@@ -1377,7 +1402,7 @@ public machine compute_csr_sccs(
                                         match top > 0u64 {
                                             true -> {
                                                 let parent_idx: u64 = frames[top - 1u64].node as u64;
-                                                match parent_idx < node_count && node_low < lowlink[parent_idx] {
+                                                match parent_idx < node_count && parent_idx < lowlink.length && node_low < lowlink[parent_idx] {
                                                     true -> {
                                                         lowlink[parent_idx] = node_low;
                                                     },
@@ -1423,22 +1448,27 @@ public machine compute_csr_sccs(
         step_budget: u64,
         adj_offsets: @[u64],
         adj_targets: @[u32],
-        indices: @mutable [u32; 512],
-        lowlink: @mutable [u32; 512],
-        on_stack: @mutable [bool; 512],
-        tarjan_stack: @mutable [u32; 512],
-        frames: @mutable [TarjanFrame; 512],
+        indices: @mutable [u32],
+        lowlink: @mutable [u32],
+        on_stack: @mutable [bool],
+        tarjan_stack: @mutable [u32],
+        frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
         tarjan_len: @mutable u64,
         frame_len: @mutable u64,
         component_root: @mutable [u32],
         component_size: @mutable [u32]
     ) -> bool
-        requires node_count <= 512u64
+        requires node_count <= 4294967294u64
             && root_idx <= node_count
             && node_count < adj_offsets.length
             && node_count <= component_root.length
             && node_count <= component_size.length
+            && node_count <= indices.length
+            && node_count <= lowlink.length
+            && node_count <= on_stack.length
+            && node_count <= tarjan_stack.length
+            && node_count <= frames.length
         terminates by node_count - root_idx
     {
         transition root_idx < node_count {
@@ -1492,4 +1522,35 @@ public machine compute_csr_sccs(
             _ -> true
         }
     }
+}
+
+// Iterative O(V + E) Tarjan SCC over a flat CSR adjacency list (`adj_offsets[0..=node_count]`,
+// `adj_targets`), recording each node's canonical SCC root in `component_root` and member count
+// in `component_size`. Returns false (with zeroed outputs) on corrupt CSR inputs or overflow.
+public machine compute_csr_sccs(
+    node_count: u64,
+    adj_offsets: @[u64],
+    adj_targets: @[u32],
+    component_root: @mutable [u32],
+    component_size: @mutable [u32]
+) -> bool
+    requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
+{
+    mutable indices: [u32; 512];
+    mutable lowlink: [u32; 512];
+    mutable on_stack: [bool; 512];
+    mutable tarjan_stack: [u32; 512];
+    mutable frames: [TarjanFrame; 512];
+    compute_csr_sccs_with_scratch(
+        node_count,
+        adj_offsets,
+        adj_targets,
+        component_root,
+        component_size,
+        @mutable indices[..],
+        @mutable lowlink[..],
+        @mutable on_stack[..],
+        @mutable tarjan_stack[..],
+        @mutable frames[..]
+    )
 }
