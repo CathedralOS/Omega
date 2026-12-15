@@ -6664,3 +6664,476 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
     changed_class[1u64].class_id = 1u16;
     require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @changed_class[..]).status == |ba|::BIND_STATUS_FOREIGN_WRONG_WRITER);
 }
+
+public machine test_flow_erased_unsigned_sum_and_increment_bounds(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Two-register unsigned CompareI64 literal classification (`flow.rs::comparison` #17834).
+    let cmp_in: |fd|::FlowTwoRegCompareInput = |fd|::FlowTwoRegCompareInput {
+        compare_read_count: 2u8,
+        compare_write_count: 0u8,
+        branch_read_count: 0u8,
+        branch_write_count: 0u8,
+        defined_flags: |fd|::FLOW_FLAGS_ARM64,
+        used_flags: |fd|::FLOW_FLAGS_ARM64,
+        used_pc: |fd|::FLOW_PC_ARM64,
+        counter_pc: |fd|::FLOW_PC_ARM64,
+        branch_kind: |fd|::FLOW_BRANCH_U64_LT,
+        compare_is_compare_i64: true,
+        literal_unsigned_word: true,
+        literal_class: 0u16,
+        literal_definitions: 1u32,
+        literal_writer_found: true,
+        literal_writer_read_count: 0u8,
+        literal_has_bits: true,
+        literal_bits: 65535u64,
+        source: 0u64
+    };
+    let guard_ok: |fd|::FlowUnsignedGuard = |fd|::flow_classify_unsigned_compare_two_reg(cmp_in);
+    require_true(guard_ok.valid && guard_ok.source == 0u64 && guard_ok.upper_inclusive == 65535u64 && !guard_ok.taken_less && guard_ok.unsigned);
+
+    // Signed branch or non-CompareI64 opcode rejected.
+    mutable cmp_signed: |fd|::FlowTwoRegCompareInput = cmp_in;
+    cmp_signed.branch_kind = |fd|::FLOW_BRANCH_I64_LT;
+    require_true(!|fd|::flow_classify_unsigned_compare_two_reg(cmp_signed).valid);
+    mutable cmp_wrong_op: |fd|::FlowTwoRegCompareInput = cmp_in;
+    cmp_wrong_op.compare_is_compare_i64 = false;
+    require_true(!|fd|::flow_classify_unsigned_compare_two_reg(cmp_wrong_op).valid);
+
+    // 2. Mirrors `sums.rs::erased_increment_requires_the_preserved_subtraction_and_enough_room`:
+    // Block 0: row 0 Load64 -> r0; row 1 ExactSubImm(r0, 2) -> r1; row 2 ExactAddImm(r1, amount) -> r2; row 3 ReturnScalar.
+    let blank_block: |fd|::FlowBlockSpec = |fd|::FlowBlockSpec {
+        succ_count: 0u8,
+        succ0: 0u64,
+        succ1: 0u64,
+        has_test: false,
+        test_source: 0u64,
+        test_limit: 0u16,
+        test_flags: 0u32,
+        test_taken_less: false,
+        test_unsigned: false
+    };
+    let blank_guard: |fd|::FlowUnsignedGuard = |fd|::FlowUnsignedGuard {
+        valid: false,
+        source: 0u64,
+        upper_inclusive: 0u64,
+        flags: 0u32,
+        taken_less: false,
+        unsigned: false
+    };
+    let inc_blocks: [|fd|::FlowBlockSpec; 1] = [blank_block];
+    let inc_guards: [|fd|::FlowUnsignedGuard; 1] = [blank_guard];
+    let inc_starts: [u64; 2] = [0u64, 4u64];
+    require_true(|fd|::flow_build_predecessors(0u64, 1u64, @inc_blocks[..], @mutable bufs.flow_ws));
+
+    let inc_regs: [|fd|::SumRegInfo; 4] = [
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 0u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 1u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 2u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: false,
+            producer: 0u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    let inc_rows: [|fd|::SumRowInfo; 4] = [
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 1u8,
+            read0: 3u64,
+            read1: 0u64,
+            write_count: 1u8,
+            write0: 0u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_EXACT_SUB_IMM,
+            read_count: 1u8,
+            read0: 0u64,
+            read1: 0u64,
+            write_count: 1u8,
+            write0: 1u64,
+            imm_u64: 2u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_EXACT_ADD_IMM,
+            read_count: 1u8,
+            read0: 1u64,
+            read1: 0u64,
+            write_count: 1u8,
+            write0: 2u64,
+            imm_u64: 2u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 0u8,
+            read0: 0u64,
+            read1: 0u64,
+            write_count: 0u8,
+            write0: 0u64,
+            imm_u64: 0u64
+        }
+    ];
+    let dec_amount: u64 = |fd|::flow_check_kept_decrement(
+        0u64,
+        1u64,
+        @inc_blocks[..],
+        @inc_starts[..],
+        @inc_rows[..],
+        @inc_regs[..],
+        0u64,
+        1u64,
+        1u64,
+        @mutable bufs.flow_ws
+    );
+    require_true(dec_amount == 2u64);
+    let kept: [|fd|::KeptDecrementEntry; 1] = [|fd|::KeptDecrementEntry { row_pos: 1u64, amount: dec_amount }];
+
+    // +2 fits headroom 2; +3 exceeds headroom 2; missing kept decrement or wrong source r0 fails.
+    let inc2: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        1u64,
+        @inc_blocks[..],
+        @inc_guards[..],
+        @inc_starts[..],
+        @inc_rows[..],
+        @inc_regs[..],
+        @kept[..],
+        inc_rows[2u64],
+        |fd|::FLOW_FLAGS_ARM64,
+        @mutable bufs.flow_ws
+    );
+    require_true(inc2.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_INCREMENT && inc2.left_or_headroom == 2u64 && inc2.discharged);
+
+    mutable site_inc3: |fd|::SumRowInfo = inc_rows[2u64];
+    site_inc3.imm_u64 = 3u64;
+    let inc3: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        1u64,
+        @inc_blocks[..],
+        @inc_guards[..],
+        @inc_starts[..],
+        @inc_rows[..],
+        @inc_regs[..],
+        @kept[..],
+        site_inc3,
+        |fd|::FLOW_FLAGS_ARM64,
+        @mutable bufs.flow_ws
+    );
+    require_true(inc3.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_INCREMENT && !inc3.discharged);
+
+    let inc_unkept: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        1u64,
+        @inc_blocks[..],
+        @inc_guards[..],
+        @inc_starts[..],
+        @inc_rows[..],
+        @inc_regs[..],
+        @kept[0u64..0u64],
+        inc_rows[2u64],
+        |fd|::FLOW_FLAGS_ARM64,
+        @mutable bufs.flow_ws
+    );
+    require_true(inc_unkept.carrier_kind == |fd|::SUM_CARRIER_NONE && !inc_unkept.discharged);
+
+    // 3. Mirrors `sums.rs::erased_double_needs_a_guard_on_the_full_product_input`:
+    // Block 0 (rows 0..4): r0 = Load64; r1 = Materialize(65535); CompareI64(r1, r0); CondBranchU64LT -> succ0=2, succ1=1.
+    // Block 1 (rows 4..8): r2 = CopyI64(r0); r3 = ExactMul(r2, r2); r4 = ExactAdd(r3, r3); ReturnScalar.
+    // Block 2 (rows 8..9): ReturnScalar.
+    let dbl_blocks: [|fd|::FlowBlockSpec; 3] = [
+        |fd|::FlowBlockSpec {
+            succ_count: 2u8,
+            succ0: 2u64,
+            succ1: 1u64,
+            has_test: true,
+            test_source: 0u64,
+            test_limit: 65535u16,
+            test_flags: |fd|::FLOW_FLAGS_ARM64,
+            test_taken_less: false,
+            test_unsigned: true
+        },
+        blank_block,
+        blank_block
+    ];
+    mutable dbl_guards: [|fd|::FlowUnsignedGuard; 3] = [guard_ok, blank_guard, blank_guard];
+    let dbl_starts: [u64; 4] = [0u64, 4u64, 8u64, 9u64];
+    require_true(|fd|::flow_build_predecessors(0u64, 3u64, @dbl_blocks[..], @mutable bufs.flow_ws));
+
+    mutable dbl_regs: [|fd|::SumRegInfo; 7] = [
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 0u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 1u64,
+            has_literal: true,
+            literal: 65535u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 4u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 5u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: true,
+            producer: 6u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: false,
+            producer: 0u64,
+            has_literal: false,
+            literal: 0u64
+        },
+        |fd|::SumRegInfo {
+            integer: true,
+            unsigned_word: true,
+            class_id: 0u16,
+            definitions: 1u32,
+            has_producer: false,
+            producer: 0u64,
+            has_literal: false,
+            literal: 0u64
+        }
+    ];
+    let dbl_rows: [|fd|::SumRowInfo; 9] = [
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 1u8,
+            read0: 6u64,
+            read1: 0u64,
+            write_count: 1u8,
+            write0: 0u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 0u8,
+            read0: 0u64,
+            read1: 0u64,
+            write_count: 1u8,
+            write0: 1u64,
+            imm_u64: 65535u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 2u8,
+            read0: 1u64,
+            read1: 0u64,
+            write_count: 0u8,
+            write0: 0u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 0u8,
+            read0: 0u64,
+            read1: 0u64,
+            write_count: 0u8,
+            write0: 0u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_COPY_I64,
+            read_count: 1u8,
+            read0: 0u64,
+            read1: 0u64,
+            write_count: 1u8,
+            write0: 2u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_EXACT_MUL_I64,
+            read_count: 2u8,
+            read0: 2u64,
+            read1: 2u64,
+            write_count: 1u8,
+            write0: 3u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_EXACT_ADD_I64,
+            read_count: 2u8,
+            read0: 3u64,
+            read1: 3u64,
+            write_count: 1u8,
+            write0: 4u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 0u8,
+            read0: 0u64,
+            read1: 0u64,
+            write_count: 0u8,
+            write0: 0u64,
+            imm_u64: 0u64
+        },
+        |fd|::SumRowInfo {
+            op_kind: |fd|::SUM_OP_OTHER,
+            read_count: 0u8,
+            read0: 0u64,
+            read1: 0u64,
+            write_count: 0u8,
+            write0: 0u64,
+            imm_u64: 0u64
+        }
+    ];
+
+    // Positive: 65535 * 65535 = 4294836225; doubled = 8589672450 <= u64::MAX -> discharged.
+    let ok_dbl: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        3u64,
+        @dbl_blocks[..],
+        @dbl_guards[..],
+        @dbl_starts[..],
+        @dbl_rows[..],
+        @dbl_regs[..],
+        @kept[0u64..0u64],
+        dbl_rows[6u64],
+        |fd|::FLOW_FLAGS_ARM64,
+        @mutable bufs.flow_ws
+    );
+    require_true(ok_dbl.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_SUM && ok_dbl.left_or_headroom == 4294836225u64 && ok_dbl.right == 4294836225u64
+        && ok_dbl.discharged);
+
+    // Negative twin 1: wrong flag register (x86 instead of arm64) fails closed.
+    let bad_flags: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        3u64,
+        @dbl_blocks[..],
+        @dbl_guards[..],
+        @dbl_starts[..],
+        @dbl_rows[..],
+        @dbl_regs[..],
+        @kept[0u64..0u64],
+        dbl_rows[6u64],
+        |fd|::FLOW_FLAGS_X86,
+        @mutable bufs.flow_ws
+    );
+    require_true(!bad_flags.discharged);
+
+    // Negative twin 2: signed register r3 fails closed.
+    dbl_regs[3u64].unsigned_word = false;
+    let bad_sign: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        3u64,
+        @dbl_blocks[..],
+        @dbl_guards[..],
+        @dbl_starts[..],
+        @dbl_rows[..],
+        @dbl_regs[..],
+        @kept[0u64..0u64],
+        dbl_rows[6u64],
+        |fd|::FLOW_FLAGS_ARM64,
+        @mutable bufs.flow_ws
+    );
+    require_true(!bad_sign.discharged);
+    dbl_regs[3u64].unsigned_word = true;
+
+    // Negative twin 3: 4_000_000_000^2 = 1.6e19, so doubling overflows u64 -> not discharged.
+    dbl_guards[0u64].upper_inclusive = 4000000000u64;
+    let overflow_dbl: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        3u64,
+        @dbl_blocks[..],
+        @dbl_guards[..],
+        @dbl_starts[..],
+        @dbl_rows[..],
+        @dbl_regs[..],
+        @kept[0u64..0u64],
+        dbl_rows[6u64],
+        |fd|::FLOW_FLAGS_ARM64,
+        @mutable bufs.flow_ws
+    );
+    require_true(overflow_dbl.carrier_kind == |fd|::SUM_CARRIER_UNSIGNED_SUM && !overflow_dbl.discharged);
+
+    // Negative twin 4: flipped branch sense (taken_less = true) fails closed.
+    dbl_guards[0u64].upper_inclusive = 65535u64;
+    dbl_guards[0u64].taken_less = true;
+    let bad_sense: |fd|::SumBoundResult = |fd|::flow_prove_erased_unsigned_add(
+        0u64,
+        3u64,
+        @dbl_blocks[..],
+        @dbl_guards[..],
+        @dbl_starts[..],
+        @dbl_rows[..],
+        @dbl_regs[..],
+        @kept[0u64..0u64],
+        dbl_rows[6u64],
+        |fd|::FLOW_FLAGS_ARM64,
+        @mutable bufs.flow_ws
+    );
+    require_true(!bad_sense.discharged);
+}
