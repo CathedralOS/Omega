@@ -5321,23 +5321,50 @@ public machine type_measure_body(
     declaration: |decl|::MeasureDefinition,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let at: u64 = declaration.body.start.arena_index as u64;
-    let generation: u32 = tables.text.sources[0].generation;
     let count: u64 = parameters.used as u64;
     transition {
         !|tside|::is_ok(typed) -> {},
-        count > parameters.items.length || declaration.body.count != 1 || declaration.body.start.generation != generation || at == 0 || at - 1 >= (tables.expressions.handle_count as u64) || at - 1 >= tables.expressions.expression_handles.length ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        count > parameters.items.length || declaration.body.count != 1 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
             // read/clauses/rankings.rs checks the scalar result against the
             // declared return type when the ranking is applied to a subject.
-            match term.generation == generation && term.arena_index != 0 && (term.arena_index as u64) <= tables.expressions.count {
+            mutable stack: ExprWorkStack;
+            stack.len = 0;
+            type_ranking_list(source, tables, resolved, @parameters.items[..count], declaration.body, 0, @mutable stack, typed);
+        }
+    }
+}
+
+// Drain one root at a time in source order. Siblings never compete for
+// expression stack capacity, even for long tuples of ranking subjects.
+machine type_ranking_list(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    span: |rel|::PageHandleSpan,
+    offset: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= span.count
+    terminates by span.count - offset
+{
+    transition offset < span.count && |tside|::is_ok(typed) {
+        false -> {},
+        true -> {
+            let at: u64 = (span.start.arena_index as u64) + (offset as u64);
+            let generation: u32 = tables.text.sources[0].generation;
+            transition generation != 0 && span.start.generation == generation && at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 true -> {
-                    mutable stack: ExprWorkStack;
-                    type_declaration_expression(source, tables, resolved, @parameters.items[..count], term, @mutable stack, typed);
-                },
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                    let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+                    match term.generation == generation {
+                        true -> type_declaration_expression(source, tables, resolved, parameters, term, stack, typed),
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                    };
+                    type_ranking_list(source, tables, resolved, parameters, span, offset + 1, stack, typed)
+                }
             }
         }
     }
@@ -5453,7 +5480,7 @@ public machine type_machine_body(
         _ -> {
             let fn_ty: u32 = get_sym_type(typed, machine_sym);
             let expected_ret: u32 = |tside|::type_data_c(@typed.pool, fn_ty);
-            check_body(source, tables, resolved, @parameters.items[..count], clauses, declaration, expected_ret, typed);
+            check_body(source, tables, resolved, @parameters.items[..count], clauses, declaration, machine_sym, expected_ret, typed);
 
             mutable body_stack: MachineBodyStack;
             body_stack.len = 0u64;
@@ -5495,13 +5522,42 @@ public machine type_machine_body(
         parameters: @[|machines|::StateParameterNode],
         clauses: @|machines|::ClausePage,
         declaration: |machines|::Machine,
+        machine_sym: u32,
         expected_ret: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
-        type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, typed);
-        let statements: |rel|::PageHandleSpan = declaration.statements;
         mutable stack: ExprWorkStack;
         stack.len = 0u64;
+        let bounds: |rel|::PageHandle = declaration.ranking_range;
+        match declaration.ranking_subjects.count != 0 || declaration.ranking_view_arguments.count != 0 || bounds.arena_index != 0 {
+            false -> {},
+            true -> {
+                type_ranking_list(source, tables, resolved, parameters, declaration.ranking_subjects, 0, @mutable stack, typed);
+                type_ranking_list(source, tables, resolved, parameters, declaration.ranking_view_arguments, 0, @mutable stack, typed);
+                match {
+                    bounds.arena_index == 0 || !|tside|::is_ok(typed) -> {},
+                    bounds.generation != tables.text.sources[0].generation || bounds.generation == 0 ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, @mutable stack, typed)
+                };
+                let owner: u64 = machine_sym as u64;
+                transition {
+                    !|tside|::is_ok(typed) -> {},
+                    owner == 0 || owner > typed.ranking_expression_custody.length || owner > resolved.ranking_views.length ->
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    _ -> {
+                        typed.ranking_expression_custody[owner - 1] = |tside|::RankingExpressionCustody {
+                            subjects: declaration.ranking_subjects,
+                            view: resolved.ranking_views[owner - 1],
+                            view_arguments: declaration.ranking_view_arguments,
+                            rank_range: bounds
+                        };
+                    }
+                }
+            }
+        };
+        type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, typed);
+        let statements: |rel|::PageHandleSpan = declaration.statements;
         // If the final statement is an expression statement, check its type against the return type.
         match statements.count > 0u32 && statements.start.arena_index != 0u32 && expected_ret != |tside|::TYPE_NONE {
             true -> {
@@ -5566,7 +5622,7 @@ public machine type_machine_body(
                                 let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
                                 let nested_fn_ty: u32 = get_sym_type(typed, item.machine_sym);
                                 let nested_ret: u32 = |tside|::type_data_c(@typed.pool, nested_fn_ty);
-                                check_body(source, tables, resolved, parameters, clauses, nested_decl, nested_ret, typed);
+                                check_body(source, tables, resolved, parameters, clauses, nested_decl, item.machine_sym, nested_ret, typed);
                                 enqueue_nested_machines(tables, resolved, nested_decl.nested_machines, item.machine_sym, body_stack, typed);
                             },
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
