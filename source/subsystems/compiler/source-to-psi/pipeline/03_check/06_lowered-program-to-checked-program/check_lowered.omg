@@ -1534,39 +1534,6 @@ machine interval(
     }
 }
 
-// For nonnegative operands the quotient increases with the dividend and
-// decreases with the divisor. With a fixed quotient the remainder has the
-// same monotonicity. Otherwise it can wrap back to zero.
-machine division_interval(
-    operation: u8,
-    dividend: |cverdict|::Interval,
-    divisor: |cverdict|::Interval
-) -> |cverdict|::Interval {
-    transition {
-        !dividend.known || !divisor.known || dividend.minimum > dividend.maximum || divisor.minimum > divisor.maximum -> |cverdict|::Interval { .. },
-        dividend.minimum >= 0 && divisor.minimum > 0 && divisor.maximum > 0 -> {
-            let lower: i128 = dividend.minimum / divisor.maximum;
-            let upper: i128 = dividend.maximum / divisor.minimum;
-            match {
-                operation == |lpir|::OP_DIV -> |cverdict|::Interval { known: true, minimum: lower, maximum: upper },
-                lower == upper -> |cverdict|::Interval {
-                        known: true,
-                        minimum: dividend.minimum % divisor.maximum,
-                        maximum: dividend.maximum % divisor.minimum
-                    },
-                _ -> {
-                    let maximum: i128 = match dividend.maximum < divisor.maximum {
-                        true -> dividend.maximum,
-                        false -> divisor.maximum - 1
-                    };
-                    |cverdict|::Interval { known: true, maximum: maximum, .. }
-                }
-            }
-        },
-        _ -> |cverdict|::Interval { .. }
-    }
-}
-
 machine enclose(
     left: |cverdict|::Interval,
     right: |cverdict|::Interval
@@ -1858,15 +1825,47 @@ machine check_instruction(
                 !|cverdict|::is_ok(verdict) -> {},
                 inst.imm_u64 > 3 -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0),
                 inst.arg_a > 0 && inst.arg_b > 0 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
-                    let divisor: |cverdict|::Interval = interval(verdict, (inst.arg_b - 1u32) as u64, |cverdict|::Interval { .. });
-                    match divisor.known && divisor.minimum > 0 && divisor.minimum <= divisor.maximum {
-                        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO, machine_idx, block_idx, inst_id, inst.arg_b),
-                        true -> {
+                    let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
+                    let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_b);
+                    let dividend: |cverdict|::Interval = interval(verdict, (inst.arg_a - 1u32) as u64, left.range);
+                    let divisor: |cverdict|::Interval = interval(verdict, (inst.arg_b - 1u32) as u64, right.range);
+                    let dominators: Dominators = workspace.dominators[block_local_slot];
+                    let nonzero: bool = divisor.known && divisor.minimum <= divisor.maximum && (is_signed || divisor.minimum >= 0) && (divisor.minimum > 0
+                        || (is_signed && divisor.maximum < 0) || (divisor.minimum != divisor.maximum && !|branch_bounds|::relative(
+                        @workspace.branches[..],
+                        dominators.positive,
+                        dominators.negative,
+                        right,
+                        |branch_bounds|::zero()
+                    ).equal));
+                    let exact: bool = inst.imm_u64 == 0;
+                    let trapping: bool = inst.imm_u64 == 3;
+                    // Signed remainder has the same quotient precondition as division.
+                    let overflow: bool = (exact || trapping) && is_signed && divisor.minimum <= -1 && divisor.maximum >= -1 && (!carrier.known
+                        || !dividend.known || dividend.minimum <= carrier.minimum);
+                    match {
+                        trapping && (!nonzero || overflow) -> {
+                            match {
+                                !workspace.normal_path -> {},
+                                contract_for(workspace, machine_idx).trap.unconditional -> record_discharged_obligation(verdict),
+                                _ ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        |lpir|::CRASH_TRAP
+                                    )
+                            };
+                        },
+                        !nonzero -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DIV_BY_ZERO, machine_idx, block_idx, inst_id, inst.arg_b),
+                        overflow ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, machine_idx, block_idx, inst_id, inst.arg_b),
+                        _ -> {
                             record_discharged_obligation(verdict);
-                            verdict.exact_arithmetic_proved[inst_slot] = inst.imm_u64 == 0;
-                            let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
-                            let dividend: |cverdict|::Interval = interval(verdict, (inst.arg_a - 1u32) as u64, left.range);
-                            let range: |cverdict|::Interval = division_interval(op, dividend, divisor);
+                            verdict.exact_arithmetic_proved[inst_slot] = exact;
+                            let range: |cverdict|::Interval = |integer_bounds|::division(op, inst.imm_u64, dividend, divisor, carrier);
                             match range.known {
                                 true -> |cverdict|::set_value_range(verdict, inst_id, range),
                                 false -> {}
@@ -1902,7 +1901,7 @@ machine check_instruction(
                                 inst.arg_a == inst.arg_b -> |branch_bounds|::Order { equal: true, .. },
                                 _ -> {
                                     let dominators: Dominators = workspace.dominators[block_local_slot];
-                                    |branch_bounds|::relative(@workspace.branches[..], dominators.positive, dominators.negative, left.local, right.local)
+                                    |branch_bounds|::relative(@workspace.branches[..], dominators.positive, dominators.negative, left, right)
                                 }
                             };
                             let result: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);

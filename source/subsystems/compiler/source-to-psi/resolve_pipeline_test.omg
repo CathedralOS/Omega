@@ -3079,3 +3079,122 @@ public machine test_tuple_payloads_and_guards_use_their_own_capture()
     require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
+
+public machine test_signed_division_propagates_truncated_ranges()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    prove("machine calc(x: i8, y: i8) -> i8 { x / -2i8 }", -63, 64, @mutable workspace);
+    prove("machine calc(x: i8, y: i8) -> i8 { x % -2i8 }", -1, 1, @mutable workspace);
+    prove("machine calc(x: i8, y: i8) -> i8 { (x / -2i8) + 63i8 }", 0, 127, @mutable workspace);
+    prove("machine calc(x: i8, y: i8) -> i8 { (x / 2i8) - 64i8 }", -128, -1, @mutable workspace);
+    prove("machine calc(x: i8, y: i8) -> i8 { (x % -3i8) - 126i8 }", -128, -124, @mutable workspace);
+    prove("machine calc(x: i8, y: i8) -> i8 { (x % -3i8) + 125i8 }", 123, 127, @mutable workspace);
+
+    machine prove(
+        source: @[u8],
+        low: i128,
+        high: i128,
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
+        let count: u64 = ws.lowered.inst_count as u64;
+        require_ok(count > 0 && count <= ws.verdict.ranges.length);
+        let result: |checked|::Interval = ws.verdict.ranges[count - 1];
+        require_ok(result.known && result.minimum == low && result.maximum == high);
+    }
+}
+
+public machine test_signed_division_uses_dominating_bounds()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition y < -1i8 { true -> x / y, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition y >= 1i8 { true -> x % y, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition x > -128i8 { true -> x / -1i8, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition x > -128i8 { true -> x % -1i8, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition y != 0i8 { true -> x /% y, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition x > 0i8 { true -> x / -1i8, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_signed_division_respects_policy()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x /% -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x /| -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x %% -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x %| -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 crashes? Trap { x /! y }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 crashes? Trap { x %! y }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x /! -2i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_signed_division_requires_safe_operands()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x / -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x % -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition y < 0i8 { true -> x / y, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(|envelope|::parse_through_check_text(
+        "machine calc(x: i8, y: i8) -> i8 { transition x >= -128i8 { true -> x / -1i8, false -> 0i8 } }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x /% 0i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DIV_BY_ZERO);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x %| 0i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DIV_BY_ZERO);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x /! y }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x %! y }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x %! -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNCOVERED_CRASH);
+}
+
+public machine test_signed_division_rejects_overflow_after_truncation()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { (x / -2i8) + 64i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { (x / 2i8) - 65i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { (x % -3i8) - 127i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+    require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { (x % -3i8) + 126i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
+}
