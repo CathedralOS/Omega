@@ -17,6 +17,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 //   or IR table capacity overflow.
 
 use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/types.omg as references;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -686,27 +687,71 @@ machine emit_literal(
                 },
             _ -> |decl|::DataField { .. }
         };
-        let handle: u64 = field.type_reference.arena_index as u64;
-        transition !field.is_erased && handle > 0 && handle <= resolved.type_syms.length && slot < typed.sym_types.length {
+        transition !field.is_erased && slot < typed.sym_types.length {
             false -> |lpir|::VALUE_NONE,
-            true -> {
-                let symbol: u64 = resolved.type_syms[handle - 1] as u64;
-                let ty: u32 = typed.sym_types[slot];
-                let builtin: bool = match symbol > 0 {
-                    true -> {
-                        let symbol_slot: u64 = symbol - 1;
-                        symbol_slot < resolved.symbol_kind.length && resolved.symbol_kind[symbol_slot] == |rside|::KIND_BUILTIN_TYPE
-                    },
-                    false -> false
-                };
-                transition {
-                    !builtin -> |lpir|::VALUE_NONE,
-                    ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
-                    |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
-                    |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
-                    _ -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0)
-                }
+            true -> builtin_zero(resolved, typed, field.type_reference, typed.sym_types[slot], block, program)
+        }
+    }
+}
+
+// read/bodies/statements.rs establishes a typed zero for a declaration
+// without an initializer. Only direct builtins can use this scalar path.
+machine builtin_zero(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    ty: u32,
+    block: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let handle: u64 = reference.arena_index as u64;
+    transition handle > 0 && handle <= resolved.type_syms.length {
+        false -> |lpir|::VALUE_NONE,
+        true -> {
+            let symbol: u64 = resolved.type_syms[handle - 1] as u64;
+            let builtin: bool = match symbol > 0 {
+                true -> {
+                    let symbol_slot: u64 = symbol - 1;
+                    symbol_slot < resolved.symbol_kind.length && resolved.symbol_kind[symbol_slot] == |rside|::KIND_BUILTIN_TYPE
+                },
+                false -> false
+            };
+            transition {
+                !builtin -> |lpir|::VALUE_NONE,
+                ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
+                |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
+                |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
+                _ -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0)
             }
+        }
+    }
+}
+
+// A store establishes the slot on this path and makes later assignment
+// to an immutable binding a second write, just like an explicit initializer.
+machine initialize_scalar(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    statement: |rel|::PageHandle,
+    local: |flow|::TableLocalData,
+    block: u32,
+    id: u32,
+    ty: u32,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let index: u64 = local.type_reference.arena_index as u64;
+    transition local.role == |semantics|::ROLE_VALUE && local.relevance == |semantics|::RELEVANCE_RELEVANT && local.type_reference.generation == statement.generation
+            && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |references|::TypeReferenceNode::Named {
+        false -> {},
+        true -> {
+            let zero: u32 = builtin_zero(resolved, typed, local.type_reference, ty, block, program);
+            match zero != |lpir|::VALUE_NONE {
+                true -> {
+                    _ = |lpir|::append_inst(program, block, |lpir|::OP_STORE_LOCAL, ty, id, zero, 0);
+                },
+                false -> {}
+            };
         }
     }
 }
@@ -2174,7 +2219,18 @@ machine drain_lower_worklist(
                                                             );
                                                             push_work(stack, WORK_EXPR_EXPAND, value.initial_value, 0u32, program);
                                                         },
-                                                        false -> {}
+                                                        false ->
+                                                            initialize_scalar(
+                                                                tables,
+                                                                resolved,
+                                                                typed,
+                                                                work.handle,
+                                                                value,
+                                                                block_id,
+                                                                local_id,
+                                                                local_ty,
+                                                                program
+                                                            )
                                                     };
                                                 },
                                                 |flow|::StatementNode::Assignment { value } -> {
