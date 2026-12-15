@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -120,4 +119,37 @@ public machine test_zero_alloc_bitwise_eval_and_mask_bounds()
     require_true(|ece|::classify_bitwise_and_closed_bound(@a, true, and_mx, c20) == |ece|::BW_BOUND_UPPER_COMMUTED);
     require_true(|ece|::classify_bitwise_and_closed_bound(@a, true, neg1, and_mx) == |ece|::BW_BOUND_LOWER_COMMUTED);
     require_true(|ece|::classify_bitwise_and_closed_bound(@a, true, neg1, and_xm) == |ece|::BW_BOUND_LOWER_DIRECT);
+
+    // Negative twin: overflowing mathematical integer add/sub/mul/wrap_range refuse to fold instead of wrapping.
+    mutable ov: |ece|::EvalArena;
+    |ece|::eval_arena_init(@mutable ov);
+    let max_i: u32 = |ece|::eval_lit(@mutable ov, 9223372036854775807i64);
+    let min_i: u32 = |ece|::eval_lit(@mutable ov, -9223372036854775808i64);
+    let one_i: u32 = |ece|::eval_lit(@mutable ov, 1i64);
+    let two_i: u32 = |ece|::eval_lit(@mutable ov, 2i64);
+    let neg1_i: u32 = |ece|::eval_lit(@mutable ov, -1i64);
+    let m16_i: u32 = |ece|::eval_lit(@mutable ov, 16i64);
+
+    let add_ov: u32 = |ece|::eval_intern(@mutable ov, |ece|::EvalTerm { kind: |ece|::TK_ADD, a: max_i, b: one_i, c: 0u32, val: 0i64 });
+    let sub_ov: u32 = |ece|::eval_intern(@mutable ov, |ece|::EvalTerm { kind: |ece|::TK_SUB, a: min_i, b: one_i, c: 0u32, val: 0i64 });
+    let mul_ov1: u32 = |ece|::eval_intern(@mutable ov, |ece|::EvalTerm { kind: |ece|::TK_MUL, a: max_i, b: two_i, c: 0u32, val: 0i64 });
+    let mul_ov2: u32 = |ece|::eval_intern(@mutable ov, |ece|::EvalTerm { kind: |ece|::TK_MUL, a: min_i, b: neg1_i, c: 0u32, val: 0i64 });
+    let wrap_ov: u32 = |ece|::eval_intern(@mutable ov, |ece|::EvalTerm { kind: |ece|::TK_WRAP_RANGE, a: min_i, b: m16_i, c: max_i, val: 0i64 });
+
+    let r_add: |ece|::NormalizeResult = |ece|::normalize_transport_term(@mutable ov, add_ov);
+    require_true(r_add.term_id == add_ov && r_add.rewrite_steps == 0u32);
+    let r_sub: |ece|::NormalizeResult = |ece|::normalize_transport_term(@mutable ov, sub_ov);
+    require_true(r_sub.term_id == sub_ov && r_sub.rewrite_steps == 0u32);
+    let r_mul1: |ece|::NormalizeResult = |ece|::normalize_transport_term(@mutable ov, mul_ov1);
+    require_true(r_mul1.term_id == mul_ov1 && r_mul1.rewrite_steps == 0u32);
+    let r_mul2: |ece|::NormalizeResult = |ece|::normalize_transport_term(@mutable ov, mul_ov2);
+    require_true(r_mul2.term_id == mul_ov2 && r_mul2.rewrite_steps == 0u32);
+    let r_wrap: |ece|::NormalizeResult = |ece|::normalize_transport_term(@mutable ov, wrap_ov);
+    require_true(r_wrap.term_id == wrap_ov && r_wrap.rewrite_steps == 0u32);
+
+    // Negative twin: unknown term kind is treated as arity 0 and not rewritten through bogus child slots.
+    let foldable: u32 = |ece|::eval_intern(@mutable ov, |ece|::EvalTerm { kind: |ece|::TK_ADD, a: one_i, b: two_i, c: 0u32, val: 0i64 });
+    let unknown_t: u32 = |ece|::eval_intern(@mutable ov, |ece|::EvalTerm { kind: 99u8, a: foldable, b: foldable, c: 0u32, val: 0i64 });
+    let r_unk: |ece|::NormalizeResult = |ece|::normalize_transport_term(@mutable ov, unknown_t);
+    require_true(r_unk.term_id == unknown_t && r_unk.rewrite_steps == 0u32);
 }
