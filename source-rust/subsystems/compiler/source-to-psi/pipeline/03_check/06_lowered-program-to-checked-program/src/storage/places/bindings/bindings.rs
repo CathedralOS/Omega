@@ -627,11 +627,7 @@ impl<'a> Storage<'a> {
         concerns: Construct,
         prove: &mut loans::IndexProof<'_>,
     ) -> Checked<bool> {
-        let stored: Vec<_> = self
-            .log
-            .iter()
-            .filter(|row| row.operation == operation)
-            .collect();
+        let stored = self.operation_writes(operation)?;
         if stored.is_empty() {
             return Ok(false);
         }
@@ -655,7 +651,7 @@ impl<'a> Storage<'a> {
             .ok_or_else(|| self.foreign(concerns, "a preserving write has no prestate"))?;
         for read in names.found {
             let access = self.backing_access(references, &read, block, before, concerns)?;
-            for row in &stored {
+            for row in stored {
                 for watched in std::iter::once(&access.storage).chain(&access.pointers) {
                     if !crate::places::overlap(&self.field_overlaps, &row.backing, watched) {
                         continue;

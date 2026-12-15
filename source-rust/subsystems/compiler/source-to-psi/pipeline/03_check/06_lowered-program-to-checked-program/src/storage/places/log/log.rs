@@ -1859,6 +1859,31 @@ impl Storage<'_> {
         plan.writes_by_block = BlockWriteIndex::build(block_count, raw_entries);
     }
 
+    /// Each operation has a unique normal continuation. The completed log
+    /// groups all its writes there, including view and loan effects, in order.
+    pub(super) fn operation_writes(&self, operation: OperationId) -> Checked<&[Logged]> {
+        let (block, after) = self
+            .graph
+            .locate(super::ProgramPoint::AfterOperation(operation))?;
+        let rows = self
+            .block_log_ranges
+            .get(index(block.get()))
+            .and_then(|range| self.log.get(range.clone()))
+            .ok_or_else(|| {
+                self.foreign(Construct::Operation(operation), "missing block write range")
+            })?;
+        let start = rows.partition_point(|row| row.position < after);
+        let remaining = &rows[start..];
+        let writes = &remaining[..remaining.partition_point(|row| row.position == after)];
+        if writes.iter().any(|row| row.operation != operation) {
+            return Err(self.foreign(
+                Construct::Operation(operation),
+                "write at a foreign operation",
+            ));
+        }
+        Ok(writes)
+    }
+
     /// Writes in `block` at or before `up_to` that share a physical root with
     /// `watched`, yielded in reverse authored order (latest position and latest
     /// log entry first).

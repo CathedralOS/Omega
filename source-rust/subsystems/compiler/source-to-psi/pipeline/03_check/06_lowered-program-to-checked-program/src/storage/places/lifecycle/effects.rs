@@ -220,9 +220,8 @@ impl<'a> Storage<'a> {
                 && covering.all(|(access, _)| *access == StructuralAccess::WriteOnlyBorrow)
         };
         let mut changes: Vec<_> = self
-            .log
+            .operation_writes(operation.id)?
             .iter()
-            .filter(|row| row.operation == operation.id)
             .filter_map(|row| {
                 if matches!(
                     row.stored,

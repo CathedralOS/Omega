@@ -78,6 +78,59 @@ fn borrowed_block_places_must_belong_to_their_parameter_position() {
 }
 
 #[test]
+fn operation_writes_match_the_complete_log_in_order() {
+    let input = storage_fixture(
+        "data Point [copy] { x: u32; y: u32; }
+         machine entry(flag: bool, x: u32) -> u32 {
+             let point: Point = Point { x: x, y: 7 };
+             match flag { true -> point.x, false -> point.y }
+         }",
+    );
+    let module = &input.module;
+    let machine = &module.machines[0];
+    let tables = input.tables.machines.get(machine.id).unwrap();
+    let graph = Graph::new(machine.id, machine, tables).unwrap();
+    let types = tables.values.map(|_, row| row.scalar_type);
+    let descriptors = reference_graph(module, machine.id).unwrap();
+    let mut references = DescriptorAnalysis::with_borrowed_storage_slots(
+        &module.types.structural_types,
+        &descriptors,
+    );
+    let type_index = terminal_semantics::descriptor_lifetimes::StructuralTypeIndex::new(
+        &module.types.structural_types,
+    );
+    let storage = Storage::new(
+        machine.id,
+        machine,
+        module,
+        &[],
+        &graph,
+        tables,
+        &types,
+        &type_index,
+        &mut references,
+    )
+    .unwrap();
+    let mut counts = Vec::new();
+    for operation in machine.operations() {
+        let writes = storage.operation_writes(operation.id).unwrap();
+        let expected = storage
+            .log
+            .iter()
+            .filter(|row| row.operation == operation.id);
+        assert!(
+            writes
+                .iter()
+                .map(std::ptr::from_ref)
+                .eq(expected.map(std::ptr::from_ref))
+        );
+        counts.push(writes.len());
+    }
+    assert!(counts.contains(&0));
+    assert!(counts.iter().any(|&count| count > 1));
+}
+
+#[test]
 fn whole_array_initialization_preserves_partial_vacancies_and_aliasing() {
     check_partial_array_storage(
         "machine entry(cells: @mutable [u64; 4], spare: @mutable [u64; 4], index: u64) -> u64 requires index < 4 {
