@@ -2550,7 +2550,6 @@ machine lower_single_machine(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         parameters: @|machines|::ParameterPage,
-        clauses: @|machines|::ClausePage,
         machine_sym: u32,
         entry_block: u32,
         base: u64,
