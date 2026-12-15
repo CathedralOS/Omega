@@ -5,9 +5,12 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as backend;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {backend_target}/target_profile.omg as targets;
+use {psi_verify}/verify.omg;
+use {psi_verify}/refusals.omg;
 
 public data Workspace {
     publication: |frontend|::ApplicationPublicationWorkspace;
+    verification: |verify|::PsiVerifyWorkspace;
     artifact: [u8; 65536];
     backend_workspace: |backend|::SavedPsiCompileWorkspace;
 }
@@ -18,11 +21,13 @@ public data Outcome [copy] {
     case EmissionFailed;
     case IdentityMismatch;
     case Ready(length: u64);
+    case Portable(length: u64, manifest: [u8; 32]);
 }
 
 public machine emit_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
+    portable: bool,
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
@@ -40,9 +45,27 @@ public machine emit_default_application(
                 @mutable workspace.publication,
                 @mutable workspace.artifact[..]
             );
-            transition !published.ok || published.written == 0 || published.written > workspace.artifact.length {
-                true -> Outcome::PublicationFailed,
-                false -> {
+            transition {
+                !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
+                portable -> {
+                    let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+                    transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
+                        |refusals|::ArtifactVerifyOutcome::Refused { .. } -> Outcome::PublicationFailed,
+                        |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
+                            transition summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(
+                                    @summary.program_fingerprint,
+                                    @published.fingerprint
+                                ) {
+                                true -> Outcome::Portable {
+                                        length: published.written,
+                                        manifest: summary.artifact_identity
+                                    },
+                                false -> Outcome::IdentityMismatch
+                            }
+                        }
+                    }
+                },
+                _ -> {
                     let emitted: |backend|::CompiledNativeImage = |backend|::compile_saved_psi_to_native_executable(
                         @workspace.artifact[..published.written],
                         |closed|::default_load_limits(),

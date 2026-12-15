@@ -197,9 +197,23 @@ public machine test_checked_application_batch_and_entry_refusals(
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    match |application|::emit_default_application(
+            @buffers.workspace.frontend,
+            linux,
+            true,
+            @mutable buffers.application_workspace,
+            @mutable buffers.image_output[..0]
+        ) {
+        |application|::Outcome::Portable { length, manifest as _ } -> {
+            require_ok(length > 8 && length <= buffers.application_workspace.artifact.length);
+            require_ok(buffers.application_workspace.artifact[0] == 80 && buffers.application_workspace.artifact[8] == 4);
+        },
+        _ -> require_ok(false)
+    };
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
@@ -207,6 +221,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         windows,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
@@ -214,6 +229,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..1]
     ) in |application|::Outcome::EmissionFailed);
@@ -222,6 +238,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::PublicationFailed);
@@ -229,6 +246,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::UnsupportedEntry);
