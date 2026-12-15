@@ -34,30 +34,15 @@ public machine try_parse_proof_output_binding(
                 |input|::IdentifierResult::Refused { .. } -> Result::NoMatch,
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let field: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.statements.generated_names, "value", |spans|::SyntaxSourceSpan { .. });
+                    let output: |flow|::TableProofOutputSelector = |flow|::TableProofOutputSelector { output_field: field, binding: member };
                     transition {
                         |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON -> Result::NoMatch,
-                        field.kind == |ids|::IDENT_KIND_MISSING || !append(@mutable table.statements, field, member) || base == 4294967295u32 ->
+                        field.kind == |ids|::IDENT_KIND_MISSING || base == 4294967295u32 || !|flow|::insert_proof_output_selector(@mutable table.statements, output) ->
                             Result::Incomplete,
                         _ -> proofs(source, stream, |input|::cursor_advance(stream, rest), generation, table, base, base + 1u32)
                     }
                 }
             }
-        }
-    }
-}
-
-machine append(
-    table: @mutable |flow|::StatementTable,
-    field: |ids|::Identifier,
-    binding: |ids|::Identifier
-) -> bool {
-    let slot: u32 = table.selector_count;
-    transition (slot as u64) < table.selectors.length && slot < 4294967295u32 {
-        false -> false,
-        true -> {
-            table.selectors[slot as u64] = |flow|::TableProofOutputSelector { output_field: field, binding: binding };
-            table.selector_count = slot + 1u32;
-            true
         }
     }
 }
@@ -89,9 +74,10 @@ machine proofs(
                 Selector::Invalid -> Result::NoMatch,
                 Selector::Taken { field, binding, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
+                    let output: |flow|::TableProofOutputSelector = |flow|::TableProofOutputSelector { output_field: field, binding: binding };
                     transition {
                         code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_PAREN -> Result::NoMatch,
-                        index == 4294967295u32 || !append(@mutable table.statements, field, binding) -> Result::Incomplete,
+                        index == 4294967295u32 || !|flow|::insert_proof_output_selector(@mutable table.statements, output) -> Result::Incomplete,
                         _ -> {
                             let next: |input|::ParserCursor = match code == |input|::PUNCT_COMMA {
                                 true -> |input|::cursor_advance(stream, rest),

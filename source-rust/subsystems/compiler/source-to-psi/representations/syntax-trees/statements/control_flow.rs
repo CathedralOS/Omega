@@ -35,6 +35,7 @@ paged_roster! {
         arena transition_patterns: TransitionPattern,
         arena dispatches: TableDispatch,
         arena outcome_proof_selectors: TableOutcomeProofSelector,
+        arena proof_output_selectors: TableProofOutputSelector,
         arena block_statements: StatementHandle,
         roster assembly: AssemblyTable => crate::assembly::AssemblyTableAppendCheckpoint,
     }
@@ -195,6 +196,27 @@ impl StatementTable {
         self.transition_targets.insert(target)
     }
 
+    pub fn insert_proof_output_selector(
+        &mut self,
+        selector: TableProofOutputSelector,
+    ) -> Handle<TableProofOutputSelector> {
+        self.proof_output_selectors.insert(selector)
+    }
+
+    pub(crate) fn insert_proof_output_selectors(
+        &mut self,
+        selectors: impl IntoIterator<Item = TableProofOutputSelector>,
+    ) -> HandleSpan<TableProofOutputSelector> {
+        self.proof_output_selectors.insert_many(selectors)
+    }
+
+    pub fn proof_output_selectors(
+        &self,
+        bindings: HandleSpan<TableProofOutputSelector>,
+    ) -> &[TableProofOutputSelector] {
+        self.proof_output_selectors.span_or_empty(bindings)
+    }
+
     pub fn insert_outcome_proof_selectors(
         &mut self,
         selectors: impl IntoIterator<Item = TableOutcomeProofSelector>,
@@ -278,13 +300,14 @@ pub enum StatementNode {
     record_storage::Record,
 )]
 pub struct TableProofOutputBindingStatement {
-    pub bindings: Box<[TableProofOutputSelector]>,
+    pub bindings: HandleSpan<TableProofOutputSelector>,
     pub call: ExpressionHandle,
 }
 
 #[derive(
     Debug,
     Clone,
+    Default,
     syntax_trees_derive::SyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
     record_storage::Record,
