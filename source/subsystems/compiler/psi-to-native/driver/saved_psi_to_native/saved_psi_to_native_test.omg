@@ -1292,6 +1292,7 @@ public machine test_saved_psi_six_targets_and_register_recycling(
 
     verify_diamond_phi_cfg(buffers, load_limits);
     verify_parallel_moves_crash_and_negative_cfg(buffers, load_limits);
+    verify_direct_calls_and_multi_machine_linking(buffers, load_limits);
 
     machine verify_diamond_phi_cfg(
         bufs: @mutable SavedPsiTestBuffers,
@@ -1692,6 +1693,486 @@ public machine test_saved_psi_six_targets_and_register_recycling(
             @mutable bufs.image_output[..]
         );
         require_true(bad_entry_res.status == |compiler|::COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW && bad_entry_res.image_byte_length == 0u64);
+    }
+
+    machine count_valid_arm64_bl_instructions(
+        image: @[u8],
+        text_off: u64,
+        text_len: u64,
+        pos: u64,
+        found: u64
+    ) -> u64
+        requires image.length >= 65536u64
+            && text_off < 60000u64
+            && text_len <= 4096u64
+            && pos <= text_len
+            && found <= pos
+        terminates by text_len - pos
+    {
+        transition text_len - pos < 4u64 {
+            true -> found,
+            false -> {
+                let word: u32 = read_u32_le(image, text_off + pos);
+                let next_found: u64 = match (word & 4227858432u32) == 2483027968u32 {
+                    false -> found,
+                    true -> {
+                        let imm26: u64 = (word & 67108863u32) as u64;
+                        match imm26 > 0u64 && imm26 <= 1024u64 {
+                            false -> found,
+                            true -> {
+                                let target_off: u64 = pos + (imm26 * 4u64);
+                                match target_off < text_len {
+                                    true -> found + 1u64,
+                                    false -> found
+                                }
+                            }
+                        }
+                    }
+                };
+                count_valid_arm64_bl_instructions(image, text_off, text_len, pos + 4u64, next_found)
+            }
+        }
+    }
+
+    machine verify_direct_calls_and_multi_machine_linking(
+        bufs: @mutable SavedPsiTestBuffers,
+        limits: |closed_module|::PsiLoadLimits
+    )
+        crashes? Trap
+    {
+        let wtype: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+        let utype: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+
+        // Positive 3-machine module:
+        //   main() -> u64:
+        //     v1 = 10u64 (stays live across both calls -> tests caller-saved spill/restore)
+        //     v2 = 12u64; v3 = 20u64
+        //     v4 = add2(v2, v3)   [SCALAR_CALL]
+        //     noop(v4)            [UNIT_CALL]
+        //     v5 = v1 +% v4       -> 42u64
+        //   add2(p10: u64, p11: u64) -> u64 { p10 +% p11 }
+        //   noop(p20: u64) -> () { () }
+        |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+        bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+        let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+        let add2_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::add2");
+        let noop_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::noop");
+
+        bufs.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 10u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 11u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.params[2u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 20u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.param_count = 3u64;
+
+        bufs.publish_input.args[0u64] = 2u64;
+        bufs.publish_input.args[1u64] = 3u64;
+        bufs.publish_input.args[2u64] = 4u64;
+        bufs.publish_input.arg_count = 3u64;
+
+        bufs.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
+            id: 1u64,
+            result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: wtype },
+            kind: |scalar_body|::INTEGER_CONSTANT,
+            constant: 10u64,
+            callee: 0u64,
+            argument_count: 0u64,
+            argument_start: 0u64,
+            left: 0u64,
+            right: 0u64
+        };
+        bufs.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
+            id: 2u64,
+            result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: wtype },
+            kind: |scalar_body|::INTEGER_CONSTANT,
+            constant: 12u64,
+            callee: 0u64,
+            argument_count: 0u64,
+            argument_start: 0u64,
+            left: 0u64,
+            right: 0u64
+        };
+        bufs.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
+            id: 3u64,
+            result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: wtype },
+            kind: |scalar_body|::INTEGER_CONSTANT,
+            constant: 20u64,
+            callee: 0u64,
+            argument_count: 0u64,
+            argument_start: 0u64,
+            left: 0u64,
+            right: 0u64
+        };
+        bufs.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
+            id: 4u64,
+            result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: wtype },
+            kind: |scalar_body|::SCALAR_CALL,
+            constant: 0u64,
+            callee: 2u64,
+            argument_count: 2u64,
+            argument_start: 0u64,
+            left: 0u64,
+            right: 0u64
+        };
+        bufs.publish_input.ops[4u64] = |scalar_body|::ScalarOperation {
+            id: 5u64,
+            result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: utype },
+            kind: |scalar_body|::UNIT_CALL,
+            constant: 0u64,
+            callee: 3u64,
+            argument_count: 1u64,
+            argument_start: 2u64,
+            left: 0u64,
+            right: 0u64
+        };
+        bufs.publish_input.ops[5u64] = |scalar_body|::ScalarOperation {
+            id: 6u64,
+            result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: wtype },
+            kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+            constant: 0u64,
+            callee: 0u64,
+            argument_count: 0u64,
+            argument_start: 0u64,
+            left: 1u64,
+            right: 4u64
+        };
+        bufs.publish_input.ops[6u64] = |scalar_body|::ScalarOperation {
+            id: 1u64,
+            result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: wtype },
+            kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+            constant: 0u64,
+            callee: 0u64,
+            argument_count: 0u64,
+            argument_start: 0u64,
+            left: 10u64,
+            right: 11u64
+        };
+        bufs.publish_input.op_count = 7u64;
+
+        bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 0u64,
+            op_count: 6u64,
+            exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 5u64 }
+        };
+        bufs.publish_input.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 6u64,
+            op_count: 1u64,
+            exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 12u64 }
+        };
+        bufs.publish_input.blocks.rows[2u64] = |scalar_body|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 7u64,
+            op_count: 0u64,
+            exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 }
+        };
+        bufs.publish_input.blocks.count = 3u64;
+
+        bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: sample_package_key(71u8),
+            promises: |canonical_publish|::ScalarPromises {
+                termination: true,
+                authored_reaches: false,
+                authored_invokes: false,
+                crash_mask: 0u8
+            },
+            id: 1u64,
+            name_start: main_name,
+            name_len: 10u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: wtype },
+            ..
+        };
+        bufs.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: sample_package_key(71u8),
+            promises: |canonical_publish|::ScalarPromises {
+                termination: true,
+                authored_reaches: false,
+                authored_invokes: false,
+                crash_mask: 0u8
+            },
+            id: 2u64,
+            name_start: add2_name,
+            name_len: 10u64,
+            first_param: 0u64,
+            param_count: 2u64,
+            first_block: 1u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: wtype },
+            ..
+        };
+        bufs.publish_input.machines[2u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: sample_package_key(71u8),
+            promises: |canonical_publish|::ScalarPromises {
+                termination: true,
+                authored_reaches: false,
+                authored_invokes: false,
+                crash_mask: 0u8
+            },
+            id: 3u64,
+            name_start: noop_name,
+            name_len: 10u64,
+            first_param: 2u64,
+            param_count: 1u64,
+            first_block: 2u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar_body|::ScalarValue { id: 0u64, scalar_type: utype },
+            ..
+        };
+        bufs.publish_input.machine_count = 3u64;
+
+        let call_pub: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @bufs.publish_input,
+            @mutable bufs.publish_scratch,
+            @mutable bufs.artifact_bytes[..]
+        );
+        require_true(call_pub.ok && call_pub.written > 0u64 && call_pub.written <= 16384u64);
+
+        let x64_linux_call: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+            @bufs.artifact_bytes[0u64..call_pub.written],
+            limits,
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_true(
+            x64_linux_call.status == |compiler|::COMPILE_OK
+                && x64_linux_call.lowered_operation_count == 7u64
+                && x64_linux_call.text_byte_length > 20u64
+                && x64_linux_call.text_byte_length <= 4096u64
+                && x64_linux_call.text_file_offset < 60000u64
+        );
+        // Helper `noop` at the end of `.text` returns via `ret` (`0xC3`), not Linux exit syscall.
+        require_true(bufs.image_output[x64_linux_call.text_file_offset + x64_linux_call.text_byte_length - 1u64] == 195u8);
+
+        let x64_win_call: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+            @bufs.artifact_bytes[0u64..call_pub.written],
+            limits,
+            |target_profile_mod|::PROFILE_WINDOWS_X64,
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_true(
+            x64_win_call.status == |compiler|::COMPILE_OK
+                && x64_win_call.lowered_operation_count == 7u64
+                && x64_win_call.text_byte_length > 20u64
+                && x64_win_call.text_byte_length <= 4096u64
+                && x64_win_call.text_file_offset < 60000u64
+        );
+        require_true(bufs.image_output[x64_win_call.text_file_offset + x64_win_call.text_byte_length - 1u64] == 195u8);
+
+        let arm64_linux_call: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+            @bufs.artifact_bytes[0u64..call_pub.written],
+            limits,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_true(
+            arm64_linux_call.status == |compiler|::COMPILE_OK
+                && arm64_linux_call.lowered_operation_count == 7u64
+                && arm64_linux_call.text_byte_length >= 40u64
+                && arm64_linux_call.text_byte_length <= 4096u64
+                && (arm64_linux_call.text_byte_length & 3u64) == 0u64
+                && arm64_linux_call.text_file_offset < 60000u64
+        );
+        // Helper `noop` ends with AArch64 `ret` (`0xD65F03C0`), and `.text` holds 2 forward `bl` targets inside `.text`.
+        require_true(
+            read_u32_le(@bufs.image_output[..], arm64_linux_call.text_file_offset + arm64_linux_call.text_byte_length - 4u64) == 3596551104u32
+        );
+        require_true(
+            count_valid_arm64_bl_instructions(
+                @bufs.image_output[..],
+                arm64_linux_call.text_file_offset,
+                arm64_linux_call.text_byte_length,
+                0u64,
+                0u64
+            ) == 2u64
+        );
+
+        let arm64_win_call: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+            @bufs.artifact_bytes[0u64..call_pub.written],
+            limits,
+            |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_true(
+            arm64_win_call.status == |compiler|::COMPILE_OK
+                && arm64_win_call.lowered_operation_count == 7u64
+                && arm64_win_call.text_byte_length >= 40u64
+                && arm64_win_call.text_byte_length <= 4096u64
+                && arm64_win_call.text_file_offset < 60000u64
+        );
+        require_true(
+            read_u32_le(@bufs.image_output[..], arm64_win_call.text_file_offset + arm64_win_call.text_byte_length - 4u64) == 3596551104u32
+        );
+
+        // Negative twin: helper with 5 parameters exceeds Win64 4-register ABI argument limit
+        // (`COMPILE_ERR_UNSUPPORTED_OPERATION`), while succeeding on SysV Linux x64 (<= 6) and ARM64 (<= 8).
+        |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+        bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+        let m5_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+        let h5_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::pick");
+        bufs.publish_input.params[0u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 10u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.params[1u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 11u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.params[2u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 12u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.params[3u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 13u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.params[4u64] = |canonical_publish|::PublishedParameter {
+            value: |scalar_body|::ScalarValue { id: 14u64, scalar_type: wtype },
+            is_mutable: false
+        };
+        bufs.publish_input.param_count = 5u64;
+        bufs.publish_input.args[0u64] = 1u64;
+        bufs.publish_input.args[1u64] = 1u64;
+        bufs.publish_input.args[2u64] = 1u64;
+        bufs.publish_input.args[3u64] = 1u64;
+        bufs.publish_input.args[4u64] = 1u64;
+        bufs.publish_input.arg_count = 5u64;
+        bufs.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
+            id: 1u64,
+            result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: wtype },
+            kind: |scalar_body|::INTEGER_CONSTANT,
+            constant: 7u64,
+            callee: 0u64,
+            argument_count: 0u64,
+            argument_start: 0u64,
+            left: 0u64,
+            right: 0u64
+        };
+        bufs.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
+            id: 2u64,
+            result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: wtype },
+            kind: |scalar_body|::SCALAR_CALL,
+            constant: 0u64,
+            callee: 2u64,
+            argument_count: 5u64,
+            argument_start: 0u64,
+            left: 0u64,
+            right: 0u64
+        };
+        bufs.publish_input.op_count = 2u64;
+        bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 0u64,
+            op_count: 2u64,
+            exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 2u64 }
+        };
+        bufs.publish_input.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+            id: 1u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_op: 2u64,
+            op_count: 0u64,
+            exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 14u64 }
+        };
+        bufs.publish_input.blocks.count = 2u64;
+        bufs.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: sample_package_key(73u8),
+            promises: |canonical_publish|::ScalarPromises {
+                termination: true,
+                authored_reaches: false,
+                authored_invokes: false,
+                crash_mask: 0u8
+            },
+            id: 1u64,
+            name_start: m5_name,
+            name_len: 10u64,
+            first_param: 0u64,
+            param_count: 0u64,
+            first_block: 0u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: wtype },
+            ..
+        };
+        bufs.publish_input.machines[1u64] = |canonical_publish|::PublishedMachineSpec {
+            package_key: sample_package_key(73u8),
+            promises: |canonical_publish|::ScalarPromises {
+                termination: true,
+                authored_reaches: false,
+                authored_invokes: false,
+                crash_mask: 0u8
+            },
+            id: 2u64,
+            name_start: h5_name,
+            name_len: 10u64,
+            first_param: 0u64,
+            param_count: 5u64,
+            first_block: 1u64,
+            block_count: 1u64,
+            entry_block: 1u64,
+            result: |scalar_body|::ScalarValue { id: 14u64, scalar_type: wtype },
+            ..
+        };
+        bufs.publish_input.machine_count = 2u64;
+        let five_pub: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @bufs.publish_input,
+            @mutable bufs.publish_scratch,
+            @mutable bufs.artifact_bytes[..]
+        );
+        require_true(five_pub.ok && five_pub.written > 0u64 && five_pub.written <= 16384u64);
+
+        let win64_five: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+            @bufs.artifact_bytes[0u64..five_pub.written],
+            limits,
+            |target_profile_mod|::PROFILE_WINDOWS_X64,
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_true(win64_five.status == |compiler|::COMPILE_ERR_UNSUPPORTED_OPERATION && win64_five.image_byte_length == 0u64);
+
+        let linux_x64_five: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+            @bufs.artifact_bytes[0u64..five_pub.written],
+            limits,
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_true(linux_x64_five.status == |compiler|::COMPILE_OK && linux_x64_five.lowered_operation_count == 2u64);
+
+        let linux_arm64_five: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+            @bufs.artifact_bytes[0u64..five_pub.written],
+            limits,
+            |target_profile_mod|::PROFILE_LINUX_ARM64,
+            @mutable bufs.compile_workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_true(linux_arm64_five.status == |compiler|::COMPILE_OK && linux_arm64_five.lowered_operation_count == 2u64);
     }
 
     machine fill_chain_ops(

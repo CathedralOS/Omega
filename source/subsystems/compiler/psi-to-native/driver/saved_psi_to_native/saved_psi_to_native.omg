@@ -48,17 +48,21 @@ const MAX_LIVE_VALUES: u64 = 16u64;
 const MAX_TEXT_BYTES: u64 = 4096u64;
 const MAX_BLOCKS_PER_MACHINE: u64 = 64u64;
 const MAX_BRANCH_PATCHES: u64 = 128u64;
+const MAX_MACHINES_PER_MODULE: u64 = 32u64;
+const MAX_CALL_PATCHES: u64 = 128u64;
 const MACHINE_LIVE_FOREVER: u64 = 18446744073709551615u64;
 const X86_WIN64_VOLATILE_COUNT: u64 = 7u64;
 const X86_SYSV_VOLATILE_COUNT: u64 = 9u64;
 const X86_LINUX_ENTRY_COUNT: u64 = 13u64;
 const ARM64_ALLOCATABLE_COUNT: u64 = 16u64;
 
-// Branch displacement patch kinds.
+// Branch and call displacement patch kinds.
 const PATCH_X86_JMP32: u8 = 1u8;
 const PATCH_X86_JNZ32: u8 = 2u8;
 const PATCH_ARM64_B26: u8 = 3u8;
 const PATCH_ARM64_CBNZ19: u8 = 4u8;
+const PATCH_X86_CALL32: u8 = 5u8;
+const PATCH_ARM64_BL26: u8 = 6u8;
 
 // AArch64 64-bit scalar instruction base opcodes.
 const ARM64_OPC_ADD_X: u32 = 2332033024u32; // 0x8B00_0000
@@ -75,6 +79,7 @@ const ARM64_OPC_ASRV_X: u32 = 2596284416u32; // 0x9AC0_2800
 const ARM64_OPC_SBFM_X: u32 = 2470445056u32; // 0x9340_0000 (`sbfm Xd, Xn, #0, #imms`)
 const ARM64_OPC_UBFM_X: u32 = 3544186880u32; // 0xD340_0000 (`ubfm Xd, Xn, #0, #imms`)
 const ARM64_OPC_B: u32 = 335544320u32; // 0x1400_0000 (`b #rel26`)
+const ARM64_OPC_BL: u32 = 2483027968u32; // 0x9400_0000 (`bl #rel26`)
 const ARM64_OPC_CBZ_X: u32 = 3019898880u32; // 0xB400_0000 (`cbz Xt, #rel19`)
 const ARM64_OPC_CBNZ_X: u32 = 3036676096u32; // 0xB500_0000 (`cbnz Xt, #rel19`)
 const ARM64_OPC_BRK_0: u32 = 3558866944u32; // 0xD420_0000 (`brk #0`)
@@ -109,6 +114,12 @@ public data SavedPsiCompileWorkspace {
     patch_kinds: [u8; 128];
     patch_regs: [u8; 128];
     patch_count: u64;
+    machine_offsets: [u64; 32];
+    call_patch_offsets: [u64; 128];
+    call_patch_targets: [u64; 128];
+    call_patch_kinds: [u8; 128];
+    call_patch_count: u64;
+    saved_live_regs: [u8; 16];
     copy_src_regs: [u8; 16];
     copy_dst_regs: [u8; 16];
     text_bytes: [u8; 4096];
@@ -266,6 +277,46 @@ machine x86_register_for_slot(
     }
 }
 
+machine abi_max_arg_count(
+    selected_profile: u8
+) -> u64
+    ensures result <= 8u64 && result <= MAX_LIVE_VALUES
+{
+    match selected_profile {
+        |target_profile_mod|::PROFILE_WINDOWS_X64 -> 4u64,
+        |target_profile_mod|::PROFILE_LINUX_X64 -> 6u64,
+        |target_profile_mod|::PROFILE_MACOS_X64 -> 6u64,
+        _ -> 8u64
+    }
+}
+
+machine x86_abi_arg_register(
+    selected_profile: u8,
+    arg_index: u64
+) -> u8
+    requires arg_index < 6u64
+    ensures result < 16u8 && result != 4u8
+{
+    match selected_profile == |target_profile_mod|::PROFILE_WINDOWS_X64 {
+        true ->
+            match arg_index {
+                0u64 -> 1u8, // rcx
+                1u64 -> 2u8, // rdx
+                2u64 -> 8u8, // r8
+                _ -> 9u8 // r9
+            },
+        false ->
+            match arg_index {
+                0u64 -> 7u8, // rdi
+                1u64 -> 6u8, // rsi
+                2u64 -> 2u8, // rdx
+                3u64 -> 1u8, // rcx
+                4u64 -> 8u8, // r8
+                _ -> 9u8 // r9
+            }
+    }
+}
+
 machine clear_live_slots(
     value_live: @mutable [bool; 16]
 ) {
@@ -352,26 +403,15 @@ machine allocate_free_slot(
     }
 }
 
-machine operation_reads_value(
-    operation: |scalar_body|::ScalarOperation,
-    wanted_id: u64
-) -> bool {
-    let arity: u8 = |scalar_body|::leaf_arity(operation.kind);
-    match arity {
-        1u8 -> operation.left == wanted_id,
-        2u8 -> operation.left == wanted_id || operation.right == wanted_id,
-        _ -> false
-    }
-}
-
-machine successor_reads_value(
+machine arguments_range_contains(
     arguments: @[u64; 256],
-    succ: |scalar_body|::ScalarSuccessor,
+    arg_start: u64,
+    arg_count: u64,
     wanted_id: u64
 ) -> bool {
-    transition succ.argument_start <= 256u64 && succ.argument_count <= 256u64 - succ.argument_start {
+    transition arg_start <= 256u64 && arg_count <= 256u64 - arg_start {
         false -> false,
-        true -> scan_args(arguments, succ.argument_start, succ.argument_count, 0u64, wanted_id)
+        true -> scan_args(arguments, arg_start, arg_count, 0u64, wanted_id)
     }
 
     machine scan_args(
@@ -395,6 +435,32 @@ machine successor_reads_value(
     }
 }
 
+machine operation_reads_value(
+    operation: |scalar_body|::ScalarOperation,
+    arguments: @[u64; 256],
+    wanted_id: u64
+) -> bool {
+    transition operation.kind == |scalar_body|::SCALAR_CALL || operation.kind == |scalar_body|::UNIT_CALL {
+        true -> arguments_range_contains(arguments, operation.argument_start, operation.argument_count, wanted_id),
+        false -> {
+            let arity: u8 = |scalar_body|::leaf_arity(operation.kind);
+            match arity {
+                1u8 -> operation.left == wanted_id,
+                2u8 -> operation.left == wanted_id || operation.right == wanted_id,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine successor_reads_value(
+    arguments: @[u64; 256],
+    succ: |scalar_body|::ScalarSuccessor,
+    wanted_id: u64
+) -> bool {
+    arguments_range_contains(arguments, succ.argument_start, succ.argument_count, wanted_id)
+}
+
 machine exit_reads_value(
     arguments: @[u64; 256],
     exit_kind: |scalar_body|::ScalarExit,
@@ -411,16 +477,18 @@ machine exit_reads_value(
 
 machine block_ops_read_value(
     operations: @[|scalar_body|::ScalarOperation; 256],
+    arguments: @[u64; 256],
     first_op: u64,
     op_count: u64,
     wanted_id: u64
 ) -> bool
     requires first_op <= MAX_OPERATIONS && op_count <= MAX_OPERATIONS - first_op
 {
-    scan_ops(operations, first_op, op_count, 0u64, wanted_id)
+    scan_ops(operations, arguments, first_op, op_count, 0u64, wanted_id)
 
     machine scan_ops(
         ops: @[|scalar_body|::ScalarOperation; 256],
+        args: @[u64; 256],
         base: u64,
         count: u64,
         idx: u64,
@@ -432,9 +500,9 @@ machine block_ops_read_value(
         transition idx >= count {
             true -> false,
             false ->
-                match operation_reads_value(ops[base + idx], target) {
+                match operation_reads_value(ops[base + idx], args, target) {
                     true -> true,
-                    false -> scan_ops(ops, base, count, idx + 1u64, target)
+                    false -> scan_ops(ops, args, base, count, idx + 1u64, target)
                 }
         }
     }
@@ -445,6 +513,7 @@ machine value_used_in_other_block(
     first_block: u64,
     block_count: u64,
     current_block_offset: u64,
+    machine_first_op: u64,
     operations: @[|scalar_body|::ScalarOperation; 256],
     arguments: @[u64; 256],
     wanted_id: u64
@@ -452,14 +521,16 @@ machine value_used_in_other_block(
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && block_count <= MAX_BLOCKS_PER_MACHINE
+        && machine_first_op <= MAX_OPERATIONS
 {
-    scan_blocks(blocks, first_block, block_count, current_block_offset, operations, arguments, wanted_id, 0u64)
+    scan_blocks(blocks, first_block, block_count, current_block_offset, machine_first_op, operations, arguments, wanted_id, 0u64)
 
     machine scan_blocks(
         blks: @|scalar_body|::ScalarBlocks,
         base: u64,
         count: u64,
         skip_offset: u64,
+        op_base: u64,
         ops: @[|scalar_body|::ScalarOperation; 256],
         args: @[u64; 256],
         target: u64,
@@ -467,6 +538,7 @@ machine value_used_in_other_block(
     ) -> bool
         requires base <= |scalar_body|::MAX_BLOCKS
             && count <= |scalar_body|::MAX_BLOCKS - base
+            && op_base <= MAX_OPERATIONS
             && idx <= count
         terminates by count - idx
     {
@@ -474,17 +546,25 @@ machine value_used_in_other_block(
             true -> false,
             false -> {
                 transition idx == skip_offset {
-                    true -> scan_blocks(blks, base, count, skip_offset, ops, args, target, idx + 1u64),
+                    true -> scan_blocks(blks, base, count, skip_offset, op_base, ops, args, target, idx + 1u64),
                     false -> {
                         let row: |scalar_body|::ScalarBlock = blks.rows[base + idx];
                         let used_in_exit: bool = exit_reads_value(args, row.exit, target);
-                        let used_in_ops: bool = match row.first_op <= MAX_OPERATIONS && row.op_count <= MAX_OPERATIONS - row.first_op {
-                            true -> block_ops_read_value(ops, row.first_op, row.op_count, target),
-                            false -> false
+                        let local_first: u64 = row.first_op;
+                        let op_count: u64 = row.op_count;
+                        let used_in_ops: bool = match local_first <= MAX_OPERATIONS - op_base {
+                            false -> false,
+                            true -> {
+                                let global_first: u64 = op_base + local_first;
+                                match op_count <= MAX_OPERATIONS - global_first {
+                                    true -> block_ops_read_value(ops, args, global_first, op_count, target),
+                                    false -> false
+                                }
+                            }
                         };
                         match used_in_exit || used_in_ops {
                             true -> true,
-                            false -> scan_blocks(blks, base, count, skip_offset, ops, args, target, idx + 1u64)
+                            false -> scan_blocks(blks, base, count, skip_offset, op_base, ops, args, target, idx + 1u64)
                         }
                     }
                 }
@@ -498,6 +578,7 @@ machine compute_value_last_use(
     first_block: u64,
     block_count: u64,
     current_block_offset: u64,
+    machine_first_op: u64,
     operations: @[|scalar_body|::ScalarOperation; 256],
     arguments: @[u64; 256],
     first_operation: u64,
@@ -509,23 +590,27 @@ machine compute_value_last_use(
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && block_count <= MAX_BLOCKS_PER_MACHINE
+        && machine_first_op <= MAX_OPERATIONS
         && first_operation <= MAX_OPERATIONS
         && operation_count <= MAX_OPERATIONS - first_operation
         && defined_offset < operation_count
 {
-    transition block_count > 1u64 && value_used_in_other_block(blocks, first_block, block_count, current_block_offset, operations, arguments, wanted_id) {
+    transition block_count > 1u64
+        && value_used_in_other_block(blocks, first_block, block_count, current_block_offset, machine_first_op, operations, arguments, wanted_id)
+    {
         true -> MACHINE_LIVE_FOREVER,
         false -> {
             let used_by_exit: bool = exit_reads_value(arguments, exit_kind, wanted_id);
             transition used_by_exit {
                 true -> operation_count,
-                false -> scan_uses(operations, first_operation, operation_count, defined_offset + 1u64, wanted_id, defined_offset)
+                false -> scan_uses(operations, arguments, first_operation, operation_count, defined_offset + 1u64, wanted_id, defined_offset)
             }
         }
     }
 
     machine scan_uses(
         ops: @[|scalar_body|::ScalarOperation; 256],
+        args: @[u64; 256],
         first_op: u64,
         op_count: u64,
         scan_offset: u64,
@@ -540,11 +625,11 @@ machine compute_value_last_use(
         transition scan_offset >= op_count {
             true -> best_use,
             false -> {
-                let next_best: u64 = match operation_reads_value(ops[first_op + scan_offset], target_id) {
+                let next_best: u64 = match operation_reads_value(ops[first_op + scan_offset], args, target_id) {
                     true -> scan_offset,
                     false -> best_use
                 };
-                scan_uses(ops, first_op, op_count, scan_offset + 1u64, target_id, next_best)
+                scan_uses(ops, args, first_op, op_count, scan_offset + 1u64, target_id, next_best)
             }
         }
     }
@@ -1062,6 +1147,331 @@ machine patch_all_branches(
                                 transition !patched {
                                     true -> false,
                                     false -> patch_loop(ws, blk_count, total_patches, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_moves_identity(
+    src_regs: @[u8; 16],
+    dst_regs: @[u8; 16],
+    count: u64
+) -> bool
+    requires count <= MAX_LIVE_VALUES
+{
+    check_loop(src_regs, dst_regs, count, 0u64)
+
+    machine check_loop(
+        src: @[u8; 16],
+        dst: @[u8; 16],
+        total: u64,
+        idx: u64
+    ) -> bool
+        requires total <= MAX_LIVE_VALUES && idx <= total
+        terminates by total - idx
+    {
+        transition idx >= total {
+            true -> true,
+            false ->
+                match src[idx] == dst[idx] {
+                    false -> false,
+                    true -> check_loop(src, dst, total, idx + 1u64)
+                }
+        }
+    }
+}
+
+// Pins a machine's formal parameters into slots `0..param_count-1` and prepares
+// `copy_src_regs` (ABI incoming arg regs) -> `copy_dst_regs` (pinned slot regs).
+machine pin_machine_entry_params(
+    selected_profile: u8,
+    first_parameter: u64,
+    param_count: u64,
+    slot_limit: u64,
+    is_x86_64: bool,
+    workspace: @mutable SavedPsiCompileWorkspace
+) -> u8
+    requires slot_limit <= MAX_LIVE_VALUES
+{
+    let max_args: u64 = abi_max_arg_count(selected_profile);
+    transition param_count > max_args
+        || param_count > slot_limit
+        || first_parameter > 64u64
+        || param_count > 64u64 - first_parameter
+    {
+        true -> COMPILE_ERR_UNSUPPORTED_OPERATION,
+        false -> pin_loop(selected_profile, first_parameter, param_count, 0u64, slot_limit, is_x86_64, workspace)
+    }
+
+    machine pin_loop(
+        profile: u8,
+        first_param: u64,
+        count: u64,
+        idx: u64,
+        limit: u64,
+        x86: bool,
+        ws: @mutable SavedPsiCompileWorkspace
+    ) -> u8
+        requires first_param <= 64u64
+            && count <= 64u64 - first_param
+            && count <= 8u64
+            && count <= limit
+            && limit <= MAX_LIVE_VALUES
+            && idx <= count
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> COMPILE_OK,
+            false -> {
+                let param: |scalar_body|::ScalarValue = ws.parameters[first_param + idx];
+                let existing: RegisterLookup = lookup_value_register(@ws.value_ids, @ws.value_registers, @ws.value_types, @ws.value_live, limit, param.id);
+                transition param.id == 0u64 || existing.found {
+                    true -> COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                    false -> {
+                        let alloc: SlotAllocation = allocate_free_slot(@ws.value_live, limit);
+                        transition !alloc.found {
+                            true -> COMPILE_ERR_REGISTER_EXHAUSTED,
+                            false -> {
+                                transition x86 && (alloc.slot_index >= X86_LINUX_ENTRY_COUNT || idx >= 6u64) {
+                                    true -> COMPILE_ERR_REGISTER_EXHAUSTED,
+                                    false -> {
+                                        let phys_reg: u8 = match x86 {
+                                            true -> x86_register_for_slot(alloc.slot_index),
+                                            false -> alloc.slot_index as u8
+                                        };
+                                        let abi_reg: u8 = match x86 {
+                                            true -> x86_abi_arg_register(profile, idx),
+                                            false -> idx as u8
+                                        };
+                                        ws.value_live[alloc.slot_index] = true;
+                                        ws.value_ids[alloc.slot_index] = param.id;
+                                        ws.value_registers[alloc.slot_index] = phys_reg;
+                                        ws.value_types[alloc.slot_index] = param.scalar_type;
+                                        ws.value_last_use[alloc.slot_index] = MACHINE_LIVE_FOREVER;
+                                        ws.copy_src_regs[idx] = abi_reg;
+                                        ws.copy_dst_regs[idx] = phys_reg;
+                                        pin_loop(profile, first_param, count, idx + 1u64, limit, x86, ws)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Collects all physical registers holding values that stay live AFTER `current_offset`
+// so callers save/restore them around direct calls without spilling dying arguments.
+machine collect_saved_live_regs(
+    slot_limit: u64,
+    current_offset: u64,
+    workspace: @mutable SavedPsiCompileWorkspace
+) -> u64
+    requires slot_limit <= MAX_LIVE_VALUES
+    ensures result <= MAX_LIVE_VALUES
+{
+    scan_loop(slot_limit, current_offset, 0u64, 0u64, workspace)
+
+    machine scan_loop(
+        limit: u64,
+        offset: u64,
+        slot_idx: u64,
+        out_count: u64,
+        ws: @mutable SavedPsiCompileWorkspace
+    ) -> u64
+        requires limit <= MAX_LIVE_VALUES && slot_idx <= limit && out_count <= slot_idx
+        ensures result <= limit
+        terminates by limit - slot_idx
+    {
+        transition slot_idx >= limit {
+            true -> out_count,
+            false -> {
+                match ws.value_live[slot_idx] && ws.value_last_use[slot_idx] > offset {
+                    true -> {
+                        ws.saved_live_regs[out_count] = ws.value_registers[slot_idx];
+                        scan_loop(limit, offset, slot_idx + 1u64, out_count + 1u64, ws)
+                    },
+                    false -> scan_loop(limit, offset, slot_idx + 1u64, out_count, ws)
+                }
+            }
+        }
+    }
+}
+
+machine resolve_call_arguments(
+    selected_profile: u8,
+    callee_first_param: u64,
+    arg_start: u64,
+    arg_count: u64,
+    slot_limit: u64,
+    is_x86_64: bool,
+    max_reg_code: u8,
+    workspace: @mutable SavedPsiCompileWorkspace
+) -> u8
+    requires slot_limit <= MAX_LIVE_VALUES
+{
+    let max_args: u64 = abi_max_arg_count(selected_profile);
+    transition arg_count > max_args
+        || callee_first_param > 64u64
+        || arg_count > 64u64 - callee_first_param
+        || arg_start > 256u64
+        || arg_count > 256u64 - arg_start
+    {
+        true -> COMPILE_ERR_UNSUPPORTED_OPERATION,
+        false -> fill_args(selected_profile, callee_first_param, arg_start, arg_count, 0u64, slot_limit, is_x86_64, max_reg_code, workspace)
+    }
+
+    machine fill_args(
+        profile: u8,
+        param_base: u64,
+        a_base: u64,
+        count: u64,
+        idx: u64,
+        limit: u64,
+        x86: bool,
+        max_reg: u8,
+        ws: @mutable SavedPsiCompileWorkspace
+    ) -> u8
+        requires param_base <= 64u64
+            && count <= 64u64 - param_base
+            && a_base <= 256u64
+            && count <= 256u64 - a_base
+            && count <= 8u64
+            && idx <= count
+            && limit <= MAX_LIVE_VALUES
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> COMPILE_OK,
+            false -> {
+                transition x86 && idx >= 6u64 {
+                    true -> COMPILE_ERR_UNSUPPORTED_OPERATION,
+                    false -> {
+                        let arg_id: u64 = ws.arguments[a_base + idx];
+                        let expected_type: |scalar_body|::ScalarType = ws.parameters[param_base + idx].scalar_type;
+                        let arg_lookup: RegisterLookup = lookup_value_register(
+                            @ws.value_ids,
+                            @ws.value_registers,
+                            @ws.value_types,
+                            @ws.value_live,
+                            limit,
+                            arg_id
+                        );
+                        transition !arg_lookup.found || arg_lookup.register_code > max_reg {
+                            true -> COMPILE_ERR_UNRESOLVED_VALUE,
+                            false -> {
+                                transition !|scalar_body|::same_type(arg_lookup.scalar_type, expected_type) {
+                                    true -> COMPILE_ERR_UNSUPPORTED_OPERATION,
+                                    false -> {
+                                        let dst_reg: u8 = match x86 {
+                                            true -> x86_abi_arg_register(profile, idx),
+                                            false -> idx as u8
+                                        };
+                                        ws.copy_src_regs[idx] = arg_lookup.register_code;
+                                        ws.copy_dst_regs[idx] = dst_reg;
+                                        fill_args(profile, param_base, a_base, count, idx + 1u64, limit, x86, max_reg, ws)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_call_patch(
+    workspace: @mutable SavedPsiCompileWorkspace,
+    offset: u64,
+    callee_machine_index: u64,
+    kind: u8
+) -> bool {
+    let idx: u64 = workspace.call_patch_count;
+    transition idx >= MAX_CALL_PATCHES {
+        true -> false,
+        false -> {
+            workspace.call_patch_offsets[idx] = offset;
+            workspace.call_patch_targets[idx] = callee_machine_index;
+            workspace.call_patch_kinds[idx] = kind;
+            workspace.call_patch_count = idx + 1u64;
+            true
+        }
+    }
+}
+
+machine patch_all_calls(
+    workspace: @mutable SavedPsiCompileWorkspace,
+    machine_count: u64
+) -> bool
+    requires machine_count <= MAX_MACHINES_PER_MODULE
+{
+    let total: u64 = workspace.call_patch_count;
+    transition total > MAX_CALL_PATCHES {
+        true -> false,
+        false -> patch_loop(workspace, machine_count, total, 0u64)
+    }
+
+    machine patch_loop(
+        ws: @mutable SavedPsiCompileWorkspace,
+        m_count: u64,
+        total_patches: u64,
+        idx: u64
+    ) -> bool
+        requires m_count <= MAX_MACHINES_PER_MODULE && total_patches <= MAX_CALL_PATCHES && idx <= total_patches
+        terminates by total_patches - idx
+    {
+        transition idx >= total_patches {
+            true -> true,
+            false -> {
+                let pos: u64 = ws.call_patch_offsets[idx];
+                let target_idx: u64 = ws.call_patch_targets[idx];
+                let kind: u8 = ws.call_patch_kinds[idx];
+                transition target_idx >= m_count {
+                    true -> false,
+                    false -> {
+                        let target_off: u64 = ws.machine_offsets[target_idx];
+                        transition target_off > MAX_TEXT_BYTES {
+                            true -> false,
+                            false -> {
+                                let patched: bool = match {
+                                    kind == PATCH_X86_CALL32 ->
+                                        match pos <= MAX_TEXT_BYTES - 5u64 {
+                                            false -> false,
+                                            true -> {
+                                                let next_ip: u64 = pos + 5u64;
+                                                let disp_u32: u32 = match target_off >= next_ip {
+                                                    true -> (target_off - next_ip) as u32,
+                                                    false -> 0u32 -% ((next_ip - target_off) as u32)
+                                                };
+                                                write_u32_le_at(@mutable ws.text_bytes, pos + 1u64, disp_u32);
+                                                true
+                                            }
+                                        },
+                                    kind == PATCH_ARM64_BL26 ->
+                                        match pos <= MAX_TEXT_BYTES - 4u64 && (pos & 3u64) == 0u64 && (target_off & 3u64) == 0u64 {
+                                            false -> false,
+                                            true -> {
+                                                let diff_words: u32 = match target_off >= pos {
+                                                    true -> ((target_off - pos) >> 2u64) as u32,
+                                                    false -> 0u32 -% (((pos - target_off) >> 2u64) as u32)
+                                                };
+                                                write_u32_le_at(@mutable ws.text_bytes, pos, ARM64_OPC_BL | (diff_words & 67108863u32));
+                                                true
+                                            }
+                                        },
+                                    _ -> false
+                                };
+                                transition !patched {
+                                    true -> false,
+                                    false -> patch_loop(ws, m_count, total_patches, idx + 1u64)
                                 }
                             }
                         }
@@ -1658,7 +2068,7 @@ machine emit_x86_64_parallel_moves(
     requires move_count <= MAX_LIVE_VALUES && text_length <= MAX_TEXT_BYTES
 {
     transition {
-        move_count == 0u64 ->
+        move_count == 0u64 || all_moves_identity(@workspace.copy_src_regs, @workspace.copy_dst_regs, move_count) ->
             CodegenResult {
                 status: COMPILE_OK,
                 text_length: text_length,
@@ -1794,11 +2204,234 @@ machine emit_x86_64_parallel_moves(
     }
 }
 
+machine emit_x86_64_direct_call(
+    selected_profile: u8,
+    summary: @|scalar_inspection|::ScalarProgram,
+    operation: |scalar_body|::ScalarOperation,
+    is_scalar_call: bool,
+    destination_register: u8,
+    operation_offset: u64,
+    slot_limit: u64,
+    text_length: u64,
+    workspace: @mutable SavedPsiCompileWorkspace
+) -> CodegenResult
+    requires destination_register < 16u8 && slot_limit <= X86_LINUX_ENTRY_COUNT && text_length <= MAX_TEXT_BYTES
+{
+    let callee_lookup: MachineLookup = find_entry_machine(summary, operation.callee);
+    transition !callee_lookup.found || callee_lookup.machine_index >= summary.count || callee_lookup.machine_index >= MAX_MACHINES_PER_MODULE {
+        true -> CodegenResult {
+                status: COMPILE_ERR_UNRESOLVED_VALUE,
+                text_length: 0u64,
+                lowered_operation_count: 0u64
+            },
+        false -> {
+            let callee: |scalar_inspection|::MachineSummary = summary.machines[callee_lookup.machine_index];
+            let arg_count: u64 = operation.argument_count;
+            let result_ok: bool = match is_scalar_call {
+                true -> |scalar_body|::same_type(operation.result.scalar_type, callee.body.result.scalar_type),
+                false -> |scalar_body|::same_type(callee.body.result.scalar_type, |scalar_body|::unit_result_type())
+            };
+            transition !callee.body.ok || arg_count != callee.body.parameter_count || arg_count > MAX_LIVE_VALUES || !result_ok {
+                true -> CodegenResult {
+                        status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                false -> {
+                    let arg_status: u8 = resolve_call_arguments(
+                        selected_profile,
+                        callee.first_parameter,
+                        operation.argument_start,
+                        arg_count,
+                        slot_limit,
+                        true,
+                        15u8,
+                        workspace
+                    );
+                    transition arg_status != COMPILE_OK {
+                        true -> CodegenResult {
+                                status: arg_status,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            },
+                        false -> {
+                            let saved_count: u64 = collect_saved_live_regs(slot_limit, operation_offset, workspace);
+                            let pushed: CodegenResult = push_saved(workspace, saved_count, 0u64, text_length);
+                            transition pushed.status != COMPILE_OK || pushed.text_length > MAX_TEXT_BYTES {
+                                true -> pushed,
+                                false -> {
+                                    let marshaled: CodegenResult = emit_x86_64_parallel_moves(arg_count, pushed.text_length, workspace);
+                                    transition marshaled.status != COMPILE_OK || marshaled.text_length > MAX_TEXT_BYTES {
+                                        true -> marshaled,
+                                        false -> {
+                                            let call_pos: u64 = marshaled.text_length;
+                                            let call_placeholder: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8]; // call rel32 (0xE8)
+                                            let after_call: u64 = append_bytes_to_text(@mutable workspace.text_bytes, call_pos, @call_placeholder[..]);
+                                            transition after_call > MAX_TEXT_BYTES {
+                                                true -> CodegenResult {
+                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                        text_length: 0u64,
+                                                        lowered_operation_count: 0u64
+                                                    },
+                                                false -> {
+                                                    transition !record_call_patch(workspace, call_pos, callee_lookup.machine_index, PATCH_X86_CALL32) {
+                                                        true -> CodegenResult {
+                                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                text_length: 0u64,
+                                                                lowered_operation_count: 0u64
+                                                            },
+                                                        false -> {
+                                                            let after_ret: CodegenResult = match is_scalar_call {
+                                                                false ->
+                                                                    CodegenResult {
+                                                                        status: COMPILE_OK,
+                                                                        text_length: after_call,
+                                                                        lowered_operation_count: 1u64
+                                                                    },
+                                                                true -> {
+                                                                    let copy_enc: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(
+                                                                        0u8,
+                                                                        destination_register,
+                                                                        @mutable workspace.instruction_scratch[..]
+                                                                    );
+                                                                    match copy_enc.ok && copy_enc.next_len <= 64u64 {
+                                                                        false ->
+                                                                            CodegenResult {
+                                                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                                text_length: 0u64,
+                                                                                lowered_operation_count: 0u64
+                                                                            },
+                                                                        true -> {
+                                                                            let moved_len: u64 = append_bytes_to_text(
+                                                                                @mutable workspace.text_bytes,
+                                                                                after_call,
+                                                                                @workspace.instruction_scratch[0u64..copy_enc.next_len]
+                                                                            );
+                                                                            match moved_len <= MAX_TEXT_BYTES {
+                                                                                true ->
+                                                                                    CodegenResult {
+                                                                                        status: COMPILE_OK,
+                                                                                        text_length: moved_len,
+                                                                                        lowered_operation_count: 1u64
+                                                                                    },
+                                                                                false ->
+                                                                                    CodegenResult {
+                                                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                                        text_length: 0u64,
+                                                                                        lowered_operation_count: 0u64
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            };
+                                                            transition after_ret.status != COMPILE_OK || after_ret.text_length > MAX_TEXT_BYTES {
+                                                                true -> after_ret,
+                                                                false -> pop_saved(workspace, saved_count, after_ret.text_length)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine push_saved(
+        ws: @mutable SavedPsiCompileWorkspace,
+        count: u64,
+        idx: u64,
+        cur_len: u64
+    ) -> CodegenResult
+        requires count <= MAX_LIVE_VALUES && idx <= count && cur_len <= MAX_TEXT_BYTES
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> CodegenResult {
+                    status: COMPILE_OK,
+                    text_length: cur_len,
+                    lowered_operation_count: 0u64
+                },
+            false -> {
+                let reg: u8 = ws.saved_live_regs[idx];
+                transition reg >= 16u8 {
+                    true -> CodegenResult {
+                            status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                            text_length: 0u64,
+                            lowered_operation_count: 0u64
+                        },
+                    false -> {
+                        let byte_len: u64 = append_x86_push(@mutable ws.instruction_scratch, 0u64, reg);
+                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes, cur_len, @ws.instruction_scratch[0u64..byte_len]);
+                        transition next_len > MAX_TEXT_BYTES {
+                            true -> CodegenResult {
+                                    status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                    text_length: 0u64,
+                                    lowered_operation_count: 0u64
+                                },
+                            false -> push_saved(ws, count, idx + 1u64, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine pop_saved(
+        ws: @mutable SavedPsiCompileWorkspace,
+        remaining: u64,
+        cur_len: u64
+    ) -> CodegenResult
+        requires remaining <= MAX_LIVE_VALUES && cur_len <= MAX_TEXT_BYTES
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> CodegenResult {
+                    status: COMPILE_OK,
+                    text_length: cur_len,
+                    lowered_operation_count: 1u64
+                },
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let reg: u8 = ws.saved_live_regs[idx];
+                transition reg >= 16u8 {
+                    true -> CodegenResult {
+                            status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                            text_length: 0u64,
+                            lowered_operation_count: 0u64
+                        },
+                    false -> {
+                        let byte_len: u64 = append_x86_pop(@mutable ws.instruction_scratch, 0u64, reg);
+                        let next_len: u64 = append_bytes_to_text(@mutable ws.text_bytes, cur_len, @ws.instruction_scratch[0u64..byte_len]);
+                        transition next_len > MAX_TEXT_BYTES {
+                            true -> CodegenResult {
+                                    status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                    text_length: 0u64,
+                                    lowered_operation_count: 0u64
+                                },
+                            false -> pop_saved(ws, idx, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine lower_x86_64_operations_loop(
-    blocks: @|scalar_body|::ScalarBlocks,
+    selected_profile: u8,
+    summary: @|scalar_inspection|::ScalarProgram,
     first_block: u64,
     block_count: u64,
     block_offset: u64,
+    machine_first_op: u64,
     first_operation: u64,
     operation_count: u64,
     operation_offset: u64,
@@ -1810,6 +2443,7 @@ machine lower_x86_64_operations_loop(
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && block_count <= MAX_BLOCKS_PER_MACHINE
+        && machine_first_op <= MAX_OPERATIONS
         && first_operation <= MAX_OPERATIONS
         && operation_count <= MAX_OPERATIONS - first_operation
         && operation_offset <= operation_count
@@ -1825,46 +2459,109 @@ machine lower_x86_64_operations_loop(
             },
         false -> {
             release_expired_slots(@mutable workspace.value_live, @workspace.value_last_use, slot_limit, operation_offset);
-            let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live, slot_limit);
-            transition !alloc.found {
-                true -> CodegenResult {
-                        status: COMPILE_ERR_REGISTER_EXHAUSTED,
-                        text_length: 0u64,
-                        lowered_operation_count: operation_offset
-                    },
-                false -> {
-                    let operation: |scalar_body|::ScalarOperation = workspace.operations[first_operation + operation_offset];
-                    let destination_register: u8 = x86_register_for_slot(alloc.slot_index);
-                    let lowered: CodegenResult = lower_x86_64_operation(
+            let operation: |scalar_body|::ScalarOperation = workspace.operations[first_operation + operation_offset];
+            transition operation.kind == |scalar_body|::UNIT_CALL {
+                true -> {
+                    let called: CodegenResult = emit_x86_64_direct_call(
+                        selected_profile,
+                        summary,
                         operation,
-                        destination_register,
-                        @workspace.value_ids,
-                        @workspace.value_registers,
-                        @workspace.value_types,
-                        @workspace.value_live,
+                        false,
+                        0u8,
+                        operation_offset,
                         slot_limit,
-                        @mutable workspace.instruction_scratch
+                        text_length,
+                        workspace
                     );
-                    transition lowered.status != COMPILE_OK || lowered.text_length > 64u64 {
-                        true -> lowered,
+                    transition called.status != COMPILE_OK || called.text_length > MAX_TEXT_BYTES {
+                        true -> called,
+                        false ->
+                            lower_x86_64_operations_loop(
+                                selected_profile,
+                                summary,
+                                first_block,
+                                block_count,
+                                block_offset,
+                                machine_first_op,
+                                first_operation,
+                                operation_count,
+                                operation_offset + 1u64,
+                                slot_limit,
+                                exit_kind,
+                                called.text_length,
+                                workspace
+                            )
+                    }
+                },
+                false -> {
+                    let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live, slot_limit);
+                    transition !alloc.found {
+                        true -> CodegenResult {
+                                status: COMPILE_ERR_REGISTER_EXHAUSTED,
+                                text_length: 0u64,
+                                lowered_operation_count: operation_offset
+                            },
                         false -> {
-                            let next_text_length: u64 = append_bytes_to_text(
-                                @mutable workspace.text_bytes,
-                                text_length,
-                                @workspace.instruction_scratch[0u64..lowered.text_length]
-                            );
-                            transition next_text_length > MAX_TEXT_BYTES {
-                                true -> CodegenResult {
-                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                        text_length: 0u64,
-                                        lowered_operation_count: operation_offset
-                                    },
+                            let destination_register: u8 = x86_register_for_slot(alloc.slot_index);
+                            let step_result: CodegenResult = match operation.kind == |scalar_body|::SCALAR_CALL {
+                                true ->
+                                    emit_x86_64_direct_call(
+                                        selected_profile,
+                                        summary,
+                                        operation,
+                                        true,
+                                        destination_register,
+                                        operation_offset,
+                                        slot_limit,
+                                        text_length,
+                                        workspace
+                                    ),
+                                false -> {
+                                    let lowered: CodegenResult = lower_x86_64_operation(
+                                        operation,
+                                        destination_register,
+                                        @workspace.value_ids,
+                                        @workspace.value_registers,
+                                        @workspace.value_types,
+                                        @workspace.value_live,
+                                        slot_limit,
+                                        @mutable workspace.instruction_scratch
+                                    );
+                                    match lowered.status != COMPILE_OK || lowered.text_length > 64u64 {
+                                        true -> lowered,
+                                        false -> {
+                                            let next_len: u64 = append_bytes_to_text(
+                                                @mutable workspace.text_bytes,
+                                                text_length,
+                                                @workspace.instruction_scratch[0u64..lowered.text_length]
+                                            );
+                                            match next_len <= MAX_TEXT_BYTES {
+                                                true ->
+                                                    CodegenResult {
+                                                        status: COMPILE_OK,
+                                                        text_length: next_len,
+                                                        lowered_operation_count: 1u64
+                                                    },
+                                                false ->
+                                                    CodegenResult {
+                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                        text_length: 0u64,
+                                                        lowered_operation_count: operation_offset
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            transition step_result.status != COMPILE_OK || step_result.text_length > MAX_TEXT_BYTES {
+                                true -> step_result,
                                 false -> {
                                     let last_use: u64 = compute_value_last_use(
-                                        blocks,
+                                        @summary.blocks,
                                         first_block,
                                         block_count,
                                         block_offset,
+                                        machine_first_op,
                                         @workspace.operations,
                                         @workspace.arguments,
                                         first_operation,
@@ -1884,16 +2581,18 @@ machine lower_x86_64_operations_loop(
                                         false -> {}
                                     };
                                     lower_x86_64_operations_loop(
-                                        blocks,
+                                        selected_profile,
+                                        summary,
                                         first_block,
                                         block_count,
                                         block_offset,
+                                        machine_first_op,
                                         first_operation,
                                         operation_count,
                                         operation_offset + 1u64,
                                         slot_limit,
                                         exit_kind,
-                                        next_text_length,
+                                        step_result.text_length,
                                         workspace
                                     )
                                 }
@@ -1909,49 +2608,82 @@ machine lower_x86_64_operations_loop(
 machine lower_x86_64_machine(
     selected_profile: u8,
     native_target: |target_profile_mod|::NativeTarget,
-    blocks: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
+    summary: @|scalar_inspection|::ScalarProgram,
+    machine_spec: |scalar_inspection|::MachineSummary,
+    is_entry_machine: bool,
+    initial_text_length: u64,
     workspace: @mutable SavedPsiCompileWorkspace
 ) -> CodegenResult
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && block_count >= 1u64
-        && block_count <= MAX_BLOCKS_PER_MACHINE
+    requires machine_spec.body.first_block <= |scalar_body|::MAX_BLOCKS
+        && machine_spec.body.block_count <= |scalar_body|::MAX_BLOCKS - machine_spec.body.first_block
+        && machine_spec.body.block_count >= 1u64
+        && machine_spec.body.block_count <= MAX_BLOCKS_PER_MACHINE
+        && initial_text_length <= MAX_TEXT_BYTES
 {
-    let slot_limit: u64 = x86_allocatable_count(selected_profile);
-    clear_live_slots(@mutable workspace.value_live);
-    workspace.patch_count = 0u64;
-    let pin_status: u8 = pin_machine_block_params(blocks, first_block, block_count, slot_limit, true, workspace);
-    transition pin_status != COMPILE_OK {
+    let first_block: u64 = machine_spec.body.first_block;
+    let block_count: u64 = machine_spec.body.block_count;
+    let machine_first_op: u64 = machine_spec.first_operation;
+    let param_count: u64 = machine_spec.body.parameter_count;
+    transition machine_first_op > MAX_OPERATIONS || param_count > MAX_LIVE_VALUES {
         true -> CodegenResult {
-                status: pin_status,
+                status: COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
                 text_length: 0u64,
                 lowered_operation_count: 0u64
             },
         false -> {
-            let lowered: CodegenResult = lower_blocks_loop(
-                selected_profile,
-                native_target,
-                blocks,
-                first_block,
-                block_count,
-                0u64,
-                slot_limit,
-                0u64,
-                0u64,
-                workspace
-            );
-            transition lowered.status != COMPILE_OK || lowered.text_length > MAX_TEXT_BYTES {
-                true -> lowered,
+            let slot_limit: u64 = x86_allocatable_count(selected_profile);
+            clear_live_slots(@mutable workspace.value_live);
+            workspace.patch_count = 0u64;
+            let entry_pin: u8 = pin_machine_entry_params(selected_profile, machine_spec.first_parameter, param_count, slot_limit, true, workspace);
+            transition entry_pin != COMPILE_OK {
+                true -> CodegenResult {
+                        status: entry_pin,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
                 false -> {
-                    transition patch_all_branches(workspace, block_count) {
-                        true -> lowered,
-                        false -> CodegenResult {
-                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                text_length: 0u64,
-                                lowered_operation_count: lowered.lowered_operation_count
+                    let prologue_res: CodegenResult = emit_x86_64_parallel_moves(param_count, initial_text_length, workspace);
+                    transition prologue_res.status != COMPILE_OK || prologue_res.text_length > MAX_TEXT_BYTES {
+                        true -> prologue_res,
+                        false -> {
+                            let pin_status: u8 = pin_machine_block_params(@summary.blocks, first_block, block_count, slot_limit, true, workspace);
+                            transition pin_status != COMPILE_OK {
+                                true -> CodegenResult {
+                                        status: pin_status,
+                                        text_length: 0u64,
+                                        lowered_operation_count: 0u64
+                                    },
+                                false -> {
+                                    let lowered: CodegenResult = lower_blocks_loop(
+                                        selected_profile,
+                                        native_target,
+                                        summary,
+                                        first_block,
+                                        block_count,
+                                        0u64,
+                                        machine_first_op,
+                                        is_entry_machine,
+                                        slot_limit,
+                                        0u64,
+                                        prologue_res.text_length,
+                                        workspace
+                                    );
+                                    transition lowered.status != COMPILE_OK || lowered.text_length > MAX_TEXT_BYTES {
+                                        true -> lowered,
+                                        false -> {
+                                            transition patch_all_branches(workspace, block_count) {
+                                                true -> lowered,
+                                                false -> CodegenResult {
+                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                        text_length: 0u64,
+                                                        lowered_operation_count: lowered.lowered_operation_count
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -1961,10 +2693,12 @@ machine lower_x86_64_machine(
     machine lower_blocks_loop(
         profile: u8,
         target: |target_profile_mod|::NativeTarget,
-        blks: @|scalar_body|::ScalarBlocks,
+        prog: @|scalar_inspection|::ScalarProgram,
         base: u64,
         count: u64,
         blk_offset: u64,
+        m_first_op: u64,
+        is_entry: bool,
         limit: u64,
         total_ops: u64,
         text_length: u64,
@@ -1974,6 +2708,7 @@ machine lower_x86_64_machine(
             && count <= |scalar_body|::MAX_BLOCKS - base
             && count <= MAX_BLOCKS_PER_MACHINE
             && blk_offset <= count
+            && m_first_op <= MAX_OPERATIONS
             && limit <= X86_LINUX_ENTRY_COUNT
             && text_length <= MAX_TEXT_BYTES
         terminates by count - blk_offset
@@ -1985,65 +2720,80 @@ machine lower_x86_64_machine(
                     lowered_operation_count: total_ops
                 },
             false -> {
-                let block: |scalar_body|::ScalarBlock = blks.rows[base + blk_offset];
-                let first_op: u64 = block.first_op;
+                let block: |scalar_body|::ScalarBlock = prog.blocks.rows[base + blk_offset];
+                let local_first: u64 = block.first_op;
                 let op_count: u64 = block.op_count;
-                transition first_op <= MAX_OPERATIONS && op_count <= MAX_OPERATIONS - first_op && op_count <= MAX_OPERATIONS {
+                transition local_first <= MAX_OPERATIONS - m_first_op && op_count <= MAX_OPERATIONS {
                     false -> CodegenResult {
                             status: COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
                             text_length: 0u64,
                             lowered_operation_count: total_ops
                         },
                     true -> {
-                        state.block_offsets[blk_offset] = text_length;
-                        let body_result: CodegenResult = lower_x86_64_operations_loop(
-                            blks,
-                            base,
-                            count,
-                            blk_offset,
-                            first_op,
-                            op_count,
-                            0u64,
-                            limit,
-                            block.exit,
-                            text_length,
-                            state
-                        );
-                        transition body_result.status != COMPILE_OK || body_result.text_length > MAX_TEXT_BYTES {
-                            true -> body_result,
-                            false -> {
-                                let next_total_ops: u64 = total_ops +% op_count;
-                                let exit_result: CodegenResult = lower_x86_64_exit(
+                        let global_first: u64 = m_first_op + local_first;
+                        transition op_count <= MAX_OPERATIONS - global_first {
+                            false -> CodegenResult {
+                                    status: COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                                    text_length: 0u64,
+                                    lowered_operation_count: total_ops
+                                },
+                            true -> {
+                                state.block_offsets[blk_offset] = text_length;
+                                let body_result: CodegenResult = lower_x86_64_operations_loop(
                                     profile,
-                                    target,
-                                    blks,
+                                    prog,
                                     base,
                                     count,
                                     blk_offset,
-                                    block.exit,
+                                    m_first_op,
+                                    global_first,
+                                    op_count,
+                                    0u64,
                                     limit,
-                                    next_total_ops,
-                                    body_result.text_length,
+                                    block.exit,
+                                    text_length,
                                     state
                                 );
-                                transition exit_result.status != COMPILE_OK || exit_result.text_length > MAX_TEXT_BYTES {
-                                    true -> exit_result,
+                                transition body_result.status != COMPILE_OK || body_result.text_length > MAX_TEXT_BYTES {
+                                    true -> body_result,
                                     false -> {
-                                        // Expire intra-block values before lowering the next block;
-                                        // cross-block values and block params stay pinned with MACHINE_LIVE_FOREVER.
-                                        release_expired_slots(@mutable state.value_live, @state.value_last_use, limit, op_count + 1u64);
-                                        lower_blocks_loop(
+                                        let next_total_ops: u64 = total_ops +% op_count;
+                                        let exit_result: CodegenResult = lower_x86_64_exit(
                                             profile,
                                             target,
-                                            blks,
+                                            @prog.blocks,
                                             base,
                                             count,
-                                            blk_offset + 1u64,
+                                            blk_offset,
+                                            is_entry,
+                                            block.exit,
                                             limit,
                                             next_total_ops,
-                                            exit_result.text_length,
+                                            body_result.text_length,
                                             state
-                                        )
+                                        );
+                                        transition exit_result.status != COMPILE_OK || exit_result.text_length > MAX_TEXT_BYTES {
+                                            true -> exit_result,
+                                            false -> {
+                                                // Expire intra-block values before lowering the next block;
+                                                // cross-block values, formal params, and block params stay pinned with MACHINE_LIVE_FOREVER.
+                                                release_expired_slots(@mutable state.value_live, @state.value_last_use, limit, op_count + 1u64);
+                                                lower_blocks_loop(
+                                                    profile,
+                                                    target,
+                                                    prog,
+                                                    base,
+                                                    count,
+                                                    blk_offset + 1u64,
+                                                    m_first_op,
+                                                    is_entry,
+                                                    limit,
+                                                    next_total_ops,
+                                                    exit_result.text_length,
+                                                    state
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2155,6 +2905,7 @@ machine lower_x86_64_machine(
         base: u64,
         count: u64,
         blk_offset: u64,
+        is_entry: bool,
         exit_kind: |scalar_body|::ScalarExit,
         slot_limit: u64,
         lowered_count: u64,
@@ -2184,7 +2935,7 @@ machine lower_x86_64_machine(
                             text_length: 0u64,
                             lowered_operation_count: lowered_count
                         },
-                    true -> emit_x86_64_exit_epilogue(profile, target, value_lookup.register_code, lowered_count, text_length, state)
+                    true -> emit_x86_64_exit_epilogue(profile, target, is_entry, value_lookup.register_code, lowered_count, text_length, state)
                 }
             },
             |scalar_body|::ScalarExit::ReturnUnit { edge as _ } -> {
@@ -2203,7 +2954,7 @@ machine lower_x86_64_machine(
                                     text_length: 0u64,
                                     lowered_operation_count: lowered_count
                                 },
-                            false -> emit_x86_64_exit_epilogue(profile, target, 0u8, lowered_count, next_length, state)
+                            false -> emit_x86_64_exit_epilogue(profile, target, is_entry, 0u8, lowered_count, next_length, state)
                         }
                     }
                 }
@@ -2381,6 +3132,7 @@ machine lower_x86_64_machine(
     machine emit_x86_64_exit_epilogue(
         profile: u8,
         target: |target_profile_mod|::NativeTarget,
+        is_entry: bool,
         exit_register: u8,
         lowered_count: u64,
         text_length: u64,
@@ -2388,7 +3140,7 @@ machine lower_x86_64_machine(
     ) -> CodegenResult
         requires exit_register < 16u8 && exit_register != 4u8 && text_length <= MAX_TEXT_BYTES
     {
-        transition profile == |target_profile_mod|::PROFILE_LINUX_X64 {
+        transition is_entry && profile == |target_profile_mod|::PROFILE_LINUX_X64 {
             true -> {
                 let hosted_exit: |x86_selected|::HostedExitEncoded = |x86_selected|::encode_hosted_exit_process(target, exit_register);
                 transition !hosted_exit.ok {
@@ -2883,7 +3635,7 @@ machine emit_aarch64_parallel_moves(
     requires move_count <= MAX_LIVE_VALUES && text_length <= MAX_TEXT_BYTES
 {
     transition {
-        move_count == 0u64 ->
+        move_count == 0u64 || all_moves_identity(@workspace.copy_src_regs, @workspace.copy_dst_regs, move_count) ->
             CodegenResult {
                 status: COMPILE_OK,
                 text_length: text_length,
@@ -3065,11 +3817,323 @@ machine emit_aarch64_parallel_moves(
     }
 }
 
+machine emit_aarch64_direct_call(
+    selected_profile: u8,
+    summary: @|scalar_inspection|::ScalarProgram,
+    operation: |scalar_body|::ScalarOperation,
+    is_scalar_call: bool,
+    destination_register: u8,
+    operation_offset: u64,
+    text_length: u64,
+    workspace: @mutable SavedPsiCompileWorkspace
+) -> CodegenResult
+    requires destination_register <= 30u8 && text_length <= MAX_TEXT_BYTES
+{
+    let callee_lookup: MachineLookup = find_entry_machine(summary, operation.callee);
+    transition !callee_lookup.found || callee_lookup.machine_index >= summary.count || callee_lookup.machine_index >= MAX_MACHINES_PER_MODULE {
+        true -> CodegenResult {
+                status: COMPILE_ERR_UNRESOLVED_VALUE,
+                text_length: 0u64,
+                lowered_operation_count: 0u64
+            },
+        false -> {
+            let callee: |scalar_inspection|::MachineSummary = summary.machines[callee_lookup.machine_index];
+            let arg_count: u64 = operation.argument_count;
+            let result_ok: bool = match is_scalar_call {
+                true -> |scalar_body|::same_type(operation.result.scalar_type, callee.body.result.scalar_type),
+                false -> |scalar_body|::same_type(callee.body.result.scalar_type, |scalar_body|::unit_result_type())
+            };
+            transition !callee.body.ok || arg_count != callee.body.parameter_count || arg_count > MAX_LIVE_VALUES || !result_ok {
+                true -> CodegenResult {
+                        status: COMPILE_ERR_UNSUPPORTED_OPERATION,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
+                false -> {
+                    let arg_status: u8 = resolve_call_arguments(
+                        selected_profile,
+                        callee.first_parameter,
+                        operation.argument_start,
+                        arg_count,
+                        ARM64_ALLOCATABLE_COUNT,
+                        false,
+                        30u8,
+                        workspace
+                    );
+                    transition arg_status != COMPILE_OK {
+                        true -> CodegenResult {
+                                status: arg_status,
+                                text_length: 0u64,
+                                lowered_operation_count: 0u64
+                            },
+                        false -> {
+                            // Always save `x30` (lr) at `[sp, #0]` plus any live caller regs at `[sp, #(idx+1)*8]`,
+                            // keeping `sp` 16-byte aligned across the `bl` instruction.
+                            let saved_count: u64 = collect_saved_live_regs(ARM64_ALLOCATABLE_COUNT, operation_offset, workspace);
+                            let total_saves: u64 = saved_count + 1u64;
+                            let aligned_bytes: u32 = (((total_saves + 1u64) >> 1u64) as u32) << 4u32;
+                            let after_sub: u64 = emit_u32_le_to_text(
+                                @mutable workspace.text_bytes,
+                                text_length,
+                                ARM64_OPC_SUB_SP_IMM | (aligned_bytes << 10u32)
+                            );
+                            transition after_sub > MAX_TEXT_BYTES {
+                                true -> CodegenResult {
+                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                        text_length: 0u64,
+                                        lowered_operation_count: 0u64
+                                    },
+                                false -> {
+                                    let after_lr_str: u64 = emit_u32_le_to_text(
+                                        @mutable workspace.text_bytes,
+                                        after_sub,
+                                        ARM64_OPC_STR_SP_X | 30u32
+                                    );
+                                    transition after_lr_str > MAX_TEXT_BYTES {
+                                        true -> CodegenResult {
+                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                text_length: 0u64,
+                                                lowered_operation_count: 0u64
+                                            },
+                                        false -> {
+                                            let stored: CodegenResult = store_saved(workspace, saved_count, 0u64, after_lr_str);
+                                            transition stored.status != COMPILE_OK || stored.text_length > MAX_TEXT_BYTES {
+                                                true -> stored,
+                                                false -> {
+                                                    let marshaled: CodegenResult = emit_aarch64_parallel_moves(arg_count, stored.text_length, workspace);
+                                                    transition marshaled.status != COMPILE_OK || marshaled.text_length > MAX_TEXT_BYTES {
+                                                        true -> marshaled,
+                                                        false -> {
+                                                            let bl_pos: u64 = marshaled.text_length;
+                                                            let after_bl: u64 = emit_u32_le_to_text(@mutable workspace.text_bytes, bl_pos, ARM64_OPC_BL);
+                                                            transition after_bl > MAX_TEXT_BYTES {
+                                                                true -> CodegenResult {
+                                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                        text_length: 0u64,
+                                                                        lowered_operation_count: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    transition !record_call_patch(
+                                                                        workspace,
+                                                                        bl_pos,
+                                                                        callee_lookup.machine_index,
+                                                                        PATCH_ARM64_BL26
+                                                                    ) {
+                                                                        true -> CodegenResult {
+                                                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                                text_length: 0u64,
+                                                                                lowered_operation_count: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            let after_ret: CodegenResult = match is_scalar_call && destination_register != 0u8 {
+                                                                                false ->
+                                                                                    CodegenResult {
+                                                                                        status: COMPILE_OK,
+                                                                                        text_length: after_bl,
+                                                                                        lowered_operation_count: 1u64
+                                                                                    },
+                                                                                true -> {
+                                                                                    let copy_enc: |arm64_offset|::AppendBytesResult =
+                                                                                        |arm64_scalar|::encode_simple_scalar_form(
+                                                                                            |arm64_scalar|::SIMPLE_COPY,
+                                                                                            0u32,
+                                                                                            0u32,
+                                                                                            0u32,
+                                                                                            0u8,
+                                                                                            0u8,
+                                                                                            destination_register,
+                                                                                            0u8,
+                                                                                            0u8,
+                                                                                            @mutable workspace.instruction_scratch[..]
+                                                                                        );
+                                                                                    match copy_enc.ok && copy_enc.next_len <= 64u64 {
+                                                                                        false ->
+                                                                                            CodegenResult {
+                                                                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                                                text_length: 0u64,
+                                                                                                lowered_operation_count: 0u64
+                                                                                            },
+                                                                                        true -> {
+                                                                                            let moved_len: u64 = append_bytes_to_text(
+                                                                                                @mutable workspace.text_bytes,
+                                                                                                after_bl,
+                                                                                                @workspace.instruction_scratch[0u64..copy_enc.next_len]
+                                                                                            );
+                                                                                            match moved_len <= MAX_TEXT_BYTES {
+                                                                                                true ->
+                                                                                                    CodegenResult {
+                                                                                                        status: COMPILE_OK,
+                                                                                                        text_length: moved_len,
+                                                                                                        lowered_operation_count: 1u64
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    CodegenResult {
+                                                                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                                                        text_length: 0u64,
+                                                                                                        lowered_operation_count: 0u64
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            };
+                                                                            transition after_ret.status != COMPILE_OK || after_ret.text_length > MAX_TEXT_BYTES {
+                                                                                true -> after_ret,
+                                                                                false -> {
+                                                                                    let restored: CodegenResult = load_saved(
+                                                                                        workspace,
+                                                                                        saved_count,
+                                                                                        0u64,
+                                                                                        after_ret.text_length
+                                                                                    );
+                                                                                    transition restored.status != COMPILE_OK || restored.text_length > MAX_TEXT_BYTES {
+                                                                                        true -> restored,
+                                                                                        false -> {
+                                                                                            let after_lr_ldr: u64 = emit_u32_le_to_text(
+                                                                                                @mutable workspace.text_bytes,
+                                                                                                restored.text_length,
+                                                                                                ARM64_OPC_LDR_SP_X | 30u32
+                                                                                            );
+                                                                                            transition after_lr_ldr > MAX_TEXT_BYTES {
+                                                                                                true ->
+                                                                                                    CodegenResult {
+                                                                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                                                        text_length: 0u64,
+                                                                                                        lowered_operation_count: 0u64
+                                                                                                    },
+                                                                                                false -> {
+                                                                                                    let after_add: u64 = emit_u32_le_to_text(
+                                                                                                        @mutable workspace.text_bytes,
+                                                                                                        after_lr_ldr,
+                                                                                                        ARM64_OPC_ADD_SP_IMM | (aligned_bytes << 10u32)
+                                                                                                    );
+                                                                                                    transition after_add > MAX_TEXT_BYTES {
+                                                                                                        true ->
+                                                                                                            CodegenResult {
+                                                                                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                                                                                text_length: 0u64,
+                                                                                                                lowered_operation_count: 0u64
+                                                                                                            },
+                                                                                                        false ->
+                                                                                                            CodegenResult {
+                                                                                                                status: COMPILE_OK,
+                                                                                                                text_length: after_add,
+                                                                                                                lowered_operation_count: 1u64
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine store_saved(
+        ws: @mutable SavedPsiCompileWorkspace,
+        count: u64,
+        idx: u64,
+        cur_len: u64
+    ) -> CodegenResult
+        requires count <= MAX_LIVE_VALUES && idx <= count && cur_len <= MAX_TEXT_BYTES
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> CodegenResult {
+                    status: COMPILE_OK,
+                    text_length: cur_len,
+                    lowered_operation_count: 0u64
+                },
+            false -> {
+                let reg: u8 = ws.saved_live_regs[idx];
+                transition reg > 30u8 {
+                    true -> CodegenResult {
+                            status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                            text_length: 0u64,
+                            lowered_operation_count: 0u64
+                        },
+                    false -> {
+                        let word: u32 = ARM64_OPC_STR_SP_X | (((idx + 1u64) as u32) << 10u32) | (reg as u32);
+                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes, cur_len, word);
+                        transition next_len > MAX_TEXT_BYTES {
+                            true -> CodegenResult {
+                                    status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                    text_length: 0u64,
+                                    lowered_operation_count: 0u64
+                                },
+                            false -> store_saved(ws, count, idx + 1u64, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine load_saved(
+        ws: @mutable SavedPsiCompileWorkspace,
+        count: u64,
+        idx: u64,
+        cur_len: u64
+    ) -> CodegenResult
+        requires count <= MAX_LIVE_VALUES && idx <= count && cur_len <= MAX_TEXT_BYTES
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> CodegenResult {
+                    status: COMPILE_OK,
+                    text_length: cur_len,
+                    lowered_operation_count: 0u64
+                },
+            false -> {
+                let reg: u8 = ws.saved_live_regs[idx];
+                transition reg > 30u8 {
+                    true -> CodegenResult {
+                            status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                            text_length: 0u64,
+                            lowered_operation_count: 0u64
+                        },
+                    false -> {
+                        let word: u32 = ARM64_OPC_LDR_SP_X | (((idx + 1u64) as u32) << 10u32) | (reg as u32);
+                        let next_len: u64 = emit_u32_le_to_text(@mutable ws.text_bytes, cur_len, word);
+                        transition next_len > MAX_TEXT_BYTES {
+                            true -> CodegenResult {
+                                    status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                    text_length: 0u64,
+                                    lowered_operation_count: 0u64
+                                },
+                            false -> load_saved(ws, count, idx + 1u64, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine lower_aarch64_operations_loop(
-    blocks: @|scalar_body|::ScalarBlocks,
+    selected_profile: u8,
+    summary: @|scalar_inspection|::ScalarProgram,
     first_block: u64,
     block_count: u64,
     block_offset: u64,
+    machine_first_op: u64,
     first_operation: u64,
     operation_count: u64,
     operation_offset: u64,
@@ -3080,6 +4144,7 @@ machine lower_aarch64_operations_loop(
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && block_count <= MAX_BLOCKS_PER_MACHINE
+        && machine_first_op <= MAX_OPERATIONS
         && first_operation <= MAX_OPERATIONS
         && operation_count <= MAX_OPERATIONS - first_operation
         && operation_offset <= operation_count
@@ -3094,46 +4159,106 @@ machine lower_aarch64_operations_loop(
             },
         false -> {
             release_expired_slots(@mutable workspace.value_live, @workspace.value_last_use, ARM64_ALLOCATABLE_COUNT, operation_offset);
-            let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live, ARM64_ALLOCATABLE_COUNT);
-            transition !alloc.found {
-                true -> CodegenResult {
-                        status: COMPILE_ERR_REGISTER_EXHAUSTED,
-                        text_length: 0u64,
-                        lowered_operation_count: operation_offset
-                    },
-                false -> {
-                    let operation: |scalar_body|::ScalarOperation = workspace.operations[first_operation + operation_offset];
-                    let destination_register: u8 = alloc.slot_index as u8;
-                    let lowered: CodegenResult = lower_aarch64_operation(
+            let operation: |scalar_body|::ScalarOperation = workspace.operations[first_operation + operation_offset];
+            transition operation.kind == |scalar_body|::UNIT_CALL {
+                true -> {
+                    let called: CodegenResult = emit_aarch64_direct_call(
+                        selected_profile,
+                        summary,
                         operation,
-                        destination_register,
-                        @workspace.value_ids,
-                        @workspace.value_registers,
-                        @workspace.value_types,
-                        @workspace.value_live,
-                        ARM64_ALLOCATABLE_COUNT,
-                        @mutable workspace.instruction_scratch
+                        false,
+                        0u8,
+                        operation_offset,
+                        text_length,
+                        workspace
                     );
-                    transition lowered.status != COMPILE_OK || lowered.text_length > 64u64 {
-                        true -> lowered,
+                    transition called.status != COMPILE_OK || called.text_length > MAX_TEXT_BYTES {
+                        true -> called,
+                        false ->
+                            lower_aarch64_operations_loop(
+                                selected_profile,
+                                summary,
+                                first_block,
+                                block_count,
+                                block_offset,
+                                machine_first_op,
+                                first_operation,
+                                operation_count,
+                                operation_offset + 1u64,
+                                exit_kind,
+                                called.text_length,
+                                workspace
+                            )
+                    }
+                },
+                false -> {
+                    let alloc: SlotAllocation = allocate_free_slot(@workspace.value_live, ARM64_ALLOCATABLE_COUNT);
+                    transition !alloc.found {
+                        true -> CodegenResult {
+                                status: COMPILE_ERR_REGISTER_EXHAUSTED,
+                                text_length: 0u64,
+                                lowered_operation_count: operation_offset
+                            },
                         false -> {
-                            let next_text_length: u64 = append_bytes_to_text(
-                                @mutable workspace.text_bytes,
-                                text_length,
-                                @workspace.instruction_scratch[0u64..lowered.text_length]
-                            );
-                            transition next_text_length > MAX_TEXT_BYTES {
-                                true -> CodegenResult {
-                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                        text_length: 0u64,
-                                        lowered_operation_count: operation_offset
-                                    },
+                            let destination_register: u8 = alloc.slot_index as u8;
+                            let step_result: CodegenResult = match operation.kind == |scalar_body|::SCALAR_CALL {
+                                true ->
+                                    emit_aarch64_direct_call(
+                                        selected_profile,
+                                        summary,
+                                        operation,
+                                        true,
+                                        destination_register,
+                                        operation_offset,
+                                        text_length,
+                                        workspace
+                                    ),
+                                false -> {
+                                    let lowered: CodegenResult = lower_aarch64_operation(
+                                        operation,
+                                        destination_register,
+                                        @workspace.value_ids,
+                                        @workspace.value_registers,
+                                        @workspace.value_types,
+                                        @workspace.value_live,
+                                        ARM64_ALLOCATABLE_COUNT,
+                                        @mutable workspace.instruction_scratch
+                                    );
+                                    match lowered.status != COMPILE_OK || lowered.text_length > 64u64 {
+                                        true -> lowered,
+                                        false -> {
+                                            let next_len: u64 = append_bytes_to_text(
+                                                @mutable workspace.text_bytes,
+                                                text_length,
+                                                @workspace.instruction_scratch[0u64..lowered.text_length]
+                                            );
+                                            match next_len <= MAX_TEXT_BYTES {
+                                                true ->
+                                                    CodegenResult {
+                                                        status: COMPILE_OK,
+                                                        text_length: next_len,
+                                                        lowered_operation_count: 1u64
+                                                    },
+                                                false ->
+                                                    CodegenResult {
+                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                        text_length: 0u64,
+                                                        lowered_operation_count: operation_offset
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            transition step_result.status != COMPILE_OK || step_result.text_length > MAX_TEXT_BYTES {
+                                true -> step_result,
                                 false -> {
                                     let last_use: u64 = compute_value_last_use(
-                                        blocks,
+                                        @summary.blocks,
                                         first_block,
                                         block_count,
                                         block_offset,
+                                        machine_first_op,
                                         @workspace.operations,
                                         @workspace.arguments,
                                         first_operation,
@@ -3153,15 +4278,17 @@ machine lower_aarch64_operations_loop(
                                         false -> {}
                                     };
                                     lower_aarch64_operations_loop(
-                                        blocks,
+                                        selected_profile,
+                                        summary,
                                         first_block,
                                         block_count,
                                         block_offset,
+                                        machine_first_op,
                                         first_operation,
                                         operation_count,
                                         operation_offset + 1u64,
                                         exit_kind,
-                                        next_text_length,
+                                        step_result.text_length,
                                         workspace
                                     )
                                 }
@@ -3176,46 +4303,93 @@ machine lower_aarch64_operations_loop(
 
 machine lower_aarch64_machine(
     selected_profile: u8,
-    blocks: @|scalar_body|::ScalarBlocks,
-    first_block: u64,
-    block_count: u64,
+    summary: @|scalar_inspection|::ScalarProgram,
+    machine_spec: |scalar_inspection|::MachineSummary,
+    is_entry_machine: bool,
+    initial_text_length: u64,
     workspace: @mutable SavedPsiCompileWorkspace
 ) -> CodegenResult
-    requires first_block <= |scalar_body|::MAX_BLOCKS
-        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && block_count >= 1u64
-        && block_count <= MAX_BLOCKS_PER_MACHINE
+    requires machine_spec.body.first_block <= |scalar_body|::MAX_BLOCKS
+        && machine_spec.body.block_count <= |scalar_body|::MAX_BLOCKS - machine_spec.body.first_block
+        && machine_spec.body.block_count >= 1u64
+        && machine_spec.body.block_count <= MAX_BLOCKS_PER_MACHINE
+        && initial_text_length <= MAX_TEXT_BYTES
 {
-    clear_live_slots(@mutable workspace.value_live);
-    workspace.patch_count = 0u64;
-    let pin_status: u8 = pin_machine_block_params(blocks, first_block, block_count, ARM64_ALLOCATABLE_COUNT, false, workspace);
-    transition pin_status != COMPILE_OK {
+    let first_block: u64 = machine_spec.body.first_block;
+    let block_count: u64 = machine_spec.body.block_count;
+    let machine_first_op: u64 = machine_spec.first_operation;
+    let param_count: u64 = machine_spec.body.parameter_count;
+    transition machine_first_op > MAX_OPERATIONS || param_count > MAX_LIVE_VALUES {
         true -> CodegenResult {
-                status: pin_status,
+                status: COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
                 text_length: 0u64,
                 lowered_operation_count: 0u64
             },
         false -> {
-            let lowered: CodegenResult = lower_blocks_loop(
+            clear_live_slots(@mutable workspace.value_live);
+            workspace.patch_count = 0u64;
+            let entry_pin: u8 = pin_machine_entry_params(
                 selected_profile,
-                blocks,
-                first_block,
-                block_count,
-                0u64,
-                0u64,
-                0u64,
+                machine_spec.first_parameter,
+                param_count,
+                ARM64_ALLOCATABLE_COUNT,
+                false,
                 workspace
             );
-            transition lowered.status != COMPILE_OK || lowered.text_length > MAX_TEXT_BYTES {
-                true -> lowered,
+            transition entry_pin != COMPILE_OK {
+                true -> CodegenResult {
+                        status: entry_pin,
+                        text_length: 0u64,
+                        lowered_operation_count: 0u64
+                    },
                 false -> {
-                    transition patch_all_branches(workspace, block_count) {
-                        true -> lowered,
-                        false -> CodegenResult {
-                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                text_length: 0u64,
-                                lowered_operation_count: lowered.lowered_operation_count
+                    let prologue_res: CodegenResult = emit_aarch64_parallel_moves(param_count, initial_text_length, workspace);
+                    transition prologue_res.status != COMPILE_OK || prologue_res.text_length > MAX_TEXT_BYTES {
+                        true -> prologue_res,
+                        false -> {
+                            let pin_status: u8 = pin_machine_block_params(
+                                @summary.blocks,
+                                first_block,
+                                block_count,
+                                ARM64_ALLOCATABLE_COUNT,
+                                false,
+                                workspace
+                            );
+                            transition pin_status != COMPILE_OK {
+                                true -> CodegenResult {
+                                        status: pin_status,
+                                        text_length: 0u64,
+                                        lowered_operation_count: 0u64
+                                    },
+                                false -> {
+                                    let lowered: CodegenResult = lower_blocks_loop(
+                                        selected_profile,
+                                        summary,
+                                        first_block,
+                                        block_count,
+                                        0u64,
+                                        machine_first_op,
+                                        is_entry_machine,
+                                        0u64,
+                                        prologue_res.text_length,
+                                        workspace
+                                    );
+                                    transition lowered.status != COMPILE_OK || lowered.text_length > MAX_TEXT_BYTES {
+                                        true -> lowered,
+                                        false -> {
+                                            transition patch_all_branches(workspace, block_count) {
+                                                true -> lowered,
+                                                false -> CodegenResult {
+                                                        status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                                        text_length: 0u64,
+                                                        lowered_operation_count: lowered.lowered_operation_count
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -3224,10 +4398,12 @@ machine lower_aarch64_machine(
 
     machine lower_blocks_loop(
         profile: u8,
-        blks: @|scalar_body|::ScalarBlocks,
+        prog: @|scalar_inspection|::ScalarProgram,
         base: u64,
         count: u64,
         blk_offset: u64,
+        m_first_op: u64,
+        is_entry: bool,
         total_ops: u64,
         text_length: u64,
         state: @mutable SavedPsiCompileWorkspace
@@ -3236,6 +4412,7 @@ machine lower_aarch64_machine(
             && count <= |scalar_body|::MAX_BLOCKS - base
             && count <= MAX_BLOCKS_PER_MACHINE
             && blk_offset <= count
+            && m_first_op <= MAX_OPERATIONS
             && text_length <= MAX_TEXT_BYTES
         terminates by count - blk_offset
     {
@@ -3246,63 +4423,78 @@ machine lower_aarch64_machine(
                     lowered_operation_count: total_ops
                 },
             false -> {
-                let block: |scalar_body|::ScalarBlock = blks.rows[base + blk_offset];
-                let first_op: u64 = block.first_op;
+                let block: |scalar_body|::ScalarBlock = prog.blocks.rows[base + blk_offset];
+                let local_first: u64 = block.first_op;
                 let op_count: u64 = block.op_count;
-                transition first_op <= MAX_OPERATIONS && op_count <= MAX_OPERATIONS - first_op && op_count <= MAX_OPERATIONS {
+                transition local_first <= MAX_OPERATIONS - m_first_op && op_count <= MAX_OPERATIONS {
                     false -> CodegenResult {
                             status: COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
                             text_length: 0u64,
                             lowered_operation_count: total_ops
                         },
                     true -> {
-                        state.block_offsets[blk_offset] = text_length;
-                        let body_result: CodegenResult = lower_aarch64_operations_loop(
-                            blks,
-                            base,
-                            count,
-                            blk_offset,
-                            first_op,
-                            op_count,
-                            0u64,
-                            block.exit,
-                            text_length,
-                            state
-                        );
-                        transition body_result.status != COMPILE_OK || body_result.text_length > MAX_TEXT_BYTES {
-                            true -> body_result,
-                            false -> {
-                                let next_total_ops: u64 = total_ops +% op_count;
-                                let exit_result: CodegenResult = lower_aarch64_exit(
+                        let global_first: u64 = m_first_op + local_first;
+                        transition op_count <= MAX_OPERATIONS - global_first {
+                            false -> CodegenResult {
+                                    status: COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                                    text_length: 0u64,
+                                    lowered_operation_count: total_ops
+                                },
+                            true -> {
+                                state.block_offsets[blk_offset] = text_length;
+                                let body_result: CodegenResult = lower_aarch64_operations_loop(
                                     profile,
-                                    blks,
+                                    prog,
                                     base,
                                     count,
                                     blk_offset,
+                                    m_first_op,
+                                    global_first,
+                                    op_count,
+                                    0u64,
                                     block.exit,
-                                    next_total_ops,
-                                    body_result.text_length,
+                                    text_length,
                                     state
                                 );
-                                transition exit_result.status != COMPILE_OK || exit_result.text_length > MAX_TEXT_BYTES {
-                                    true -> exit_result,
+                                transition body_result.status != COMPILE_OK || body_result.text_length > MAX_TEXT_BYTES {
+                                    true -> body_result,
                                     false -> {
-                                        release_expired_slots(
-                                            @mutable state.value_live,
-                                            @state.value_last_use,
-                                            ARM64_ALLOCATABLE_COUNT,
-                                            op_count + 1u64
-                                        );
-                                        lower_blocks_loop(
+                                        let next_total_ops: u64 = total_ops +% op_count;
+                                        let exit_result: CodegenResult = lower_aarch64_exit(
                                             profile,
-                                            blks,
+                                            @prog.blocks,
                                             base,
                                             count,
-                                            blk_offset + 1u64,
+                                            blk_offset,
+                                            is_entry,
+                                            block.exit,
                                             next_total_ops,
-                                            exit_result.text_length,
+                                            body_result.text_length,
                                             state
-                                        )
+                                        );
+                                        transition exit_result.status != COMPILE_OK || exit_result.text_length > MAX_TEXT_BYTES {
+                                            true -> exit_result,
+                                            false -> {
+                                                release_expired_slots(
+                                                    @mutable state.value_live,
+                                                    @state.value_last_use,
+                                                    ARM64_ALLOCATABLE_COUNT,
+                                                    op_count + 1u64
+                                                );
+                                                lower_blocks_loop(
+                                                    profile,
+                                                    prog,
+                                                    base,
+                                                    count,
+                                                    blk_offset + 1u64,
+                                                    m_first_op,
+                                                    is_entry,
+                                                    next_total_ops,
+                                                    exit_result.text_length,
+                                                    state
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3410,6 +4602,7 @@ machine lower_aarch64_machine(
         base: u64,
         count: u64,
         blk_offset: u64,
+        is_entry: bool,
         exit_kind: |scalar_body|::ScalarExit,
         lowered_count: u64,
         text_length: u64,
@@ -3437,7 +4630,7 @@ machine lower_aarch64_machine(
                             text_length: 0u64,
                             lowered_operation_count: lowered_count
                         },
-                    true -> emit_aarch64_exit_epilogue(profile, value_lookup.register_code, lowered_count, text_length, state)
+                    true -> emit_aarch64_exit_epilogue(profile, is_entry, value_lookup.register_code, lowered_count, text_length, state)
                 }
             },
             |scalar_body|::ScalarExit::ReturnUnit { edge as _ } -> {
@@ -3461,7 +4654,7 @@ machine lower_aarch64_machine(
                                     text_length: 0u64,
                                     lowered_operation_count: lowered_count
                                 },
-                            false -> emit_aarch64_exit_epilogue(profile, 0u8, lowered_count, next_length, state)
+                            false -> emit_aarch64_exit_epilogue(profile, is_entry, 0u8, lowered_count, next_length, state)
                         }
                     }
                 }
@@ -3616,6 +4809,7 @@ machine lower_aarch64_machine(
 
     machine emit_aarch64_exit_epilogue(
         profile: u8,
+        is_entry: bool,
         exit_register: u8,
         lowered_count: u64,
         text_length: u64,
@@ -3623,7 +4817,7 @@ machine lower_aarch64_machine(
     ) -> CodegenResult
         requires exit_register <= 30u8 && text_length <= MAX_TEXT_BYTES
     {
-        transition profile == |target_profile_mod|::PROFILE_LINUX_ARM64 {
+        transition is_entry && profile == |target_profile_mod|::PROFILE_LINUX_ARM64 {
             true -> {
                 let hosted_exit: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_hosted_exit_process_form(
                     false,
@@ -3658,7 +4852,7 @@ machine lower_aarch64_machine(
                 }
             },
             false -> {
-                // macOS ARM64 LC_MAIN and Windows ARM64 PE entries return exit status in `x0` via `ret`.
+                // Helper machines and macOS/Windows ARM64 entries return in `x0` via `ret`.
                 let move_enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
                     |arm64_scalar|::SIMPLE_COPY,
                     0u32,
@@ -3869,6 +5063,185 @@ machine emit_executable_container(
     }
 }
 
+machine lower_module_machines(
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    summary: @|scalar_inspection|::ScalarProgram,
+    entry_index: u64,
+    workspace: @mutable SavedPsiCompileWorkspace
+) -> CodegenResult
+    requires summary.count >= 1u64
+        && summary.count <= MAX_MACHINES_PER_MODULE
+        && entry_index < summary.count
+{
+    workspace.call_patch_count = 0u64;
+    workspace.machine_offsets[entry_index] = 0u64;
+    let entry_machine: |scalar_inspection|::MachineSummary = summary.machines[entry_index];
+    let entry_res: CodegenResult = lower_one_machine(
+        selected_profile,
+        native_target,
+        summary,
+        entry_machine,
+        true,
+        0u64,
+        workspace
+    );
+    transition entry_res.status != COMPILE_OK || entry_res.text_length == 0u64 || entry_res.text_length > MAX_TEXT_BYTES {
+        true -> entry_res,
+        false -> {
+            let helpers_res: CodegenResult = lower_helpers_loop(
+                selected_profile,
+                native_target,
+                summary,
+                summary.count,
+                entry_index,
+                0u64,
+                entry_res.lowered_operation_count,
+                entry_res.text_length,
+                workspace
+            );
+            transition helpers_res.status != COMPILE_OK || helpers_res.text_length == 0u64 || helpers_res.text_length > MAX_TEXT_BYTES {
+                true -> helpers_res,
+                false -> {
+                    transition patch_all_calls(workspace, summary.count) {
+                        true -> helpers_res,
+                        false -> CodegenResult {
+                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
+                                text_length: 0u64,
+                                lowered_operation_count: helpers_res.lowered_operation_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_one_machine(
+        profile: u8,
+        target: |target_profile_mod|::NativeTarget,
+        prog: @|scalar_inspection|::ScalarProgram,
+        spec: |scalar_inspection|::MachineSummary,
+        is_entry: bool,
+        start_text_length: u64,
+        ws: @mutable SavedPsiCompileWorkspace
+    ) -> CodegenResult
+        requires start_text_length <= MAX_TEXT_BYTES
+    {
+        let first_block: u64 = spec.body.first_block;
+        let block_count: u64 = spec.body.block_count;
+        let entry_block: u64 = spec.body.entry_block;
+        transition !spec.body.ok {
+            true -> CodegenResult {
+                    status: COMPILE_ERR_UNSUPPORTED_PSI_SHAPE,
+                    text_length: 0u64,
+                    lowered_operation_count: 0u64
+                },
+            false -> {
+                transition block_count == 0u64
+                    || block_count > MAX_BLOCKS_PER_MACHINE
+                    || first_block >= |scalar_body|::MAX_BLOCKS
+                    || block_count > |scalar_body|::MAX_BLOCKS - first_block
+                {
+                    true -> CodegenResult {
+                            status: COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
+                            text_length: 0u64,
+                            lowered_operation_count: 0u64
+                        },
+                    false -> {
+                        transition !validate_machine_cfg(@prog.blocks, first_block, block_count, entry_block) {
+                            true -> CodegenResult {
+                                    status: COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW,
+                                    text_length: 0u64,
+                                    lowered_operation_count: 0u64
+                                },
+                            false ->
+                                match target.architecture == |target_profile_mod|::ARCH_X86_64 {
+                                    true ->
+                                        lower_x86_64_machine(
+                                            profile,
+                                            target,
+                                            prog,
+                                            spec,
+                                            is_entry,
+                                            start_text_length,
+                                            ws
+                                        ),
+                                    false ->
+                                        lower_aarch64_machine(
+                                            profile,
+                                            prog,
+                                            spec,
+                                            is_entry,
+                                            start_text_length,
+                                            ws
+                                        )
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_helpers_loop(
+        profile: u8,
+        target: |target_profile_mod|::NativeTarget,
+        prog: @|scalar_inspection|::ScalarProgram,
+        machine_count: u64,
+        skip_index: u64,
+        idx: u64,
+        total_ops: u64,
+        text_length: u64,
+        ws: @mutable SavedPsiCompileWorkspace
+    ) -> CodegenResult
+        requires machine_count <= MAX_MACHINES_PER_MODULE
+            && idx <= machine_count
+            && text_length <= MAX_TEXT_BYTES
+        terminates by machine_count - idx
+    {
+        transition idx >= machine_count {
+            true -> CodegenResult {
+                    status: COMPILE_OK,
+                    text_length: text_length,
+                    lowered_operation_count: total_ops
+                },
+            false -> {
+                transition idx == skip_index {
+                    true -> lower_helpers_loop(profile, target, prog, machine_count, skip_index, idx + 1u64, total_ops, text_length, ws),
+                    false -> {
+                        ws.machine_offsets[idx] = text_length;
+                        let helper: |scalar_inspection|::MachineSummary = prog.machines[idx];
+                        let helper_res: CodegenResult = lower_one_machine(
+                            profile,
+                            target,
+                            prog,
+                            helper,
+                            false,
+                            text_length,
+                            ws
+                        );
+                        transition helper_res.status != COMPILE_OK || helper_res.text_length > MAX_TEXT_BYTES {
+                            true -> helper_res,
+                            false ->
+                                lower_helpers_loop(
+                                    profile,
+                                    target,
+                                    prog,
+                                    machine_count,
+                                    skip_index,
+                                    idx + 1u64,
+                                    total_ops +% helper_res.lowered_operation_count,
+                                    helper_res.text_length,
+                                    ws
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // End-to-end canonical `.psi` (`PSIART` v3/v4 / `PSITERM\0`) -> native executable
 // pipeline. Fails closed on unsupported targets, invalid/truncated `.psi` bytes,
 // missing/parameterized entry machines, unsupported operations or terminators,
@@ -3914,7 +5287,12 @@ public machine compile_saved_psi_to_native_executable(
                             match summary.entry {
                                 |semantic_prefix|::CallableEntry::Machine { id } -> {
                                     let entry_lookup: MachineLookup = find_entry_machine(@summary, id);
-                                    transition !entry_lookup.found || entry_lookup.machine_index >= 128u64 {
+                                    let total_machines: u64 = summary.count;
+                                    transition total_machines == 0u64
+                                        || total_machines > MAX_MACHINES_PER_MODULE
+                                        || !entry_lookup.found
+                                        || entry_lookup.machine_index >= total_machines
+                                    {
                                         true -> failed_image(COMPILE_ERR_MISSING_ENTRY_MACHINE, selected_profile),
                                         false -> {
                                             let entry_machine: |scalar_inspection|::MachineSummary = summary.machines[entry_lookup.machine_index];
@@ -3922,58 +5300,31 @@ public machine compile_saved_psi_to_native_executable(
                                                 !entry_machine.body.ok -> failed_image(COMPILE_ERR_MISSING_ENTRY_MACHINE, selected_profile),
                                                 entry_machine.body.parameter_count != 0u64 ->
                                                     failed_image(COMPILE_ERR_ENTRY_PARAMETERS_UNSUPPORTED, selected_profile),
-                                                entry_machine.body.block_count == 0u64
-                                                    || entry_machine.body.block_count > MAX_BLOCKS_PER_MACHINE
-                                                    || entry_machine.body.first_block >= |scalar_body|::MAX_BLOCKS
-                                                    || entry_machine.body.block_count > |scalar_body|::MAX_BLOCKS - entry_machine.body.first_block ->
-                                                    failed_image(COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, selected_profile),
                                                 _ -> {
-                                                    transition !validate_machine_cfg(
-                                                        @summary.blocks,
-                                                        entry_machine.body.first_block,
-                                                        entry_machine.body.block_count,
-                                                        entry_machine.body.entry_block
-                                                    ) {
-                                                        true -> failed_image(COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, selected_profile),
-                                                        false -> {
-                                                            let codegen: CodegenResult = match native_target.architecture == |target_profile_mod|::ARCH_X86_64 {
-                                                                true ->
-                                                                    lower_x86_64_machine(
-                                                                        selected_profile,
-                                                                        native_target,
-                                                                        @summary.blocks,
-                                                                        entry_machine.body.first_block,
-                                                                        entry_machine.body.block_count,
-                                                                        workspace
-                                                                    ),
-                                                                false ->
-                                                                    lower_aarch64_machine(
-                                                                        selected_profile,
-                                                                        @summary.blocks,
-                                                                        entry_machine.body.first_block,
-                                                                        entry_machine.body.block_count,
-                                                                        workspace
-                                                                    )
-                                                            };
-                                                            transition codegen.status != COMPILE_OK || codegen.text_length == 0u64 || codegen.text_length > MAX_TEXT_BYTES {
-                                                                true ->
-                                                                    match codegen.status != COMPILE_OK {
-                                                                        true -> failed_image(codegen.status, selected_profile),
-                                                                        false -> failed_image(COMPILE_ERR_CODE_ENCODING_FAILED, selected_profile)
-                                                                    },
-                                                                false ->
-                                                                    emit_executable_container(
-                                                                        selected_profile,
-                                                                        native_target,
-                                                                        id,
-                                                                        summary.identity.program_fingerprint,
-                                                                        codegen.lowered_operation_count,
-                                                                        codegen.text_length,
-                                                                        workspace,
-                                                                        image_output
-                                                                    )
-                                                            }
-                                                        }
+                                                    let codegen: CodegenResult = lower_module_machines(
+                                                        selected_profile,
+                                                        native_target,
+                                                        @summary,
+                                                        entry_lookup.machine_index,
+                                                        workspace
+                                                    );
+                                                    transition codegen.status != COMPILE_OK || codegen.text_length == 0u64 || codegen.text_length > MAX_TEXT_BYTES {
+                                                        true ->
+                                                            match codegen.status != COMPILE_OK {
+                                                                true -> failed_image(codegen.status, selected_profile),
+                                                                false -> failed_image(COMPILE_ERR_CODE_ENCODING_FAILED, selected_profile)
+                                                            },
+                                                        false ->
+                                                            emit_executable_container(
+                                                                selected_profile,
+                                                                native_target,
+                                                                id,
+                                                                summary.identity.program_fingerprint,
+                                                                codegen.lowered_operation_count,
+                                                                codegen.text_length,
+                                                                workspace,
+                                                                image_output
+                                                            )
                                                     }
                                                 }
                                             }
