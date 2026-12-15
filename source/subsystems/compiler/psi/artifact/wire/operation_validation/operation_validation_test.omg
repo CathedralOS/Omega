@@ -12,8 +12,7 @@ machine assert_eq_u32(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -42,8 +40,7 @@ machine assert_eq_bool(
     crashes? Trap
 {
     match actual == expected {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -156,6 +153,29 @@ public machine test_routes_params_and_qualifications()
     ];
     assert_eq_u32(|ov|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_oob[..]).code, |ov|::ERR_FIXED_INDEX_OOB);
 
+    // Unknown RouteStep.kind on FixedArray rejects instead of acting as SEG_RUNTIME_INDEX.
+    let route_bad_kind: [|ov|::RouteStep; 3] = [
+        |ov|::RouteStep {
+            kind: |ov|::SEG_CASE,
+            id_or_index: 7u64,
+            view_valid: false,
+            view_target_type: 0u64
+        },
+        |ov|::RouteStep {
+            kind: |ov|::SEG_FIELD,
+            id_or_index: 11u64,
+            view_valid: false,
+            view_target_type: 0u64
+        },
+        |ov|::RouteStep {
+            kind: 99u8,
+            id_or_index: 0u64,
+            view_valid: false,
+            view_target_type: 0u64
+        }
+    ];
+    assert_eq_u32(|ov|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_bad_kind[..]).code, |ov|::ERR_NO_CHILDREN);
+
     // RepresentationView forbidden on operand route.
     let route_view: [|ov|::RouteStep; 1] = [|ov|::RouteStep { kind: |ov|::SEG_REPR_VIEW, id_or_index: 0u64, view_valid: true, view_target_type: 3u64 }];
     assert_eq_u32(|ov|::validate_structural_route(@types[..], @fields[..], @cases[..], 1u64, @route_view[..]).code, |ov|::ERR_REPR_VIEW_FORBIDDEN);
@@ -185,6 +205,19 @@ public machine test_routes_params_and_qualifications()
         }
     ];
     assert_eq_u32(|ov|::validate_structural_parameters(@types[..], @domains[..], @params_ok[..], @whole_quals[..], @proj_quals[..]), |ov|::OK);
+
+    // Unknown ParamDeclItem.access (>= 3) fails closed.
+    let params_bad_access: [|ov|::ParamDeclItem; 1] = [|ov|::ParamDeclItem { home_id: 10u64, structural_type: 3u64, access: 99u8, whole_start: 0u64, whole_count: 0u64, proj_start: 0u64, proj_count: 0u64 }];
+    assert_eq_u32(
+        |ov|::validate_structural_parameters(@types[..], @domains[..], @params_bad_access[..], @whole_quals[..], @proj_quals[..]),
+        |ov|::ERR_OWNED_ACCESS_CARRIER
+    );
+
+    // Zero-length OOB qualification span fails closed.
+    assert_eq_u32(
+        |ov|::validate_structural_qualifications(@domains[..], 3u64, @whole_quals[..], 99u64, 0u64, @proj_quals[..], 0u64, 0u64),
+        |ov|::ERR_QUALS_ORDER
+    );
 
     let params_dup: [|ov|::ParamDeclItem; 2] = [
         |ov|::ParamDeclItem {
@@ -247,8 +280,25 @@ public machine test_atomic_activation_writes_and_claims()
     };
     assert_eq_u32(|ov|::validate_atomic_access(atomic_missing_ob, @ops_ok[..]), |ov|::ERR_ATOMIC_OBLIGATION);
 
-    // Activation ops, element-view write empty-quals fast path, decompose.
+    // Unknown AtomicAccessSpec.result_kind (>= 3) fails closed even when once_result_plain_and_valid is true.
+    let atomic_bad_res: |ov|::AtomicAccessSpec = |ov|::AtomicAccessSpec {
+        ordering_legal: true,
+        cell_found: true,
+        resident_scalar_type: 64u64,
+        cell_bounded: true,
+        modifies_resident: true,
+        has_resident_obligation: true,
+        observes_resident: true,
+        is_compare_exchange_once: false,
+        result_kind: 99u8,
+        result_scalar_type: 64u64,
+        once_result_plain_and_valid: true
+    };
+    assert_eq_u32(|ov|::validate_atomic_access(atomic_bad_res, @ops_ok[..]), |ov|::ERR_ATOMIC_RESULT_SHAPE);
+
+    // Activation ops (including unknown kind >= 4 rejection), element-view write empty-quals fast path, decompose.
     assert_eq_u32(|ov|::validate_activation_op(|ov|::ACT_SPLIT, |ov|::RESULT_STRUCTURAL, |ov|::ACCESS_OWNED, |ov|::ACCESS_OWNED, true, true), |ov|::OK);
+    assert_eq_u32(|ov|::validate_activation_op(99u8, |ov|::RESULT_STRUCTURAL, |ov|::ACCESS_OWNED, |ov|::ACCESS_OWNED, true, true), |ov|::ERR_ACTIVATION_SHAPE);
     assert_eq_u32(|ov|::validate_element_view_write(true, true, true, false), |ov|::OK);
     assert_eq_u32(|ov|::validate_element_view_write(true, true, false, false), |ov|::ERR_ELEM_VIEW_WRITE_CONFLICT);
     assert_eq_u32(|ov|::validate_decompose_structural(true, |ov|::ACCESS_OWNED, false, true), |ov|::OK);
