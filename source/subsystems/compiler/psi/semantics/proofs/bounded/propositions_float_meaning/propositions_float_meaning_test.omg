@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -311,4 +310,60 @@ public machine test_literal_projection_closed_eval_and_balanced_join()
     require_true(|pfm|::balanced_identity_join_depth(4u32) == 2u32);
     require_true(|pfm|::balanced_identity_join_depth(5u32) == 3u32);
     require_true(|pfm|::balanced_identity_join_depth(8u32) == 3u32);
+
+    // Negative twins: malformed intern (unknown kind/format/OOB arg) returns INVALID_U32.
+    let bad_kind: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: 9u8,
+            format: |pfm|::FMT_F32,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    require_true(bad_kind == |pfm|::INVALID_U32);
+    let bad_arg: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_APPLICATION,
+            format: |pfm|::FMT_F32,
+            contract: |pfm|::OP_NEGATE,
+            arg_count: 1u8,
+            symbol_or_has_lit: 0u32,
+            lit_bits: 0u64,
+            arg0: 99u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    require_true(bad_arg == |pfm|::INVALID_U32);
+
+    // Negative twin: cross-format egraph_join (f32 vs f64) must not merge equivalence classes.
+    let f64_node: u32 = |pfm|::egraph_intern(
+        @mutable g,
+        |pfm|::RawFloatValue {
+            kind: |pfm|::VAL_PROJECTION,
+            format: |pfm|::FMT_F64,
+            contract: 0u8,
+            arg_count: 0u8,
+            symbol_or_has_lit: 77u32,
+            lit_bits: 0u64,
+            arg0: 0u32,
+            arg1: 0u32,
+            arg2: 0u32
+        }
+    );
+    require_true(f64_node != |pfm|::INVALID_U32);
+    |pfm|::egraph_join(@mutable g, proj_one, f64_node, |pfm|::REASON_PREMISE, 0u32);
+    require_true(|pfm|::egraph_root(@g, proj_one) != |pfm|::egraph_root(@g, f64_node));
+
+    // Negative twins: OOB identical endpoints and undersized out_steps buffer fail closed in egraph_find_path.
+    mutable steps: [|pfm|::PathStep; 2];
+    require_true(!|pfm|::egraph_find_path(@g, 30u32, 30u32, 64u32, @mutable steps[..]).found);
+    require_true(!|pfm|::egraph_find_path(@g, neg_one, lit_neg_one, 64u32, @mutable steps[0u64..0u64]).found);
 }
