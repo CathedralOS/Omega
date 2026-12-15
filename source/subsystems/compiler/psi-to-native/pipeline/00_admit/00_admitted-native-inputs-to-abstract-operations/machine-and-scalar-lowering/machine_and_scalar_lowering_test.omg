@@ -87,40 +87,49 @@ machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
     satisfies AdmitMachineAndScalarLoweringTests::run
     crashes? Trap
 {
-    let empty_entry: |machine_and_scalar_lowering|::DenseIdEntry = |machine_and_scalar_lowering|::DenseIdEntry { identifier: 0u64, payload: 0u64 };
-    let dense_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 8] = [
+    let dense_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 4] = [
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 1u64, payload: 10u64 },
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 20u64 },
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 3u64, payload: 30u64 },
-        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 4u64, payload: 40u64 },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 4u64, payload: 40u64 }
     ];
-    assert_true(|machine_and_scalar_lowering|::is_strictly_sorted_dense_table(dense_entries, 4u64));
-    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(dense_entries, 4u64, 3u64) == 30u64);
-    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(dense_entries, 4u64, 9u64) == |machine_and_scalar_lowering|::ENTRY_NOT_FOUND);
+    assert_true(|machine_and_scalar_lowering|::is_strictly_sorted_dense_table(@dense_entries[..]));
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(@dense_entries[..], 3u64) == 30u64);
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(@dense_entries[..], 9u64) == |machine_and_scalar_lowering|::ENTRY_NOT_FOUND);
 
     // Sparse sorted IDs exercise the binary-search fallback path.
-    let sparse_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 8] = [
+    let sparse_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 3] = [
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 200u64 },
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 7u64, payload: 700u64 },
-        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 15u64, payload: 1500u64 },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 15u64, payload: 1500u64 }
     ];
-    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(sparse_entries, 3u64, 7u64) == 700u64);
-    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(sparse_entries, 3u64, 15u64) == 1500u64);
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(@sparse_entries[..], 7u64) == 700u64);
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(@sparse_entries[..], 15u64) == 1500u64);
+
+    // Slice API handles > 8 entries without a fixed cap.
+    let nine_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 9] = [
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 20u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 4u64, payload: 40u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 6u64, payload: 60u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 8u64, payload: 80u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 10u64, payload: 100u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 12u64, payload: 120u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 14u64, payload: 140u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 16u64, payload: 160u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 18u64, payload: 180u64 }
+    ];
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(@nine_entries[..], 18u64) == 180u64);
 
     // Completion claim merging: overlapping claim merges into 1 slot, disjoint claims add.
-    let entry_claims: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let content_claims: [u64; 8] = [20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(entry_claims, 0u64, content_claims, 0u64) == 0u64);
-    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(entry_claims, 2u64, content_claims, 2u64) == 3u64);
+    let no_claims: [u64; 0] = [];
+    let entry_claims: [u64; 2] = [10u64, 20u64];
+    let content_claims: [u64; 2] = [20u64, 30u64];
+    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(@no_claims[..], @no_claims[..]) == 0u64);
+    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(@entry_claims[..], @content_claims[..]) == 3u64);
+
+    let nine_entry_claims: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
+    let extra_content_claims: [u64; 2] = [9u64, 10u64];
+    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(@nine_entry_claims[..], @extra_content_claims[..]) == 10u64);
 }
 
 machine test_machine_and_scalar_lowering_fail_closed_guards()
@@ -141,22 +150,16 @@ machine test_machine_and_scalar_lowering_fail_closed_guards()
     ) == |machine_and_scalar_lowering|::TERMINATOR_OK);
 
     // 3. Unsorted or duplicate dense ID table fails closed to ENTRY_NOT_FOUND.
-    let empty_entry: |machine_and_scalar_lowering|::DenseIdEntry = |machine_and_scalar_lowering|::DenseIdEntry { identifier: 0u64, payload: 0u64 };
-    let unsorted_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 8] = [
+    let unsorted_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 3] = [
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 1u64, payload: 10u64 },
         |machine_and_scalar_lowering|::DenseIdEntry { identifier: 3u64, payload: 30u64 },
-        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 20u64 },
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry,
-        empty_entry
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 20u64 }
     ];
-    assert_true(!|machine_and_scalar_lowering|::is_strictly_sorted_dense_table(unsorted_entries, 3u64));
-    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(unsorted_entries, 3u64, 1u64) == |machine_and_scalar_lowering|::ENTRY_NOT_FOUND);
+    assert_true(!|machine_and_scalar_lowering|::is_strictly_sorted_dense_table(@unsorted_entries[..]));
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(@unsorted_entries[..], 1u64) == |machine_and_scalar_lowering|::ENTRY_NOT_FOUND);
 
     // 4. Duplicate claims within entry_claims or content_claims are deduplicated accurately.
-    let dup_entry: [u64; 8] = [10u64, 10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let dup_content: [u64; 8] = [30u64, 30u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(dup_entry, 3u64, dup_content, 3u64) == 3u64);
+    let dup_entry: [u64; 3] = [10u64, 10u64, 20u64];
+    let dup_content: [u64; 3] = [30u64, 30u64, 10u64];
+    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(@dup_entry[..], @dup_content[..]) == 3u64);
 }
