@@ -523,6 +523,32 @@ public machine test_unused_domain_checks_closed_indices_at_the_parameter_width()
     };
 }
 
+public machine test_domain_index_checks_only_the_folded_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let fits: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<256 - 1>; machine main() {}";
+    let above: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<255 + 1>; machine main() {}";
+    let below: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<1 - 2>; machine main() {}";
+    require_ok(|envelope|::parse_through_prepare_text(fits, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    overflow(above, @mutable workspace);
+    overflow(below, @mutable workspace);
+
+    machine overflow(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage04Workspace
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_through_prepare_text(source, workspace) {
+            |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } ->
+                require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW && refusal.related_symbol != 0),
+            _ -> require_ok(false)
+        };
+    }
+}
+
 public machine test_indexed_domain_keeps_an_uninstantiated_parameter_symbolic()
     satisfies ResolvePipelineTests::run
     crashes? Trap
