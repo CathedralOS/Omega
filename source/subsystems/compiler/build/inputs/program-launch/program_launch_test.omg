@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -291,4 +290,67 @@ machine test_sorted_launch_grants_and_fixture_upsert()
     let u2: |pl|::TableMutation = |pl|::upsert_fixture_file(@mutable fix_rows[..], fix_count, @mutable fix_pool[..], fix_used, @f_path[..], 2u64, 42u64);
     assert_true(u2.status == |pl|::LAUNCH_OK && u2.new_count == 1u64 && u2.new_pool_used == 5u64);
     assert_true(fix_rows[0u64].digest_tag == 2u64 && fix_rows[0u64].timeout_ms == 42u64);
+}
+
+machine test_program_launch_fail_closed_tables_and_atomic_remap()
+    satisfies BuildProgramLaunchTests::run
+    crashes? Trap
+{
+    // 1. Unsorted grant table is rejected by insert_launch_grant, upsert_fixture_file, and same_launch_grants.
+    mutable pool: [u8; 16] = [
+        47u8,
+        98u8,
+        47u8,
+        120u8, // "/b/x" [0..4]
+        47u8,
+        97u8,
+        47u8,
+        120u8, // "/a/x" [4..8]
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable unsorted_rows: [|pl|::LaunchGrantRow; 4];
+    unsorted_rows[0u64] = |pl|::LaunchGrantRow {
+        path_start: 0u64,
+        path_end: 4u64,
+        digest_tag: 1u64,
+        timeout_ms: 10u64
+    };
+    unsorted_rows[1u64] = |pl|::LaunchGrantRow {
+        path_start: 4u64,
+        path_end: 8u64,
+        digest_tag: 2u64,
+        timeout_ms: 20u64
+    };
+    let path_c: [u8; 4] = [47u8, 99u8, 47u8, 120u8];
+    let bad_ins: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable unsorted_rows[..], 2u64, @mutable pool[..], 8u64, @path_c[..], 3u64, 30u64);
+    assert_true(bad_ins.status == |pl|::LAUNCH_ERR_INVALID_TABLE && bad_ins.new_count == 2u64 && bad_ins.new_pool_used == 8u64);
+    let bad_up: |pl|::TableMutation = |pl|::upsert_fixture_file(@mutable unsorted_rows[..], 2u64, @mutable pool[..], 8u64, @path_c[..], 3u64, 30u64);
+    assert_true(bad_up.status == |pl|::LAUNCH_ERR_INVALID_TABLE && bad_up.new_count == 2u64 && bad_up.new_pool_used == 8u64);
+    assert_true(!|pl|::same_launch_grants(@unsorted_rows[..], 2u64, @pool[..], @unsorted_rows[..], 2u64, @pool[..]));
+
+    // 2. Grant row pointing past pool_used fails closed without mutating table.
+    mutable oob_rows: [|pl|::LaunchGrantRow; 2];
+    oob_rows[0u64] = |pl|::LaunchGrantRow {
+        path_start: 0u64,
+        path_end: 12u64,
+        digest_tag: 1u64,
+        timeout_ms: 10u64
+    };
+    let oob_ins: |pl|::TableMutation = |pl|::insert_launch_grant(@mutable oob_rows[..], 1u64, @mutable pool[..], 8u64, @path_c[..], 3u64, 30u64);
+    assert_true(oob_ins.status == |pl|::LAUNCH_ERR_INVALID_TABLE && oob_ins.new_count == 1u64 && oob_ins.new_pool_used == 8u64);
+
+    // 3. Failed remap with invalid rule leaves output untouched and returns out_len == 0.
+    mutable out: [u8; 16];
+    out[0u64] = 0x5au8;
+    let bad_pool: [u8; 10] = [47u8, 116u8, 47u8, 46u8, 46u8, 47u8, 111u8, 112u8, 116u8, 0u8];
+    let bad_rules: [|pl|::RemapRule; 1] = [|pl|::RemapRule { from_start: 0u64, from_end: 5u64, to_start: 5u64, to_end: 9u64 }];
+    let rem_res: |pl|::RemapResult = |pl|::remap_logical_program_path(@path_c[..], @bad_rules[..], @bad_pool[..], @mutable out[..]);
+    assert_true(!rem_res.ok && rem_res.out_len == 0u64 && out[0u64] == 0x5au8);
 }
