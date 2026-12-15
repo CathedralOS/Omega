@@ -1313,6 +1313,7 @@ public machine error_message(
                 |assembly|::Issue::Separator -> |src|::append_bytes(out, 0, "multiple asm instructions must be separated by `;`"),
                 |assembly|::Issue::DuplicateClobbers -> |src|::append_bytes(out, 0, "an asm block may declare `clobbers` only once"),
                 |assembly|::Issue::EmptyClobbers -> |src|::append_bytes(out, 0, "an empty asm clobber contract must be explicit: spell `clobbers none`"),
+                |assembly|::Issue::DuplicateRegisters -> |src|::append_bytes(out, 0, "an asm machine may declare `registers` only once"),
                 |assembly|::Issue::Registers ->
                     |src|::append_bytes(out, 0, "assembly `registers` initialization is only permitted on an independently entered `asm machine`"),
                 |assembly|::Issue::MachineClause -> expected_token(source, error, out),
