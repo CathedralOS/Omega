@@ -502,3 +502,38 @@ public machine test_ranking_arguments_and_bounds_reach_template_validation()
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
     check(typed.ranking_expression_custody[slot].subjects.count == 0);
 }
+
+public machine test_specialization_uses_checked_termination_and_closed_names()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine run() -> bool { identity::<bool>(true) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool { identity::<bool>(false) }";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let identity: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "identity"), |side|::NS_VALUE);
+    check(identity > 0 && (identity as u64) <= symbols.checked_termination_kind.length);
+    let slot: u64 = (identity - 1) as u64;
+    check(|side|::without_checked_termination(@symbols, identity));
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    check(prepared.metrics.generic_specs_count == 3 && prepared.specs.type_args_count == 2);
+    check(symbols.static_syms[0] != symbols.static_syms[1] && symbols.static_syms[0] == symbols.static_syms[2]);
+    check(prepared.specs.type_args[0] == symbols.static_syms[0] && prepared.specs.type_args[1] == symbols.static_syms[1]);
+
+    // A checked Terminates result belongs to the original body only.
+    let fresh: u8 = symbols.checked_termination_kind[slot];
+    symbols.checked_termination_kind[slot] = |side|::CHECKED_TERMINATES;
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(prepared.refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == identity);
+    symbols.checked_termination_kind[slot] = fresh;
+    symbols.static_syms[0] = identity;
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
