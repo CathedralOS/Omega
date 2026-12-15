@@ -432,7 +432,7 @@ machine node_preserves_exact(
 ) -> bool {
     match preserves_exact.length == 0u64 {
         true -> true,
-        _ -> n_idx >= preserves_exact.length || preserves_exact[n_idx]
+        _ -> n_idx < preserves_exact.length && preserves_exact[n_idx]
     }
 }
 
@@ -471,9 +471,10 @@ machine solve_class_nodes(
                             };
                             let cand: ClassCost = with_exact_penalty(raw_cand, penalty);
                             let next_best: ClassCost = pick_best(cand, best);
-                            // External leaf global-optimum early exit (0 bytes, 0 cycles, 0 tput, 1 reg, 0 exact penalty, tie_rank 0).
-                            let is_global_opt: bool = next_best.subtree_bytes == 0u64 && next_best.total_cost == 0u32 && next_best.cycle_cost == 0u32
-                                && next_best.throughput_q4 == 0u32 && next_best.regs_needed == 1u16 && next_best.exact_penalty == 0u8 && next_best.tie_rank == 0u8;
+                            // External leaf global-optimum early exit (0 bytes, 0 literal reads, 0 cycles, 0 tput, 1 reg, 0 exact penalty, tie_rank 0).
+                            let is_global_opt: bool = next_best.subtree_bytes == 0u64 && next_best.literal_reads == 0u8 && next_best.total_cost == 0u32
+                                && next_best.cycle_cost == 0u32 && next_best.throughput_q4 == 0u32 && next_best.regs_needed == 1u16 && next_best.exact_penalty == 0u8
+                                && next_best.tie_rank == 0u8;
                             transition is_global_opt {
                                 true -> next_best,
                                 _ ->
@@ -714,6 +715,34 @@ machine push_frame(
     }
 }
 
+machine push_two_ordered(
+    c0: u32,
+    c1: u32,
+    prc: u8,
+    costs: @[ClassCost],
+    stack: @mutable [StackFrame],
+    sp: u64
+) -> u64 {
+    transition c0 == c1 {
+        true -> push_frame(stack, sp, c0, false),
+        _ -> {
+            let r0: u16 = child_reg_need(costs, c0, prc);
+            let r1: u16 = child_reg_need(costs, c1, prc);
+            // LIFO: push lighter first, heavier second (so heavier pops first).
+            transition r0 >= r1 {
+                true -> {
+                    let sp1: u64 = push_frame(stack, sp, c1, false);
+                    push_frame(stack, sp1, c0, false)
+                },
+                _ -> {
+                    let sp1: u64 = push_frame(stack, sp, c0, false);
+                    push_frame(stack, sp1, c1, false)
+                }
+            }
+        }
+    }
+}
+
 // Push children onto LIFO stack in ASCENDING order of regs_needed so heaviest pops & executes FIRST!
 machine push_ordered_children(
     node: ENodeRecord,
@@ -729,31 +758,63 @@ machine push_ordered_children(
                 true -> push_frame(stack, sp, node.c0, false),
                 _ -> {
                     transition node.arity == 2u8 {
-                        true -> {
+                        true -> push_two_ordered(node.c0, node.c1, prc, costs, stack, sp),
+                        _ -> {
+                            // 3-ary: deduplicate and sort by descending regs_needed (stable on ties).
                             transition node.c0 == node.c1 {
-                                true -> push_frame(stack, sp, node.c0, false),
+                                true -> push_two_ordered(node.c0, node.c2, prc, costs, stack, sp),
                                 _ -> {
-                                    let r0: u16 = child_reg_need(costs, node.c0, prc);
-                                    let r1: u16 = child_reg_need(costs, node.c1, prc);
-                                    // LIFO: push lighter first, heavier second (so heavier pops first).
-                                    transition r0 >= r1 {
-                                        true -> {
-                                            let sp1: u64 = push_frame(stack, sp, node.c1, false);
-                                            push_frame(stack, sp1, node.c0, false)
-                                        },
+                                    transition node.c2 == node.c0 || node.c2 == node.c1 {
+                                        true -> push_two_ordered(node.c0, node.c1, prc, costs, stack, sp),
                                         _ -> {
-                                            let sp1: u64 = push_frame(stack, sp, node.c0, false);
-                                            push_frame(stack, sp1, node.c1, false)
+                                            let r0: u16 = child_reg_need(costs, node.c0, prc);
+                                            let r1: u16 = child_reg_need(costs, node.c1, prc);
+                                            let r2: u16 = child_reg_need(costs, node.c2, prc);
+                                            // Stable insertion sort for 3 elements (descending: hi >= mid >= lo).
+                                            let a_id: u32 = match r1 > r0 {
+                                                true -> node.c1,
+                                                _ -> node.c0
+                                            };
+                                            let a_r: u16 = match r1 > r0 {
+                                                true -> r1,
+                                                _ -> r0
+                                            };
+                                            let b_id: u32 = match r1 > r0 {
+                                                true -> node.c0,
+                                                _ -> node.c1
+                                            };
+                                            let b_r: u16 = match r1 > r0 {
+                                                true -> r0,
+                                                _ -> r1
+                                            };
+                                            let hi_id: u32 = match r2 > a_r {
+                                                true -> node.c2,
+                                                _ -> a_id
+                                            };
+                                            let mid_id: u32 = match r2 > a_r {
+                                                true -> a_id,
+                                                _ ->
+                                                    match r2 > b_r {
+                                                        true -> node.c2,
+                                                        _ -> b_id
+                                                    }
+                                            };
+                                            let lo_id: u32 = match r2 > a_r {
+                                                true -> b_id,
+                                                _ ->
+                                                    match r2 > b_r {
+                                                        true -> b_id,
+                                                        _ -> node.c2
+                                                    }
+                                            };
+                                            // Push lo, then mid, then hi so hi pops & executes first.
+                                            let sp1: u64 = push_frame(stack, sp, lo_id, false);
+                                            let sp2: u64 = push_frame(stack, sp1, mid_id, false);
+                                            push_frame(stack, sp2, hi_id, false)
                                         }
                                     }
                                 }
                             }
-                        },
-                        _ -> {
-                            // 3-ary: push unique children
-                            let sp1: u64 = push_frame(stack, sp, node.c2, false);
-                            let sp2: u64 = push_frame(stack, sp1, node.c1, false);
-                            push_frame(stack, sp2, node.c0, false)
                         }
                     }
                 }

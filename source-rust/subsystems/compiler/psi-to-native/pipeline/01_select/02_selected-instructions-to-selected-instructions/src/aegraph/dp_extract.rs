@@ -916,6 +916,7 @@ impl DpExtraction {
                 if best.is_none_or(|(prior, _)| key < prior) {
                     best = Some((key, candidate));
                     if subtree_bytes == 0
+                        && literal_reads == 0
                         && total_cost == 0
                         && cycle_cost == 0
                         && throughput_q4 == 0
@@ -948,8 +949,17 @@ impl DpExtraction {
         if roots.is_empty() {
             return Vec::new();
         }
-        let mut emitted = vec![false; eg.class_count()];
-        let mut schedule = Vec::with_capacity(eg.class_count());
+        let class_count = eg.class_count();
+        let mut schedule = Vec::with_capacity(class_count);
+        if class_count <= 64 {
+            let mut emitted_mask = 0u64;
+            for &root in roots {
+                let canon = eg.find_const(root);
+                self.emit_recursive_small(eg, canon, &mut emitted_mask, &mut schedule);
+            }
+            return schedule;
+        }
+        let mut emitted = vec![false; class_count];
         for &root in roots {
             let canon = eg.find_const(root);
             self.emit_recursive(eg, canon, &mut emitted, &mut schedule);
@@ -957,23 +967,8 @@ impl DpExtraction {
         schedule
     }
 
-    fn emit_recursive(
-        &self,
-        eg: &AeGraph,
-        class: EClassId,
-        emitted: &mut [bool],
-        schedule: &mut Vec<EClassId>,
-    ) {
-        let root = eg.find_const(class);
-        if emitted[root.0 as usize] {
-            return;
-        }
-        let Some(cost) = self.costs[root.0 as usize] else {
-            return;
-        };
-        let node = eg.node(cost.best_node);
+    fn ordered_children(&self, eg: &AeGraph, node: ENode) -> ([(EClassId, u16); 3], usize) {
         let (raw_children, arity) = node.children();
-
         // Sort children by descending `regs_needed` in the parent's register
         // file class (Sethi-Ullman order) so the heavier subexpression executes
         // first with minimal live siblings.
@@ -999,6 +994,47 @@ impl DpExtraction {
                 j -= 1;
             }
         }
+        (ordered, count)
+    }
+
+    fn emit_recursive_small(
+        &self,
+        eg: &AeGraph,
+        class: EClassId,
+        emitted_mask: &mut u64,
+        schedule: &mut Vec<EClassId>,
+    ) {
+        let root = eg.find_const(class);
+        let bit = 1u64 << root.0;
+        if (*emitted_mask & bit) != 0 {
+            return;
+        }
+        let Some(cost) = self.costs[root.0 as usize] else {
+            return;
+        };
+        let (ordered, count) = self.ordered_children(eg, eg.node(cost.best_node));
+        for &(child, _) in &ordered[..count] {
+            self.emit_recursive_small(eg, child, emitted_mask, schedule);
+        }
+        *emitted_mask |= bit;
+        schedule.push(root);
+    }
+
+    fn emit_recursive(
+        &self,
+        eg: &AeGraph,
+        class: EClassId,
+        emitted: &mut [bool],
+        schedule: &mut Vec<EClassId>,
+    ) {
+        let root = eg.find_const(class);
+        if emitted[root.0 as usize] {
+            return;
+        }
+        let Some(cost) = self.costs[root.0 as usize] else {
+            return;
+        };
+        let (ordered, count) = self.ordered_children(eg, eg.node(cost.best_node));
         for &(child, _) in &ordered[..count] {
             self.emit_recursive(eg, child, emitted, schedule);
         }
