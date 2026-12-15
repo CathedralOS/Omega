@@ -576,6 +576,29 @@ machine matches_entry(
     }
 }
 
+// Admission alone cannot justify replacing an exact shift with a scalar leaf.
+machine proved_shifts(
+    program: @|lowered_ir|::LoweredProgram,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    slot: u64
+) -> bool
+    requires slot <= |lowered_ir|::MAX_LOWERED_INSTS
+    terminates by |lowered_ir|::MAX_LOWERED_INSTS - slot
+{
+    transition {
+        slot == program.inst_count as u64 -> true,
+        slot >= |lowered_ir|::MAX_LOWERED_INSTS -> false,
+        _ -> {
+            let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
+            let shift: bool = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
+            transition {
+                shift && instruction.imm_u64 == 0 && (slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot]) -> false,
+                _ -> proved_shifts(program, verdict, slot + 1)
+            }
+        }
+    }
+}
+
 machine map_scalar_op_kind(
     opcode: u8,
     immediate: u64,
@@ -609,10 +632,10 @@ machine map_scalar_op_kind(
         opcode == |lowered_ir|::OP_BIT_OR -> |scalar_body|::INTEGER_BITWISE_OR,
         opcode == |lowered_ir|::OP_BIT_XOR -> |scalar_body|::INTEGER_BITWISE_XOR,
         opcode == |lowered_ir|::OP_BIT_NOT -> |scalar_body|::INTEGER_BITWISE_NOT,
-        // Exact shifts carry proof obligations. Only the wrapping suffix
-        // can use these ordinary scalar leaves.
-        opcode == |lowered_ir|::OP_SHL && immediate == 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
-        opcode == |lowered_ir|::OP_SHR && immediate == 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT,
+        // After checking the exact count and result, the ordinary shift
+        // leaf cannot reduce an out-of-range count or discard significant bits.
+        opcode == |lowered_ir|::OP_SHL && immediate <= 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
+        opcode == |lowered_ir|::OP_SHR && immediate <= 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT,
         opcode == |lowered_ir|::OP_LOG_NOT -> |scalar_body|::BOOLEAN_NOT,
         opcode == |lowered_ir|::OP_EQ && operand_is_boolean -> |scalar_body|::BOOLEAN_EQUAL,
         opcode == |lowered_ir|::OP_EQ -> |scalar_body|::INTEGER_EQUAL,
@@ -799,7 +822,11 @@ public machine publish_for_entry(
                                             let entry_id: u64 = select_entry(resolved, program, entry_name);
                                             let translate_error: u8 = match entry_id == 0 {
                                                 true -> CANONICAL_PUB_INVALID_ENTRY,
-                                                false -> translate_machines(resolved, typed, program, custody, 0u64, machine_count, workspace)
+                                                false ->
+                                                    match proved_shifts(program, verdict, 0) {
+                                                        true -> translate_machines(resolved, typed, program, custody, 0u64, machine_count, workspace),
+                                                        false -> CANONICAL_PUB_UNSUPPORTED_OP
+                                                    }
                                             };
                                             transition translate_error != CANONICAL_PUB_OK {
                                                 true -> failed_custody_result(translate_error, 0u64, 0u64),
