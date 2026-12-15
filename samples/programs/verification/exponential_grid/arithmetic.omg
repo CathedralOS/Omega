@@ -84,6 +84,8 @@ public machine validates(
     }
 }
 
+// The divisor plus 512 times the rows left stays at 17 times 512.
+// Widen before adding even an arbitrary u64 remainder to a product.
 machine audit(
     rows: @[Row; 16],
     answer: u64,
@@ -95,7 +97,7 @@ machine audit(
     upper_sum: u64,
     divisor: u64
 ) -> bool
-    requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, divisor > 0, divisor <= 8192
+    requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, embed(divisor) + embed(remaining) * 512 == 8704, divisor > 0, divisor <= 8192
     terminates by remaining
 {
     let row: @Row = @rows[16 - remaining];
@@ -104,8 +106,8 @@ machine audit(
     transition {
         low > 2000000000000000 -> false,
         high > 2000000000000000 -> false,
-        low * divisor > previous_low * index -> false,
-        previous_high * index > high * divisor -> false,
+        (previous_low as u128) * (index as u128) != (low as u128) * (divisor as u128) + (row.discarded as u128) -> false,
+        (high as u128) * (divisor as u128) != (previous_high as u128) * (index as u128) + (row.added as u128) -> false,
         lower_sum + low > 100000000000000000 -> false,
         upper_sum + high > 100000000000000000 -> false,
         _ -> step(rows, answer, index, remaining, previous_low, previous_high, lower_sum, upper_sum, divisor, low, high, row.discarded, row.added)
@@ -125,13 +127,11 @@ machine audit(
         discarded: u64,
         added: u64
     ) -> bool
-        requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor, lower_sum + low <= 100000000000000000, upper_sum + high <= 100000000000000000
+        requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, embed(divisor) + embed(remaining) * 512 == 8704, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, |equations|::LowerStep(embed(previous_low) as |nat|::Nat, embed(index) as |nat|::Nat, embed(low) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(discarded) as |nat|::Nat), |equations|::UpperStep(embed(previous_high) as |nat|::Nat, embed(index) as |nat|::Nat, embed(high) as |nat|::Nat, embed(divisor) as |nat|::Nat, embed(added) as |nat|::Nat), lower_sum + low <= 100000000000000000, upper_sum + high <= 100000000000000000
     {
-        let pair: Remainders = remainders(previous_low, previous_high, index, divisor, low, high);
-        let matches: bool = discarded == pair.discarded && added == pair.added;
+        let pair: Remainders = Remainders { discarded: discarded, added: added };
         let next: Sums = advance(previous_low, previous_high, index, divisor, low, high, pair, lower_sum, upper_sum);
         transition {
-            !matches -> false,
             remaining == 1 -> check_range(next.lower as u128, (next.upper + high) as u128, answer as u128),
             divisor > 7680 -> false,
             _ -> audit(rows, answer, index, remaining - 1, low, high, next.lower, next.upper, divisor + 512)
