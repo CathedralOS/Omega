@@ -79,7 +79,7 @@ public machine publish_function_body_pipeline(
     sealed_by_binder: bool,
     sealed_by_encoder: bool,
     header: |resolve_views|::BaselineHeaderInput,
-    per_function_rows: [u64; 8],
+    per_function_rows: @[u64],
     publish_request: |resolve_views|::BodyPublishRequest,
     row_kind: u8,
     image_fixup_row_len: u64,
@@ -100,7 +100,6 @@ public machine publish_function_body_pipeline(
     residence_profile: u64,
     object_target: u64
 ) -> BodyPublicationPipelineResult
-    requires header.function_count <= 8u64
     requires selected_roster.length == layout_roster.length && selected_roster.length == protocol_roster.length
 {
     let bound_route: |resolve_views|::SealedRouteResult = |resolve_views|::route_bound_form(form_kind, sealed_by_binder);
