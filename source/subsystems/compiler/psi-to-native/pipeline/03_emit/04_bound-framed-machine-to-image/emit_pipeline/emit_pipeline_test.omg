@@ -1527,3 +1527,47 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     }
 }
 
+public machine test_parameter_move_precedes_first_branch_target(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.functions[0].parameter_count = 1u64;
+    bufs.bound.functions[0].parameter_move_mask = 1u8;
+    bufs.bound.functions[0].callee_saved_mask = 8u32;
+    bufs.bound.functions[0].callee_saved_count = 1u64;
+    bufs.bound.functions[0].frame_size_bytes = 16u64;
+    bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u16 };
+    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let start: u64 = bufs.workspace.block_offsets[0];
+    require_ok(image.admitted && start >= 3u64 && start <= 4096u64);
+    require_ok(bufs.workspace.text_bytes[start - 3u64] == 72u8 && bufs.workspace.text_bytes[start - 2u64] == 137u8 && bufs.workspace.text_bytes[start - 1u64] == 251u8);
+    bufs.bound.functions[0].callee_saved_mask = 0u32;
+    let invalid: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!invalid.admitted);
+    bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    bufs.bound.functions[0].callee_saved_mask = 524288u32;
+    bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 0u8, destination: 19u8, spill_slot: 0u16 };
+    let arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let first: u64 = bufs.workspace.block_offsets[0];
+    require_ok(arm.admitted && first >= 4u64 && first <= 4096u64);
+    require_ok(bufs.workspace.text_bytes[first - 4u64] == 243u8 && bufs.workspace.text_bytes[first - 3u64] == 3u8 && bufs.workspace.text_bytes[first - 2u64] == 0u8
+        && bufs.workspace.text_bytes[first - 1u64] == 170u8);
+}

@@ -1,0 +1,45 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/time_host.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "bench_runtime_scalar_allocation" };
+    let allowed: [BoundaryServiceReference; 4] = [
+        Build::service::<|proc_auth|::ProcessArguments>(builder),
+        Build::service::<|proc_auth|::StandardOutput>(builder),
+        Build::service::<|proc_exit|::ProcessExit>(builder),
+        Build::service::<|time_host|::TimeHost>(builder)
+    ];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @allowed[..]);
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../harness" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/psi-to-native/representations/selected-instructions" })
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../source/subsystems/compiler/psi-to-native/representations/bound-framed-machine" })
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../../source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline"
+        })
+    );
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../../source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame-protocol"
+        })
+    );
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+}

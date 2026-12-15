@@ -1,0 +1,210 @@
+use {bench_runtime_harness}/harness.omg;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+use {native_stage03_frame_protocol}/frame_protocol.omg as frame;
+use {allocate_native_pipeline}/allocate_pipeline.omg as allocator;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/arguments.omg;
+use {system}/console.omg;
+use {system}/time.omg;
+use {system}/time_host.omg;
+
+// Identical input on every host. Both arms read the entry value and
+// finish with an edge copy to the same virtual register at the join.
+machine seed(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    arch: u8
+) {
+    program.admitted = true;
+    program.target_arch = arch;
+    program.entry_machine_id = 1u64;
+    program.function_count = 1u64;
+    program.block_count = 4u64;
+    program.instruction_count = 32u64;
+    program.vreg_count = 32u64;
+    program.functions[0] = |selected|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 1u64,
+        blocks_len: 4u64,
+        ..
+    };
+    program.blocks[0] = |selected|::SelectedBlockEntry { block_id: 1u64, .. };
+    program.blocks[1] = |selected|::SelectedBlockEntry { block_id: 2u64, instructions_len: 16u64, .. };
+    program.blocks[2] = |selected|::SelectedBlockEntry {
+        block_id: 3u64,
+        instructions_start: 16u64,
+        instructions_len: 16u64,
+        ..
+    };
+    program.blocks[3] = |selected|::SelectedBlockEntry { block_id: 4u64, instructions_start: 32u64, .. };
+    program.terminators[0] = |selected|::SelectedTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 1u64,
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    program.terminators[1] = |selected|::SelectedTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_JUMP,
+        taken_target_block: 4u64,
+        ..
+    };
+    program.terminators[2] = program.terminators[1];
+    program.terminators[3] = |selected|::SelectedTerminatorEntry {
+        terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 32u64,
+        ..
+    };
+    fill(program, 0u64, 1u64)
+
+    machine fill(
+        target: @mutable |selected|::SelectedInstructionProgram,
+        index: u64,
+        source: u64
+    )
+        requires index <= 32u64
+        terminates by 32u64 - index
+    {
+        transition index < 32u64 {
+            false -> {},
+            true -> {
+                let edge: bool = index == 15u64 || index == 31u64;
+                let destination: u64 = match {
+                    edge -> 32u64,
+                    index < 15u64 -> index + 2u64,
+                    _ -> index + 1u64
+                };
+                target.instructions[index] = |selected|::SelectedInstructionEntry {
+                    opcode: match edge {
+                        true -> |selected|::SEL_OP_COPY_I64,
+                        false -> |selected|::SEL_OP_ADD_RI
+                    },
+                    register_class: |selected|::SEL_REG_CLASS_GPR64,
+                    source_left_vreg: source,
+                    destination_vreg: destination,
+                    immediate_value: match edge {
+                        true -> 0u64,
+                        false -> index + 1u64
+                    },
+                    ..
+                };
+                fill(
+                    target,
+                    index + 1u64,
+                    match edge {
+                        true -> 1u64,
+                        false -> destination
+                    }
+                )
+            }
+        }
+    }
+}
+
+machine valid_output(
+    output: @|bound|::BoundFramedMachineProgram,
+    index: u64
+) -> bool
+    requires index <= 32u64
+    terminates by 32u64 - index
+{
+    transition index < 32u64 {
+        false ->
+            output.admitted && output.instruction_count == 32u64 && output.spilled_vreg_count == 0u64 && output.instructions[15].destination_preg == output.terminators[3].condition_preg
+                && output.instructions[31].destination_preg == output.terminators[3].condition_preg,
+        true -> {
+            let source: u8 = match index == 0u64 || index == 16u64 {
+                true -> output.terminators[0].condition_preg,
+                false -> output.instructions[index - 1u64].destination_preg
+            };
+            transition source != |bound|::PHYS_REG_NONE && output.instructions[index].source_left_preg == source && output.instructions[index].destination_preg != |bound|::PHYS_REG_NONE {
+                false -> false,
+                true -> valid_output(output, index + 1u64)
+            }
+        }
+    }
+}
+
+machine repeat_allocation(
+    input: @|selected|::SelectedInstructionProgram,
+    output: @mutable |bound|::BoundFramedMachineProgram,
+    abi: u8,
+    remaining: u64,
+    checksum: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> checksum,
+        true -> {
+            let status: u32 = |allocator|::allocate_selected_instructions(input, abi, output);
+            transition status == |bound|::ALLOC_OK && output.admitted {
+                false -> 0u64,
+                true -> {
+                    let next_checksum: u64 = checksum *% 16777619u64 +% (output.terminators[3].condition_preg as u64) +% output.allocated_vreg_count;
+                    repeat_allocation(input, output, abi, remaining - 1u64, next_checksum)
+                }
+            }
+        }
+    }
+}
+
+public machine main()
+    blocks?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    terminates?
+{
+    mutable raw: [u8; 4096];
+    let length: u64 = |arguments|::CommandLine::read_command_line(@mutable raw);
+    mutable args: |harness|::ArgList;
+    |harness|::tokenize_cmdline(@raw[0..length], @mutable args);
+    let iterations: |harness|::ParsedU64 = |harness|::parse_arg_u64(@args, 1, 0);
+    let profile: |harness|::ParsedU64 = |harness|::parse_arg_u64(@args, 2, 1);
+    let abi: u8 = match profile.value {
+        1u64 -> |frame|::ABI_SYSV_AMD64,
+        2u64 -> |frame|::ABI_MICROSOFT_X64,
+        3u64 -> |frame|::ABI_AAPCS64,
+        4u64 -> |frame|::ABI_DARWIN_AAPCS64,
+        _ -> 0u8
+    };
+    transition iterations.ok && iterations.value <= 1000000u64 && profile.ok && abi != 0u8 && args.count <= 3u64 {
+        false -> |proc_exit|::ProcessExit::exit_process(2),
+        true -> {
+            mutable input: |selected|::SelectedInstructionProgram;
+            mutable output: |bound|::BoundFramedMachineProgram;
+            seed(
+                @mutable input,
+                match profile.value <= 2u64 {
+                    true -> |selected|::SEL_ARCH_X86_64,
+                    false -> |selected|::SEL_ARCH_AARCH64
+                }
+            );
+            let warmup: u64 = repeat_allocation(@input, @mutable output, abi, 1u64, 1u64);
+            transition {
+                warmup == 0u64 || !valid_output(@output, 0u64) -> |proc_exit|::ProcessExit::exit_process(3),
+                iterations.value == 0u64 -> {
+                    |console|::Console::write_line("verified");
+                    |proc_exit|::ProcessExit::exit_process(0);
+                },
+                _ -> {
+                    let start: |time|::Instant = |time|::instant_now();
+                    let checksum: u64 = repeat_allocation(@input, @mutable output, abi, iterations.value, 1u64);
+                    let duration: |time|::Duration = |time|::elapsed_since(start);
+                    transition checksum != 0u64 && valid_output(@output, 0u64) {
+                        false -> |proc_exit|::ProcessExit::exit_process(4),
+                        true -> {
+                            mutable line: |harness|::TextBuf;
+                            |harness|::format_result_line(@mutable line, "scalar_allocation", iterations.value, iterations.value, "functions", checksum);
+                            |console|::Console::write(@line.bytes[0..line.len]);
+                            |harness|::format_timing_line(@mutable line, |harness|::duration_to_ns(duration.seconds, duration.subsecond_nanoseconds));
+                            |console|::Console::write(@line.bytes[0..line.len]);
+                            |proc_exit|::ProcessExit::exit_process(0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
