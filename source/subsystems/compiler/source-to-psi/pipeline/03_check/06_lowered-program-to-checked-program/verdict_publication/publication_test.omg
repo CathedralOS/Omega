@@ -173,6 +173,17 @@ public machine test_accept_compilation_judgment_witness_vs_root_and_defects()
     // Out-of-bounds or wrapping witness range fails closed as a defect.
     let d_bad_witness_range: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@all_ok[..], 2u64, 5u64, @mutable failing_w[..]);
     assert_true(!d_bad_witness_range.accepted && d_bad_witness_range.defect_count == 1u64);
+
+    // Unrecognized verdict kind fails closed and counts as a compiler defect.
+    let unknown_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
+        kind: 99u64,
+        definite_failure_count: 0u64,
+        incomplete_failure_count: 0u64,
+        unproved_law_count: 0u64
+    };
+    let unknown_verdicts: [|vp|::RouteVerdictSummary; 2] = [ok_v, unknown_v];
+    let d_unknown: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@unknown_verdicts[..], 2u64, 0u64, @mutable failing_w[..]);
+    assert_true(!d_unknown.accepted && d_unknown.defect_count == 1u64 && d_unknown.total_diagnostics == 1u64);
 }
 
 public machine test_goal_form_provision_and_optimization_recheck_classification()
@@ -226,6 +237,9 @@ public machine test_uniform_block_arg_lattice_and_flat_dom_children_csr()
     assert_true(after_diff.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
     let after_missing: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(after_one, false, 0u64);
     assert_true(after_missing.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+    let invalid_slot: |vp|::UniformArgSlot = |vp|::UniformArgSlot { state: 99u8, value_id: 42u64 };
+    let after_invalid: |vp|::UniformArgSlot = |vp|::merge_uniform_arg_slot(invalid_slot, true, 42u64);
+    assert_true(after_invalid.state == |vp|::UNIFORM_ARG_NON_UNIFORM);
 
     // Dominator tree: block 0 dominates 1 and 2; block 1 dominates 3.
     let parent_slots: [u64; 3] = [0u64, 0u64, 1u64];
@@ -333,6 +347,35 @@ public machine test_dead_scalar_and_loop_param_source_worklists()
     assert_true(param_slots[2u64].state == |vp|::UNIFORM_ARG_SINGLE && param_slots[2u64].value_id == 10u64);
     assert_true(param_slots[3u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
     assert_true(param_slots[4u64].state == |vp|::UNIFORM_ARG_NON_UNIFORM);
+
+    // Malformed CSR range and out-of-bounds dependency targets must fail closed (non-zero).
+    let bad_offsets: [u32; 3] = [0u32, 9u32, 9u32];
+    let ok_targets: [u32; 1] = [1u32];
+    mutable bad_slots: [|vp|::UniformArgSlot; 2] = [
+        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_SINGLE, value_id: 10u64 },
+        |vp|::UniformArgSlot { state: |vp|::UNIFORM_ARG_UNSEEN, value_id: 0u64 }
+    ];
+    mutable bad_in_w: [bool; 2] = [false, false];
+    mutable bad_w: [u32; 2] = [0u32, 0u32];
+    assert_true(|vp|::solve_loop_param_sources_worklist(
+        2u64,
+        @bad_offsets[..],
+        @ok_targets[..],
+        @mutable bad_slots[..],
+        @mutable bad_in_w[..],
+        @mutable bad_w[..]
+    ) != 0u64);
+
+    let oob_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let oob_targets: [u32; 1] = [7u32];
+    assert_true(|vp|::solve_loop_param_sources_worklist(
+        2u64,
+        @oob_offsets[..],
+        @oob_targets[..],
+        @mutable bad_slots[..],
+        @mutable bad_in_w[..],
+        @mutable bad_w[..]
+    ) != 0u64);
 }
 
 machine fill_spanned_diagnostics_step(

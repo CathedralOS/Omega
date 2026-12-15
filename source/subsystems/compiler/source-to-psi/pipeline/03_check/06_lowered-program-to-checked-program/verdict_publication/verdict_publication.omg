@@ -119,7 +119,7 @@ machine verdict_is_defect(
     already_has_signature: bool
 ) -> bool {
     (v.kind == VERDICT_LAWS && already_has_signature) || (v.kind == VERDICT_REJECTED && v.definite_failure_count == 0u64) || (v.kind == VERDICT_INCOMPLETE
-        && v.incomplete_failure_count == 0u64) || (v.kind == VERDICT_UNPROVED_LAWS && v.unproved_law_count == 0u64) || v.kind == VERDICT_ELAB_DEFECT
+        && v.incomplete_failure_count == 0u64) || (v.kind == VERDICT_UNPROVED_LAWS && v.unproved_law_count == 0u64) || v.kind >= VERDICT_ELAB_DEFECT
 }
 
 // Mirrors `publication.rs::accept_compilation_judgment`.
@@ -307,7 +307,7 @@ public machine merge_uniform_arg_slot(
                     match current_slot.state == UNIFORM_ARG_UNSEEN {
                         true -> UniformArgSlot { state: UNIFORM_ARG_SINGLE, value_id: incoming_value_id },
                         false ->
-                            match current_slot.value_id == incoming_value_id {
+                            match current_slot.state == UNIFORM_ARG_SINGLE && current_slot.value_id == incoming_value_id {
                                 true -> current_slot,
                                 false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
                             }
@@ -697,13 +697,22 @@ machine join_uniform_arg_slots(
     incoming_slot: UniformArgSlot
 ) -> UniformArgSlot {
     match incoming_slot.state == UNIFORM_ARG_UNSEEN {
-        true -> current_slot,
+        true ->
+            match current_slot.state <= UNIFORM_ARG_NON_UNIFORM {
+                true -> current_slot,
+                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
+            },
         false ->
-            match incoming_slot.state == UNIFORM_ARG_NON_UNIFORM {
-                true -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 },
-                false -> merge_uniform_arg_slot(current_slot, true, incoming_slot.value_id)
+            match incoming_slot.state == UNIFORM_ARG_SINGLE {
+                true -> merge_uniform_arg_slot(current_slot, true, incoming_slot.value_id),
+                false -> UniformArgSlot { state: UNIFORM_ARG_NON_UNIFORM, value_id: 0u64 }
             }
     }
+}
+
+data ParamWorklistPush [copy] {
+    ok: bool;
+    len: u64;
 }
 
 machine seed_loop_param_worklist_step(
@@ -713,22 +722,27 @@ machine seed_loop_param_worklist_step(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32],
     worklist_length: u64
-) -> u64
+) -> ParamWorklistPush
     requires param_count <= param_slots.length
     requires param_count <= in_worklist.length
     requires param_index <= param_count
     requires worklist_length <= worklist.length
+    ensures result.len <= worklist.length
     terminates by param_count - param_index
 {
     transition param_index == param_count {
-        true -> worklist_length,
+        true -> ParamWorklistPush { ok: true, len: worklist_length },
         false ->
-            match param_slots[param_index].state != UNIFORM_ARG_UNSEEN && worklist_length < worklist.length && param_index <= 4294967295u64 {
-                true -> {
-                    in_worklist[param_index] = true;
-                    worklist[worklist_length] = param_index as u32;
-                    seed_loop_param_worklist_step(param_index + 1u64, param_count, param_slots, in_worklist, worklist, worklist_length + 1u64)
-                },
+            match param_slots[param_index].state != UNIFORM_ARG_UNSEEN {
+                true ->
+                    match worklist_length < worklist.length && param_index <= 4294967295u64 {
+                        true -> {
+                            in_worklist[param_index] = true;
+                            worklist[worklist_length] = param_index as u32;
+                            seed_loop_param_worklist_step(param_index + 1u64, param_count, param_slots, in_worklist, worklist, worklist_length + 1u64)
+                        },
+                        false -> ParamWorklistPush { ok: false, len: worklist_length }
+                    },
                 false -> {
                     in_worklist[param_index] = false;
                     seed_loop_param_worklist_step(param_index + 1u64, param_count, param_slots, in_worklist, worklist, worklist_length)
@@ -747,31 +761,21 @@ machine propagate_loop_param_deps_step(
     in_worklist: @mutable [bool],
     worklist: @mutable [u32],
     worklist_length: u64
-) -> u64
+) -> ParamWorklistPush
     requires dep_edge_end <= dep_targets.length
     requires dep_edge_index <= dep_edge_end
     requires param_count <= param_slots.length
     requires param_count <= in_worklist.length
     requires worklist_length <= worklist.length
+    ensures result.len <= worklist.length
     terminates by dep_edge_end - dep_edge_index
 {
     transition dep_edge_index == dep_edge_end {
-        true -> worklist_length,
+        true -> ParamWorklistPush { ok: true, len: worklist_length },
         false -> {
             let target_param: u64 = dep_targets[dep_edge_index] as u64;
             match target_param < param_count && target_param < param_slots.length && target_param < in_worklist.length {
-                false ->
-                    propagate_loop_param_deps_step(
-                        dep_edge_index + 1u64,
-                        dep_edge_end,
-                        param_count,
-                        source_slot,
-                        dep_targets,
-                        param_slots,
-                        in_worklist,
-                        worklist,
-                        worklist_length
-                    ),
+                false -> ParamWorklistPush { ok: false, len: worklist_length },
                 true -> {
                     let current_slot: UniformArgSlot = param_slots[target_param];
                     let next_slot: UniformArgSlot = join_uniform_arg_slots(current_slot, source_slot);
@@ -790,23 +794,8 @@ machine propagate_loop_param_deps_step(
                             ),
                         true -> {
                             param_slots[target_param] = next_slot;
-                            match !in_worklist[target_param] && worklist_length < worklist.length && target_param <= 4294967295u64 {
-                                true -> {
-                                    in_worklist[target_param] = true;
-                                    worklist[worklist_length] = target_param as u32;
-                                    propagate_loop_param_deps_step(
-                                        dep_edge_index + 1u64,
-                                        dep_edge_end,
-                                        param_count,
-                                        source_slot,
-                                        dep_targets,
-                                        param_slots,
-                                        in_worklist,
-                                        worklist,
-                                        worklist_length + 1u64
-                                    )
-                                },
-                                false ->
+                            match in_worklist[target_param] {
+                                true ->
                                     propagate_loop_param_deps_step(
                                         dep_edge_index + 1u64,
                                         dep_edge_end,
@@ -817,7 +806,26 @@ machine propagate_loop_param_deps_step(
                                         in_worklist,
                                         worklist,
                                         worklist_length
-                                    )
+                                    ),
+                                false ->
+                                    match worklist_length < worklist.length && target_param <= 4294967295u64 {
+                                        true -> {
+                                            in_worklist[target_param] = true;
+                                            worklist[worklist_length] = target_param as u32;
+                                            propagate_loop_param_deps_step(
+                                                dep_edge_index + 1u64,
+                                                dep_edge_end,
+                                                param_count,
+                                                source_slot,
+                                                dep_targets,
+                                                param_slots,
+                                                in_worklist,
+                                                worklist,
+                                                worklist_length + 1u64
+                                            )
+                                        },
+                                        false -> ParamWorklistPush { ok: false, len: worklist_length }
+                                    }
                             }
                         }
                     }
@@ -849,17 +857,17 @@ machine loop_param_sources_worklist_loop(
         false -> {
             let remaining_length: u64 = worklist_length - 1u64;
             let source_param: u64 = worklist[remaining_length] as u64;
-            match source_param < param_count && source_param + 1u64 < dep_offsets.length {
-                false ->
-                    loop_param_sources_worklist_loop(budget - 1u64, remaining_length, param_count, dep_offsets, dep_targets, param_slots, in_worklist, worklist),
+            match source_param < param_count {
+                false -> 1u64,
                 true -> {
                     in_worklist[source_param] = false;
                     let source_slot: UniformArgSlot = param_slots[source_param];
                     let dep_start: u64 = dep_offsets[source_param] as u64;
                     let dep_end: u64 = dep_offsets[source_param + 1u64] as u64;
-                    let next_length: u64 = match dep_start <= dep_end && dep_end <= dep_targets.length {
-                        true ->
-                            propagate_loop_param_deps_step(
+                    match dep_start <= dep_end && dep_end <= dep_targets.length {
+                        false -> 1u64,
+                        true -> {
+                            let pushed: ParamWorklistPush = propagate_loop_param_deps_step(
                                 dep_start,
                                 dep_end,
                                 param_count,
@@ -869,22 +877,22 @@ machine loop_param_sources_worklist_loop(
                                 in_worklist,
                                 worklist,
                                 remaining_length
-                            ),
-                        false -> remaining_length
-                    };
-                    match next_length <= worklist.length {
-                        true ->
-                            loop_param_sources_worklist_loop(
-                                budget - 1u64,
-                                next_length,
-                                param_count,
-                                dep_offsets,
-                                dep_targets,
-                                param_slots,
-                                in_worklist,
-                                worklist
-                            ),
-                        false -> remaining_length
+                            );
+                            match pushed.ok {
+                                false -> 1u64,
+                                true ->
+                                    loop_param_sources_worklist_loop(
+                                        budget - 1u64,
+                                        pushed.len,
+                                        param_count,
+                                        dep_offsets,
+                                        dep_targets,
+                                        param_slots,
+                                        in_worklist,
+                                        worklist
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -909,11 +917,11 @@ public machine solve_loop_param_sources_worklist(
     requires param_count <= in_worklist.length
     requires param_count <= worklist.length
 {
-    let initial_length: u64 = seed_loop_param_worklist_step(0u64, param_count, param_slots, in_worklist, worklist, 0u64);
+    let seeded: ParamWorklistPush = seed_loop_param_worklist_step(0u64, param_count, param_slots, in_worklist, worklist, 0u64);
     let budget: u64 = (param_count * 2u64) + 1u64;
-    match initial_length <= worklist.length {
-        true -> loop_param_sources_worklist_loop(budget, initial_length, param_count, dep_offsets, dep_targets, param_slots, in_worklist, worklist),
-        false -> 0u64
+    match seeded.ok {
+        true -> loop_param_sources_worklist_loop(budget, seeded.len, param_count, dep_offsets, dep_targets, param_slots, in_worklist, worklist),
+        false -> 1u64
     }
 }
 

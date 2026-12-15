@@ -238,7 +238,11 @@ public machine edge_required(
         true ->
             match edge.relation == REL_LESS_THAN {
                 true -> checked_add_i64(delta.value, 1i64),
-                false -> delta
+                false ->
+                    match edge.relation == REL_EQUAL || edge.relation == REL_LESS_OR_EQUAL {
+                        true -> delta,
+                        false -> OptI64 { present: false, value: 0i64 }
+                    }
             }
     }
 }
