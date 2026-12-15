@@ -886,6 +886,11 @@ public machine test_boundary_execution_and_realizations()
     require_true(|bnd|::compiler_import_process_exit(|tp|::PROFILE_WINDOWS_X64) == |bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT);
     require_true(|bnd|::compiler_import_process_exit(|tp|::PROFILE_WINDOWS_ARM64) == |bnd|::COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT);
     require_true(|bnd|::compiler_import_process_exit(|tp|::PROFILE_LINUX_X64) == |bnd|::COMPILER_IMPORT_NONE);
+    let win_x64_nt: |tp|::NativeTarget = |tp|::profile_native_target(|tp|::PROFILE_WINDOWS_X64, linux_x64);
+    let win_arm64_nt: |tp|::NativeTarget = |tp|::profile_native_target(|tp|::PROFILE_WINDOWS_ARM64, linux_x64);
+    require_true(|bnd|::compiler_import_process_exit_for_target(win_x64_nt) == |bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT);
+    require_true(|bnd|::compiler_import_process_exit_for_target(win_arm64_nt) == |bnd|::COMPILER_IMPORT_WINDOWS_ARM64_PROCESS_EXIT);
+    require_true(|bnd|::compiler_import_process_exit_for_target(linux_x64) == |bnd|::COMPILER_IMPORT_NONE);
     require_true(|bnd|::compiler_import_from_tag(0u8) == |bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT);
     require_true(|bnd|::compiler_import_from_tag(2u8) == |bnd|::COMPILER_IMPORT_NONE);
     require_true(|bnd|::compiler_import_target(|bnd|::COMPILER_IMPORT_WINDOWS_PROCESS_EXIT) == |tp|::PROFILE_WINDOWS_X64);
