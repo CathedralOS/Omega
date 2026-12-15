@@ -528,7 +528,7 @@ machine register_operation_supported_on_architecture(
 ) -> bool {
     // Portable across both x86-64 and AArch64: CPU pause (24), prefetch (25).
     transition operation_kind == 24u8 || operation_kind == 25u8 {
-        true -> true,
+        true -> architecture == |target_profile|::ARCH_X86_64 || architecture == |target_profile|::ARCH_AARCH64,
         _ -> {
             // Fences (operation_kind == 3): 0..=2 are x86-64, 3..=5 are AArch64.
             transition operation_kind == 3u8 {
@@ -558,103 +558,109 @@ machine register_operation_supported_on_architecture(
 
 // Validates a requested native intrinsic against `{native_intrinsics}` encoding
 // rules AND target-architecture availability, failing closed on retired tags,
-// malformed subcodes, Wasm-only tags on native targets, or cross-architecture
-// register operations.
+// malformed subcodes, Wasm-only tags on native targets, invalid architectures,
+// or cross-architecture register operations.
 public machine verify_target_intrinsic_availability(
     native_target: |target_profile|::NativeTarget,
     query: IntrinsicCheckRequest
 ) -> IntrinsicCheckResult {
     mutable encoded_identity: [u8; 80];
-    transition query.query_kind == INTRINSIC_QUERY_SIMPLE {
-        true -> {
-            let tag: u8 = query.primary_code;
-            let subcode: u8 = query.secondary_code;
-            transition tag == |native_intrinsics|::TAG_RETIRED_6 || tag == |native_intrinsics|::TAG_RETIRED_16 {
-                true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
-                _ -> {
-                    let is_native_arch: bool = native_target.architecture == |target_profile|::ARCH_X86_64 || native_target.architecture == |target_profile|::ARCH_AARCH64;
-                    transition is_native_arch && is_wasm_only_intrinsic_tag(tag) {
-                        true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, tag),
+    transition native_target.architecture > |target_profile|::ARCH_WASM64 {
+        true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, native_target.architecture),
+        _ -> {
+            transition query.query_kind == INTRINSIC_QUERY_SIMPLE {
+                true -> {
+                    let tag: u8 = query.primary_code;
+                    let subcode: u8 = query.secondary_code;
+                    transition tag == |native_intrinsics|::TAG_RETIRED_6 || tag == |native_intrinsics|::TAG_RETIRED_16 {
+                        true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
                         _ -> {
-                            let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_simple_identity(
-                                tag,
-                                subcode,
+                            let is_native_arch: bool = native_target.architecture == |target_profile|::ARCH_X86_64 || native_target.architecture == |target_profile|::ARCH_AARCH64;
+                            transition is_native_arch && is_wasm_only_intrinsic_tag(tag) {
+                                true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, tag),
+                                _ -> {
+                                    let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_simple_identity(
+                                        tag,
+                                        subcode,
+                                        @mutable encoded_identity[..]
+                                    );
+                                    transition !encoded.ok {
+                                        true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
+                                        _ ->
+                                            IntrinsicCheckResult {
+                                                ok: true,
+                                                refusal: |refusals|::ABI_DRIVER_OK,
+                                                detail: 0u8,
+                                                identity_length: encoded.len,
+                                                is_numeric: |native_intrinsics|::is_numeric_tag(tag, false)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    transition query.query_kind == INTRINSIC_QUERY_FLOAT_BINARY {
+                        true -> {
+                            let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_primitive_float_binary_identity(
+                                query.primary_code,
+                                query.secondary_code,
                                 @mutable encoded_identity[..]
                             );
                             transition !encoded.ok {
-                                true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
+                                true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
                                 _ ->
                                     IntrinsicCheckResult {
                                         ok: true,
                                         refusal: |refusals|::ABI_DRIVER_OK,
                                         detail: 0u8,
                                         identity_length: encoded.len,
-                                        is_numeric: |native_intrinsics|::is_numeric_tag(tag, false)
+                                        is_numeric: |native_intrinsics|::is_numeric_tag(|native_intrinsics|::TAG_PRIMITIVE_FLOAT_BINARY, false)
                                     }
                             }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> {
-            transition query.query_kind == INTRINSIC_QUERY_FLOAT_BINARY {
-                true -> {
-                    let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_primitive_float_binary_identity(
-                        query.primary_code,
-                        query.secondary_code,
-                        @mutable encoded_identity[..]
-                    );
-                    transition !encoded.ok {
-                        true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
-                        _ ->
-                            IntrinsicCheckResult {
-                                ok: true,
-                                refusal: |refusals|::ABI_DRIVER_OK,
-                                detail: 0u8,
-                                identity_length: encoded.len,
-                                is_numeric: |native_intrinsics|::is_numeric_tag(|native_intrinsics|::TAG_PRIMITIVE_FLOAT_BINARY, false)
-                            }
-                    }
-                },
-                _ -> {
-                    transition query.query_kind == INTRINSIC_QUERY_CHECKED_REGISTER {
-                        true -> {
-                            let resolved: |native_intrinsics|::CheckedRegisterIdentity = |native_intrinsics|::checked_register_identity(
-                                query.primary_code,
-                                query.secondary_code
-                            );
-                            transition !resolved.found {
-                                true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
-                                _ -> {
-                                    transition !register_operation_supported_on_architecture(
-                                            native_target.architecture,
-                                            query.primary_code,
-                                            query.secondary_code
-                                        ) {
-                                        true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, query.primary_code),
+                        },
+                        _ -> {
+                            transition query.query_kind == INTRINSIC_QUERY_CHECKED_REGISTER {
+                                true -> {
+                                    let resolved: |native_intrinsics|::CheckedRegisterIdentity = |native_intrinsics|::checked_register_identity(
+                                        query.primary_code,
+                                        query.secondary_code
+                                    );
+                                    transition !resolved.found {
+                                        true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
                                         _ -> {
-                                            let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_checked_register_identity(
-                                                resolved,
-                                                @mutable encoded_identity[..]
-                                            );
-                                            transition !encoded.ok {
-                                                true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
-                                                _ ->
-                                                    IntrinsicCheckResult {
-                                                        ok: true,
-                                                        refusal: |refusals|::ABI_DRIVER_OK,
-                                                        detail: 0u8,
-                                                        identity_length: encoded.len,
-                                                        is_numeric: false
+                                            transition !register_operation_supported_on_architecture(
+                                                    native_target.architecture,
+                                                    query.primary_code,
+                                                    query.secondary_code
+                                                ) {
+                                                true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, query.primary_code),
+                                                _ -> {
+                                                    let encoded: |native_intrinsics|::IdentityBytesResult = |native_intrinsics|::encode_checked_register_identity(
+                                                        resolved,
+                                                        @mutable encoded_identity[..]
+                                                    );
+                                                    transition !encoded.ok {
+                                                        true ->
+                                                            fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.primary_code),
+                                                        _ ->
+                                                            IntrinsicCheckResult {
+                                                                ok: true,
+                                                                refusal: |refusals|::ABI_DRIVER_OK,
+                                                                detail: 0u8,
+                                                                identity_length: encoded.len,
+                                                                is_numeric: false
+                                                            }
                                                     }
+                                                }
                                             }
                                         }
                                     }
-                                }
+                                },
+                                _ -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.query_kind)
                             }
-                        },
-                        _ -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, query.query_kind)
+                        }
                     }
                 }
             }

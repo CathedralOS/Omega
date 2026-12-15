@@ -378,4 +378,50 @@ machine test_intrinsics_registers_callbacks_and_frames_negative_twins(
     bad_entry_a64.arch_lowering.corrupt_generated_entry = true;
     let rep_entry_a64: |driver|::TargetAbiDriverReport = |driver|::plan_and_verify_target_abi(workspace, bad_entry_a64);
     assert_true(!rep_entry_a64.ok && rep_entry_a64.refusal == |refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID);
+
+    // 9. Pause/prefetch register intrinsics succeed on x86-64/AArch64 but fail closed on Wasm, and invalid architecture tags fail closed.
+    let pause_query: |abi_and_layout|::IntrinsicCheckRequest = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
+        primary_code: 24u8,
+        secondary_code: 0u8
+    };
+    assert_true(|abi_and_layout|::verify_target_intrinsic_availability(|target_profile|::target_linux_x64(), pause_query).ok);
+    assert_true(|abi_and_layout|::verify_target_intrinsic_availability(|target_profile|::target_linux_arm64(), pause_query).ok);
+    let wasm_pause: |abi_and_layout|::IntrinsicCheckResult = |abi_and_layout|::verify_target_intrinsic_availability(
+        |target_profile|::target_wasm32_wasi(),
+        pause_query
+    );
+    assert_true(!wasm_pause.ok && wasm_pause.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
+
+    let prefetch_query: |abi_and_layout|::IntrinsicCheckRequest = |abi_and_layout|::IntrinsicCheckRequest {
+        query_kind: |abi_and_layout|::INTRINSIC_QUERY_CHECKED_REGISTER,
+        primary_code: 25u8,
+        secondary_code: 0u8
+    };
+    let wasm_prefetch: |abi_and_layout|::IntrinsicCheckResult = |abi_and_layout|::verify_target_intrinsic_availability(
+        |target_profile|::target_wasm32_wasi(),
+        prefetch_query
+    );
+    assert_true(!wasm_prefetch.ok && wasm_prefetch.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
+
+    mutable bad_arch_target: |target_profile|::NativeTarget = |target_profile|::target_linux_x64();
+    bad_arch_target.architecture = 99u8;
+    let bad_arch_simple: |abi_and_layout|::IntrinsicCheckResult = |abi_and_layout|::verify_target_intrinsic_availability(
+        bad_arch_target,
+        |abi_and_layout|::IntrinsicCheckRequest {
+            query_kind: |abi_and_layout|::INTRINSIC_QUERY_SIMPLE,
+            primary_code: |native_intrinsics|::TAG_WASM_MEMORY_GROW,
+            secondary_code: 0u8
+        }
+    );
+    assert_true(!bad_arch_simple.ok && bad_arch_simple.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
+    let bad_arch_float: |abi_and_layout|::IntrinsicCheckResult = |abi_and_layout|::verify_target_intrinsic_availability(
+        bad_arch_target,
+        |abi_and_layout|::IntrinsicCheckRequest {
+            query_kind: |abi_and_layout|::INTRINSIC_QUERY_FLOAT_BINARY,
+            primary_code: |numeric_intrinsics|::PFLOAT_ADD,
+            secondary_code: |numeric_intrinsics|::FLOAT_FORMAT_F64
+        }
+    );
+    assert_true(!bad_arch_float.ok && bad_arch_float.refusal == |refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET);
 }
