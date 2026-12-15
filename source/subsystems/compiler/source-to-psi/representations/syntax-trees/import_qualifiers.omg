@@ -3,8 +3,8 @@ use relocation.omg as rel;
 
 // A file can use an alias at every path head. Keep the expression
 // checkpoint, declaration collector and grouped import page in step.
-// The wire catalogs use more than 1,700 qualified names in a file.
-public const FILE_QUALIFIER_CAPACITY: u64 = 2048u64;
+// The installed rational proofs use 2,865 qualified names on one page.
+public const FILE_QUALIFIER_CAPACITY: u64 = 3072u64;
 
 public data FileQualifierRole [copy] {
     case Code;
