@@ -162,6 +162,39 @@ public machine test_transition_subject_capture_span(
     require_true(empty.start.arena_index == 0u32 && empty.start.generation == 0u32 && empty.count == 0u32);
 }
 
+public machine test_only_an_unconditional_final_crash_has_no_result(
+    buffers: @mutable SyntaxTreesTestBufs
+)
+    satisfies SyntaxTreesTests::run
+    crashes? Trap
+{
+    mutable table: |control_flow|::StatementTable;
+    let first: |rel|::PageHandle = |rel|::PageHandle { arena_index: 1, generation: 1 };
+    mutable block: |values|::TableBlockExpression = |values|::TableBlockExpression {
+        statements: |rel|::PageHandleSpan { start: first, count: 2 },
+        ..
+    };
+    mutable exit: |control_flow|::TableTransition = |control_flow|::TableTransition {
+        guard: |control_flow|::TransitionGuardNode::Always,
+        exit: |control_flow|::TransitionExit::Crash { cause: 1 },
+        ..
+    };
+    table.block_count = 2;
+    table.block_statements[1] = first;
+    table.statements[0] = |control_flow|::StatementNode::Transition { value: exit };
+    table.count = 1;
+    require_true(|control_flow|::ends_in_crash(@table, block));
+    block.tail = first;
+    require_true(!|control_flow|::ends_in_crash(@table, block));
+    block.tail = |rel|::PageHandle { .. };
+    table.count = 0;
+    require_true(!|control_flow|::ends_in_crash(@table, block));
+    table.count = 1;
+    exit.guard = |control_flow|::TransitionGuardNode::When { condition: first };
+    table.statements[0] = |control_flow|::StatementNode::Transition { value: exit };
+    require_true(!|control_flow|::ends_in_crash(@table, block));
+}
+
 public machine test_relocation_and_identifier_paths(
     buffers: @mutable SyntaxTreesTestBufs
 )
