@@ -16,6 +16,7 @@ use {prepared_typed_trees_to_lowered_program}/prepared_typed_trees_to_lowered_pr
 use {lowered_program_to_checked_program}/lowered_program_to_checked_program.omg as stp_sub_15;
 use {stage01_assembly_and_signatures}/assembly_contracts.omg as stp_sub_16;
 use source-syntax/source_syntax.omg as syntax;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
@@ -118,145 +119,7 @@ public machine resolve_parsed_file(
     roots: @|parser|::ParsedRootItems,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 ) {
-    |stage02_resolve|::init_side_table(resolved);
-    let item_count: u64 = roots.count;
-    let member_count: u64 = roots.used as u64;
-    transition item_count <= roots.items.length && member_count <= roots.members.length {
-        false -> {},
-        true -> {
-            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, resolved);
-        }
-    }
-
-    machine index_roots(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        members: @[|syntax_ids|::Identifier],
-        root_index: u64,
-        limit: u64,
-        root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
-        resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                let sym: u32 = match root_entry {
-                    |parser|::Root::Data { item } ->
-                        match item {
-                            |records|::DataItem::Definition { definition } ->
-                                |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved),
-                            |records|::DataItem::Alias { definition } ->
-                                |stage02_resolve|::index_type_alias(source, @roots.tables, definition, root_index as u32, resolved)
-                        },
-                    |parser|::Root::Domain { declaration } ->
-                        |stage02_resolve|::index_domain_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
-                    |parser|::Root::Constant { declaration } ->
-                        |stage02_resolve|::index_const_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
-                    |parser|::Root::Mathematical { declaration } -> {
-                        |rside|::record_refusal(
-                            resolved,
-                            |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
-                            declaration.name.source_span.span.start,
-                            declaration.name.source_span.span.end,
-                            0u32,
-                            0u32
-                        );
-                        |stage02_resolve|::SYMBOL_NONE
-                    },
-                    |parser|::Root::Conformance { declaration } -> |stage02_resolve|::SYMBOL_NONE,
-                    |parser|::Root::Trait { declaration } ->
-                        |stage02_resolve|::index_trait_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
-                    |parser|::Root::Capability { declaration } ->
-                        |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
-                    |parser|::Root::Machine { declaration } ->
-                        |stage02_resolve|::index_machine_declaration(
-                            source,
-                            @roots.tables,
-                            members,
-                            |stage02_resolve|::ROOT_SYMBOL,
-                            declaration,
-                            root_index as u32,
-                            false,
-                            resolved
-                        ),
-                    |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
-                    |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
-                };
-                root_syms[root_index] = sym;
-                index_roots(source, roots, members, root_index + 1u64, limit, root_syms, resolved)
-            },
-            false -> {}
-        }
-    }
-
-    machine resolve_roots(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        members: @[|syntax_ids|::Identifier],
-        root_syms: @[u32; |parser|::ROOT_ITEM_CAPACITY],
-        root_index: u64,
-        limit: u64,
-        resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                let sym: u32 = root_syms[root_index];
-                match root_entry {
-                    |parser|::Root::Data { item } ->
-                        match item {
-                            |records|::DataItem::Definition { definition } ->
-                                |stage02_resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved),
-                            |records|::DataItem::Alias { definition } ->
-                                |stage02_resolve|::resolve_type_alias_types(
-                                    source,
-                                    @roots.tables,
-                                    @roots.signatures,
-                                    @roots.parameters,
-                                    definition,
-                                    sym,
-                                    resolved
-                                )
-                        },
-                    |parser|::Root::Domain { declaration } ->
-                        |stage02_resolve|::resolve_domain_declaration(
-                            source,
-                            @roots.tables,
-                            @roots.signatures,
-                            @roots.parameters,
-                            @roots.clauses,
-                            declaration,
-                            sym,
-                            resolved
-                        ),
-                    |parser|::Root::Constant { declaration } ->
-                        |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
-                    |parser|::Root::Machine { declaration } ->
-                        |stage02_resolve|::resolve_machine_body(
-                            source,
-                            @roots.tables,
-                            @roots.signatures,
-                            @roots.parameters,
-                            members,
-                            declaration,
-                            sym,
-                            resolved
-                        ),
-                    _ -> {}
-                };
-                resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, resolved)
-            },
-            false -> {}
-        }
-    }
+    |resolve_batch|::resolve_parsed_file(source, roots, resolved);
 }
 
 public machine parse_and_resolve_text(

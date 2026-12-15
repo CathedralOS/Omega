@@ -1,0 +1,251 @@
+// Stage 02 root dispatch shared by a single parsed file and the independent
+// pages of one module. See resolve.rs index_declarations and finish_resolution.
+use source-syntax/parse_source_batch.omg as batch;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/identifiers.omg as syntax_ids;
+use {syntax_trees_text}/machine_declarations.omg as machine_decl;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
+
+public machine resolve_parsed_file(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+) {
+    |stage02_resolve|::init_side_table(resolved);
+    let item_count: u64 = roots.count;
+    let member_count: u64 = roots.used as u64;
+    transition item_count <= roots.items.length && member_count <= roots.members.length {
+        false -> {},
+        true -> {
+            mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, resolved);
+        }
+    }
+}
+
+machine index_roots(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    members: @[|syntax_ids|::Identifier],
+    root_index: u64,
+    limit: u64,
+    root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+)
+    requires root_index <= limit && limit <= roots.items.length
+    terminates by limit - root_index
+{
+    transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
+        true -> {
+            let root_entry: |parser|::Root = roots.items[root_index];
+            let sym: u32 = match root_entry {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } ->
+                            |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved),
+                        |records|::DataItem::Alias { definition } ->
+                            |stage02_resolve|::index_type_alias(source, @roots.tables, definition, root_index as u32, resolved)
+                    },
+                |parser|::Root::Domain { declaration } ->
+                    |stage02_resolve|::index_domain_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                |parser|::Root::Constant { declaration } ->
+                    |stage02_resolve|::index_const_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                |parser|::Root::Mathematical { declaration } -> {
+                    |rside|::record_refusal(
+                        resolved,
+                        |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
+                        declaration.name.source_span.span.start,
+                        declaration.name.source_span.span.end,
+                        0u32,
+                        0u32
+                    );
+                    |stage02_resolve|::SYMBOL_NONE
+                },
+                |parser|::Root::Conformance { declaration } -> |stage02_resolve|::SYMBOL_NONE,
+                |parser|::Root::Trait { declaration } ->
+                    |stage02_resolve|::index_trait_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                |parser|::Root::Capability { declaration } ->
+                    |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                |parser|::Root::Machine { declaration } ->
+                    |stage02_resolve|::index_machine_declaration(
+                        source,
+                        @roots.tables,
+                        members,
+                        |stage02_resolve|::ROOT_SYMBOL,
+                        declaration,
+                        root_index as u32,
+                        false,
+                        resolved
+                    ),
+                |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
+                |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
+            };
+            root_syms[root_index] = sym;
+            index_roots(source, roots, members, root_index + 1u64, limit, root_syms, resolved)
+        },
+        false -> {}
+    }
+}
+
+machine resolve_roots(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    members: @[|syntax_ids|::Identifier],
+    root_syms: @[u32; |parser|::ROOT_ITEM_CAPACITY],
+    root_index: u64,
+    limit: u64,
+    resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+)
+    requires root_index <= limit && limit <= roots.items.length
+    terminates by limit - root_index
+{
+    transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
+        true -> {
+            let root_entry: |parser|::Root = roots.items[root_index];
+            let sym: u32 = root_syms[root_index];
+            match root_entry {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } ->
+                            |stage02_resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved),
+                        |records|::DataItem::Alias { definition } ->
+                            |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved)
+                    },
+                |parser|::Root::Domain { declaration } ->
+                    |stage02_resolve|::resolve_domain_declaration(
+                        source,
+                        @roots.tables,
+                        @roots.signatures,
+                        @roots.parameters,
+                        @roots.clauses,
+                        declaration,
+                        sym,
+                        resolved
+                    ),
+                |parser|::Root::Constant { declaration } ->
+                    |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
+                |parser|::Root::Machine { declaration } ->
+                    |stage02_resolve|::resolve_machine_body(source, @roots.tables, @roots.signatures, @roots.parameters, members, declaration, sym, resolved),
+                _ -> {}
+            };
+            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, resolved)
+        },
+        false -> {}
+    }
+}
+
+// Symbols are shared. Syntax handles are local to a page, so the same
+// arena index on two pages must keep two different bindings.
+public data ResolvedPage {
+    source_id: u64;
+    generation: u32;
+    root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+    type_syms: [u32; |rside|::MAX_TYPE_SYMS];
+    expr_syms: [u32; |rside|::MAX_EXPR_SYMS];
+    fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+}
+
+public data ModuleResult [copy] {
+    case Complete;
+    case Capacity;
+    case InvalidPage(index: u64);
+    case Refused(source_id: u64, refusal: |rside|::ResolveRefusal);
+}
+
+// Supply the complete parsed prefix belonging to one module, in capture
+// order. Namespace selection belongs to the caller. Only Complete publishes
+// the symbol table and the corresponding prefix of bindings.
+public machine resolve_module_pages(
+    bytes: @[u8],
+    pages: @[|batch|::ParsedSource],
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> ModuleResult {
+    |stage02_resolve|::init_side_table(resolved);
+    transition pages.length <= bindings.length {
+        false -> ModuleResult::Capacity,
+        true -> {
+            let indexed: ModuleResult = visit(bytes, pages, bindings, resolved, true, 0);
+            transition indexed in ModuleResult::Complete {
+                true -> visit(bytes, pages, bindings, resolved, false, 0),
+                false -> indexed
+            }
+        }
+    }
+
+    machine visit(
+        bytes: @[u8],
+        pages: @[|batch|::ParsedSource],
+        bindings: @mutable [ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        indexing: bool,
+        index: u64
+    ) -> ModuleResult
+        requires index <= pages.length && pages.length <= bindings.length
+        terminates by pages.length - index
+    {
+        transition index < pages.length {
+            false -> ModuleResult::Complete,
+            true -> {
+                let id: u64 = pages[index].file.source_id.index;
+                let start: u64 = pages[index].file.source.start;
+                let len: u64 = pages[index].file.source.len;
+                let generation: u32 = pages[index].parsed.roots.tables.text.sources[0].generation;
+                transition {
+                    index > 0 && (bindings[index - 1].source_id >= id || bindings[index - 1].generation >= generation) ->
+                        ModuleResult::InvalidPage { index: index },
+                    start <= bytes.length -> {
+                        let tail: @[u8] = @bytes[start..bytes.length];
+                        let valid: bool = match len <= tail.length {
+                            true -> visit_page(@tail[0..len], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, indexing),
+                            false -> false
+                        };
+                        transition {
+                            !valid -> ModuleResult::InvalidPage { index: index },
+                            !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
+                            _ -> visit(bytes, pages, bindings, resolved, indexing, index + 1)
+                        }
+                    },
+                    _ -> ModuleResult::InvalidPage { index: index }
+                }
+            }
+        }
+    }
+}
+
+machine visit_page(
+    source: @[u8],
+    id: u64,
+    roots: @|parser|::ParsedRootItems,
+    binding: @mutable ResolvedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    indexing: bool
+) -> bool {
+    let count: u64 = roots.count;
+    let used: u64 = roots.used as u64;
+    let generation: u32 = roots.tables.text.sources[0].generation;
+    transition {
+        count > roots.items.length || used > roots.members.length -> false,
+        roots.tables.text.count != 1 || generation == 0u32 || (roots.tables.text.sources[0].text_len as u64) != source.length -> false,
+        indexing -> {
+            binding.source_id = id;
+            binding.generation = generation;
+            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms, resolved);
+            true
+        },
+        _ -> {
+            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, resolved);
+            binding.type_syms = resolved.type_syms;
+            binding.expr_syms = resolved.expr_syms;
+            binding.fact_syms = resolved.fact_syms;
+            let empty: ResolvedPage = ResolvedPage { .. };
+            resolved.type_syms = empty.type_syms;
+            resolved.expr_syms = empty.expr_syms;
+            resolved.fact_syms = empty.fact_syms;
+            true
+        }
+    }
+}
