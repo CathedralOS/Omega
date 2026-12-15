@@ -20,7 +20,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "defaults_interrupts_and_math" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "domain_applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "finite-families" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "finite_families" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "mathematical_definitions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider_methods" }));

@@ -78,9 +78,7 @@ pub(super) fn specialize_machine_value(
         value.selected.symbol,
         value.application,
     );
-    let Some(contract) = callable_contract_of(&program.type_reference_table, carrier) else {
-        return Ok(false);
-    };
+    let contract = callable_contract_of(&program.type_reference_table, carrier);
     if !program.runtime_callable_contracts.is_valid(contract)
         || program
             .runtime_callable_contracts
@@ -533,17 +531,19 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             let Some((type_reference, conformance, requirement, requirement_binding, record_index)) =
                 (match program.expression_table.expression(entry.expression) {
                     ExpressionNode::MachineValue(value) => {
-                        callable_contract_of(&program.type_reference_table, value.type_reference)
-                            .and_then(|contract| lowered.get(contract))
-                            .map(|info| {
-                                (
-                                    value.type_reference,
-                                    value.conformance,
-                                    value.requirement,
-                                    value.requirement_binding.clone(),
-                                    info.record_index,
-                                )
-                            })
+                        let contract = callable_contract_of(
+                            &program.type_reference_table,
+                            value.type_reference,
+                        );
+                        lowered.get(contract).map(|info| {
+                            (
+                                value.type_reference,
+                                value.conformance,
+                                value.requirement,
+                                value.requirement_binding.clone(),
+                                info.record_index,
+                            )
+                        })
                     }
                     _ => None,
                 })
@@ -1276,25 +1276,25 @@ fn dispatch_lifetime_parameters(
 pub(super) fn callable_contract_of(
     type_references: &crate::source_state::types::TypeReferenceTable,
     mut carrier: TypeReferenceHandle,
-) -> Option<RuntimeCallableContractHandle> {
+) -> RuntimeCallableContractHandle {
     let mut checkpoint = carrier;
     for step in 1..=type_references.type_reference_count() {
         if !type_references.contains_type_reference(carrier) {
-            return None;
+            break;
         }
         match type_references.type_reference(carrier) {
             TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
-            TypeReferenceNode::Callable { contract } => return Some(*contract),
-            _ => return None,
+            TypeReferenceNode::Callable { contract } if contract.is_valid() => return *contract,
+            _ => break,
         }
         if carrier == checkpoint {
-            return None;
+            break;
         }
         if step.is_power_of_two() {
             checkpoint = carrier;
         }
     }
-    None
+    RuntimeCallableContractHandle::invalid()
 }
 
 #[cfg(test)]
@@ -1907,7 +1907,7 @@ mod tests {
     #[test]
     fn callable_contract_of_unwraps_constrained_chains_and_stops_on_cycles() {
         let mut table = TypeReferenceTable::default();
-        let target_contract = RuntimeCallableContractHandle::from_parts(7, 1);
+        let target_contract = RuntimeCallableContractHandle::from_parts(7, 3);
         let leaf = table.insert(TypeReferenceNode::Callable {
             contract: target_contract,
         });
@@ -1918,7 +1918,14 @@ mod tests {
                 constraints: Default::default(),
             });
         }
-        assert_eq!(callable_contract_of(&table, current), Some(target_contract));
+        assert_eq!(callable_contract_of(&table, current), target_contract);
+        let invalid = RuntimeCallableContractHandle::invalid();
+        assert_eq!(callable_contract_of(&table, Default::default()), invalid);
+        let stale =
+            super::TypeReferenceHandle::from_parts(leaf.arena_index(), leaf.generation() + 1);
+        assert_eq!(callable_contract_of(&table, stale), invalid);
+        table.replace_type_reference(leaf, TypeReferenceNode::Callable { contract: invalid });
+        assert_eq!(callable_contract_of(&table, current), invalid);
         table.replace_type_reference(
             leaf,
             TypeReferenceNode::Constrained {
@@ -1926,7 +1933,7 @@ mod tests {
                 constraints: Default::default(),
             },
         );
-        assert_eq!(callable_contract_of(&table, current), None);
+        assert_eq!(callable_contract_of(&table, current), invalid);
         table.replace_type_reference(
             leaf,
             TypeReferenceNode::Constrained {
@@ -1934,7 +1941,7 @@ mod tests {
                 constraints: Default::default(),
             },
         );
-        assert_eq!(callable_contract_of(&table, current), None);
+        assert_eq!(callable_contract_of(&table, current), invalid);
 
         let cycle_head = table.insert(TypeReferenceNode::Constrained {
             base_type: Default::default(),
@@ -1947,7 +1954,7 @@ mod tests {
                 constraints: Default::default(),
             },
         );
-        assert_eq!(callable_contract_of(&table, cycle_head), None);
+        assert_eq!(callable_contract_of(&table, cycle_head), invalid);
     }
 
     #[test]

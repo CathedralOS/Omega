@@ -437,8 +437,9 @@ fn contract_is_finite_family(
 }
 
 fn is_finite_family_machine_value(program: &TypedTrees, carrier: TypeReferenceHandle) -> bool {
-    super::finite_families::callable_contract_of(&program.type_reference_table, carrier)
-        .is_some_and(|contract| contract_is_finite_family(program, contract))
+    let contract =
+        super::finite_families::callable_contract_of(&program.type_reference_table, carrier);
+    contract_is_finite_family(program, contract)
 }
 
 /// Resolve the owning machine and whether the call named its state.
