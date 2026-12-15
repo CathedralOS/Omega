@@ -1,4 +1,5 @@
 use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
@@ -16,7 +17,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 
-const FILE_CAPACITY: u64 = 1 + |prelude|::PRELUDE_UNIT_COUNT;
+const FILE_CAPACITY: u64 = 1 + |prelude|::FILE_CAPACITY;
 
 public data Workspace {
     pool: [u8; 1048576];
@@ -27,8 +28,8 @@ public data Workspace {
     typed_pages: [|typing|::TypedPage; FILE_CAPACITY];
     prepared_pages: [|preparation|::PreparedPage; FILE_CAPACITY];
     entry_binding: |resolver|::ResolvedPage;
-    additional_bindings: [|resolver|::ResolvedPage; |prelude|::PRELUDE_UNIT_COUNT];
-    additional: [|batch|::ParsedSource; |prelude|::PRELUDE_UNIT_COUNT];
+    additional_bindings: [|resolver|::ResolvedPage; |prelude|::FILE_CAPACITY];
+    additional: [|batch|::ParsedSource; |prelude|::FILE_CAPACITY];
 }
 
 machine copy_into(
@@ -65,8 +66,41 @@ public machine retain(
     }
 }
 
+machine entry_imports(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    imports: @mutable |authored|::EntryImports,
+    i: u64
+) -> bool
+    requires i <= roots.import_count
+    terminates by roots.import_count - i
+{
+    transition {
+        i == roots.import_count -> true,
+        i >= roots.imports.length || (roots.used as u64) > roots.members.length -> false,
+        _ -> {
+            let first: u64 = roots.imports[i].components.start.arena_index as u64;
+            let count: u64 = roots.imports[i].components.count as u64;
+            transition {
+                roots.imports[i].span.source_id != 0 || roots.imports[i].components.start.generation != 1 -> false,
+                first == 0 || count == 0 -> false,
+                _ -> {
+                    let begin: u64 = first - 1;
+                    let end: u64 = begin +| count;
+                    transition {
+                        begin >= end || end > roots.members.length || end >(roots.used as u64) || end - begin != count -> false,
+                        !|authored|::request(source, 0, 1, roots.imports[i].root, @roots.members[begin..end], i, imports) -> false,
+                        _ -> entry_imports(source, roots, imports, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A failed batch publishes no pages, including on a reused project.
 public machine prepare(
+    roots: @|parser|::ParsedRootItems,
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     workspace: @mutable Workspace
@@ -75,9 +109,11 @@ public machine prepare(
 {
     workspace.prepared = |prelude|::PreparedSources { .. };
     let length: u64 = workspace.source_length;
+    mutable imports: |authored|::EntryImports;
     transition {
         plan.status != |planner|::PLAN_OK || !plan.stage_selection.has_build_root || plan.authored_entry.source_id != 0 -> |batch|::BatchResult::InvalidSource,
         length == 0 || length > workspace.pool.length || logical_path.length == 0 -> |batch|::BatchResult::InvalidSource,
+        !entry_imports(@workspace.pool[..length], roots, @mutable imports, 0) -> |batch|::BatchResult::InvalidSource,
         logical_path.length > workspace.pool.length - length -> |batch|::BatchResult::PageCapacity,
         _ -> {
             let used: u64 = length + logical_path.length;
@@ -94,6 +130,7 @@ public machine prepare(
             workspace.selection.flag_len = 1;
             workspace.selection.flags[0] = true;
             let prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
+                @imports,
                 plan,
                 @mutable workspace.files[..],
                 1,
@@ -138,6 +175,16 @@ public machine prepare(
     }
 }
 
+public machine additional_count(
+    inputs: @Workspace
+) -> u64 {
+    let count: u64 = inputs.prepared.file_count;
+    match count > 0 {
+        true -> count - 1,
+        false -> 0
+    }
+}
+
 // Only the declaration page shares the entry module. Keep the remaining
 // pages in selection order so each import resolves in its own file scope.
 public machine resolve_entry(
@@ -148,7 +195,7 @@ public machine resolve_entry(
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let units: |prelude|::PreludeSources = inputs.prepared.units;
-    let count: u64 = units.count;
+    let count: u64 = additional_count(inputs);
     let import_count: u64 = inputs.prepared.import_count;
     let declarations: u64 = match count == 0 {
         true -> 0,
@@ -157,9 +204,10 @@ public machine resolve_entry(
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         count > inputs.additional.length || import_count > inputs.prepared.imports.length -> |resolver|::ModuleResult::Capacity,
-        inputs.prepared.file_count - 1 != count || !|prelude|::prelude_selected(@units, @inputs.selection) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
-        units.has_alias || inputs.prepared.roots.shared_count != declarations || (count > 0 && units.source_ids[0] != 1) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
-        (count == 0 && import_count != 0) || (count > 0 && import_count != inputs.prepared.imports.length) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
+        units.count > count || !|prelude|::prelude_selected(@units, @inputs.selection) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
+        units.has_alias || inputs.prepared.roots.shared_count != declarations || (count > 0 && units.source_ids[0] != 1) ->
+            |resolver|::ModuleResult::InvalidPage { index: 1 },
+        (count == 0 && import_count != 0) || (count > 0 && import_count == 0) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
         _ ->
             |resolver|::resolve_imported_with_entry(
                 @inputs.pool[..length],
@@ -184,7 +232,7 @@ public machine type_entry(
 ) -> |typing|::ModuleResult {
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
-    let count: u64 = inputs.prepared.units.count;
+    let count: u64 = additional_count(inputs);
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length || count > inputs.additional.length || count > inputs.additional_bindings.length ->
             |typing|::ModuleResult::Capacity,

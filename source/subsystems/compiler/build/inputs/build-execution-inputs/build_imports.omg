@@ -1,0 +1,240 @@
+// Resolve the parsed root and path, leaving alias spelling to Stage 02.
+// Only the entry file can request these occurrences. Local and package
+// imports do not acquire a toolchain identity by sharing a relative path.
+use installed_prelude.omg as installed;
+use installed_core.omg as core;
+use installed_library.omg as optional_files;
+use {build_inputs_import_resolution}/file_imports.omg as files;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {build_inputs}/package_construction.omg as bytes;
+
+public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
+public const FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
+public const IMPORT_CAPACITY: u64 = 128;
+
+public data EntryImports [copy] {
+    // Index by the original use ordinal. Slot zero is the injected root
+    // and never a file target.
+    targets: [u64; IMPORT_CAPACITY];
+    count: u64;
+}
+
+public machine request(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    root: |ids|::Identifier,
+    members: @[|ids|::Identifier],
+    ordinal: u64,
+    imports: @mutable EntryImports
+) -> bool {
+    let start: u64 = root.source_span.span.start;
+    let end: u64 = root.source_span.span.end;
+    transition {
+        root.kind == |ids|::IDENT_KIND_MISSING -> true,
+        !valid(source.length, source_id, generation, root) || start >= end || end > source.length -> false,
+        !|bytes|::bytes_equal(@source[start..end], "omega") -> true,
+        members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
+        ordinal >= imports.targets.length || ordinal < imports.count -> false,
+        _ -> {
+            mutable text: |ids|::IdentifierTextArena;
+            let path: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable text, members, "/");
+            let length: u64 = text.owned_len;
+            transition path.kind == |ids|::IDENT_KIND_OWNED && length > 0 && length <= text.owned_bytes.length {
+                false -> false,
+                true -> {
+                    let name: @[u8] = @text.owned_bytes[..length];
+                    let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
+                    let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_BUILD, name, slot < FILE_COUNT);
+                    transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
+                        false -> false,
+                        true -> {
+                            imports.targets[ordinal] = slot;
+                            imports.count = ordinal + 1;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine valid(
+        length: u64,
+        source_id: u64,
+        generation: u32,
+        id: |ids|::Identifier
+    ) -> bool {
+        id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && id.source_span.span.start < id.source_span.span.end
+            && id.source_span.span.end <= length
+    }
+
+    machine valid_members(
+        length: u64,
+        source_id: u64,
+        generation: u32,
+        members: @[|ids|::Identifier],
+        index: u64
+    ) -> bool
+        requires index <= members.length
+        terminates by members.length - index
+    {
+        transition {
+            index == members.length -> true,
+            !valid(length, source_id, generation, members[index]) -> false,
+            _ -> valid_members(length, source_id, generation, members, index + 1)
+        }
+    }
+
+    machine lookup(
+        name: @[u8],
+        slot: u64
+    ) -> u64
+        requires slot <= FILE_COUNT
+        terminates by FILE_COUNT - slot
+    {
+        transition slot == FILE_COUNT {
+            true -> slot,
+            false -> {
+                let path: @[u8] = unit_path(slot);
+                transition path.length == name.length +| 4 && path.length >= 4 && |bytes|::bytes_equal(@path[..path.length - 4], name) && |bytes|::bytes_equal(
+                        @path[path.length - 4..],
+                        ".omg"
+                    ) {
+                    true -> slot,
+                    false -> lookup(name, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+public machine unit_path(
+    slot: u64
+) -> @[u8] {
+    transition {
+        slot < |installed|::UNIT_COUNT -> |installed|::unit_path(slot),
+        slot < PRELUDE_COUNT -> |core|::path(slot - |installed|::UNIT_COUNT),
+        _ -> |optional_files|::path(slot - PRELUDE_COUNT)
+    }
+}
+
+public machine unit_source(
+    slot: u64
+) -> @[u8] {
+    transition {
+        slot < |installed|::UNIT_COUNT -> |installed|::unit_source(slot),
+        slot < PRELUDE_COUNT -> |core|::source(slot - |installed|::UNIT_COUNT),
+        _ -> |optional_files|::source(slot - PRELUDE_COUNT)
+    }
+}
+
+// Every occurrence retains the import ordinal even when several aliases
+// select the same page. FILE_COUNT denotes the already parsed entry.
+public data Selection {
+    active: [bool; FILE_COUNT];
+    additional: u64;
+    edges: [|core|::InstalledImport; IMPORT_CAPACITY];
+    count: u64;
+}
+
+public machine select(
+    entry: @EntryImports,
+    selection: @mutable Selection
+) -> bool {
+    entry.count <= entry.targets.length && add_entry(entry, selection, 0) && add_library(selection, 0) && add_core(selection, 0)
+
+    machine add_entry(
+        entry: @EntryImports,
+        selection: @mutable Selection,
+        i: u64
+    ) -> bool
+        requires i <= entry.count && entry.count <= entry.targets.length
+        terminates by entry.count - i
+    {
+        transition i == entry.count {
+            true -> true,
+            false -> {
+                let target: u64 = entry.targets[i];
+                transition (target == 0 || (target >= |installed|::UNIT_COUNT && add(selection, FILE_COUNT, i, target))) {
+                    false -> false,
+                    true -> add_entry(entry, selection, i + 1)
+                }
+            }
+        }
+    }
+
+    // Each file's imports are scanned once when its page is reached.
+    machine add_library(
+        selection: @mutable Selection,
+        i: u64
+    ) -> bool
+        requires i <= |optional_files|::IMPORT_COUNT
+        terminates by |optional_files|::IMPORT_COUNT - i
+    {
+        transition i == |optional_files|::IMPORT_COUNT {
+            true -> true,
+            false -> {
+                let edge: |optional_files|::LibraryImport = |optional_files|::library_import(i);
+                let source: u64 = PRELUDE_COUNT +| edge.importer;
+                let target: u64 = PRELUDE_COUNT +| edge.target;
+                transition source < selection.active.length && (!selection.active[source] || add(selection, source, edge.ordinal, target)) {
+                    false -> false,
+                    true -> add_library(selection, i + 1)
+                }
+            }
+        }
+    }
+
+    machine add_core(
+        selection: @mutable Selection,
+        i: u64
+    ) -> bool
+        requires i <= |core|::IMPORT_COUNT
+        terminates by |core|::IMPORT_COUNT - i
+    {
+        transition i == |core|::IMPORT_COUNT {
+            true -> true,
+            false -> {
+                let edge: |core|::InstalledImport = |core|::installed_import(i);
+                transition edge.importer_slot < PRELUDE_COUNT && edge.target_slot < PRELUDE_COUNT && add(
+                        selection,
+                        edge.importer_slot,
+                        edge.ordinal,
+                        edge.target_slot
+                    ) {
+                    false -> false,
+                    true -> add_core(selection, i + 1)
+                }
+            }
+        }
+    }
+
+    machine add(
+        selection: @mutable Selection,
+        importer: u64,
+        ordinal: u64,
+        target: u64
+    ) -> bool {
+        let at: u64 = selection.count;
+        transition {
+            target >= selection.active.length || at >= selection.edges.length -> false,
+            _ -> {
+                selection.edges[at] = |core|::InstalledImport {
+                    importer_slot: importer,
+                    ordinal: ordinal,
+                    target_slot: target
+                };
+                selection.count = at + 1;
+                transition target >= PRELUDE_COUNT && !selection.active[target] {
+                    true -> {
+                        selection.active[target] = true;
+                        selection.additional = selection.additional +| 1;
+                        true
+                    },
+                    false -> true
+                }
+            }
+        }
+    }
+}

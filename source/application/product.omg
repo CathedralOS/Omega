@@ -21,10 +21,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/typed-trees/type_system_indices" })
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/prepared-source" })
-    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/prepared-source" }));
     let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source" }));
     let foundation: DependencyRegistration = Build::dependency(
         builder,
@@ -47,6 +44,12 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "run_and_saved_program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/tokens" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/syntax-trees" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/data_and_domain_declarations"
+        })
+    );
     let source_to_psi: DependencyRegistration = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })

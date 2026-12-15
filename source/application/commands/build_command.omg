@@ -302,7 +302,7 @@ public machine prepare_build(
 ) -> BuildInputResult
     crashes? Trap
 {
-    transition |build_sources|::prepare(plan, logical_path, inputs) {
+    transition |build_sources|::prepare(@frontend_workspace.parsed.roots, plan, logical_path, inputs) {
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error },
@@ -339,7 +339,7 @@ machine prepare_selected(
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> BuildInputResult {
     let entry: |execution|::BuildMachineSelectResult = |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed);
-    let count: u64 = inputs.prepared.units.count;
+    let count: u64 = |build_sources|::additional_count(inputs);
     transition {
         entry.status != |execution|::ADMIT_OK -> BuildInputResult::Selection { entry: entry },
         count > inputs.additional.length || count > inputs.additional_bindings.length -> BuildInputResult::Capacity,
