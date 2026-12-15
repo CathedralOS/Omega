@@ -1,0 +1,270 @@
+// Local operation-result places in a native scalar body. Keep field
+// identities separate from their positions in the packed record.
+use layout_catalog.omg as layout;
+use structural_catalog.omg as catalog;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+// The publisher emits one natural layout per packed record, in declaration
+// order. Compare nominal field IDs and declarations before using positions.
+public machine natural_inventory(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    layouts: @[|layout|::NativeLayoutRecordRow],
+    index: u64
+) -> bool
+    requires index <= records.length
+    terminates by records.length - index
+{
+    transition {
+        records.length != layouts.length -> false,
+        index == records.length -> true,
+        _ -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let h: |types|::DeclarationHeader = row.header;
+            let native: |layout|::NativeLayoutRecordRow = layouts[index];
+            transition {
+                h.shape.shape_tag != |types|::TAG_RECORD_PACKED || h.type_id != native.record_id || h.identity != native.data_identity || h.identity != h.declaration_identity ->
+                    false,
+                native.policy_identity != 0 || native.semantic_identity != 0 || native.realization_count != 0 || native.private_callback_demand_count != 0 ->
+                    false,
+                row.field_count != native.field_count || row.payload_end > bytes.length || native.realizations_start > bytes.length -> false,
+                _ -> {
+                    mutable fields_reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
+                    mutable names: |wire|::WireReader = |wire|::WireReader { offset: native.fields_start };
+                    let fields_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable fields_reader, bytes);
+                    let names_count: |wire|::ReadU32Result = |wire|::read_u32(@mutable names, bytes);
+                    transition {
+                        fields_count.status != |codec|::CODEC_OK || names_count.status != |codec|::CODEC_OK || fields_count.value != names_count.value || (fields_count.value as u64) != row.field_count ->
+                            false,
+                        !matching_fields(@bytes[..row.payload_end], fields_reader.offset, @bytes[..native.realizations_start], @mutable names, row.field_count) ->
+                            false,
+                        _ -> natural_inventory(bytes, records, layouts, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine matching_fields(
+        declarations: @[u8],
+        offset: u64,
+        inventory: @[u8],
+        reader: @mutable |wire|::WireReader,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        mutable field: |fields|::FieldDeclaration;
+        transition {
+            remaining == 0 -> offset == declarations.length && reader.offset == inventory.length,
+            |fields|::decode_field(declarations, offset, @mutable field) != |codec|::CODEC_OK -> false,
+            _ -> {
+                let id: |wire|::ReadU64Result = |wire|::read_id(reader, inventory);
+                let name: |wire|::ReadU32Result = |wire|::read_u32(reader, inventory);
+                transition {
+                    id.status != |codec|::CODEC_OK || name.status != |codec|::CODEC_OK -> false,
+                    field.header.field_id != id.value || field.header.declaration_identity != name.value -> false,
+                    _ -> matching_fields(declarations, field.end, inventory, reader, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+public data Place [copy] {
+    producer: u64;
+    storage: u64;
+    first: u64;
+    count: u64;
+    live: bool;
+}
+
+public data Locals {
+    slots: [Place; 64];
+    ids: [u64; 64];
+    count: u64;
+    established: u64;
+    total: u64;
+}
+
+public machine declarations(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    records: @[|catalog|::StructuralRow],
+    locals: @mutable Locals
+) -> bool {
+    let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    locals.count = n.value as u64;
+    locals.total = 0;
+    locals.established = 0;
+    n.ok && locals.count <= locals.slots.length && read_places(bytes, pos, records, locals, 0, n.value as u64)
+}
+
+machine read_places(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    records: @[|catalog|::StructuralRow],
+    locals: @mutable Locals,
+    index: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        index >= locals.slots.length -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
+            let kind: |places|::StructuralPlaceWire = decoded.value;
+            let start: u64 = locals.total;
+            pos.offset = reader.offset;
+            transition {
+                id.status != |codec|::CODEC_OK || id.value != index + 1 || decoded.status != |codec|::CODEC_OK || kind.tag != |places|::PLACE_OPERATION_RESULT ->
+                    false,
+                !read_record(bytes, records, kind.id_b, locals, 0) || locals.total <= start -> false,
+                _ -> {
+                    locals.slots[index] = Place {
+                        producer: kind.id_a,
+                        storage: kind.id_b,
+                        first: start,
+                        count: locals.total - start,
+                        live: false
+                    };
+                    read_places(bytes, pos, records, locals, index + 1, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine read_record(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    storage: u64,
+    locals: @mutable Locals,
+    index: u64
+) -> bool
+    requires index <= records.length
+    terminates by records.length - index
+{
+    transition {
+        index == records.length -> false,
+        records[index].header.type_id != storage -> read_record(bytes, records, storage, locals, index + 1),
+        _ -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let h: |types|::DeclarationHeader = row.header;
+            transition {
+                h.shape.shape_tag != |types|::TAG_RECORD_PACKED || h.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || h.shape.declares_requires || row.clause_count != 0 ->
+                    false,
+                h.owns_linear_claim || !h.no_code_affine_cleanup || !h.descriptor_cleanup || h.has_erased_lifetimes || h.cleanup_declaration != 0 || h.cleanup_machine != 0 || h.quotient_carrier != 0 ->
+                    false,
+                row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.ids.length -> false,
+                _ -> {
+                    let input: @[u8] = @bytes[..row.payload_end];
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
+                    let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+                    n.status == |codec|::CODEC_OK && (n.value as u64) == row.field_count && read_fields(input, reader.offset, locals, row.field_count, 0)
+                }
+            }
+        }
+    }
+}
+
+machine read_fields(
+    bytes: @[u8],
+    offset: u64,
+    locals: @mutable Locals,
+    remaining: u64,
+    previous: u64
+) -> bool
+    terminates by remaining
+{
+    let index: u64 = locals.total;
+    mutable field: |fields|::FieldDeclaration;
+    transition {
+        remaining == 0 -> offset == bytes.length,
+        index >= locals.ids.length || |fields|::decode_field(bytes, offset, @mutable field) != |codec|::CODEC_OK -> false,
+        field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || field.header.has_inline_carrier || field.header.field_id <= previous -> false,
+        _ -> {
+            let word: bool = match field.field_type {
+                |fields|::FieldType::Scalar { value } ->
+                    value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64,
+                _ -> false
+            };
+            locals.ids[index] = field.header.field_id;
+            locals.total = index + 1;
+            transition word {
+                true -> read_fields(bytes, field.end, locals, remaining - 1, field.header.field_id),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine establish(
+    result: @|results|::DecodeOperationResult,
+    operation: u64,
+    locals: @mutable Locals
+) -> u64 {
+    let id: u64 = result.prefix.slot_id;
+    transition {
+        result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> 0,
+        result.prefix.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
+            0,
+        _ -> {
+            let row: Place = locals.slots[id - 1];
+            transition {
+                row.live || operation != row.producer || row.storage != result.prefix.structural_type -> 0,
+                _ -> {
+                    locals.slots[id - 1].live = true;
+                    locals.established = locals.established + 1;
+                    row.count
+                }
+            }
+        }
+    }
+}
+
+public machine field_position(
+    locals: @Locals,
+    place: u64,
+    field: u64
+) -> u64 {
+    transition place > 0 && place <= locals.count && place <= locals.slots.length {
+        false -> locals.ids.length,
+        true -> {
+            let row: Place = locals.slots[place - 1];
+            transition row.live && row.first <= locals.ids.length && row.count <= locals.ids.length - row.first {
+                true -> find(locals, field, row.first, row.count, 0),
+                false -> locals.ids.length
+            }
+        }
+    }
+
+    machine find(
+        locals: @Locals,
+        field: u64,
+        first: u64,
+        count: u64,
+        index: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index
+    {
+        transition {
+            index == count -> locals.ids.length,
+            first >= locals.ids.length || index >= locals.ids.length - first -> locals.ids.length,
+            locals.ids[first + index] == field -> index,
+            _ -> find(locals, field, first, count, index + 1)
+        }
+    }
+}

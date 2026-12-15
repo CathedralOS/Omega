@@ -1,4 +1,5 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
+use {psi_artifact_wire}/structural_catalog.omg as record_types;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/operation_evidence.omg as evidence;
@@ -169,6 +170,10 @@ machine close_scalar(
         true -> |contracts|::entry_for_target(bytes, @tables.program_entry_contracts[..], module.counts.program_entry_contract_count, target),
         false -> 0
     };
+    let record_count: u64 = match native_admission && !selected {
+        true -> module.counts.structural_type_count,
+        false -> 0
+    };
     |scalar|::reset_blocks(@mutable summary.blocks);
     transition {
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
@@ -184,7 +189,8 @@ machine close_scalar(
         selected && (root == 0 || !matches_entry(layout.entry, root)) -> Inspection::UnsupportedShape,
         !selected && layout.seal_count != 0 -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
-        !|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, @module.counts, root, @ids[count..count + size], @mutable graph) ->
+        record_count > tables.structural_types.length -> Inspection::UnsupportedShape,
+        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, @module.counts, root, @ids[count..count + size], @mutable graph, record_count != 0) ->
             Inspection::UnsupportedShape,
         graph.count > summary.machines.length -> Inspection::UnsupportedShape,
         _ -> {
@@ -213,7 +219,7 @@ machine close_scalar(
                 // precise refusal without handing out a program to a driver.
                 layout.entry in |prefix|::CallableEntry::None -> Inspection::MissingEntry { fingerprint: layout.semantic_identity.program_fingerprint },
                 !|report|::synchronization_free(bytes, @decoded, @tables) -> Inspection::UnsupportedShape,
-                !bodies(bytes, native_admission, @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, native_admission, @tables.structural_types[..record_count], @graph, @scalar_types[..], parameters, operations, arguments, @mutable summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     Inspection::UnsupportedShape,
                 !call_rows(@graph, @summary, @mutable reach, 0) || !linked(@graph, @reach, @summary, parameters, operations, arguments, 0) ->
                     Inspection::UnsupportedShape,
@@ -361,6 +367,7 @@ public machine observation_profile(
 machine bodies(
     bytes: @[u8],
     native_admission: bool,
+    storage: @[|record_types|::StructuralRow],
     graph: @|scope|::ScalarGraph,
     scalar_types: @[|scalar|::ScalarType],
     parameters: @mutable [|scalar|::ScalarValue],
@@ -391,6 +398,7 @@ machine bodies(
                     let body: |scalar|::ScalarBodyResult = checked_body(
                         bytes,
                         native_admission,
+                        storage,
                         machine_row.decl,
                         machine_row.decl.machine_start,
                         @graph.sites[first..first + count],
@@ -422,6 +430,7 @@ machine bodies(
                             bodies(
                                 bytes,
                                 native_admission,
+                                storage,
                                 graph,
                                 scalar_types,
                                 parameters,
@@ -445,6 +454,7 @@ machine bodies(
 machine checked_body(
     bytes: @[u8],
     native_admission: bool,
+    storage: @[|record_types|::StructuralRow],
     decl: |scope|::ScalarDeclarationLayout,
     start: u64,
     sites: @[|scalar|::DirectCallSite],
@@ -457,7 +467,7 @@ machine checked_body(
     heads: @mutable [u64]
 ) -> |scalar|::ScalarBodyResult {
     mutable types: [u32; 1024];
-    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_for_target(
+    mutable body: |scalar|::ScalarBodyResult = |scalar|::read_with_records(
         bytes,
         start,
         decl.machine,
@@ -471,7 +481,8 @@ machine checked_body(
         first_argument,
         blocks,
         heads,
-        native_admission
+        native_admission,
+        storage
     );
     let result: u64 = decl.result_type as u64;
     body.ok = body.ok && valid_termination(@body, decl) && body.parameter_count == decl.parameter_count && body.parameter_count <= parameters.length
@@ -605,9 +616,10 @@ machine check_calls(
     transition {
         operation_index == caller.body.operation_count -> true,
         operation_index >= caller_ops.length -> false,
-        // The native reader alone admits shifts with a checked Trap route.
+        // The native reader checks record operations against their places
+        // and trapping shifts against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
-        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || (caller.body.has_trapping_shift && |scalar|::is_trapping_shift(@caller_ops[operation_index])) ->
+        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_shift && |scalar|::is_trapping_shift(@caller_ops[operation_index])) ->
             check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
