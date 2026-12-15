@@ -25,8 +25,7 @@ fn project_members_share_only_the_invocation_core_capture() {
             &mut source_compiler::CompilationSources::default(),
         )
         .unwrap();
-        let capture = checkpoint
-            .source_storage
+        let capture = Arc::make_mut(&mut checkpoint.source_storage)
             .retain_anonymous_owner(&[])
             .unwrap()
             .unwrap();
