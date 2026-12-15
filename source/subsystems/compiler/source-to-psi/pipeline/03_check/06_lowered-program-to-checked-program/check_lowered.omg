@@ -716,6 +716,7 @@ machine check_arg_list(
 // must already have passed the ordinary argument list and dominance checks.
 machine check_preconditions(
     program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
     callee_id: u32,
     base: u32,
     machine_idx: u32,
@@ -732,8 +733,115 @@ machine check_preconditions(
             let target: |lpir|::LoweredMachine = program.machines[index - 1];
             transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
-                true -> prove(program, base, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, verdict)
+                true -> {
+                    prove(program, base, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, verdict);
+                    prove_identities(program, typed, base, index - 1, machine_idx, block_idx, inst_id, program.identity_count, verdict)
+                }
             }
+        }
+    }
+
+    machine prove_identities(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        base: u32,
+        owner: u64,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        remaining: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || !|cverdict|::is_ok(verdict) -> {},
+            remaining > program.identities.length || owner >= program.machines.length ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+            _ -> {
+                let pair: |lpir|::ParameterIdentity = program.identities[remaining - 1];
+                match {
+                    pair.owner >= (program.machine_count as u64) ->
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+                    pair.owner == owner -> {
+                        let target: |lpir|::LoweredMachine = program.machines[owner];
+                        let left: u32 = actual(program, target, pair.left, pair.carrier, base);
+                        let right: u32 = actual(program, target, pair.right, pair.carrier, base);
+                        match same_value(typed, pair.carrier, left, right, verdict) {
+                            true -> record_discharged_obligation(verdict),
+                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, left)
+                        };
+                    },
+                    _ -> {}
+                };
+                prove_identities(program, typed, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
+            }
+        }
+    }
+
+    machine actual(
+        program: @|lpir|::LoweredProgram,
+        target: |lpir|::LoweredMachine,
+        local: u32,
+        carrier: u32,
+        base: u32
+    ) -> u32 {
+        let id: u64 = local as u64;
+        let start: u64 = target.param_start as u64;
+        transition {
+            id <= start || id > start + (target.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> |lpir|::VALUE_NONE,
+            id == 0 || !program.locals[id - 1].is_param || program.locals[id - 1].type_id != carrier -> |lpir|::VALUE_NONE,
+            _ -> {
+                let argument: u64 = (base as u64) + (id - 1 - start);
+                transition argument < program.args.length && argument < (program.arg_count as u64) {
+                    false -> |lpir|::VALUE_NONE,
+                    true -> checked_actual(program, program.args[argument], carrier)
+                }
+            }
+        }
+    }
+
+    machine checked_actual(
+        program: @|lpir|::LoweredProgram,
+        value: u32,
+        carrier: u32
+    ) -> u32 {
+        transition value == |lpir|::VALUE_NONE {
+            true -> |lpir|::VALUE_NONE,
+            false -> {
+                let slot: u64 = (value - 1) as u64;
+                transition slot < program.insts.length && slot < (program.inst_count as u64) {
+                    false -> |lpir|::VALUE_NONE,
+                    true ->
+                        match program.insts[slot].type_id == carrier {
+                            true -> value,
+                            false -> |lpir|::VALUE_NONE
+                        }
+                }
+            }
+        }
+    }
+
+    // Equal intervals do not prove equal values. Require the same checked
+    // SSA value or two exact singleton bounds in the written carrier.
+    machine same_value(
+        typed: @|tside|::TypedSyntaxSideTable,
+        carrier: u32,
+        left: u32,
+        right: u32,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool {
+        let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+        let a: u64 = left as u64;
+        let b: u64 = right as u64;
+        transition {
+            |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+                false,
+            a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
+            a == b -> true,
+            _ ->
+                verdict.value_has_bounds[a - 1] && verdict.value_has_bounds[b - 1] && verdict.value_min[a - 1] == verdict.value_max[a - 1] && verdict.value_min[b - 1] == verdict.value_max[b - 1]
+                    && verdict.value_min[a - 1] == verdict.value_min[b - 1] && verdict.value_min[a - 1] <= |s6_kb|::all_bits_u64(width)
         }
     }
 
@@ -1754,7 +1862,7 @@ machine check_instruction(
                                         workspace,
                                         verdict
                                     );
-                                    check_preconditions(program, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, verdict);
+                                    check_preconditions(program, typed, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, verdict);
                                     let caller: CrashContract = contract_for(workspace, machine_idx);
                                     let called: CrashContract = contract_for(workspace, callee_id);
                                     match {

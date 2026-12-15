@@ -1,6 +1,8 @@
 // Normalize conjunctions of scalar comparisons in a machine's requires clauses.
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/bit_ranges.omg as bits;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -53,7 +55,13 @@ public machine lower(
                     |machines|::ProofFact::Expression { value } -> {
                         let term: |rel|::PageHandle = typed.fact_values[slot];
                         match term.arena_index == value.arena_index && term.generation == value.generation {
-                            true -> constrain(tables, resolved, typed, prepared, target, term.generation, term.arena_index, program),
+                            true -> {
+                                let id: u64 = term.arena_index as u64;
+                                match id > 0 && id <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_MATHEMATICAL_SORT {
+                                    true -> retain_identity(tables, resolved, typed, target, owner, term.generation, id - 1, program),
+                                    false -> constrain(tables, resolved, typed, prepared, target, term.generation, term.arena_index, program)
+                                }
+                            },
                             false -> {
                                 |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
                                 false
@@ -69,6 +77,139 @@ public machine lower(
                     false -> {}
                 };
                 visit(tables, resolved, typed, prepared, page, slot + 1, left - 1, owner, program)
+            }
+        }
+    }
+}
+
+// A fixed Identity yields a proposition. Preserve the
+// two callee locals for substitution at every call. Other proof terms remain
+// residual, including ordinary functions with the same spelling.
+machine retain_identity(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let identity: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(|builtin|::CORE_IDENTITY);
+    let first: u64 = resolved.first_fixed_core as u64;
+    let symbol: u64 = first +| identity.ordinal;
+    let universe: u64 = first + (|builtin|::CORE_TYPE as u64);
+    transition {
+        generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.call_targets.length ->
+            false,
+        first == 0 || !identity.found || !mathematical_declaration(resolved, symbol) || !mathematical_declaration(resolved, universe) -> false,
+        (typed.call_targets[slot] as u64) != symbol || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
+        _ -> {
+            let sort: u32 = typed.expr_types[slot];
+            transition {
+                |tside|::type_kind(@typed.pool, sort) != |tside|::TY_KIND_MATHEMATICAL_SORT || (|tside|::type_data_a(@typed.pool, sort) as u64) != universe || |tside|::type_data_b(@typed.pool, sort) != 0 || |tside|::type_data_c(@typed.pool, sort) != 0 ->
+                    false,
+                _ ->
+                    match tables.expressions.nodes[slot] {
+                        |exprs|::ExpressionNode::Call { value } -> retain_pair(tables, resolved, typed, target, owner, generation, symbol, value, program),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine mathematical_declaration(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u64
+) -> bool {
+    transition symbol == 0 {
+        true -> false,
+        false -> {
+            let slot: u64 = symbol - 1;
+            transition slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
+                true -> resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION,
+                false -> false
+            }
+        }
+    }
+}
+
+machine retain_pair(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    target: |ir|::LoweredMachine,
+    owner: u64,
+    generation: u32,
+    symbol: u64,
+    call: |exprs|::TableCallExpression,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let head: u64 = call.callee.arena_index as u64;
+    let argument: u64 = call.machine_arguments.start.arena_index as u64;
+    let first: u64 = call.arguments.start.arena_index as u64;
+    transition {
+        !call.target_is_static || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> false,
+        call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length ->
+            false,
+        (resolved.expr_syms[head - 1] as u64) != symbol || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) -> false,
+        call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+            false,
+        argument == 0 || argument >(tables.expressions.static_count as u64) || argument > typed.static_types.length || call.machine_arguments.start.generation != generation ->
+            false,
+        first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length || call.arguments.start.generation != generation ->
+            false,
+        _ -> {
+            let carrier: u32 = typed.static_types[argument - 1];
+            let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+            let left: u32 = parameter(tables, resolved, typed, target, carrier, generation, tables.expressions.expression_handles[first - 1], program);
+            let right: u32 = parameter(tables, resolved, typed, target, carrier, generation, tables.expressions.expression_handles[first], program);
+            let next: u64 = program.identity_count;
+            transition {
+                |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+                    false,
+                left == |ir|::LOCAL_NONE || right == |ir|::LOCAL_NONE -> false,
+                next >= program.identities.length -> {
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, target.sym_id);
+                    false
+                },
+                _ -> {
+                    program.identities[next] = |ir|::ParameterIdentity { owner: owner, left: left, right: right, carrier: carrier };
+                    program.identity_count = next + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine parameter(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @|ir|::LoweredProgram
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length || typed.expr_types[index - 1] != carrier ->
+                |ir|::LOCAL_NONE,
+            _ -> {
+                let plain: bool = match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Name { members, application,.. } ->
+                        members.count == 1 && application.member.arena_index == 0 && !|exprs|::has_application(application),
+                    _ -> false
+                };
+                let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[index - 1]);
+                let id: u64 = local as u64;
+                transition plain && id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
+                        && program.locals[id - 1].type_id == carrier {
+                    true -> local,
+                    false -> |ir|::LOCAL_NONE
+                }
             }
         }
     }

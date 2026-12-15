@@ -100,6 +100,16 @@ public data EntryRange [copy] {
     case Unsigned(minimum: u64, maximum: u64);
 }
 
+// One direct Identity obligation per fact. The owner is the zero-based
+// machine slot, and both subjects are one-based parameter local IDs.
+public const MAX_PARAMETER_IDENTITIES: u64 = 640;
+public data ParameterIdentity [copy] {
+    owner: u64;
+    left: u32;
+    right: u32;
+    carrier: u32;
+}
+
 public data LoweredLocal [copy] {
     entry_range: EntryRange;
     sym_id: u32;
@@ -149,7 +159,9 @@ public data LoweredCrashRoute [copy] {
 public data LoweredProgram {
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_route_count: u64;
-    // A direct call still owes any predicate outside the normalized ranges.
+    identities: [ParameterIdentity; MAX_PARAMETER_IDENTITIES];
+    identity_count: u64;
+    // Predicates outside the supported intervals and identities remain owed.
     residual_requires: [bool; MAX_LOWERED_MACHINES];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
@@ -194,6 +206,7 @@ public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
     program.machine_count = 0u32;
+    program.identity_count = 0;
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.local_count = 0u32;
