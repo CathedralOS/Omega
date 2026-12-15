@@ -52,7 +52,8 @@ public data GenericParameters [copy] {
 public data GenericParameterPage {
     lifetimes: [|ids|::Identifier; 128];
     lifetime_count: u32;
-    types: [TypeParameter; 128];
+    // All generic declarations share this page, including operator overloads.
+    types: [TypeParameter; 320];
     type_count: u32;
 }
 
