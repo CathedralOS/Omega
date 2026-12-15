@@ -1,7 +1,7 @@
 use returned_product.omg as product;
 use receiver_inputs_test.omg as fixtures;
 use {build_evaluation_activation}/project_and_providers.omg as project;
-use {omega_interpreter}/engine.omg;
+use receiver_inputs.omg as receiver;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -232,12 +232,10 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             check(start <= artifact.length && size <= artifact.length - start && summary.identity_count <= b.identities.length);
             check(summary.counts.structural_type_count == 6);
             mutable empty: [|views|::FieldSpan; 1];
-            let result: |engine|::RecordInvocation = |engine|::execute_record_with_contents(
+            let result: |receiver|::Invocation = |receiver|::invoke_compiled_build(
                 artifact,
                 published.fingerprint,
                 1,
-                3,
-                |engine|::RecordInputs { .. },
                 @empty[..0],
                 "",
                 10000,
@@ -245,15 +243,25 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 @mutable b.declarations[..],
                 @mutable b.metadata,
                 @mutable b.tables,
-                @mutable b.vm
+                @mutable b.vm,
+                @mutable b.product_text[..]
             );
-            check(result.event in |engine|::RunEvent::CompleteUnit && result.root_id > 0);
+            let root: u64 = match result {
+                |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination } -> {
+                    check(receiver_type == 3 && root_id > 0 && proof in |receiver|::ProofLimit::Absent);
+                    check(destination in |product|::Destination::MissingProjectRole);
+                    root_id
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             let semantic: @[u8] = @artifact[start..start + size];
             let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
             mutable out: [u8; 32];
-            check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..3], @b.vm, 3, result.root_id, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
-            check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..4], @b.vm, 3, result.root_id, @mutable out[..]) in |product|::Destination::InvalidDirectories);
-            exercise(semantic, names, @b.tables.structural_types[..6], @mutable b.vm, result.root_id);
+            check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..3], @b.vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
+            check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..4], @b.vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidDirectories);
+            exercise(semantic, names, @b.tables.structural_types[..6], @mutable b.vm, root);
         },
         _ -> {
             crash Trap;
