@@ -83,9 +83,16 @@ machine entry_imports(
             let count: u64 = roots.imports[i].components.count as u64;
             transition {
                 roots.imports[i].span.source_id != 0 || roots.imports[i].components.start.generation != 1 -> false,
-                first == 0 || first >(roots.used as u64) || count == 0 || count >(roots.used as u64) - (first - 1) -> false,
-                !|authored|::request(source, 0, 1, roots.imports[i].root, @roots.members[first - 1..first - 1 + count], i, imports) -> false,
-                _ -> entry_imports(source, roots, imports, i + 1)
+                first == 0 || count == 0 -> false,
+                _ -> {
+                    let begin: u64 = first - 1;
+                    let end: u64 = begin +| count;
+                    transition {
+                        begin >= end || end > roots.members.length || end >(roots.used as u64) || end - begin != count -> false,
+                        !|authored|::request(source, 0, 1, roots.imports[i].root, @roots.members[begin..end], i, imports) -> false,
+                        _ -> entry_imports(source, roots, imports, i + 1)
+                    }
+                }
             }
         }
     }
