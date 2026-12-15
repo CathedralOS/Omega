@@ -136,13 +136,13 @@ machine proves(
     verdict: @|checks|::CheckedProgramVerdict
 ) -> bool {
     transition {
-        bound.depth == 0 || value == 0 || value > verdict.value_has_bounds.length -> false,
-        !verdict.value_has_bounds[value - 1] -> false,
+        bound.depth == 0 || value == 0 || value > verdict.ranges.length -> false,
         _ -> {
-            let low: u64 = verdict.value_min[value - 1];
-            let high: u64 = verdict.value_max[value - 1];
-            low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint)) && (!bound.upper || high < bound.endpoint
-                || (!bound.strict && high == bound.endpoint))
+            let range: |checks|::Interval = verdict.ranges[value - 1];
+            let low: i128 = range.minimum;
+            let high: i128 = range.maximum;
+            range.known && low >= 0 && low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint)) && (!bound.upper
+                || high < bound.endpoint || (!bound.strict && high == bound.endpoint))
         }
     }
 }

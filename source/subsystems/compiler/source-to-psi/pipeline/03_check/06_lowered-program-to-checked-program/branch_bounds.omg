@@ -6,15 +6,9 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_counterexample}/known_bits.omg as bits;
 
-public data Interval [copy] {
-    known: bool;
-    minimum: u64;
-    maximum: u64;
-}
-
 public data Operand [copy] {
     local: u32;
-    range: Interval;
+    range: |checks|::Interval;
 }
 
 public data Branch [copy] {
@@ -25,8 +19,21 @@ public data Branch [copy] {
     right: Operand;
 }
 
+public machine carrier(
+    width: u32,
+    signed: bool
+) -> |checks|::Interval {
+    let mask: u64 = |bits|::all_bits_u64(width);
+    let positive: i128 = (mask / 2u64) as i128;
+    transition {
+        width == 0 || width > 64 -> |checks|::Interval { .. },
+        signed -> |checks|::Interval { known: true, minimum: -1i128 -% positive, maximum: positive },
+        _ -> |checks|::unsigned_interval(0, mask)
+    }
+}
+
 // Arithmetic and comparison edges both need the full carrier interval
-// when a checked unsigned value has no narrower fact yet.
+// when a checked value has no narrower fact yet.
 public machine operand(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
@@ -34,14 +41,16 @@ public machine operand(
     id: u32
 ) -> Operand {
     let index: u64 = id as u64;
-    transition index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && index <= verdict.value_has_bounds.length {
+    transition index > 0 && index <= program.inst_count as u64 && index <= program.insts.length && index <= verdict.ranges.length {
         false -> Operand { .. },
         true -> {
             let slot: u64 = index - 1;
             let inst: |ir|::LoweredInst = program.insts[slot];
             let ty: u32 = inst.type_id;
             let width: u32 = |types|::type_data_b(@typed.pool, ty);
-            let limit: u64 = |bits|::all_bits_u64(width);
+            let kind: u32 = |types|::type_data_a(@typed.pool, ty);
+            let full: |checks|::Interval = carrier(width, kind == 1);
+            let known: |checks|::Interval = verdict.ranges[slot];
             let local: u64 = inst.arg_a as u64;
             let stable: bool = inst.op == |ir|::OP_LOAD_LOCAL && local > 0 && local <= program.local_count as u64 && local <= program.locals.length
                 && !program.locals[local - 1].is_mutable && program.locals[local - 1].type_id == ty;
@@ -50,22 +59,11 @@ public machine operand(
                 false -> 0
             };
             transition {
-                |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_INT || |types|::type_data_a(@typed.pool, ty) != 0 || width == 0 || width > 64 ->
-                    Operand { .. },
-                verdict.value_has_bounds[slot] && verdict.value_min[slot] <= verdict.value_max[slot] && verdict.value_max[slot] <= limit ->
-                    Operand {
-                        local: storage,
-                        range: Interval {
-                            known: true,
-                            minimum: verdict.value_min[slot],
-                            maximum: verdict.value_max[slot]
-                        }
-                    },
-                inst.op == |ir|::OP_CONST_UINT -> Operand { .. },
-                _ -> Operand {
-                        local: storage,
-                        range: Interval { known: true, maximum: limit, .. }
-                    }
+                |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_INT || kind > 1 || !full.known -> Operand { .. },
+                known.known && known.minimum >= full.minimum && known.minimum <= known.maximum && known.maximum <= full.maximum ->
+                    Operand { local: storage, range: known },
+                inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_INT -> Operand { .. },
+                _ -> Operand { local: storage, range: full }
             }
         }
     }
@@ -244,8 +242,8 @@ public machine narrow(
     branch: Branch,
     destination: u64,
     local: u64,
-    prior: Interval
-) -> Interval {
+    prior: |checks|::Interval
+) -> |checks|::Interval {
     let left: bool = (branch.left.local as u64) == local;
     let right: bool = (branch.right.local as u64) == local;
     let positive: bool = destination == branch.positive;
@@ -253,29 +251,29 @@ public machine narrow(
         !branch.left.range.known || !branch.right.range.known || left == right -> prior,
         !positive && destination != branch.negative -> prior,
         _ -> {
-            let value: Interval = match left {
+            let value: |checks|::Interval = match left {
                 true -> branch.left.range,
                 false -> branch.right.range
             };
-            let other: Interval = match left {
+            let other: |checks|::Interval = match left {
                 true -> branch.right.range,
                 false -> branch.left.range
             };
             let edge: Order = order(branch.op, positive, left);
-            let low: u64 = match prior.known && prior.minimum > value.minimum {
+            let low: i128 = match prior.known && prior.minimum > value.minimum {
                 true -> prior.minimum,
                 false -> value.minimum
             };
-            let high: u64 = match prior.known && prior.maximum < value.maximum {
+            let high: i128 = match prior.known && prior.maximum < value.maximum {
                 true -> prior.maximum,
                 false -> value.maximum
             };
             let point: bool = other.minimum == other.maximum;
-            let floor: u64 = match !edge.less && low < other.minimum {
+            let floor: i128 = match !edge.less && low < other.minimum {
                 true -> other.minimum,
                 false -> low
             };
-            let ceiling: u64 = match !edge.greater && high > other.maximum {
+            let ceiling: i128 = match !edge.greater && high > other.maximum {
                 true -> other.maximum,
                 false -> high
             };
@@ -284,16 +282,16 @@ public machine narrow(
             transition {
                 floor > ceiling || (floor == ceiling && (exclude_floor || exclude_ceiling)) -> prior,
                 _ -> {
-                    let minimum: u64 = match exclude_floor && floor < ceiling {
+                    let minimum: i128 = match exclude_floor && floor < ceiling {
                         true -> floor + 1,
                         false -> floor
                     };
-                    let maximum: u64 = match exclude_ceiling && ceiling > floor {
+                    let maximum: i128 = match exclude_ceiling && ceiling > floor {
                         true -> ceiling - 1,
                         false -> ceiling
                     };
                     match minimum <= maximum {
-                        true -> Interval { known: true, minimum: minimum, maximum: maximum },
+                        true -> |checks|::Interval { known: true, minimum: minimum, maximum: maximum },
                         false -> prior
                     }
                 }

@@ -1,0 +1,137 @@
+// The checker stores mathematical endpoints for values through 64 bits.
+// Compute images with the arithmetic prover's full precision before checking
+// the destination carrier, including products that exceed signed i128.
+use branch_bounds.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+use {stage06_proof_arithmetic}/bounds_and_images.omg as proof;
+use {stage06_proof_counterexample}/known_bits.omg as bits;
+
+public machine signed_word(
+    word: u64,
+    width: u32
+) -> |checks|::Interval {
+    let mask: u64 = |bits|::all_bits_u64(width);
+    let low: u64 = word & mask;
+    let value: i128 = match low > mask / 2 {
+        true -> (low as i128) -% (mask as i128) -% 1i128,
+        false -> low as i128
+    };
+    |checks|::Interval {
+        known: width > 0 && width <= 64,
+        minimum: value,
+        maximum: value
+    }
+}
+
+public machine low_word(
+    value: i128
+) -> u64 {
+    (value & 18446744073709551615i128) as u64
+}
+
+public machine within(
+    range: |checks|::Interval,
+    minimum: u64,
+    maximum: u64
+) -> bool {
+    range.known && range.minimum >= (minimum as i128) && range.minimum <= range.maximum && range.maximum <= (maximum as i128)
+}
+
+public machine within_extent(
+    range: |checks|::Interval,
+    extent: u64
+) -> bool {
+    range.known && range.minimum >= 0 && range.minimum <= range.maximum && range.maximum < (extent as i128)
+}
+
+machine endpoint(
+    value: i128
+) -> |proof|::ExactInteger
+    requires value >= -18446744073709551615i128 && value <= 18446744073709551615i128
+{
+    transition value < 0 {
+        true -> |proof|::exact_canonical(true, 0, (0i128 - value) as u64),
+        false -> |proof|::exact_from_u64(value as u64)
+    }
+}
+
+machine lift(
+    range: |checks|::Interval
+) -> |proof|::ExactInterval {
+    transition range.known && range.minimum >= -18446744073709551615i128 && range.minimum <= 18446744073709551615i128 && range.maximum >= -18446744073709551615i128
+            && range.maximum <= 18446744073709551615i128 {
+        true -> |proof|::interval_make(endpoint(range.minimum), endpoint(range.maximum)),
+        false -> |proof|::interval_empty()
+    }
+}
+
+machine value_of(
+    endpoint: |proof|::ExactInteger
+) -> i128 {
+    transition endpoint.negative {
+        true -> 0i128 - (endpoint.low_word as i128),
+        false -> endpoint.low_word as i128
+    }
+}
+
+// A comparison can constrain a difference more tightly than independent
+// endpoints. Intersect with the sign forced by the dominating edge.
+machine difference(
+    left: |proof|::ExactInterval,
+    right: |proof|::ExactInterval,
+    order: |branch_bounds|::Order
+) -> |proof|::ExactInterval {
+    let image: |proof|::ExactInterval = |proof|::image_exact_sub(left, right);
+    let gap: |proof|::ExactInteger = match order.equal {
+        true -> |proof|::exact_zero(),
+        false -> |proof|::exact_one()
+    };
+    let lower: |proof|::ExactInteger = match order.less {
+        true -> image.lower,
+        false -> |proof|::exact_max(image.lower, gap)
+    };
+    let upper: |proof|::ExactInteger = match order.greater {
+        true -> image.upper,
+        false -> |proof|::exact_min(image.upper, |proof|::exact_negate(gap))
+    };
+    transition image.valid {
+        true -> |proof|::interval_make(lower, upper),
+        false -> image
+    }
+}
+
+public machine exact(
+    op: u8,
+    first: |checks|::Interval,
+    second: |checks|::Interval,
+    order: |branch_bounds|::Order,
+    width: u32,
+    signed: bool
+) -> |checks|::Interval {
+    let carrier: |proof|::IntegerCarrierSpec = match signed {
+        true -> |proof|::carrier_signed(width as u64),
+        false -> |proof|::carrier_unsigned(width as u64)
+    };
+    let left: |proof|::ExactInterval = lift(first);
+    let right: |proof|::ExactInterval = lift(second);
+    transition width > 0 && width <= 64 && |proof|::carrier_admits_interval(carrier, left) && |proof|::carrier_admits_interval(carrier, right) {
+        false -> |checks|::Interval { .. },
+        true -> {
+            let image: |proof|::ExactInterval = match {
+                op == |ir|::OP_SUB -> difference(left, right, order),
+                op == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
+                op == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
+                _ -> |proof|::interval_empty()
+            };
+            transition |proof|::carrier_admits_interval(carrier, image) && image.lower.high_word == 0 && image.upper.high_word == 0 {
+                true -> |checks|::Interval {
+                        known: true,
+                        minimum: value_of(image.lower),
+                        maximum: value_of(image.upper)
+                    },
+                false -> |checks|::Interval { .. }
+            }
+        }
+    }
+}

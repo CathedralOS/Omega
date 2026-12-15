@@ -4,6 +4,8 @@
 
 [Instruction checking](check_lowered.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/publish_canonical_psiart.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
 
+The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.
+
 ## Fixed array returns
 
 [Return checking](check_arith.omg) compares the declared array result with the shape of the [lowered value](../../02_lower/05_prepared-typed-trees-to-lowered-program/README.md#fixed-array-values). When both shapes are resolved, their element types and counts must agree. For example, forwarding a call that returns `[u8; 2]` as `[u16; 1]` fails type equality even though both occupy two bytes.
@@ -24,4 +26,4 @@ Unclassified calls and projections keep whole-root invalidation. The ordinary lo
 
 ## Guarded subtraction
 
-The [dominance pass](check_lowered.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](branch_bounds.omg) uses those edges to order two immutable unsigned locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.
+The [dominance pass](check_lowered.omg) intersects the comparison edges taken on all incoming paths. [Branch bounds](branch_bounds.omg) uses those edges to order two immutable integer locals even when their intervals overlap. A guard such as `x > y` gives `x - y` a lower bound of one. After the two arms rejoin, neither edge supplies a fact.

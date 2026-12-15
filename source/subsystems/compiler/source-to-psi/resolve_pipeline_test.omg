@@ -2158,8 +2158,84 @@ public machine test_integer_widening_preserves_checked_bounds()
     let negative: @[u8] = "machine plus() -> i64 { let x: i8 = ~0i8; (x as i64) + 1i64 }";
     require_ok(|envelope|::parse_through_check_text(negative, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let count: u64 = workspace.lowered.inst_count as u64;
-    require_ok(count > 0 && count <= workspace.verdict.value_has_bounds.length && workspace.verdict.value_has_bounds[count - 1] && workspace.verdict.value_min[count - 1] == 0
-        && workspace.verdict.value_max[count - 1] == 0);
+    require_ok(count > 0 && count <= workspace.verdict.ranges.length);
+    let result: |checked|::Interval = workspace.verdict.ranges[count - 1];
+    require_ok(result.known && result.minimum == 0 && result.maximum == 0);
+}
+
+public machine test_signed_widening_preserves_arithmetic_images()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    prove("machine calc(x: i8) -> i16 { (x as i16) - 1i16 }", -129, 126, @mutable workspace);
+    prove("machine calc(x: i8, y: i8) -> i16 { (x as i16) - (y as i16) }", -255, 255, @mutable workspace);
+    prove("machine calc(x: i8, y: i8) -> i16 { (x as i16) * (y as i16) }", -16256, 16384, @mutable workspace);
+    prove("machine calc(x: i8) -> i16 { (x as i16) * 256i16 }", -32768, 32512, @mutable workspace);
+    prove("machine calc(x: i8) -> i16 { (x as i16) + 32640i16 }", 32512, 32767, @mutable workspace);
+    prove("machine calc(x: i8, u: u8) -> i16 { (x as i16) + (u as i16) }", -128, 382, @mutable workspace);
+    prove(
+        "machine calc(x: i8, y: i8, flag: bool) -> i16 { let n: i16 = match flag { true -> x as i16, false -> y as i16 }; n - 1i16 }",
+        -129,
+        126,
+        @mutable workspace
+    );
+    prove("machine calc(x: i32, y: i32) -> i64 { (x as i64) * (y as i64) }", -4611686016279904256i128, 4611686018427387904i128, @mutable workspace);
+    prove("machine calc(x: i64) -> i64 { x * 0i64 }", 0, 0, @mutable workspace);
+
+    machine prove(
+        source: @[u8],
+        low: i128,
+        high: i128,
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
+        let count: u64 = ws.lowered.inst_count as u64;
+        require_ok(count > 0 && count <= ws.verdict.ranges.length);
+        let result: |checked|::Interval = ws.verdict.ranges[count - 1];
+        require_ok(result.known && result.minimum == low && result.maximum == high);
+    }
+}
+
+public machine test_signed_range_checks_both_endpoints()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    refuse("machine calc(x: i8) -> i16 { (x as i16) - 32641i16 }", @mutable workspace);
+    refuse("machine calc(x: i8) -> i16 { (x as i16) + 32641i16 }", @mutable workspace);
+    refuse("machine calc(x: i8) -> i16 { (x as i16) * 257i16 }", @mutable workspace);
+    refuse("machine calc(x: i8) -> i16 { (x as i16) * -256i16 }", @mutable workspace);
+    refuse("machine calc(x: i8) -> i16 { ((x as i16) + 1i16) + 32640i16 }", @mutable workspace);
+    refuse("machine calc(x: i8) -> i16 { 1i16 << ((x as i16) - 1i16) }", @mutable workspace);
+    refuse("machine calc(x: i64) -> i64 { x * -1i64 }", @mutable workspace);
+    refuse("machine calc(x: u64) -> u64 { x * x }", @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    }
+}
+
+public machine test_signed_comparison_edges_keep_carrier_limits()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let up: @[u8] = "machine calc(x: i8) -> i8 { transition x < 127i8 { true -> x + 1i8, false -> x } }";
+    let down: @[u8] = "machine calc(x: i8) -> i8 { transition x > -128i8 { true -> x - 1i8, false -> x } }";
+    let weak: @[u8] = "machine calc(x: i8) -> i8 { transition x >= -128i8 { true -> x - 1i8, false -> x } }";
+    let gap: @[u8] = "machine calc(x: i8, y: i8) -> i8 { transition x > y { true -> x - y, false -> 0i8 } }";
+    require_ok(|envelope|::parse_through_check_text(up, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(down, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text(weak, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(|envelope|::parse_through_check_text(gap, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
 public machine test_application_publishes_lossless_integer_casts()
@@ -2307,11 +2383,12 @@ public machine test_match_argument_bounds_include_every_arrival()
         crashes? Trap
     {
         let count: u64 = ws.lowered.inst_count as u64;
-        require_ok(count > 0 && count <= ws.lowered.insts.length && count <= ws.verdict.value_has_bounds.length);
+        require_ok(count > 0 && count <= ws.lowered.insts.length && count <= ws.verdict.ranges.length);
         let slot: u64 = count - 1;
         require_ok(ws.lowered.insts[slot].op == |lpir|::OP_ADD && ws.verdict.exact_arithmetic_proved[slot] == proved);
-        require_ok(ws.verdict.value_has_bounds[slot] == proved);
-        require_ok(!proved || (ws.verdict.value_min[slot] == 12 && ws.verdict.value_max[slot] == maximum));
+        let result: |checked|::Interval = ws.verdict.ranges[slot];
+        require_ok(result.known == proved);
+        require_ok(!proved || (result.minimum == 12 && result.maximum == maximum));
     }
 }
 
@@ -2435,11 +2512,11 @@ public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
     let down: @[u8] = "machine down(x: u64) -> u64 { transition x > 0u64 { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(down, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[6].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[6]);
-    require_ok(workspace.verdict.value_min[4] == 1 && workspace.verdict.value_max[6] == 18446744073709551614u64);
+    require_ok(workspace.verdict.ranges[4].minimum == 1 && workspace.verdict.ranges[6].maximum == 18446744073709551614u64);
     let up: @[u8] = "machine step(x: u8) -> u8 { transition x < 255u8 { true -> x + 1u8, false -> x } }";
     require_ok(|envelope|::parse_through_check_text(up, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[6].op == |lpir|::OP_ADD && workspace.verdict.exact_arithmetic_proved[6]);
-    require_ok(workspace.verdict.value_max[4] == 254 && workspace.verdict.value_max[6] == 255);
+    require_ok(workspace.verdict.ranges[4].maximum == 254 && workspace.verdict.ranges[6].maximum == 255);
     let compared: @[u8] = "machine choose(x: u64, y: u64) -> u64 { transition x > y { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(compared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[7].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[7]);
