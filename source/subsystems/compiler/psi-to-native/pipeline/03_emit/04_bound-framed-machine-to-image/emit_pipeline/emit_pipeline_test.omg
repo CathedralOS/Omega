@@ -1846,3 +1846,56 @@ public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
     require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 141u8 && bufs.workspace.text_bytes[6] == 66u8 && bufs.workspace.text_bytes[7] == 240u8
         && bufs.workspace.text_bytes[8] == 195u8);
 }
+
+public machine test_emit_x86_64_compact_shift_by_one_and_lea_double(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. SHL_RI(rax, rdi, 1) -> LEA RAX, [RDI + RDI]: 48 8D 04 3F (4 bytes, down from MOV+SHL 7 bytes)
+    // 2. SHR_U_RI(rax, rax, 1) -> SHR RAX, 1: 48 D1 E8 (3 bytes, down from 4 bytes)
+    // 3. SHR_S_RI(rax, rax, 1) -> SAR RAX, 1: 48 D1 F8 (3 bytes, down from 4 bytes)
+    // 4. RET: C3 (1 byte) -> Total = 11 bytes (down from 16 bytes)!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 3u64;
+    bufs.bound.blocks[0].instructions_len = 3u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        destination_preg: 0u8, // rax
+        source_left_preg: 7u8, // rdi
+        shift_amount: 1u8,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 1u8,
+        ..
+    };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 1u8,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let sh_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(sh_img.admitted && sh_img.text_byte_length == 11u64);
+    // LEA RAX, [RDI + RDI]: 48 8D 04 3F
+    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 141u8 && bufs.workspace.text_bytes[2] == 4u8 && bufs.workspace.text_bytes[3] == 63u8);
+    // SHR RAX, 1: 48 D1 E8; SAR RAX, 1: 48 D1 F8; RET: C3
+    require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 209u8 && bufs.workspace.text_bytes[6] == 232u8);
+    require_ok(bufs.workspace.text_bytes[7] == 72u8 && bufs.workspace.text_bytes[8] == 209u8 && bufs.workspace.text_bytes[9] == 248u8 && bufs.workspace.text_bytes[10] == 195u8);
+}
