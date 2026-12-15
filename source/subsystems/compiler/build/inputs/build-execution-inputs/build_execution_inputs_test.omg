@@ -404,6 +404,17 @@ public machine test_prelude_selects_only_admitted_build_sources()
     selection.flags[2] = false;
     require_true(!|prelude|::prelude_selected(@installed, @selection));
 
+    // An earlier import of access.omg keeps its original coordinate. There
+    // is room for exactly one copy of each source in this file table.
+    files[1] = files[10];
+    files[1].source_id.index = 1;
+    selection.flag_len = 2;
+    selection.flags[1] = false;
+    let used: u64 = files[1].source.start +| files[1].source.len;
+    let reused: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 2, @mutable pool[..], used, @mutable selection);
+    require_true(reused.units.status == |prelude|::PRELUDE_OK && reused.file_count == 25 && reused.units.source_ids[9] == 1);
+    require_true(reused.units.source_ids[0] == 2 && selection.flags[1] && |prelude|::prelude_selected(@reused.units, @selection));
+
     machine seed(
         pool: @mutable [u8],
         entry: @[u8],

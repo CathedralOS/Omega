@@ -240,21 +240,23 @@ public data PreparedSources [copy] {
 }
 
 machine fits(
+    admitted: @[bool; PRELUDE_UNIT_COUNT],
     available: u64,
     slot: u64
 ) -> bool
     requires slot <= PRELUDE_UNIT_COUNT
     terminates by PRELUDE_UNIT_COUNT - slot
 {
-    transition slot == PRELUDE_UNIT_COUNT {
-        true -> true,
-        false -> {
+    transition {
+        slot == PRELUDE_UNIT_COUNT -> true,
+        admitted[slot] -> fits(admitted, available, slot + 1),
+        _ -> {
             let path: @[u8] = unit_path(slot);
             let source: @[u8] = unit_source(slot);
             transition {
                 path.length > available -> false,
                 source.length > available - path.length -> false,
-                _ -> fits(available - path.length - source.length, slot + 1)
+                _ -> fits(admitted, available - path.length - source.length, slot + 1)
             }
         }
     }
@@ -299,6 +301,7 @@ machine append_bytes(
 }
 
 machine append_units(
+    admitted: @[bool; PRELUDE_UNIT_COUNT],
     files: @mutable [|custody|::SourceFile],
     index: u64,
     bytes: @mutable [u8],
@@ -310,6 +313,7 @@ machine append_units(
 {
     transition {
         slot == PRELUDE_UNIT_COUNT -> offset,
+        admitted[slot] -> append_units(admitted, files, index, bytes, offset, slot + 1),
         index >= files.length || offset > bytes.length -> 0,
         _ -> {
             let path: @[u8] = unit_path(slot);
@@ -330,7 +334,7 @@ machine append_units(
                             row.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
                             row.resolution_stratum = |custody|::STRATUM_BASE;
                             files[index] = row;
-                            append_units(files, index + 1, bytes, end, slot + 1)
+                            append_units(admitted, files, index + 1, bytes, end, slot + 1)
                         }
                     }
                 }
@@ -356,24 +360,35 @@ public machine prepare_sources(
         !decision.inject -> PreparedSources { file_count: file_count, byte_count: byte_count, .. },
         entry_source_id >= file_count -> refused(PRELUDE_INVALID_SOURCE),
         selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len != file_count -> refused(PRELUDE_INVALID_SOURCE),
-        PRELUDE_UNIT_COUNT > files.length - file_count || !fits(bytes.length - byte_count, 0) -> refused(PRELUDE_CAPACITY),
         _ -> {
-            let count: u64 = file_count + PRELUDE_UNIT_COUNT;
-            let used: u64 = append_units(files, file_count, bytes, byte_count, 0);
+            // A core file can already be present through an authored import.
+            // Reuse its admitted source ID and reserve only the missing rows.
+            mutable admitted: [bool; PRELUDE_UNIT_COUNT];
+            mutable existing: PreludeSources;
+            let status: u8 = collect(@files[..file_count], @bytes[..byte_count], 0, @mutable admitted, @mutable existing);
             transition {
-                used == 0 || used > bytes.length || count > files.length -> refused(PRELUDE_INVALID_SOURCE),
+                status != PRELUDE_OK -> refused(status),
+                existing.count > PRELUDE_UNIT_COUNT -> refused(PRELUDE_INVALID_SOURCE),
+                PRELUDE_UNIT_COUNT - existing.count > files.length - file_count || !fits(@admitted, bytes.length - byte_count, 0) -> refused(PRELUDE_CAPACITY),
                 _ -> {
-                    mutable pending: |sources|::SourceSelection;
-                    pending.kind = selection.kind;
-                    pending.flags = selection.flags;
-                    pending.flag_len = count;
-                    let units: PreludeSources = install_prelude(decision, entry_source_id, @files[..count], @bytes[..used], @mutable pending);
-                    transition units.status == PRELUDE_OK {
-                        false -> refused(units.status),
-                        true -> {
-                            selection.flags = pending.flags;
-                            selection.flag_len = pending.flag_len;
-                            PreparedSources { units: units, file_count: count, byte_count: used }
+                    let count: u64 = file_count + (PRELUDE_UNIT_COUNT - existing.count);
+                    let used: u64 = append_units(@admitted, files, file_count, bytes, byte_count, 0);
+                    transition {
+                        used == 0 || used > bytes.length || count > files.length -> refused(PRELUDE_INVALID_SOURCE),
+                        _ -> {
+                            mutable pending: |sources|::SourceSelection;
+                            pending.kind = selection.kind;
+                            pending.flags = selection.flags;
+                            pending.flag_len = count;
+                            let units: PreludeSources = install_prelude(decision, entry_source_id, @files[..count], @bytes[..used], @mutable pending);
+                            transition units.status == PRELUDE_OK {
+                                false -> refused(units.status),
+                                true -> {
+                                    selection.flags = pending.flags;
+                                    selection.flag_len = pending.flag_len;
+                                    PreparedSources { units: units, file_count: count, byte_count: used }
+                                }
+                            }
                         }
                     }
                 }
