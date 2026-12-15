@@ -194,11 +194,54 @@ fn a_match_subject_does_not_consume_the_enclosing_arm_delimiter() {
 }
 
 #[test]
+fn value_match_keeps_proof_selectors_on_each_destructure() {
+    let trees = crate::tests::parse_source(
+        "machine inspect() { match result { Outcome::Success { payload; selected: local, shorthand, } if local -> payload, Outcome::Failure { ; selected } -> selected, Outcome::Empty { ; } -> 0 } }",
+    );
+    let dispatch = trees
+        .expressions
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(dispatch),
+            _ => None,
+        })
+        .expect("value match");
+    let [success, failure, empty] = trees.expressions.match_arms(dispatch.arms) else {
+        panic!("expected three result arms");
+    };
+    let selectors = |arm: &syntax_trees::expression::TableMatchArm| {
+        let [MatchPattern::Destructure(pattern)] = trees.expressions.match_patterns(arm.patterns)
+        else {
+            panic!("expected a result pattern");
+        };
+        trees
+            .statements
+            .outcome_proof_selectors(pattern.proof_selectors)
+    };
+    let [explicit, shorthand] = selectors(success) else {
+        panic!("expected two proof selectors");
+    };
+    assert_eq!(explicit.output_field.as_str(&trees), "selected");
+    assert_eq!(explicit.binding.as_str(&trees), "local");
+    assert_eq!(shorthand.binding.as_str(&trees), "shorthand");
+    assert!(matches!(
+        trees.expressions.expression(success.value),
+        ExpressionNode::Member(_)
+    ));
+    let [reused] = selectors(failure) else {
+        panic!("expected one proof selector");
+    };
+    assert_eq!(reused.binding.as_str(&trees), "selected");
+    assert!(selectors(empty).is_empty());
+}
+
+#[test]
 fn value_match_rejects_empty_dispatch_and_duplicate_bindings() {
     for source in [
         "match value {}",
         "match value { 0 -> 1, _ -> match other {} }",
         "match value { Record { first as same, second as same } -> same, _ -> 0 }",
+        "match value { Record { first as same; selected: same } -> same, _ -> 0 }",
     ] {
         let tokens = Lexer::new(source).tokenize().expect("tokens");
         let mut trees = syntax_trees::SyntaxTrees::new(SourceId::default());

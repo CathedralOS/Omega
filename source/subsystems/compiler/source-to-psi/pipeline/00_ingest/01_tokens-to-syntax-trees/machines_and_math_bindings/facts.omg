@@ -7,7 +7,6 @@ use {compiler_foundation}/numerics/arithmetic.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {source_parser_expressions}/operators.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/types.omg;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_types_and_cast_entries}/references.omg as refs;
@@ -262,7 +261,7 @@ machine is_separator(
 // At a semicolon, a contextual keyword may still name a predicate.
 // Probe with the same logical subject as the surrounding domain so
 // calls taking self are recognized before deciding on a declaration.
-// Both expression and type allocations belong to the probe.
+// The probe owns every row appended while parsing its operand.
 machine starts_following_item(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -285,14 +284,12 @@ machine starts_following_item(
                 "trait"
             ),
         item == |items|::ITEM_WORD_DOMAIN -> {
-            let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
-            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
+            let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
             let fact: bool = match subject(true, source, stream, cursor, generation, table) {
                 |expressions|::ExpressionResult::Parsed { rest,.. } -> |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON,
                 _ -> false
             };
-            |values|::rewind(@mutable table.expressions, before);
-            |types|::rewind(@mutable table.type_references, types_before);
+            |trees|::rewind_operand(table, before);
             !fact
         },
         item == |items|::ITEM_WORD_PACKAGE || item == |items|::ITEM_WORD_RETIRED_MODULE || item == |items|::ITEM_WORD_CONST || item == |items|::ITEM_WORD_TRAIT || item == |items|::ITEM_WORD_PROPOSITION || item == |items|::ITEM_WORD_MEASURE ->
@@ -368,8 +365,7 @@ machine subject(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |expressions|::ExpressionResult {
-    let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
-    let before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
+    let before: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
     let trial: |expressions|::ExpressionResult = |refs|::parse_expression_handle(
         source,
         stream,
@@ -385,8 +381,7 @@ machine subject(
     transition logical {
         true -> trial,
         false -> {
-            |values|::rewind(@mutable table.expressions, before);
-            |types|::rewind(@mutable table.type_references, types_before);
+            |trees|::rewind_operand(table, before);
             |refs|::parse_expression_handle(source, stream, cursor, generation, |expressions|::Goal::ProofFact { logical: logical_subject }, table)
         }
     }

@@ -28,6 +28,33 @@ public data SyntaxTreeTables {
     type_references: |types|::TypeReferenceTable;
 }
 
+// syntax_trees.rs::append_checkpoint, restricted to the pages an operand
+// can append before the enclosing parser accepts it or tries another form.
+public data OperandCheckpoint [copy] {
+    types: |types|::TypeCheckpoint;
+    expressions: |values|::ExpressionCheckpoint;
+    outcome_proof_selectors: u32;
+}
+
+public machine operand_checkpoint(
+    tables: @SyntaxTreeTables
+) -> OperandCheckpoint {
+    OperandCheckpoint {
+        types: |types|::checkpoint(@tables.type_references),
+        expressions: |values|::checkpoint(@tables.expressions),
+        outcome_proof_selectors: tables.statements.dispatches.used.outcome_proof_selectors
+    }
+}
+
+public machine rewind_operand(
+    tables: @mutable SyntaxTreeTables,
+    checkpoint: OperandCheckpoint
+) {
+    |types|::rewind(@mutable tables.type_references, checkpoint.types);
+    |values|::rewind(@mutable tables.expressions, checkpoint.expressions);
+    tables.statements.dispatches.used.outcome_proof_selectors = checkpoint.outcome_proof_selectors;
+}
+
 public machine clear(
     tables: @mutable SyntaxTreeTables
 ) {
