@@ -1,3 +1,4 @@
+use crate::identifier::Identifier;
 use std::fmt::Write as _;
 
 use crate::expression::{
@@ -17,13 +18,13 @@ fn write_joined_path(
     table: &crate::SyntaxTrees,
     path: &[crate::identifier::Identifier],
     separator: &str,
-    out: &mut String,
+    append: &mut impl FnMut(&str),
 ) {
     for (index, segment) in path.iter().enumerate() {
         if index > 0 {
-            out.push_str(separator);
+            append(separator);
         }
-        out.push_str(segment.as_str(table));
+        append(segment.as_str(table));
     }
 }
 
@@ -166,7 +167,7 @@ impl ExpressionNode {
                     table,
                     table.expressions.identifier_path_members(membership.domain),
                     "::",
-                    out,
+                    &mut |part| out.push_str(part),
                 );
             }
             Self::Member(member) => {
@@ -191,7 +192,7 @@ impl ExpressionNode {
                 path_application.as_deref(),
                 table,
                 "::<",
-                out,
+                &mut |part| out.push_str(part),
             ),
             Self::Range(range) => {
                 let separator = if range.end_inclusive { "..=" } else { ".." };
@@ -314,7 +315,7 @@ impl TableCastExpression {
             table,
             table.expressions.identifier_path_members(self.target_label),
             "::",
-            out,
+            &mut |part| out.push_str(part),
         );
     }
 }
@@ -348,7 +349,7 @@ impl TableCallExpression {
                     out.push_str(", ");
                 }
                 first = false;
-                argument.write_display_name(table, out);
+                argument.write_display_path(table, "<", &mut |part| out.push_str(part));
             }
             out.push('>');
         }
@@ -368,63 +369,92 @@ impl TableCallExpression {
     }
 }
 
+impl crate::expression::StaticSymbolApplication {
+    /// Reuse the inner source span while the displayed path matches it.
+    /// Only the first difference needs storage for the normalized spelling.
+    pub fn display_identifier(
+        &self,
+        table: &crate::SyntaxTrees,
+        path: &[Identifier],
+        authored: Identifier,
+    ) -> Identifier {
+        let source = authored.as_str(table);
+        let mut matched = 0;
+        let mut normalized = String::new();
+        write_path_parts(path, Some(self), table, "::<", &mut |part| {
+            if normalized.is_empty() {
+                if source[matched..].starts_with(part) {
+                    matched += part.len();
+                    return;
+                }
+                normalized.reserve(matched + part.len());
+                normalized.push_str(&source[..matched]);
+            }
+            normalized.push_str(part);
+        });
+        if normalized.is_empty() {
+            if matched == source.len() {
+                return authored;
+            }
+            normalized.push_str(&source[..matched]);
+        }
+        Identifier::new(normalized, authored.source_span())
+    }
+}
+
 fn write_path_parts(
     path: &[crate::identifier::Identifier],
     application: Option<&crate::expression::StaticSymbolApplication>,
     table: &crate::SyntaxTrees,
     argument_opener: &str,
-    out: &mut String,
+    append: &mut impl FnMut(&str),
 ) {
-    write_joined_path(table, path, "::", out);
+    write_joined_path(table, path, "::", append);
     if let Some(application) = application {
-        out.push_str(argument_opener);
+        append(argument_opener);
         let mut first = true;
         for lifetime in &application.lifetime_arguments {
             if !first {
-                out.push_str(", ");
+                append(", ");
             }
             first = false;
-            out.push('\'');
-            out.push_str(lifetime.as_str(table));
+            append("'");
+            append(lifetime.as_str(table));
         }
         for argument in &application.arguments {
             if !first {
-                out.push_str(", ");
+                append(", ");
             }
             first = false;
-            argument.write_display_name(table, out);
+            argument.write_display_path(table, "<", append);
         }
-        out.push('>');
+        append(">");
         if let Some(member) = table.expressions.static_member(application.member) {
-            out.push_str("::");
-            member.write_display_path(table, argument_opener, out);
+            append("::");
+            member.write_display_path(table, argument_opener, append);
         }
     }
 }
 
 impl StaticMachineArgument {
-    fn write_display_name(&self, table: &crate::SyntaxTrees, out: &mut String) {
-        self.write_display_path(table, "<", out);
-    }
-
     fn write_display_path(
         &self,
         table: &crate::SyntaxTrees,
         argument_opener: &str,
-        out: &mut String,
+        append: &mut impl FnMut(&str),
     ) {
         if self.type_reference.is_valid() {
-            out.push_str("<structural type>");
+            append("<structural type>");
             return;
         }
         if let Some(literal) = &self.const_literal {
-            let _ = write!(out, "{literal}");
+            append(literal.canonical_spelling().as_str());
             return;
         }
         if let Some(projection) = &self.evidence_projection {
-            out.push_str(projection.term.as_str(table));
-            out.push('.');
-            out.push_str(projection.member.as_str(table));
+            append(projection.term.as_str(table));
+            append(".");
+            append(projection.member.as_str(table));
             return;
         }
         write_path_parts(
@@ -432,7 +462,7 @@ impl StaticMachineArgument {
             self.application.as_deref(),
             table,
             argument_opener,
-            out,
+            append,
         );
     }
 }

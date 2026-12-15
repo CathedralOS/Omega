@@ -593,6 +593,21 @@ public machine int_lit_from_parts(
 
 const HEX_LOWER: [u8; 16] = "0123456789abcdef";
 
+// IntegerSpellingStorage::Inline holds the sign, radix prefix and up to
+// 64 binary digits. A zero length means there is no inline spelling.
+public const INLINE_INTEGER_CAPACITY: u64 = 67;
+
+public machine int_lit_inline_spelling(
+    literal: IntegerLiteral,
+    buffer: @mutable [u8; INLINE_INTEGER_CAPACITY]
+) -> u64 {
+    let written: |cb|::WriteResult = int_lit_canonical_spelling(literal, @mutable buffer[..]);
+    match written.ok {
+        true -> written.next_pos,
+        false -> 0
+    }
+}
+
 public machine int_lit_canonical_spelling(
     lit: IntegerLiteral,
     out: @mutable [u8]

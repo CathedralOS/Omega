@@ -2,6 +2,10 @@ use {omega_source}/source.omg as src;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/expressions/values/display.omg;
+use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {psi_tokens}/keywords.omg;
 
 public trait GenericTypeTests {
     machine run()
@@ -142,6 +146,97 @@ public machine test_nested_applications_keep_order_and_qualifiers()
     check(file.roots.tables.type_references.arguments[5].arena_index == 7);
     check(file.roots.tables.type_references.nodes[4] in |types|::TypeReferenceNode::Slice);
     check(file.roots.tables.type_references.nodes[5] in |types|::TypeReferenceNode::ConstExpression);
+}
+
+public machine test_parenthesized_static_applications_keep_their_display_spelling()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    applied(@mutable file, "data Packet = Layout<(Selector::<Width>)>; use wire.omg;", 39, "Selector::<Width>", true);
+    applied(@mutable file, "data Packet = Layout<(|wire|::Selector::<Width>::Value)>; use wire.omg;", 54, "|wire|::Selector::<Width>::Value", true);
+    check(file.roots.imports[0].qualifiers.count == 1 && file.roots.qualifiers.rows[0].offset == 22);
+    applied(
+        @mutable file,
+        "data Packet = Layout<(Selector /* gap */ ::<Pair<Width,Height>,0x0A_u8>::Value)>; use wire.omg;",
+        78,
+        "Selector::<Pair<Width, Height>, 0xa>::Value",
+        false
+    );
+    applied(
+        @mutable file,
+        "data Packet = Layout<(Selector::<'scope,Width>::Field::<Height>)>; use wire.omg;",
+        63,
+        "Selector::<'scope, Width>::Field::<Height>",
+        false
+    );
+    applied(@mutable file, "data Packet = Layout<(Selector::<@u8>)>; use wire.omg;", 37, "Selector::<<structural type>>", false);
+    applied(@mutable file, "data Packet = Layout<(Selector::<0x1_0000_0000_0000_00AA>)>; use wire.omg;", 57, "Selector::<0x100000000000000aa>", false);
+
+    machine applied(
+        file: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        end: u64,
+        expected: @[u8],
+        borrowed: bool
+    )
+        crashes? Trap
+    {
+        check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
+        let slot: u64 = file.roots.tables.type_references.used;
+        let count: u64 = file.roots.tables.type_references.count;
+        transition slot > 0 && slot <= file.roots.tables.type_references.names.length && count >= 2 && count <= file.roots.tables.type_references.nodes.length {
+            false -> check(false),
+            true -> {
+                match file.roots.tables.type_references.nodes[count - 2] {
+                    |types|::TypeReferenceNode::Named { name } -> check(name.path.count == 1 && (name.path.start.arena_index as u64) == slot),
+                    _ -> check(false)
+                };
+                let identifier: |ids|::Identifier = file.roots.tables.type_references.names[slot - 1];
+                check(identifier.source_span.span.start == 22 && identifier.source_span.span.end == end);
+                transition borrowed {
+                    true -> check(identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && file.roots.tables.type_references.generated_names.owned_len == 0),
+                    false -> {
+                        check(identifier.kind == |ids|::IDENT_KIND_OWNED && identifier.owned_start == 0 && identifier.owned_len == expected.length);
+                        check(expected.length <= |ids|::IDENT_TEXT_CAP && |keywords|::lexeme_equals(
+                            @file.roots.tables.type_references.generated_names.owned_bytes[..expected.length],
+                            expected
+                        ))
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_parenthesized_static_applications_restore_short_name_storage()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data Packet = Layout<(Selector::<Width,Height>)>;";
+    let expected: @[u8] = "Selector::<Width, Height>";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let handle: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1, generation: 1 };
+    mutable arena: |ids|::IdentifierTextArena;
+    arena.owned_bytes[0] = 7u8;
+    transition expected.length < arena.owned_bytes.length && expected.length > 1 {
+        false -> check(false),
+        true -> {
+            let base: u64 = arena.owned_bytes.length - expected.length;
+            arena.owned_len = base + 1;
+            check(|display|::display_identifier(source, @file.roots.tables.expressions, handle, @mutable arena).kind == |ids|::IDENT_KIND_MISSING);
+            check(arena.owned_len == base + 1 && arena.owned_bytes[0] == 7);
+            arena.owned_len = base;
+            let name: |ids|::Identifier = |display|::display_identifier(source, @file.roots.tables.expressions, handle, @mutable arena);
+            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_start == base && arena.owned_len == arena.owned_bytes.length);
+            check(|keywords|::lexeme_equals(@arena.owned_bytes[base..], expected));
+            let exact: @[u8] = "data Packet = Layout<(Selector::<Width, Height>)>;";
+            check(|syntax|::parse_text(exact, @mutable file) in |syntax|::ParseResult::Complete);
+            check(|display|::display_identifier(exact, @file.roots.tables.expressions, handle, @mutable arena).kind == |ids|::IDENT_KIND_SOURCE_BACKED);
+            check(arena.owned_len == arena.owned_bytes.length && arena.owned_bytes[0] == 7);
+        }
+    }
 }
 
 public machine test_parenthesized_static_names_keep_paths_and_inner_spans()

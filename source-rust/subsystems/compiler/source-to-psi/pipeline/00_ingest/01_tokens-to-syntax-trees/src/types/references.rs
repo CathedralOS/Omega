@@ -650,11 +650,14 @@ fn parse_reference<'tokens, 'source>(
                             syntax_trees.rewind_appended(checkpoint);
                             syntax_trees.type_references.insert_named(name)
                         }
-                        ExpressionNode::Name { .. } => {
-                            let name = Identifier::new(
-                                syntax_trees.display_expression_name(expression),
-                                syntax_trees.expressions.source_span(expression),
-                            );
+                        ExpressionNode::Name {
+                            members,
+                            application: Some(application),
+                        } => {
+                            let path = syntax_trees.expressions.identifier_path_members(*members);
+                            let authored = input
+                                .identifier_at(syntax_trees.expressions.source_span(expression));
+                            let name = application.display_identifier(syntax_trees, path, authored);
                             syntax_trees.type_references.insert_named(name)
                         }
                         _ => syntax_trees
