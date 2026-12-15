@@ -150,13 +150,51 @@ machine answer_shift_right(
     terminates by cur - insert_at
 {
     match cur == insert_at {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = cur - 1u64;
             entries[cur] = entries[prev];
             answer_shift_right(entries, insert_at, prev)
         }
+    }
+}
+
+machine answer_table_strictly_sorted_loop(
+    entries: @[AnswerEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false ->
+            match answer_key_cmp(entries[idx - 1u64].key, entries[idx].key) == CMP_LT {
+                false -> false,
+                true -> answer_table_strictly_sorted_loop(entries, count, idx + 1u64)
+            }
+    }
+}
+
+machine answer_table_strictly_sorted(
+    entries: @[AnswerEntry],
+    count: u64
+) -> bool
+    requires count <= entries.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> answer_table_strictly_sorted_loop(entries, count, 1u64)
+    }
+}
+
+machine sanitize_judgment_state(
+    state: u8
+) -> u8 {
+    match state <= JUDGMENT_DENIED {
+        true -> state,
+        false -> JUDGMENT_ABSENT
     }
 }
 
@@ -167,39 +205,43 @@ public machine answer_table_get(
 ) -> u8 {
     match count == 0u64 || count > entries.length {
         true -> JUDGMENT_ABSENT,
-        false -> {
-            let first_cmp: u8 = answer_key_cmp(entries[0u64].key, key);
-            match first_cmp == CMP_EQ {
-                true -> entries[0u64].state,
-                false ->
-                    match first_cmp == CMP_GT {
-                        true -> JUDGMENT_ABSENT,
-                        false -> {
-                            let last_index: u64 = count - 1u64;
-                            match last_index == 0u64 {
+        false ->
+            match answer_table_strictly_sorted(entries, count) {
+                false -> JUDGMENT_ABSENT,
+                true -> {
+                    let first_cmp: u8 = answer_key_cmp(entries[0u64].key, key);
+                    match first_cmp == CMP_EQ {
+                        true -> sanitize_judgment_state(entries[0u64].state),
+                        false ->
+                            match first_cmp == CMP_GT {
                                 true -> JUDGMENT_ABSENT,
                                 false -> {
-                                    let last_cmp: u8 = answer_key_cmp(entries[last_index].key, key);
-                                    match last_cmp == CMP_EQ {
-                                        true -> entries[last_index].state,
-                                        false ->
-                                            match last_cmp == CMP_LT || last_index <= 1u64 {
-                                                true -> JUDGMENT_ABSENT,
-                                                false -> {
-                                                    let res: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
-                                                    match res.found && res.index < entries.length {
-                                                        true -> entries[res.index].state,
-                                                        false -> JUDGMENT_ABSENT
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> JUDGMENT_ABSENT,
+                                        false -> {
+                                            let last_cmp: u8 = answer_key_cmp(entries[last_index].key, key);
+                                            match last_cmp == CMP_EQ {
+                                                true -> sanitize_judgment_state(entries[last_index].state),
+                                                false ->
+                                                    match last_cmp == CMP_LT || last_index <= 1u64 {
+                                                        true -> JUDGMENT_ABSENT,
+                                                        false -> {
+                                                            let res: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
+                                                            match res.found && res.index < entries.length {
+                                                                true -> sanitize_judgment_state(entries[res.index].state),
+                                                                false -> JUDGMENT_ABSENT
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -210,95 +252,99 @@ public machine answer_table_upsert(
     state: u8
 ) -> bool {
     let cur_count: u64 = $count;
-    match cur_count <= entries.length {
+    match cur_count <= entries.length && state <= JUDGMENT_DENIED {
         false -> false,
         true ->
-            match cur_count == 0u64 {
+            match answer_table_strictly_sorted(entries, cur_count) {
+                false -> false,
                 true ->
-                    match cur_count < entries.length {
-                        false -> false,
-                        true -> {
-                            entries[0u64] = AnswerEntry { key: key, state: state };
-                            $count = 1u64;
-                            true
-                        }
-                    },
-                false -> {
-                    let last_index: u64 = cur_count - 1u64;
-                    let last_cmp: u8 = answer_key_cmp(entries[last_index].key, key);
-                    match last_cmp == CMP_LT {
+                    match cur_count == 0u64 {
                         true ->
                             match cur_count < entries.length {
                                 false -> false,
                                 true -> {
-                                    entries[cur_count] = AnswerEntry { key: key, state: state };
-                                    $count = cur_count + 1u64;
+                                    entries[0u64] = AnswerEntry { key: key, state: state };
+                                    $count = 1u64;
                                     true
                                 }
                             },
-                        false ->
-                            match last_cmp == CMP_EQ {
-                                true -> {
-                                    entries[last_index] = AnswerEntry { key: key, state: state };
-                                    true
-                                },
-                                false -> {
-                                    let first_cmp: u8 = answer_key_cmp(entries[0u64].key, key);
-                                    match first_cmp == CMP_EQ {
+                        false -> {
+                            let last_index: u64 = cur_count - 1u64;
+                            let last_cmp: u8 = answer_key_cmp(entries[last_index].key, key);
+                            match last_cmp == CMP_LT {
+                                true ->
+                                    match cur_count < entries.length {
+                                        false -> false,
                                         true -> {
-                                            entries[0u64] = AnswerEntry { key: key, state: state };
+                                            entries[cur_count] = AnswerEntry { key: key, state: state };
+                                            $count = cur_count + 1u64;
+                                            true
+                                        }
+                                    },
+                                false ->
+                                    match last_cmp == CMP_EQ {
+                                        true -> {
+                                            entries[last_index] = AnswerEntry { key: key, state: state };
                                             true
                                         },
-                                        false ->
-                                            match first_cmp == CMP_GT {
-                                                true ->
-                                                    match cur_count < entries.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            answer_shift_right(entries, 0u64, cur_count);
-                                                            entries[0u64] = AnswerEntry { key: key, state: state };
-                                                            $count = cur_count + 1u64;
-                                                            true
-                                                        }
-                                                    },
+                                        false -> {
+                                            let first_cmp: u8 = answer_key_cmp(entries[0u64].key, key);
+                                            match first_cmp == CMP_EQ {
+                                                true -> {
+                                                    entries[0u64] = AnswerEntry { key: key, state: state };
+                                                    true
+                                                },
                                                 false ->
-                                                    match last_index <= 1u64 {
+                                                    match first_cmp == CMP_GT {
                                                         true ->
                                                             match cur_count < entries.length {
                                                                 false -> false,
                                                                 true -> {
-                                                                    answer_shift_right(entries, 1u64, cur_count);
-                                                                    entries[1u64] = AnswerEntry { key: key, state: state };
+                                                                    answer_shift_right(entries, 0u64, cur_count);
+                                                                    entries[0u64] = AnswerEntry { key: key, state: state };
                                                                     $count = cur_count + 1u64;
                                                                     true
                                                                 }
                                                             },
-                                                        false -> {
-                                                            let res: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
-                                                            match res.found && res.index < entries.length {
-                                                                true -> {
-                                                                    entries[res.index] = AnswerEntry { key: key, state: state };
-                                                                    true
-                                                                },
-                                                                false ->
-                                                                    match cur_count < entries.length && res.index <= cur_count {
+                                                        false ->
+                                                            match last_index <= 1u64 {
+                                                                true ->
+                                                                    match cur_count < entries.length {
                                                                         false -> false,
                                                                         true -> {
-                                                                            answer_shift_right(entries, res.index, cur_count);
-                                                                            entries[res.index] = AnswerEntry { key: key, state: state };
+                                                                            answer_shift_right(entries, 1u64, cur_count);
+                                                                            entries[1u64] = AnswerEntry { key: key, state: state };
                                                                             $count = cur_count + 1u64;
                                                                             true
                                                                         }
+                                                                    },
+                                                                false -> {
+                                                                    let res: SearchResult = answer_bsearch(entries, key, 1u64, last_index);
+                                                                    match res.found && res.index < entries.length {
+                                                                        true -> {
+                                                                            entries[res.index] = AnswerEntry { key: key, state: state };
+                                                                            true
+                                                                        },
+                                                                        false ->
+                                                                            match cur_count < entries.length && res.index <= cur_count {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    answer_shift_right(entries, res.index, cur_count);
+                                                                                    entries[res.index] = AnswerEntry { key: key, state: state };
+                                                                                    $count = cur_count + 1u64;
+                                                                                    true
+                                                                                }
+                                                                            }
                                                                     }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                             }
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
-                }
             }
     }
 }
@@ -360,13 +406,42 @@ machine pos_shift_right(
     terminates by cur - insert_at
 {
     match cur == insert_at {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = cur - 1u64;
             positions[cur] = positions[prev];
             pos_shift_right(positions, insert_at, prev)
         }
+    }
+}
+
+machine position_set_strictly_sorted_loop(
+    positions: @[FlowPosition],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= positions.length && idx >= 1u64 && idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false ->
+            match flow_position_cmp(positions[idx - 1u64], positions[idx]) == CMP_LT {
+                false -> false,
+                true -> position_set_strictly_sorted_loop(positions, count, idx + 1u64)
+            }
+    }
+}
+
+machine position_set_strictly_sorted(
+    positions: @[FlowPosition],
+    count: u64
+) -> bool
+    requires count <= positions.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> position_set_strictly_sorted_loop(positions, count, 1u64)
     }
 }
 
@@ -377,36 +452,40 @@ public machine position_set_contains(
 ) -> bool {
     match count == 0u64 || count > positions.length {
         true -> false,
-        false -> {
-            let first_cmp: u8 = flow_position_cmp(positions[0u64], target);
-            match first_cmp == CMP_EQ {
-                true -> true,
-                false ->
-                    match first_cmp == CMP_GT {
-                        true -> false,
-                        false -> {
-                            let last_index: u64 = count - 1u64;
-                            match last_index == 0u64 {
+        false ->
+            match position_set_strictly_sorted(positions, count) {
+                false -> false,
+                true -> {
+                    let first_cmp: u8 = flow_position_cmp(positions[0u64], target);
+                    match first_cmp == CMP_EQ {
+                        true -> true,
+                        false ->
+                            match first_cmp == CMP_GT {
                                 true -> false,
                                 false -> {
-                                    let last_cmp: u8 = flow_position_cmp(positions[last_index], target);
-                                    match last_cmp == CMP_EQ {
-                                        true -> true,
-                                        false ->
-                                            match last_cmp == CMP_LT || last_index <= 1u64 {
-                                                true -> false,
-                                                false -> {
-                                                    let res: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
-                                                    res.found
-                                                }
+                                    let last_index: u64 = count - 1u64;
+                                    match last_index == 0u64 {
+                                        true -> false,
+                                        false -> {
+                                            let last_cmp: u8 = flow_position_cmp(positions[last_index], target);
+                                            match last_cmp == CMP_EQ {
+                                                true -> true,
+                                                false ->
+                                                    match last_cmp == CMP_LT || last_index <= 1u64 {
+                                                        true -> false,
+                                                        false -> {
+                                                            let res: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
+                                                            res.found
+                                                        }
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -419,83 +498,87 @@ public machine position_set_insert(
     match cur_count <= positions.length {
         false -> false,
         true ->
-            match cur_count == 0u64 {
+            match position_set_strictly_sorted(positions, cur_count) {
+                false -> false,
                 true ->
-                    match cur_count < positions.length {
-                        false -> false,
-                        true -> {
-                            positions[0u64] = target;
-                            $count = 1u64;
-                            true
-                        }
-                    },
-                false -> {
-                    let last_index: u64 = cur_count - 1u64;
-                    let last_cmp: u8 = flow_position_cmp(positions[last_index], target);
-                    match last_cmp == CMP_LT {
+                    match cur_count == 0u64 {
                         true ->
                             match cur_count < positions.length {
                                 false -> false,
                                 true -> {
-                                    positions[cur_count] = target;
-                                    $count = cur_count + 1u64;
+                                    positions[0u64] = target;
+                                    $count = 1u64;
                                     true
                                 }
                             },
-                        false ->
-                            match last_cmp == CMP_EQ {
-                                true -> false,
-                                false -> {
-                                    let first_cmp: u8 = flow_position_cmp(positions[0u64], target);
-                                    match first_cmp == CMP_EQ {
+                        false -> {
+                            let last_index: u64 = cur_count - 1u64;
+                            let last_cmp: u8 = flow_position_cmp(positions[last_index], target);
+                            match last_cmp == CMP_LT {
+                                true ->
+                                    match cur_count < positions.length {
+                                        false -> false,
+                                        true -> {
+                                            positions[cur_count] = target;
+                                            $count = cur_count + 1u64;
+                                            true
+                                        }
+                                    },
+                                false ->
+                                    match last_cmp == CMP_EQ {
                                         true -> false,
-                                        false ->
-                                            match first_cmp == CMP_GT {
-                                                true ->
-                                                    match cur_count < positions.length {
-                                                        false -> false,
-                                                        true -> {
-                                                            pos_shift_right(positions, 0u64, cur_count);
-                                                            positions[0u64] = target;
-                                                            $count = cur_count + 1u64;
-                                                            true
-                                                        }
-                                                    },
+                                        false -> {
+                                            let first_cmp: u8 = flow_position_cmp(positions[0u64], target);
+                                            match first_cmp == CMP_EQ {
+                                                true -> false,
                                                 false ->
-                                                    match last_index <= 1u64 {
+                                                    match first_cmp == CMP_GT {
                                                         true ->
                                                             match cur_count < positions.length {
                                                                 false -> false,
                                                                 true -> {
-                                                                    pos_shift_right(positions, 1u64, cur_count);
-                                                                    positions[1u64] = target;
+                                                                    pos_shift_right(positions, 0u64, cur_count);
+                                                                    positions[0u64] = target;
                                                                     $count = cur_count + 1u64;
                                                                     true
                                                                 }
                                                             },
-                                                        false -> {
-                                                            let res: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
-                                                            match res.found {
-                                                                true -> false,
-                                                                false ->
-                                                                    match cur_count < positions.length && res.index <= cur_count {
+                                                        false ->
+                                                            match last_index <= 1u64 {
+                                                                true ->
+                                                                    match cur_count < positions.length {
                                                                         false -> false,
                                                                         true -> {
-                                                                            pos_shift_right(positions, res.index, cur_count);
-                                                                            positions[res.index] = target;
+                                                                            pos_shift_right(positions, 1u64, cur_count);
+                                                                            positions[1u64] = target;
                                                                             $count = cur_count + 1u64;
                                                                             true
                                                                         }
+                                                                    },
+                                                                false -> {
+                                                                    let res: SearchResult = pos_bsearch(positions, target, 1u64, last_index);
+                                                                    match res.found {
+                                                                        true -> false,
+                                                                        false ->
+                                                                            match cur_count < positions.length && res.index <= cur_count {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    pos_shift_right(positions, res.index, cur_count);
+                                                                                    positions[res.index] = target;
+                                                                                    $count = cur_count + 1u64;
+                                                                                    true
+                                                                                }
+                                                                            }
                                                                     }
+                                                                }
                                                             }
-                                                        }
                                                     }
                                             }
+                                        }
                                     }
-                                }
                             }
+                        }
                     }
-                }
             }
     }
 }
@@ -676,5 +759,12 @@ public machine retain_unexposed_candidates(
     exposed_count: u64,
     out: @mutable [FlowPosition]
 ) -> u64 {
-    retain_unexposed_loop(candidates, exposed, exposed_count, out, 0u64, 0u64)
+    match exposed_count <= exposed.length {
+        false -> 0u64,
+        true ->
+            match position_set_strictly_sorted(exposed, exposed_count) {
+                false -> 0u64,
+                true -> retain_unexposed_loop(candidates, exposed, exposed_count, out, 0u64, 0u64)
+            }
+    }
 }
