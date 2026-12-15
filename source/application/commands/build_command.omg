@@ -2,6 +2,7 @@ use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use {compiler_source_to_psi}/source-syntax/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_source_to_psi}/source-syntax/lower_source_batch.omg as lowering;
 use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
@@ -336,7 +337,7 @@ public data BuildInputResult [copy] {
     case Preparation(result: |preparation|::ModuleResult);
     case Lowering(result: |lowering|::ModuleResult);
     case MissingBody;
-    case Verification(location: BuildLocation);
+    case Verification(location: BuildLocation, refusal: |verdict|::CheckRefusal);
     case ReceiverRefused(status: u64);
     case Checked(machine_id: u32, build_plan_symbol: u64);
 }
@@ -458,7 +459,10 @@ machine check_selected(
                         |receiver|::Admission::Refused { status } -> BuildInputResult::ReceiverRefused { status: status }
                     }
                 },
-                _ -> BuildInputResult::Verification { location: failure_location(workspace) }
+                _ -> BuildInputResult::Verification {
+                        location: failure_location(workspace),
+                        refusal: workspace.verdict.refusal
+                    }
             }
         }
     }
@@ -523,10 +527,10 @@ machine build_location(
             },
         BuildInputResult::Lowering { result } ->
             match result {
-                |lowering|::ModuleResult::Refused { source_id, start } -> BuildLocation::File { source_id: source_id, start: start },
+                |lowering|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
                 _ -> BuildLocation::Unknown
             },
-        BuildInputResult::Verification { location } -> location,
+        BuildInputResult::Verification { location,.. } -> location,
         _ -> BuildLocation::Unknown
     }
 }
@@ -658,16 +662,48 @@ machine build_input_error(
             },
         BuildInputResult::Lowering { result } ->
             match result {
-                |lowering|::ModuleResult::Refused { .. } ->
-                    match !installed {
-                        true -> "could not lower the authored Build",
-                        false -> "could not lower installed Build declarations"
+                |lowering|::ModuleResult::Refused { refusal,.. } ->
+                    match refusal.kind {
+                        |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR -> "unsupported expression in Build lowering",
+                        |ir|::LOWER_REFUSAL_UNRESOLVED_LOCAL -> "unresolved local in Build lowering",
+                        |ir|::LOWER_REFUSAL_UNRESOLVED_CALL -> "unresolved call in Build lowering",
+                        |ir|::LOWER_REFUSAL_CAPACITY -> "Build lowering exceeds hosted storage",
+                        |ir|::LOWER_REFUSAL_INVALID_HANDLE -> "invalid reference during Build lowering",
+                        |ir|::LOWER_REFUSAL_IMMUTABLE_WRITE -> "cannot write to immutable storage in Build",
+                        |ir|::LOWER_REFUSAL_INVALID_TRANSITION -> "invalid transition in Build",
+                        |ir|::LOWER_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
+                        |ir|::LOWER_REFUSAL_MACHINE_SUPPLY -> "unsupported machine supply in Build",
+                        _ -> "could not lower the selected Build program"
                     },
                 |lowering|::ModuleResult::Capacity -> "Build lowering exceeds hosted storage",
                 _ -> "invalid Build lowering inputs"
             },
         BuildInputResult::MissingBody -> "the selected Build machine has no lowered body",
-        BuildInputResult::Verification { .. } -> "could not verify the selected Build program",
+        BuildInputResult::Verification { refusal,.. } ->
+            match refusal.kind {
+                |verdict|::CHECK_REFUSAL_MISSING_TERMINATOR -> "Build block has no terminator",
+                |verdict|::CHECK_REFUSAL_INVALID_SSA_USE -> "invalid value use in the lowered Build program",
+                |verdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL -> "Build reads an uninitialized local",
+                |verdict|::CHECK_REFUSAL_IMMUTABLE_STORE -> "Build writes to immutable storage",
+                |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET -> "invalid call target in Build",
+                |verdict|::CHECK_REFUSAL_DIV_BY_ZERO -> "division by zero in Build",
+                |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW -> "arithmetic overflow in Build",
+                |verdict|::CHECK_REFUSAL_RETURN_TYPE_MISMATCH -> "return type mismatch in Build",
+                |verdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET -> "invalid branch target in Build",
+                |verdict|::CHECK_REFUSAL_CAPACITY -> "Build verification exceeds hosted storage",
+                |verdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE -> "shift count out of range in Build",
+                |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "index out of bounds in Build",
+                |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "conflicting loans in Build",
+                |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "Build cycle has no established ranking",
+                |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
+                |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "Build does not cover a possible crash",
+                |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "unexpected normal return in Build",
+                |verdict|::CHECK_REFUSAL_PRECONDITION -> "could not prove a Build precondition",
+                |verdict|::CHECK_REFUSAL_POSTCONDITION -> "could not prove a Build postcondition",
+                |verdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC -> "could not prove Build arithmetic is in range",
+                |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "could not prove domain restoration in Build",
+                _ -> "could not verify the selected Build program"
+            },
         BuildInputResult::ReceiverRefused { status } -> |receiver|::refusal_message(status),
         BuildInputResult::Checked { .. } -> "execution of the selected Build machine is unavailable"
     }

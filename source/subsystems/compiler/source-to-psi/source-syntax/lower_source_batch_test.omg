@@ -654,8 +654,16 @@ public machine test_only_installed_headers_can_be_omitted()
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.machine_count == 1 && program.machines[0].sym_id == pair.bindings[0].root_syms[0]);
     prepare_pair(bytes, split, false, @mutable pair);
-    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
-    check(program.refusal.kind == |ir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == pair.bindings[1].root_syms[0]);
+    let result: |lower|::ModuleResult = lower_pair(bytes, split, @mutable pair, @mutable program);
+    match result {
+        |lower|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 1 && refusal.kind == |ir|::LOWER_REFUSAL_MACHINE_SUPPLY);
+            check(refusal.related_symbol == pair.bindings[1].root_syms[0]);
+            check(refusal.kind == program.refusal.kind && refusal.related_symbol == program.refusal.related_symbol);
+        },
+        _ -> check(false)
+    };
+    check(program.machine_count == 0);
 }
 
 public machine test_lower_calls_across_pages()
