@@ -102,6 +102,95 @@ public machine test_failed_suffixes_leave_no_stale_constraints()
     check(file.roots.tables.type_references.constraint_count == 0);
 }
 
+public machine test_domain_refinement_keeps_parent_before_written_facts()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "domain Packet::Open::Ready<Limit>::Verified<Key> requires self > 0;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let expected: @[u8] = "Packet::Open::Ready::Verified";
+    match file.roots.items[0] {
+        |parser|::Root::Domain { declaration } -> {
+            check(declaration.name.source_span.span.start == 35 && declaration.name.source_span.span.end == 43);
+            check(declaration.name.owned_len == expected.length);
+            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..expected.length], expected));
+            check(declaration.index_arguments.start.arena_index == 2 && declaration.index_arguments.count == 1);
+            check(declaration.requires_facts.start.arena_index == 1 && declaration.requires_facts.count == 2);
+        },
+        _ -> check(false)
+    };
+    check(file.roots.clauses.fact_spans[0].span.start == 21 && file.roots.clauses.fact_spans[0].span.end == 26);
+    check(file.roots.clauses.facts[1] in |clauses|::ProofFact::Expression);
+    match file.roots.clauses.facts[0] {
+        |clauses|::ProofFact::Membership { test } -> {
+            check(test.domain_arguments.start.arena_index == 1 && test.domain_arguments.count == 1);
+            check(test.domain.start.arena_index == 1 && test.domain.count == 3);
+            check(file.roots.tables.expressions.path_members[0].source_span.span.start == 7);
+            check(file.roots.tables.expressions.path_members[1].source_span.span.start == 15);
+            check(file.roots.tables.expressions.path_members[2].source_span.span.start == 21);
+            check(test.value.arena_index == 1 && test.value.generation == 1);
+        },
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.nodes[0] {
+        |values|::ExpressionNode::Name { name, members,.. } -> {
+            check(name.kind == |ids|::IDENT_KIND_OWNED && name.owned_len == 4);
+            check(members.start.arena_index == 4 && members.count == 1);
+            check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[..4], "self"));
+        },
+        _ -> check(false)
+    };
+}
+
+public machine test_domain_refinement_paths_follow_nested_argument_paths()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "domain Packet::Open::Ready<Limits::Bytes.maximum>::Verified<Keys::Active.count>;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.clauses.facts[0] {
+        |clauses|::ProofFact::Membership { test } -> {
+            let first: u64 = test.domain.start.arena_index as u64;
+            check(test.domain.count == 3);
+            match first > 1 && first + 1 < file.roots.tables.expressions.path_members.length {
+                true -> {
+                    check(file.roots.tables.expressions.path_members[first - 1].source_span.span.start == 7);
+                    check(file.roots.tables.expressions.path_members[first].source_span.span.start == 15);
+                    check(file.roots.tables.expressions.path_members[first + 1].source_span.span.start == 21);
+                },
+                false -> check(false)
+            };
+        },
+        _ -> check(false)
+    };
+}
+
+public machine test_domain_refinement_keeps_carriers_in_the_parent_path()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("domain<Element> Element::Ready::Verified;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..15], "Ready::Verified"));
+    check(file.roots.clauses.fact_count == 1);
+    match file.roots.clauses.facts[0] {
+        |clauses|::ProofFact::Membership { test } -> check(test.domain.count == 2 && file.roots.tables.expressions.path_members[0].source_span.span.start == 16),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("domain [u8; 4]::Ready::Verified;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..24], "[u8; N]::Ready::Verified"));
+    match file.roots.clauses.facts[0] {
+        |clauses|::ProofFact::Membership { test } -> check(test.domain.count == 1),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("domain |wire|::Packet::Ready::Verified; use wire.omg;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..23], "Packet::Ready::Verified"));
+    check(|syntax|::parse_text("domain Packet::Ready::Verified = Valid;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.clauses.fact_count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.tables.type_references.generated_names.owned_len == 0);
+}
+
 public machine test_domain_predicates_share_the_file_fact_page()
     satisfies DomainSuffixTests::run
     crashes? Trap

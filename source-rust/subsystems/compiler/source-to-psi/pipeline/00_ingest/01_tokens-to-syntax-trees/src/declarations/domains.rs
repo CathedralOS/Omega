@@ -49,21 +49,31 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             (handle, Some(member), input)
         };
     let input = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
-    let (first_segment, mut input) = input.take_identifier()?;
-    let (first_arguments, rest) = parse_domain_argument_handles(syntax_trees, input)?;
-    input = rest;
-    let mut extra_segments: Vec<(Identifier, HandleSpan<TypeReferenceHandle>)> = Vec::new();
+    let (mut member, input) = input.take_identifier()?;
+    let (mut index_arguments, mut input) = parse_domain_argument_handles(syntax_trees, input)?;
+    // Domain arguments use the type and expression pages. Previous members
+    // can go straight into the declaration's contiguous parent path.
+    let mut parent_path = HandleSpan::empty();
+    let mut parent_arguments = HandleSpan::empty();
     while input.at_punctuation(PunctuationKind::ColonColon) {
         let rest = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
-        let (segment, rest) = rest.take_identifier()?;
+        let (child, rest) = rest.take_identifier()?;
         let (arguments, rest) = parse_domain_argument_handles(syntax_trees, rest)?;
-        extra_segments.push((segment, arguments));
+        if parent_path.is_empty()
+            && let Some(carrier) = &target_identifier
+        {
+            parent_path.push_contiguous(
+                syntax_trees
+                    .items
+                    .append_identifier_path_member(carrier.clone()),
+            );
+        }
+        parent_path.push_contiguous(syntax_trees.items.append_identifier_path_member(member));
+        parent_arguments = index_arguments;
+        member = child;
+        index_arguments = arguments;
         input = rest;
     }
-    let (domain_name_span, index_arguments) = match extra_segments.last() {
-        Some((segment, arguments)) => (segment.source_span(), *arguments),
-        None => (first_segment.source_span(), first_arguments),
-    };
     if input.at_punctuation(PunctuationKind::LeftParen) {
         return Err(input.error_here(
             "explicit domain subject binders are retired; use `self` in the domain's `requires` predicates",
@@ -71,44 +81,7 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     }
     let (classification, input) = parse_domain_classification(input)?;
     let (cleanup_selection, input) = parse_cleanup_selection(syntax_trees, input)?;
-    let refinement_parent = if !extra_segments.is_empty() {
-        let (parent_span, parent_arguments) = if extra_segments.len() == 1 {
-            (first_segment.source_span(), first_arguments)
-        } else {
-            let previous = &extra_segments[extra_segments.len() - 2];
-            (previous.0.source_span(), previous.1)
-        };
-        let subject_path = HandleSpan::from_parts(
-            syntax_trees
-                .expressions
-                .append_identifier_path_member(Identifier::generated("self")),
-            1,
-        );
-        let parent_path = syntax_trees.items.insert_identifier_path_members(
-            target_identifier
-                .iter()
-                .cloned()
-                .chain(std::iter::once(first_segment.clone()))
-                .chain(
-                    extra_segments[..extra_segments.len() - 1]
-                        .iter()
-                        .map(|(segment, _)| segment.clone()),
-                ),
-        );
-        Some((
-            ProofMembershipFact {
-                value: syntax_trees.expressions.insert(ExpressionNode::Name {
-                    members: subject_path,
-                    application: None,
-                }),
-                domain: parent_path,
-                domain_arguments: parent_arguments,
-            },
-            parent_span,
-        ))
-    } else {
-        None
-    };
+    let parent_members = syntax_trees.items.identifier_path_members(parent_path);
     let parameters = syntax_trees
         .items
         .type_parameters(generic_parameters.type_parameters);
@@ -123,14 +96,20 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
     // The declaring file exposes Carrier::Domain for a fixed carrier. A
     // carrier supplied by a type parameter is determined at the use.
     let include_target = parameters.is_empty() || fixed_name;
-    let name = if !include_target && extra_segments.is_empty() {
-        first_segment
+    let name = if !include_target && parent_path.is_empty() {
+        member
     } else {
-        let first_name = first_segment.as_str(syntax_trees);
-        let suffix_length = first_name.len()
-            + extra_segments
+        // A type parameter still belongs to the parent membership, even
+        // when the exposed name starts at the first domain segment.
+        let ancestors = if target_identifier.is_some() && !parent_members.is_empty() {
+            &parent_members[1..]
+        } else {
+            parent_members
+        };
+        let suffix_length = member.as_str(syntax_trees).len()
+            + ancestors
                 .iter()
-                .map(|(segment, _)| 2 + segment.as_str(syntax_trees).len())
+                .map(|segment| 2 + segment.as_str(syntax_trees).len())
                 .sum::<usize>();
         let mut qualified_name = if include_target {
             let mut label = match target_identifier.as_ref() {
@@ -149,12 +128,34 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         } else {
             String::with_capacity(suffix_length)
         };
-        qualified_name.push_str(first_name);
-        for (segment, _) in &extra_segments {
-            qualified_name.push_str("::");
+        for segment in ancestors {
             qualified_name.push_str(segment.as_str(syntax_trees));
+            qualified_name.push_str("::");
         }
-        Identifier::new(qualified_name, domain_name_span)
+        qualified_name.push_str(member.as_str(syntax_trees));
+        Identifier::new(qualified_name, member.source_span())
+    };
+    let refinement_parent = if let Some(parent) = parent_members.last() {
+        let parent_span = parent.source_span();
+        let subject_path = HandleSpan::from_parts(
+            syntax_trees
+                .expressions
+                .append_identifier_path_member(Identifier::generated("self")),
+            1,
+        );
+        Some((
+            ProofMembershipFact {
+                value: syntax_trees.expressions.insert(ExpressionNode::Name {
+                    members: subject_path,
+                    application: None,
+                }),
+                domain: parent_path,
+                domain_arguments: parent_arguments,
+            },
+            parent_span,
+        ))
+    } else {
+        None
     };
     let (alias, access_policy, predicate_presence, facts, input) = if input
         .at_punctuation(PunctuationKind::Equal)

@@ -428,7 +428,9 @@ machine enter_argument(
                 request: Embedded::Argument { required: true },
                 cursor: cursor
             },
-        kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && head == |tokens|::KIND_IDENTIFIER && next != |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON_COLON && |dispatch|::classify_static_argument_path_head_followup(word, next, |text|::spelling(source, |tokens|::stream_span(stream, after.pos))) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR && !|tokens|::compact_is_identifier_for_parser(next) ->
+        // A qualified path can continue into a constant expression. The
+        // probe rewinds a bare name so it remains a type argument.
+        kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && head == |tokens|::KIND_IDENTIFIER && |dispatch|::classify_static_argument_path_head_followup(word, next, |text|::spelling(source, |tokens|::stream_span(stream, after.pos))) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR && !|tokens|::compact_is_identifier_for_parser(next) ->
             Step::Evaluate {
                 request: Embedded::Argument { required: false },
                 cursor: cursor

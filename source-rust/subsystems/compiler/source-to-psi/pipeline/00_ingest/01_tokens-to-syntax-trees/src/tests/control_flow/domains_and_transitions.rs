@@ -27,6 +27,105 @@ fn assert_path_member_count(
 }
 
 #[test]
+fn domain_refinement_keeps_the_immediate_parent_before_written_facts() {
+    use syntax_trees::item::ProofFact;
+
+    let source = "domain Packet::Open::Ready<Limit>::Verified<Key> requires self > 0;";
+    let parsed = crate::tests::parse_source(source);
+    let domain = crate::tests::root_domain(&parsed, "refinement");
+    assert_eq!(domain.name.as_str(&parsed), "Packet::Open::Ready::Verified");
+    let span = domain.name.source_span().span;
+    assert_eq!(&source[span.start..span.end], "Verified");
+    let [ProofFact::Membership(parent), ProofFact::Expression(_)] =
+        parsed.items.proof_facts(domain.facts)
+    else {
+        panic!("expected parent membership before the predicate");
+    };
+    let site = parsed
+        .items
+        .proof_fact_source_span(domain.facts.start())
+        .unwrap()
+        .span;
+    assert_eq!(&source[site.start..site.end], "Ready");
+    let path = parsed.items.identifier_path_members(parent.domain);
+    assert!(
+        path.iter()
+            .map(|member| member.as_str(&parsed))
+            .eq(["Packet", "Open", "Ready"])
+    );
+    for (arguments, expected) in [
+        (parent.domain_arguments, "Limit"),
+        (domain.index_arguments, "Key"),
+    ] {
+        let [argument] = parsed.type_references.type_reference_handles(arguments) else {
+            panic!("expected one domain argument");
+        };
+        assert!(
+            matches!(parsed.type_references.type_reference(*argument), TypeReferenceNode::Named(name) if name.as_str(&parsed) == expected)
+        );
+    }
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = parsed.expressions.expression(parent.value)
+    else {
+        panic!("expected the implicit domain subject");
+    };
+    assert!(
+        matches!(parsed.expressions.identifier_path_members(*members), [subject] if subject.as_str(&parsed) == "self")
+    );
+}
+
+#[test]
+fn domain_refinement_distinguishes_the_parent_path_from_the_exposed_name() {
+    for (source, expected, path) in [
+        (
+            "domain Packet::Open::Ready<Limits::Bytes.maximum>::Verified<Keys::Active.count>;",
+            "Packet::Open::Ready::Verified",
+            &["Packet", "Open", "Ready"][..],
+        ),
+        (
+            "domain<Element> Element::Ready::Verified;",
+            "Ready::Verified",
+            &["Element", "Ready"][..],
+        ),
+        (
+            "domain [u8; 4]::Ready::Verified;",
+            "[u8; N]::Ready::Verified",
+            &["Ready"][..],
+        ),
+        (
+            "domain |wire|::Packet::Ready::Verified; use wire.omg;",
+            "Packet::Ready::Verified",
+            &["Packet", "Ready"][..],
+        ),
+    ] {
+        let parsed = crate::tests::parse_source(source);
+        let domain = crate::tests::root_domain(&parsed, "refinement");
+        assert_eq!(domain.name.as_str(&parsed), expected);
+        let [syntax_trees::item::ProofFact::Membership(parent)] =
+            parsed.items.proof_facts(domain.facts)
+        else {
+            panic!("expected only the parent membership");
+        };
+        assert!(
+            parsed
+                .items
+                .identifier_path_members(parent.domain)
+                .iter()
+                .map(|member| member.as_str(&parsed))
+                .eq(path.iter().copied())
+        );
+    }
+    let error = crate::tests::parse_error("domain Packet::Ready::Verified = Valid;");
+    assert!(
+        error
+            .message
+            .contains("a domain refinement chain cannot be an alias")
+    );
+}
+
+#[test]
 fn domain_target_labels_normalize_only_exposed_array_bounds() {
     let source = "domain [[[[u8; 31]]; 3]]::Live requires self[0][0][0][0] > 0; domain<Element> [Element]::View;";
     let parsed = crate::tests::parse_source(source);
