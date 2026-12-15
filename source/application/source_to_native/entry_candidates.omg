@@ -1,0 +1,45 @@
+// The application owns the target slot and installed package inventory.
+// Keep target-specific tables out of the source-to-Psi frontend.
+use {backend_target}/target_profile.omg as targets;
+use {backend_target}/entry_contract.omg as physical;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+use {wire}/record_views.omg as views;
+
+public machine select_installed_entry(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    bytes: @[u8],
+    generation: u32,
+    workspace: @mutable |frontend|::Workspace
+) -> |frontend|::Selection
+    crashes? Trap
+{
+    mutable profile: |driver|::SourceTargetProfile;
+    let package: u8 = slot.physical_contract_package;
+    transition {
+        !|targets|::profile_recognizes_entry_slot(slot.owner, slot) || !|seed|::project_installed_contract(sources, slot.owner, @mutable profile) ->
+            |frontend|::Selection::InvalidSource,
+        sources.byte_count > bytes.length || sources.file_count > sources.files.length -> |frontend|::Selection::InvalidSource,
+        _ -> {
+            let input: @[u8] = @bytes[..sources.byte_count];
+            transition !profile.entry_contract.has_package_owner && |views|::view_bytes_equal(
+                    input,
+                    profile.entry_contract.manifest_identity,
+                    |physical|::entry_pkg_manifest_identity(package)
+                ) && |views|::view_bytes_equal(input, profile.entry_contract.relative_source, |physical|::entry_pkg_relative_source(package)) {
+                true ->
+                    |frontend|::select_owned_entry(
+                        profile,
+                        |targets|::entry_slot_boundary_schema(slot),
+                        input,
+                        @sources.files[..sources.file_count],
+                        generation,
+                        workspace
+                    ),
+                false -> |frontend|::Selection::InvalidSource
+            }
+        }
+    }
+}
