@@ -11,6 +11,7 @@ use {syntax_trees_text}/owner.omg;
 use {syntax_trees_text}/mathematics.omg as math;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/mathematical_bindings.omg as bindings;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/propositions.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/measures.omg;
 use {syntax_trees_text}/machine_declarations.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
@@ -28,6 +29,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
+    case Measure(declaration: |declarations|::MeasureDefinition);
     case Proposition(declaration: |math|::PrimitiveProposition);
     case Mathematical(declaration: |math|::Definition);
     case Domain(declaration: |declarations|::DomainDefinition);
@@ -183,6 +185,13 @@ machine parse_definition(
     crashes? Trap
 {
     transition {
+        word == |items|::ITEM_WORD_MEASURE -> {
+            transition |measures|::parse_measure_definition(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.tables) {
+                |measures|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Measure { declaration: declaration }, rest: rest },
+                |measures|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
+                |measures|::Result::Incomplete -> DefinitionResult::Incomplete
+            }
+        },
         word == |items|::ITEM_WORD_PROPOSITION -> {
             transition |propositions|::parse_proposition_definition(
                     source,
@@ -351,7 +360,7 @@ machine parse_input_items(
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_PROPOSITION -> {
+                boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_PROPOSITION || word == |items|::ITEM_WORD_MEASURE -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
                     let parsed: DefinitionResult = parse_definition(source, stream, head, generation, visible, word, boundary_let, allow_primitives, roots);
                     transition parsed {
@@ -359,7 +368,7 @@ machine parse_input_items(
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u64, end: region.end as u64 };
                             transition {
-                                visible && word == |items|::ITEM_WORD_CAPABILITY -> refuse_visibility(stream, rest),
+                                visible && (word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE) -> refuse_visibility(stream, rest),
                                 !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |ids|::ident_missing()) ->
                                     ParseResult::Incomplete,
                                 _ -> {
@@ -470,7 +479,6 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_OPERATOR -> ParseResult::Refused { error: |expected|::retired_operator(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_HOST -> ParseResult::Refused { error: |expected|::retired_host(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_PLATFORM -> ParseResult::Refused { error: |expected|::retired_platform(start, end) },
-                word == |items|::ITEM_WORD_MEASURE -> ParseResult::Incomplete,
                 is_name && has_target_machine_prefix_after(stream, after, next_word) ->
                     ParseResult::Refused { error: |expected|::retired_target_prefix(start, end) },
                 is_name && |conformances|::starts_after_name(source, stream, after) -> {

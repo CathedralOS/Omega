@@ -653,6 +653,7 @@ machine project_symbol_unit_roots(
         false -> {
             let source_root: |parser|::Root = source_roots[item_index];
             let supported: bool = match source_root {
+                |parser|::Root::Measure { .. } -> false,
                 |parser|::Root::Proposition { .. } -> false,
                 |parser|::Root::Mathematical { .. } -> false,
                 |parser|::Root::Data { item } -> {

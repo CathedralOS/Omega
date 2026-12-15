@@ -76,6 +76,28 @@ machine index_roots(
                     |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Machine { declaration } ->
                     |stage02_resolve|::index_machine_declaration(source, @roots.tables, members, module_scope, declaration, root_index as u32, false, resolved),
+                |parser|::Root::Measure { declaration } -> {
+                    // Until measure resolution owns these expressions, a parsed
+                    // measure must not disappear from a single file or a module.
+                    let first: u64 = declaration.name.start.arena_index as u64;
+                    let count: u64 = declaration.name.count as u64;
+                    let end: u64 = first + count;
+                    match first > 0 && count > 0 && end >= 2 && end - 2 < (roots.tables.expressions.path_count as u64) && end - 2 < roots.tables.expressions.path_members.length {
+                        true -> {
+                            let leaf: |syntax_ids|::Identifier = roots.tables.expressions.path_members[end - 2];
+                            |rside|::record_refusal(
+                                resolved,
+                                |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
+                                leaf.source_span.span.start,
+                                leaf.source_span.span.end,
+                                0,
+                                0
+                            );
+                        },
+                        false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+                    };
+                    |stage02_resolve|::SYMBOL_NONE
+                },
                 |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                 |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
             };
@@ -128,8 +150,7 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_mathematical_definition(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Constant { declaration } ->
                     |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
-                |parser|::Root::Trait { declaration } ->
-                    resolve_requirements(source, roots, members, declaration, sym, 0, resolved),
+                |parser|::Root::Trait { declaration } -> resolve_requirements(source, roots, members, declaration, sym, 0, resolved),
                 |parser|::Root::Conformance { declaration } ->
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
@@ -489,9 +510,19 @@ public machine resolve_imported_with_entry(
                         let name: u32 = |rside|::intern_name(@mutable resolved.names, @bytes[row.name_start..row.name_end]);
                         transition {
                             name == 0 -> ModuleResult::Capacity,
-                            |rside|::find_child_by_name_and_kind(resolved, |rside|::ROOT_SYMBOL, name, |rside|::KIND_MODULE) != 0 -> ModuleResult::InvalidPage { index: at },
+                            |rside|::find_child_by_name_and_kind(resolved, |rside|::ROOT_SYMBOL, name, |rside|::KIND_MODULE) != 0 ->
+                                ModuleResult::InvalidPage { index: at },
                             _ -> {
-                                bindings[at].module_scope = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MODULE, |rside|::ROOT_SYMBOL, name, false, 0, row.name_start, row.name_end);
+                                bindings[at].module_scope = |rside|::insert_symbol_raw(
+                                    resolved,
+                                    |rside|::KIND_MODULE,
+                                    |rside|::ROOT_SYMBOL,
+                                    name,
+                                    false,
+                                    0,
+                                    row.name_start,
+                                    row.name_end
+                                );
                                 bind_namespaces(bytes, pages, selection, bindings, resolved, index + 1)
                             }
                         }

@@ -8,6 +8,18 @@ public data PackageDeclaration [copy] {
     path: |spans|::PageHandleSpan;
 }
 
+// declarations/proofs.rs::MeasureDefinition. The name uses the same path
+// page as a ranking view. The body spans expression handles, including
+// a single handle for the computed form.
+public data MeasureDefinition [copy] {
+    name: |spans|::PageHandleSpan;
+    parameter: |spans|::PageHandle;
+    return_type: |spans|::PageHandle;
+    lexicographic: bool;
+    body: |spans|::PageHandleSpan;
+    token_count: u64;
+}
+
 // A definition defaults to affine. An alias with no assertion inherits the
 // expansion's multiplicity, which the parser does not know.
 public data DataProperties [copy] {
