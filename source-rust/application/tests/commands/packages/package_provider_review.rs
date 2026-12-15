@@ -555,8 +555,22 @@ fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() 
     let repo_root = super::support::repository_root();
     let probes = repo_root.join("samples/spec/packages");
 
+    // Review a staged copy: `omega.lock` is host-local and ignored under
+    // `samples/`, so a lock left by an earlier build for another target would
+    // otherwise make the checked-in sample answer for that host's targets.
+    let staged = TemporaryDirectory::create("reviewed-service-rows", false).unwrap();
+    let staged_support = staged.path().join("reviewed_service_rows_support");
+    fs::create_dir(&staged_support).unwrap();
+    for file in ["build.omg", "main.omg", "operations.omg"] {
+        fs::copy(
+            probes.join("reviewed_service_rows_support").join(file),
+            staged_support.join(file),
+        )
+        .unwrap();
+    }
+
     let support = project::omega(
-        &probes.join("reviewed_service_rows_support"),
+        &staged_support,
         &[
             "packages",
             "audit",
@@ -617,16 +631,6 @@ fn reviewed_service_rows_preserve_authored_provider_reach_and_checked_effects() 
         "{pure_value}"
     );
 
-    let staged = TemporaryDirectory::create("reviewed-service-rows", false).unwrap();
-    let staged_support = staged.path().join("reviewed_service_rows_support");
-    fs::create_dir(&staged_support).unwrap();
-    for file in ["build.omg", "main.omg", "operations.omg"] {
-        fs::copy(
-            probes.join("reviewed_service_rows_support").join(file),
-            staged_support.join(file),
-        )
-        .unwrap();
-    }
     let staged_app = staged.path().join("reviewed_service_rows");
     fs::create_dir(&staged_app).unwrap();
     fs::write(
