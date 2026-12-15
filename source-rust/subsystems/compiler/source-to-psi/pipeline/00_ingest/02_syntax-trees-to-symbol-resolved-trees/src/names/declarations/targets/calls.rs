@@ -10,7 +10,8 @@
 */
 
 use crate::declaration_selection::BuildOperation;
-use crate::source_symbols::{JoinedPath, SymbolLookup, SymbolTable};
+use crate::source_symbols::{SymbolLookup, SymbolTable};
+use std::borrow::Cow;
 use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::lookup::{
@@ -371,6 +372,26 @@ pub(crate) fn machine_entry_symbol(
     .unwrap_or_else(SymbolHandle::invalid)
 }
 
+fn static_argument_path(path: &[crate::source_resolved::name::DiagnosticName]) -> Cow<'_, str> {
+    let Some((target, owner)) = path.split_last() else {
+        return Cow::Borrowed("");
+    };
+    if owner.is_empty() {
+        return Cow::Borrowed(target.as_str());
+    }
+    let owner_bytes = owner
+        .iter()
+        .map(|member| member.as_str().len() + "::".len())
+        .sum::<usize>();
+    let mut spelling = String::with_capacity(owner_bytes + target.as_str().len());
+    for member in owner {
+        spelling.push_str(member.as_str());
+        spelling.push_str("::");
+    }
+    spelling.push_str(target.as_str());
+    Cow::Owned(spelling)
+}
+
 /*
     Resolve a compile-time static argument in the role of the binder it fills
     (`wiki/spec/language/modules.md#builtin-type-names`). A type binder reads
@@ -393,11 +414,7 @@ pub(in crate::names) fn resolve_static_machine_argument_symbol(
         return SymbolHandle::invalid();
     };
     let reference = diagnostic_path_source_span(path);
-    let rendered: std::borrow::Cow<'_, str> = match owner {
-        [] => std::borrow::Cow::Borrowed(target.as_str()),
-        [single] => std::borrow::Cow::Owned(format!("{}::{}", single.as_str(), target.as_str())),
-        _ => std::borrow::Cow::Owned(format!("{}::{}", owner.joined_path(), target.as_str())),
-    };
+    let rendered = static_argument_path(path);
     let top_level = |kinds: &[SymbolKind]| {
         symbols
             .find_top_level_by_name_and_kinds_from_source(rendered.as_ref(), kinds, reference)
@@ -414,12 +431,9 @@ pub(in crate::names) fn resolve_static_machine_argument_symbol(
             if named.is_valid() || owner.is_empty() {
                 return named;
             }
-            let owner_path: std::borrow::Cow<'_, str> = match owner {
-                [single] => std::borrow::Cow::Borrowed(single.as_str()),
-                _ => std::borrow::Cow::Owned(owner.joined_path()),
-            };
+            let owner_end = rendered.len() - target.as_str().len() - "::".len();
             let Some(data) = symbols.find_top_level_by_name_and_kinds_from_source(
-                owner_path.as_ref(),
+                &rendered[..owner_end],
                 &[SymbolKind::Data],
                 diagnostic_path_source_span(owner),
             ) else {
@@ -1096,9 +1110,7 @@ fn build_operand_route(
     const, or application payload) takes no symbol; unbound ones borrow a
     single-segment spelling or render their qualified path for name resolution.
 */
-fn selection_argument_rendered_path(
-    argument: &StaticMachineArgument,
-) -> Option<std::borrow::Cow<'_, str>> {
+fn selection_argument_rendered_path(argument: &StaticMachineArgument) -> Option<Cow<'_, str>> {
     if argument.type_reference.is_valid()
         || argument.evidence_projection.is_some()
         || argument.const_literal.is_some()
@@ -1106,10 +1118,7 @@ fn selection_argument_rendered_path(
     {
         return None;
     }
-    Some(match argument.path.as_ref() {
-        [single] => std::borrow::Cow::Borrowed(single.as_str()),
-        _ => std::borrow::Cow::Owned(argument.path.joined_path()),
-    })
+    Some(static_argument_path(&argument.path))
 }
 
 /*

@@ -103,7 +103,7 @@ public machine identifier_name(
     }
 }
 
-public machine ranking_name(
+public machine declaration_path_name(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     members: @[|ids|::Identifier],
@@ -111,17 +111,72 @@ public machine ranking_name(
 ) -> u32
     requires members.length > 0
 {
-    // File-qualified heads may already own text in this arena.
-    mutable scratch: |ids|::IdentifierTextArena;
-    match members[0].kind == |ids|::IDENT_KIND_OWNED {
-        true -> {
-            scratch.owned_len = tables.expressions.path_text.owned_len;
-            scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-        },
-        false -> {}
-    };
-    let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
-    identifier_name(source, @scratch, name, true, resolved)
+    transition members.length == 1 {
+        true -> identifier_name(source, @tables.expressions.path_text, members[0], true, resolved),
+        false -> {
+            // File-qualified heads may already own text in this arena.
+            mutable scratch: |ids|::IdentifierTextArena;
+            match members[0].kind == |ids|::IDENT_KIND_OWNED {
+                true -> {
+                    scratch.owned_len = tables.expressions.path_text.owned_len;
+                    scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
+                },
+                false -> {}
+            };
+            let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
+            identifier_name(source, @scratch, name, true, resolved)
+        }
+    }
+}
+
+// names/declarations/targets/calls.rs::resolve_static_machine_argument_symbol.
+// A cleanup selection and its operands name declarations. The hosted
+// table already stores an ordinary machine under its declaration name.
+public machine static_argument_symbol(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: @[|ids|::Identifier],
+    owner: u32,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32
+    requires members.length > 0
+{
+    let source_id: u64 = members[0].source_span.source_id;
+    let name: u32 = declaration_path_name(source, tables, members, resolved);
+    let type_symbol: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticType);
+    let type_kind: u8 = declaration_kind(resolved, type_symbol);
+    transition type_kind == |rside|::KIND_GENERIC_PARAM {
+        true -> type_symbol,
+        false -> {
+            let implementation: u32 = resolve_named_path(resolved, resolved.active_module, name, source_id, PathRole::AccessPolicy);
+            transition implementation != |rside|::SYMBOL_NONE {
+                true -> implementation,
+                false -> {
+                    let value: u32 = resolve_named_path(resolved, resolved.active_module, name, source_id, PathRole::StaticValue);
+                    let value_kind: u8 = declaration_kind(resolved, value);
+                    let concrete: bool = type_kind == |rside|::KIND_DATA || type_kind == |rside|::KIND_BUILTIN_TYPE;
+                    transition {
+                        concrete && value_kind == |rside|::KIND_CONSTANT -> |rside|::SYMBOL_NONE,
+                        concrete -> type_symbol,
+                        value_kind == |rside|::KIND_CONSTANT -> value,
+                        value_kind == |rside|::KIND_MACHINE && !|rside|::overloaded(resolved, value) -> value,
+                        type_kind == |rside|::KIND_TRAIT -> type_symbol,
+                        _ -> |rside|::SYMBOL_NONE
+                    }
+                }
+            }
+        }
+    }
+
+    machine declaration_kind(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> u8 {
+        transition symbol > 0 && (symbol as u64) <= |rside|::MAX_SYMBOLS {
+            true -> resolved.symbol_kind[(symbol - 1) as u64],
+            false -> |rside|::KIND_ROOT
+        }
+    }
 }
 
 // names/bodies/statements.rs::resolve_ranking_view. An ambiguous lexical
@@ -142,7 +197,7 @@ public machine resolve_ranking_view(
             |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
         _ -> {
             let members: @[|ids|::Identifier] = @tables.expressions.path_members[first - 1..end - 1];
-            let name: u32 = ranking_name(source, tables, members, resolved);
+            let name: u32 = declaration_path_name(source, tables, members, resolved);
             match name > 0 && (name as u64) <= |rside|::MAX_NAMES {
                 true -> {
                     let selected: |rside|::RankingViewSelection = select_view(resolved, owner, members[0].source_span.source_id, name);
@@ -747,6 +802,7 @@ public data PathRole [copy] {
     // Prefer a direct definition, then a case on the named owner.
     case Constructor;
     case StaticType;
+    case StaticValue;
     case AccessPolicy;
     case FoundationCall;
 }
@@ -787,6 +843,7 @@ public machine resolve_named_path(
         match role {
             PathRole::Constructor -> |rside|::NS_TYPE | |rside|::NS_VALUE,
             PathRole::StaticType -> |rside|::NS_TYPE,
+            PathRole::StaticValue -> |rside|::NS_VALUE,
             PathRole::FoundationCall -> |rside|::NS_MATHEMATICAL,
             PathRole::AccessPolicy -> |rside|::NS_CONFORMANCE
         }

@@ -86,6 +86,7 @@ const WORK_DISPATCH_ARM: u8 = 6u8;
 const WORK_STATIC_TYPE: u8 = 7u8;
 const WORK_PATTERN_HEAD: u8 = 8u8;
 const WORK_BLOCK_STMT: u8 = 9u8;
+const WORK_STATIC_ARGUMENT: u8 = 10u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -894,7 +895,7 @@ public machine index_measure(
                         SYMBOL_NONE
                     },
                     _ -> {
-                        let id: u32 = |declarations|::ranking_name(source, tables, members, resolved);
+                        let id: u32 = |declarations|::declaration_path_name(source, tables, members, resolved);
                         let parent: u32 = resolved.active_module;
                         transition id != 0 {
                             true ->
@@ -1610,6 +1611,51 @@ public machine index_machine_declaration(
                 };
             }
         }
+    }
+}
+
+// A declaration selection can apply another declaration, a type or a
+// constant. Keep the declaring scope for every nested operand.
+machine resolve_static_argument(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    owner: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        index == 0 || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length || index > resolved.static_syms.length || handle.generation == 0 || handle.generation != tables.text.sources[0].generation ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+        _ ->
+            match tables.expressions.static_arguments[index - 1] {
+                |exprs|::StaticMachineArgument::Name { path, application } -> {
+                    let first: u64 = path.start.arena_index as u64;
+                    let start: u64 = match first > 0 {
+                        true -> first - 1,
+                        false -> 0
+                    };
+                    let end: u64 = start + (path.count as u64);
+                    let arguments: |rel|::PageHandleSpan = application.arguments;
+                    let current: bool = path.start.generation == handle.generation && (arguments.count == 0 || arguments.start.generation == handle.generation);
+                    transition current && first > 0 && start < end && end <= (tables.expressions.path_count as u64) && end <= tables.expressions.path_members.length {
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                        true -> {
+                            let members: @[|ids|::Identifier] = @tables.expressions.path_members[start..end];
+                            let symbol: u32 = |declarations|::static_argument_symbol(source, tables, members, owner, resolved);
+                            resolved.static_syms[index - 1] = symbol;
+                            enqueue_rows(stack, arguments, tables.expressions.static_count, WORK_STATIC_ARGUMENT, owner, resolved);
+                        }
+                    }
+                },
+                |exprs|::StaticMachineArgument::TypeReference { type_reference } ->
+                    match type_reference.arena_index > 0 && type_reference.generation == handle.generation {
+                        true -> push_work(stack, WORK_TYPE, type_reference, owner, resolved),
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+                    },
+                _ -> {}
+            }
     }
 }
 
@@ -3019,6 +3065,7 @@ machine drain_worklist(
                         let item: WorkItem = stack.items[top_index];
                         match {
                             item.kind == WORK_TYPE -> process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_STATIC_ARGUMENT -> resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
                             },
@@ -3549,11 +3596,12 @@ public machine resolve_data_types(
         false -> {}
     };
     let binders: |rel|::PageHandleSpan = definition.generics.type_parameters;
-    match binders.count > 0 && is_ok(resolved) {
+    match (binders.count > 0 || definition.cleanup_selection.arena_index != 0) && is_ok(resolved) {
         true -> {
             mutable stack: WorkStack;
             stack.len = 0;
             enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, data_sym, @mutable stack, resolved);
+            push_work(@mutable stack, WORK_STATIC_ARGUMENT, definition.cleanup_selection, data_sym, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
         },
         false -> {}
@@ -3808,6 +3856,7 @@ public machine resolve_domain_declaration(
             // Push in reverse so const annotations resolve before the carrier and indices.
             mutable stack: WorkStack;
             stack.len = 0u64;
+            push_work(@mutable stack, WORK_STATIC_ARGUMENT, declaration.cleanup_selection, sym, resolved);
             enqueue_handle_slice(@tables.type_references.arguments[..used], arguments, WORK_TYPE, sym, @mutable stack, resolved);
             push_work(@mutable stack, WORK_TYPE, declaration.target_type, sym, resolved);
             let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;

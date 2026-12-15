@@ -74,6 +74,54 @@ fn data_and_domain_cleanup_select_the_machine_declaration() {
     }
 }
 
+#[test]
+fn qualified_cleanup_never_retries_the_leaf() {
+    let program = resolve_source(
+        "data Lease dropped by Missing::Policy::release { mark: u32; }
+         machine release(lease: Lease) {}",
+    );
+    let cleanup = program
+        .data_definitions
+        .iter()
+        .find_map(|data| data.cleanup_selection.as_ref())
+        .expect("Lease cleanup");
+    assert!(!cleanup.symbol.is_valid());
+}
+
+#[test]
+fn cleanup_application_retains_the_data_parameter() {
+    let program = resolve_source(
+        "data Lease<Element> dropped by release<Element> { mark: Element; }
+         machine release<Element>(lease: Lease<Element>) {}",
+    );
+    let cleanup = program
+        .data_definitions
+        .iter()
+        .find_map(|data| data.cleanup_selection.as_ref())
+        .expect("Lease cleanup");
+    assert_eq!(program.symbols.name(cleanup.symbol), "release");
+    let application = cleanup.application.as_ref().expect("release application");
+    assert_eq!(
+        program.symbols.name(application.arguments[0].symbol),
+        "Element"
+    );
+}
+
+#[test]
+fn cleanup_does_not_choose_between_overloads() {
+    let program = resolve_source(
+        "data Lease dropped by release { mark: u32; }
+         machine release(lease: Lease) {}
+         machine release(mark: u32) {}",
+    );
+    let cleanup = program
+        .data_definitions
+        .iter()
+        .find_map(|data| data.cleanup_selection.as_ref())
+        .expect("Lease cleanup");
+    assert!(!cleanup.symbol.is_valid());
+}
+
 fn fact_domain(program: &crate::source_resolved::SymbolResolvedTrees) -> SymbolHandle {
     let data = program
         .data_definitions
