@@ -1315,3 +1315,84 @@ public machine test_affine_prefix_relative_translation_and_mapping()
     require_true(|apm|::check_correlated_remainder_premises(false, 0i64, false, 0i64, true));
     require_true(!|apm|::check_correlated_remainder_premises(false, 0i64, false, 0i64, false));
 }
+
+machine fill_ambient_assumptions(
+    props: @mutable [|pt|::PropRecord; 34],
+    prop_children: @mutable [u32; 33],
+    ambient: @mutable [u32; 33],
+    steps: @mutable [|pt|::ProofStep; 34],
+    proof_children: @mutable [u32; 33],
+    idx: u64
+)
+    requires idx <= 33u64
+    terminates by 33u64 - idx
+{
+    match idx < 33u64 {
+        false -> {},
+        true -> {
+            props[idx] = |pt|::PropRecord {
+                kind: |pt|::PROP_KIND_ATOM,
+                atom_id: idx as u32,
+                left_or_start: 0u32,
+                right_or_len: 0u32
+            };
+            prop_children[idx] = idx as u32;
+            ambient[idx] = idx as u32;
+            steps[idx] = |pt|::ProofStep {
+                conclusion: idx as u32,
+                rule_kind: |pt|::PROOF_RULE_ASSUMPTION,
+                primary: idx as u32,
+                secondary: 0u32,
+                children_start: 0u32,
+                children_len: 0u32
+            };
+            proof_children[idx] = idx as u32;
+            fill_ambient_assumptions(props, prop_children, ambient, steps, proof_children, idx + 1u64)
+        }
+    }
+}
+
+public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    // 1. Out-of-bounds equal prop IDs must return false from prop_eq.
+    let small_props: [|pt|::PropRecord; 1] = [|pt|::PropRecord { kind: |pt|::PROP_KIND_TRUTH, atom_id: 0u32, left_or_start: 0u32, right_or_len: 0u32 }];
+    let empty_children: [u32; 1] = [0u32];
+    require_true(|pt|::prop_eq(@small_props[..], @empty_children[..], 0u32, 0u32));
+    require_true(!|pt|::prop_eq(@small_props[..], @empty_children[..], 99u32, 99u32));
+
+    // 2. Citing 33 distinct ambient assumptions exceeds the 32-entry roster and must fail closed.
+    mutable props: [|pt|::PropRecord; 34];
+    mutable prop_children: [u32; 33];
+    mutable ambient: [u32; 33];
+    mutable steps: [|pt|::ProofStep; 34];
+    mutable proof_children: [u32; 33];
+    fill_ambient_assumptions(@mutable props, @mutable prop_children, @mutable ambient, @mutable steps, @mutable proof_children, 0u64);
+    props[33u64] = |pt|::PropRecord {
+        kind: |pt|::PROP_KIND_CONJUNCTION,
+        atom_id: 0u32,
+        left_or_start: 0u32,
+        right_or_len: 33u32
+    };
+    steps[33u64] = |pt|::ProofStep {
+        conclusion: 33u32,
+        rule_kind: |pt|::PROOF_RULE_CONJUNCTION_INTRO,
+        primary: 0u32,
+        secondary: 0u32,
+        children_start: 0u32,
+        children_len: 33u32
+    };
+    let no_axioms: [u32; 1] = [0u32];
+    let overflow_res: |pt|::TraversalAcceptance = |pt|::verify_proof_dag(
+        @props[..],
+        @prop_children[..],
+        @steps[..],
+        @proof_children[..],
+        33u32,
+        @ambient[..],
+        @no_axioms[0u64..0u64],
+        33u32
+    );
+    require_true(overflow_res.status == |pt|::TRAV_ERR_STACK_OVERFLOW);
+}

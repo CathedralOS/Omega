@@ -110,6 +110,57 @@ machine inc_u64(
     }
 }
 
+data RosterRecordResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+machine roster_record_checked(
+    indices: @mutable [u32],
+    props: @mutable [u32],
+    count: u64,
+    index: u32,
+    prop_id: u32
+) -> RosterRecordResult
+    requires indices.length == props.length
+    requires count <= indices.length
+    ensures result.count <= indices.length
+{
+    scan_checked(indices, props, count, index, prop_id, 0u64)
+
+    machine scan_checked(
+        indices: @mutable [u32],
+        props: @mutable [u32],
+        count: u64,
+        index: u32,
+        prop_id: u32,
+        i: u64
+    ) -> RosterRecordResult
+        requires indices.length == props.length
+        requires count <= indices.length
+        requires i <= count
+        ensures result.count <= indices.length
+        terminates by count - i
+    {
+        transition i < count {
+            true ->
+                match indices[i] == index && props[i] == prop_id {
+                    true -> RosterRecordResult { ok: true, count: count },
+                    _ -> scan_checked(indices, props, count, index, prop_id, i + 1u64)
+                },
+            _ ->
+                match count < indices.length {
+                    true -> {
+                        indices[count] = index;
+                        props[count] = prop_id;
+                        RosterRecordResult { ok: true, count: count + 1u64 }
+                    },
+                    _ -> RosterRecordResult { ok: false, count: count }
+                }
+        }
+    }
+}
+
 // Record `(index, prop_id)` into a caller-owned deduplicating roster slice.
 public machine roster_record(
     indices: @mutable [u32],
@@ -122,39 +173,8 @@ public machine roster_record(
     requires count <= indices.length
     ensures result <= indices.length
 {
-    scan(indices, props, count, index, prop_id, 0u64)
-
-    machine scan(
-        indices: @mutable [u32],
-        props: @mutable [u32],
-        count: u64,
-        index: u32,
-        prop_id: u32,
-        i: u64
-    ) -> u64
-        requires indices.length == props.length
-        requires count <= indices.length
-        requires i <= count
-        ensures result <= indices.length
-        terminates by count - i
-    {
-        transition i < count {
-            true ->
-                match indices[i] == index && props[i] == prop_id {
-                    true -> count,
-                    _ -> scan(indices, props, count, index, prop_id, i + 1u64)
-                },
-            _ ->
-                match count < indices.length {
-                    true -> {
-                        indices[count] = index;
-                        props[count] = prop_id;
-                        count + 1u64
-                    },
-                    _ -> count
-                }
-        }
-    }
+    let rec: RosterRecordResult = roster_record_checked(indices, props, count, index, prop_id);
+    rec.count
 }
 
 // Structural equality between two canonical propositions using an explicit
@@ -219,13 +239,13 @@ public machine prop_eq(
                 let top: u64 = sp - 1u64;
                 let a_id: u32 = lhs_stack[top];
                 let b_id: u32 = rhs_stack[top];
-                match a_id == b_id {
-                    true -> step(props, prop_children, lhs_stack, rhs_stack, top, remaining_steps - 1u64),
-                    _ -> {
-                        let au: u64 = a_id as u64;
-                        let bu: u64 = b_id as u64;
-                        match au >= props.length || bu >= props.length {
-                            true -> false,
+                let au: u64 = a_id as u64;
+                let bu: u64 = b_id as u64;
+                match au >= props.length || bu >= props.length {
+                    true -> false,
+                    _ ->
+                        match a_id == b_id {
+                            true -> step(props, prop_children, lhs_stack, rhs_stack, top, remaining_steps - 1u64),
                             _ -> {
                                 let a: PropRecord = props[au];
                                 let b: PropRecord = props[bu];
@@ -294,7 +314,6 @@ public machine prop_eq(
                                 }
                             }
                         }
-                    }
                 }
             },
             _ -> (sp == 0u64)
@@ -411,11 +430,15 @@ machine check_step_locally(
                             let expected: u32 = ambient[idx];
                             match prop_eq(props, prop_children, expected, step.conclusion) {
                                 true -> {
-                                    let next_amb: u64 = roster_record(amb_idx, amb_prop, amb_count, step.primary, expected);
+                                    let rec: RosterRecordResult = roster_record_checked(amb_idx, amb_prop, amb_count, step.primary, expected);
+                                    let st: u8 = match rec.ok {
+                                        true -> TRAV_OK,
+                                        _ -> TRAV_ERR_STACK_OVERFLOW
+                                    };
                                     LocalCheckOutcome {
-                                        status: TRAV_OK,
+                                        status: st,
                                         rules_mask: next_mask,
-                                        ambient_count: next_amb,
+                                        ambient_count: rec.count,
                                         axiom_count: ax_count
                                     }
                                 },
@@ -465,12 +488,16 @@ machine check_step_locally(
                                     let expected: u32 = semantic_axioms[idx];
                                     match prop_eq(props, prop_children, expected, step.conclusion) {
                                         true -> {
-                                            let next_ax: u64 = roster_record(ax_idx, ax_prop, ax_count, step.primary, expected);
+                                            let rec: RosterRecordResult = roster_record_checked(ax_idx, ax_prop, ax_count, step.primary, expected);
+                                            let st: u8 = match rec.ok {
+                                                true -> TRAV_OK,
+                                                _ -> TRAV_ERR_STACK_OVERFLOW
+                                            };
                                             LocalCheckOutcome {
-                                                status: TRAV_OK,
+                                                status: st,
                                                 rules_mask: next_mask,
                                                 ambient_count: amb_count,
-                                                axiom_count: next_ax
+                                                axiom_count: rec.count
                                             }
                                         },
                                         _ ->
@@ -792,8 +819,7 @@ machine zero_memo(
             verified_scope[i] = 0u32;
             zero_memo(verified_global, verified_scope, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
