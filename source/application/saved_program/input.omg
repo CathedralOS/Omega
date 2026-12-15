@@ -3,6 +3,8 @@
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use host_target.omg as hosted;
+use {backend_target}/target_profile.omg as targets;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
 use {system}/stderr.omg as err;
@@ -129,6 +131,31 @@ machine fill(
     }
 }
 
+// Linux and Darwin map only ENOENT and EISDIR to these two kinds.
+// PermissionDenied and Windows NotFound each combine several native codes,
+// so their original number cannot be recovered from ErrorKind.
+machine io_message(
+    kind: |fs|::ErrorKind,
+    host: u8
+) -> @[u8] {
+    let family: u8 = |targets|::profile_platform_family(host);
+    let posix: bool = family == |targets|::FAMILY_LINUX || family == |targets|::FAMILY_MACOS;
+    match kind {
+        |fs|::ErrorKind::NotFound ->
+            match posix {
+                true -> "No such file or directory (os error 2)",
+                false -> "No such file or directory"
+            },
+        |fs|::ErrorKind::IsADirectory ->
+            match posix {
+                true -> "Is a directory (os error 21)",
+                false -> "Is a directory"
+            },
+        |fs|::ErrorKind::PermissionDenied -> "Permission denied",
+        _ -> "could not read file"
+    }
+}
+
 // The caller supplies its own command prefix and path, where required.
 public machine report(
     reason: ReadError
@@ -137,13 +164,7 @@ public machine report(
 {
     match reason {
         ReadError::InvalidPath -> |err|::ErrorConsole::write_line("path contains a NUL byte"),
-        ReadError::Io { kind } ->
-            match kind {
-                |fs|::ErrorKind::NotFound -> |err|::ErrorConsole::write_line("No such file or directory"),
-                |fs|::ErrorKind::PermissionDenied -> |err|::ErrorConsole::write_line("Permission denied"),
-                |fs|::ErrorKind::IsADirectory -> |err|::ErrorConsole::write_line("Is a directory"),
-                _ -> |err|::ErrorConsole::write_line("could not read file")
-            },
+        ReadError::Io { kind } -> |err|::ErrorConsole::write_line(io_message(kind, |hosted|::HostTarget::profile())),
         ReadError::WorkspaceFull -> |err|::ErrorConsole::write_line("saved Psi exceeds workspace buffer capacity"),
         ReadError::HostLimit { bytes } -> {
             mutable decimal: [u8; 20];
