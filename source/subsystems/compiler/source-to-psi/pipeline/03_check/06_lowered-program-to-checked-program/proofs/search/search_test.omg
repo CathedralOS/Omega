@@ -695,3 +695,156 @@ public machine test_collect_all_disjunction_facts_and_multi_candidate_bounds()
     assert_true(disj_count == 2u64);
     assert_true(disjunctions[0u64] == 1u64 && disjunctions[1u64] == 3u64);
 }
+
+public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
+    satisfies SearchTests::run
+    crashes? Trap
+{
+    // Terms:
+    //   0: Value(0)
+    //   1: Value(1) [unreached]
+    //   2: ExactAdd(0, 1)
+    let terms: [|rch|::TermDef; 3] = [
+        |rch|::TermDef {
+            op: |rch|::OP_VALUE,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: |rch|::INVALID_VAL,
+            rhs_term: |rch|::INVALID_VAL,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_VALUE,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: |rch|::INVALID_VAL,
+            rhs_term: |rch|::INVALID_VAL,
+            value_or_lit: 1u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: |rch|::OP_EXACT_ADD,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: 0u64,
+            rhs_term: 1u64,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        }
+    ];
+    let values: [|rch|::ValueReachInfo; 3] = [
+        |rch|::ValueReachInfo {
+            is_scalar_input: true,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_EQUAL,
+            has_upper_bound: true
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: false,
+            is_unreached: true,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        },
+        |rch|::ValueReachInfo {
+            is_scalar_input: false,
+            is_landed_literal: false,
+            is_unreached: false,
+            is_exposed: false,
+            lower_sign: |rch|::SIGN_UNKNOWN,
+            has_upper_bound: false
+        }
+    ];
+    let defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
+    let empty_uses: [|rch|::FactInputUse; 1] = [|rch|::FactInputUse { input_value: 0u64, total_uses: 0u64, is_literal_bound_on_input: false, masked_uses: 0u64, mask_value: 0u64, rem_uses: 0u64, rem_rhs_term: |rch|::INVALID_VAL }];
+    mutable within_ok: [bool; 3];
+    mutable seen: [bool; 3];
+    mutable tstack_ok: [u64; 8];
+    mutable pending_ok: [u64; 8];
+
+    // 1. Out-of-bounds goal value ID must fail closed (true).
+    let oob_goal: [u64; 1] = [99u64];
+    assert_true(|rch|::beyond_rules(
+        @oob_goal[..],
+        1u64,
+        @defs[..],
+        1u64,
+        @terms[..],
+        3u64,
+        @values[..],
+        @empty_uses[..],
+        0u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack_ok[..],
+        @mutable pending_ok[..]
+    ));
+
+    // 2. Out-of-bounds definition rhs_term (>= term_count) must fail closed (true).
+    let oob_defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 2u64, from_axiom: false }];
+    let goal_v2: [u64; 1] = [2u64];
+    assert_true(|rch|::beyond_rules(
+        @goal_v2[..],
+        1u64,
+        @oob_defs[..],
+        1u64,
+        @terms[..],
+        2u64,
+        @values[..],
+        @empty_uses[..],
+        0u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack_ok[..],
+        @mutable pending_ok[..]
+    ));
+
+    // 3. Truncated tstack (capacity 1) cannot push both operands of ExactAdd -> must fail closed (true).
+    mutable tiny_tstack: [u64; 1];
+    assert_true(|rch|::beyond_rules(
+        @goal_v2[..],
+        1u64,
+        @defs[..],
+        1u64,
+        @terms[..],
+        3u64,
+        @values[..],
+        @empty_uses[..],
+        0u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tiny_tstack[..],
+        @mutable pending_ok[..]
+    ));
+
+    // 4. Truncated pending buffer (capacity 1) cannot push both OP_VALUE leaves -> must fail closed (true).
+    mutable tiny_pending: [u64; 1];
+    assert_true(|rch|::beyond_rules(
+        @goal_v2[..],
+        1u64,
+        @defs[..],
+        1u64,
+        @terms[..],
+        3u64,
+        @values[..],
+        @empty_uses[..],
+        0u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack_ok[..],
+        @mutable tiny_pending[..]
+    ));
+}

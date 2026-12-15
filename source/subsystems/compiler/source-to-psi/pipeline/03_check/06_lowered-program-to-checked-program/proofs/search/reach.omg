@@ -303,67 +303,92 @@ public machine exact_unconstrained_remainder(
     }
 }
 
+data CollectTermResult [copy] {
+    ok: bool;
+    plen: u64;
+}
+
 // Push all OP_VALUE leaf value IDs reachable inside `root_term` onto `pending`.
+// Fails closed (`ok: false`) if any reachable term is out of bounds, exceeds
+// the 128-term visited table, exhausts the visited budget, or overflows `tstack`/`pending`.
 machine collect_term_values(
     terms: @[TermDef],
+    term_count: u64,
     tstack: @mutable [u64],
     tsp: u64,
     pending: @mutable [u64],
     plen: u64,
     visited: @mutable [bool; 128],
     rem_unvisited: u64
-) -> u64
+) -> CollectTermResult
+    requires term_count <= terms.length
     requires tstack.length <= 1048576u64
     requires tsp <= tstack.length
     requires plen <= pending.length
     requires rem_unvisited <= 128u64
-    ensures result <= pending.length
+    ensures result.plen <= pending.length
     terminates by 1048577u64 * rem_unvisited + tsp
 {
     match tsp == 0u64 {
-        true -> plen,
+        true -> CollectTermResult { ok: true, plen: plen },
         false -> {
             let tid: u64 = tstack[tsp - 1u64];
             let sp1: u64 = tsp - 1u64;
-            match tid < terms.length && tid < 128u64 {
-                false -> collect_term_values(terms, tstack, sp1, pending, plen, visited, rem_unvisited),
+            match tid < term_count && tid < 128u64 {
+                false -> CollectTermResult { ok: false, plen: plen },
                 true ->
                     match visited[tid] {
-                        true -> collect_term_values(terms, tstack, sp1, pending, plen, visited, rem_unvisited),
+                        true -> collect_term_values(terms, term_count, tstack, sp1, pending, plen, visited, rem_unvisited),
                         false ->
                             match rem_unvisited == 0u64 {
-                                true -> plen,
+                                true -> CollectTermResult { ok: false, plen: plen },
                                 false -> {
                                     visited[tid] = true;
                                     let next_rem: u64 = rem_unvisited - 1u64;
                                     let t: TermDef = terms[tid];
                                     match t.op == OP_VALUE {
-                                        true -> {
-                                            let next_plen: u64 = match plen < pending.length {
+                                        true ->
+                                            match plen < pending.length {
+                                                false -> CollectTermResult { ok: false, plen: plen },
                                                 true -> {
                                                     pending[plen] = t.value_or_lit;
-                                                    plen + 1u64
-                                                },
-                                                false -> plen
-                                            };
-                                            collect_term_values(terms, tstack, sp1, pending, next_plen, visited, next_rem)
-                                        },
+                                                    collect_term_values(terms, term_count, tstack, sp1, pending, plen + 1u64, visited, next_rem)
+                                                }
+                                            },
                                         false -> {
-                                            let sp2: u64 = match t.lhs_term < terms.length && sp1 < tstack.length {
-                                                true -> {
-                                                    tstack[sp1] = t.lhs_term;
-                                                    sp1 + 1u64
-                                                },
-                                                false -> sp1
+                                            let lhs_ok: bool = match t.lhs_term == INVALID_VAL {
+                                                true -> true,
+                                                false -> t.lhs_term < term_count && sp1 < tstack.length
                                             };
-                                            let sp3: u64 = match t.rhs_term < terms.length && sp2 < tstack.length {
+                                            match lhs_ok {
+                                                false -> CollectTermResult { ok: false, plen: plen },
                                                 true -> {
-                                                    tstack[sp2] = t.rhs_term;
-                                                    sp2 + 1u64
-                                                },
-                                                false -> sp2
-                                            };
-                                            collect_term_values(terms, tstack, sp3, pending, plen, visited, next_rem)
+                                                    let sp2: u64 = match t.lhs_term == INVALID_VAL {
+                                                        true -> sp1,
+                                                        false -> {
+                                                            tstack[sp1] = t.lhs_term;
+                                                            sp1 + 1u64
+                                                        }
+                                                    };
+                                                    let rhs_ok: bool = match t.rhs_term == INVALID_VAL {
+                                                        true -> true,
+                                                        false -> t.rhs_term < term_count && sp2 < tstack.length
+                                                    };
+                                                    match rhs_ok {
+                                                        false -> CollectTermResult { ok: false, plen: plen },
+                                                        true -> {
+                                                            let sp3: u64 = match t.rhs_term == INVALID_VAL {
+                                                                true -> sp2,
+                                                                false -> {
+                                                                    tstack[sp2] = t.rhs_term;
+                                                                    sp2 + 1u64
+                                                                }
+                                                            };
+                                                            collect_term_values(terms, term_count, tstack, sp3, pending, plen, visited, next_rem)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -376,23 +401,30 @@ machine collect_term_values(
 
 machine collect_term_values_root(
     terms: @[TermDef],
+    term_count: u64,
     root_term: u64,
     tstack: @mutable [u64],
     pending: @mutable [u64],
     plen: u64
-) -> u64
+) -> CollectTermResult
+    requires term_count <= terms.length
     requires tstack.length >= 1u64
     requires tstack.length <= 1048576u64
     requires plen <= pending.length
-    ensures result <= pending.length
+    ensures result.plen <= pending.length
 {
-    mutable visited: [bool; 128];
-    let init_rem: u64 = match terms.length <= 128u64 {
-        true -> terms.length,
-        false -> 128u64
-    };
-    tstack[0u64] = root_term;
-    collect_term_values(terms, tstack, 1u64, pending, plen, @mutable visited, init_rem)
+    match root_term < term_count {
+        false -> CollectTermResult { ok: false, plen: plen },
+        true -> {
+            mutable visited: [bool; 128];
+            let init_rem: u64 = match term_count <= 128u64 {
+                true -> term_count,
+                false -> 128u64
+            };
+            tstack[0u64] = root_term;
+            collect_term_values(terms, term_count, tstack, 1u64, pending, plen, @mutable visited, init_rem)
+        }
+    }
 }
 
 data DefScanResult [copy] {
@@ -406,6 +438,7 @@ machine scan_value_defs(
     def_pos: u64,
     def_count: u64,
     terms: @[TermDef],
+    term_count: u64,
     within_ok: @[bool],
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
@@ -416,7 +449,8 @@ machine scan_value_defs(
 ) -> DefScanResult
     requires def_count <= defs.length
     requires def_pos <= def_count
-    requires terms.length <= within_ok.length
+    requires term_count <= terms.length
+    requires term_count <= within_ok.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
     requires tstack.length <= 1048576u64
@@ -428,49 +462,51 @@ machine scan_value_defs(
         false -> DefScanResult { beyond: false, pending_len: plen },
         true -> {
             let d: ValueDefinition = defs[def_pos];
-            match d.subject_value != value_id || d.rhs_term >= terms.length {
-                true -> scan_value_defs(value_id, defs, def_pos + 1u64, def_count, terms, within_ok, values, fact_uses, use_count, tstack, pending, plen),
+            match d.subject_value != value_id {
+                true ->
+                    scan_value_defs(
+                        value_id,
+                        defs,
+                        def_pos + 1u64,
+                        def_count,
+                        terms,
+                        term_count,
+                        within_ok,
+                        values,
+                        fact_uses,
+                        use_count,
+                        tstack,
+                        pending,
+                        plen
+                    ),
                 false ->
-                    match exact_low_bit_mask(terms, d.rhs_term, values, fact_uses, use_count) {
+                    match d.rhs_term < term_count {
+                        false -> DefScanResult { beyond: true, pending_len: plen },
                         true ->
-                            scan_value_defs(value_id, defs, def_pos + 1u64, def_count, terms, within_ok, values, fact_uses, use_count, tstack, pending, plen),
-                        false ->
-                            match exact_unconstrained_remainder(terms, d.rhs_term, values, fact_uses, use_count) {
-                                true -> {
-                                    let rhs_div: u64 = terms[d.rhs_term].rhs_term;
-                                    let next_plen: u64 = match rhs_div < terms.length {
-                                        true -> collect_term_values_root(terms, rhs_div, tstack, pending, plen),
-                                        false -> plen
-                                    };
+                            match exact_low_bit_mask(terms, d.rhs_term, values, fact_uses, use_count) {
+                                true ->
                                     scan_value_defs(
                                         value_id,
                                         defs,
                                         def_pos + 1u64,
                                         def_count,
                                         terms,
+                                        term_count,
                                         within_ok,
                                         values,
                                         fact_uses,
                                         use_count,
                                         tstack,
                                         pending,
-                                        next_plen
-                                    )
-                                },
-                                false -> {
-                                    let t: TermDef = terms[d.rhs_term];
-                                    let is_wrap_arith: bool = t.op == OP_WRAP_ADD || t.op == OP_WRAP_SUB || t.op == OP_WRAP_MUL;
-                                    let reached_op: bool = match is_wrap_arith && t.wrapping_within_carrier {
-                                        true -> true,
-                                        false -> within_ok[d.rhs_term] && (!d.from_axiom || term_reaches(t))
-                                    };
-                                    match !reached_op {
+                                        plen
+                                    ),
+                                false ->
+                                    match exact_unconstrained_remainder(terms, d.rhs_term, values, fact_uses, use_count) {
                                         true -> {
-                                            let landed: bool = match value_id < values.length {
-                                                true -> values[value_id].is_landed_literal,
-                                                false -> false
-                                            };
-                                            match landed {
+                                            let rhs_div: u64 = terms[d.rhs_term].rhs_term;
+                                            let collected: CollectTermResult = collect_term_values_root(terms, term_count, rhs_div, tstack, pending, plen);
+                                            match collected.ok {
+                                                false -> DefScanResult { beyond: true, pending_len: collected.plen },
                                                 true ->
                                                     scan_value_defs(
                                                         value_id,
@@ -478,36 +514,82 @@ machine scan_value_defs(
                                                         def_pos + 1u64,
                                                         def_count,
                                                         terms,
+                                                        term_count,
                                                         within_ok,
                                                         values,
                                                         fact_uses,
                                                         use_count,
                                                         tstack,
                                                         pending,
-                                                        plen
-                                                    ),
-                                                false -> DefScanResult { beyond: true, pending_len: plen }
+                                                        collected.plen
+                                                    )
                                             }
                                         },
                                         false -> {
-                                            let next_plen: u64 = collect_term_values_root(terms, d.rhs_term, tstack, pending, plen);
-                                            scan_value_defs(
-                                                value_id,
-                                                defs,
-                                                def_pos + 1u64,
-                                                def_count,
-                                                terms,
-                                                within_ok,
-                                                values,
-                                                fact_uses,
-                                                use_count,
-                                                tstack,
-                                                pending,
-                                                next_plen
-                                            )
+                                            let t: TermDef = terms[d.rhs_term];
+                                            let is_wrap_arith: bool = t.op == OP_WRAP_ADD || t.op == OP_WRAP_SUB || t.op == OP_WRAP_MUL;
+                                            let reached_op: bool = match is_wrap_arith && t.wrapping_within_carrier {
+                                                true -> true,
+                                                false -> within_ok[d.rhs_term] && (!d.from_axiom || term_reaches(t))
+                                            };
+                                            match !reached_op {
+                                                true -> {
+                                                    let landed: bool = match value_id < values.length {
+                                                        true -> values[value_id].is_landed_literal,
+                                                        false -> false
+                                                    };
+                                                    match landed {
+                                                        true ->
+                                                            scan_value_defs(
+                                                                value_id,
+                                                                defs,
+                                                                def_pos + 1u64,
+                                                                def_count,
+                                                                terms,
+                                                                term_count,
+                                                                within_ok,
+                                                                values,
+                                                                fact_uses,
+                                                                use_count,
+                                                                tstack,
+                                                                pending,
+                                                                plen
+                                                            ),
+                                                        false -> DefScanResult { beyond: true, pending_len: plen }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let collected: CollectTermResult = collect_term_values_root(
+                                                        terms,
+                                                        term_count,
+                                                        d.rhs_term,
+                                                        tstack,
+                                                        pending,
+                                                        plen
+                                                    );
+                                                    match collected.ok {
+                                                        false -> DefScanResult { beyond: true, pending_len: collected.plen },
+                                                        true ->
+                                                            scan_value_defs(
+                                                                value_id,
+                                                                defs,
+                                                                def_pos + 1u64,
+                                                                def_count,
+                                                                terms,
+                                                                term_count,
+                                                                within_ok,
+                                                                values,
+                                                                fact_uses,
+                                                                use_count,
+                                                                tstack,
+                                                                pending,
+                                                                collected.plen
+                                                            )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
-                                }
                             }
                     }
             }
@@ -537,6 +619,7 @@ machine beyond_rules_loop(
     defs: @[ValueDefinition],
     def_count: u64,
     terms: @[TermDef],
+    term_count: u64,
     within_ok: @[bool],
     values: @[ValueReachInfo],
     fact_uses: @[FactInputUse],
@@ -548,7 +631,8 @@ machine beyond_rules_loop(
     rem_unseen: u64
 ) -> bool
     requires def_count <= defs.length
-    requires terms.length <= within_ok.length
+    requires term_count <= terms.length
+    requires term_count <= within_ok.length
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
     requires tstack.length >= 1u64
@@ -564,13 +648,28 @@ machine beyond_rules_loop(
             let vid: u64 = pending[plen - 1u64];
             let next_p: u64 = plen - 1u64;
             match vid < values.length {
-                false -> beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, next_p, rem_unseen),
+                false -> true,
                 true ->
                     match seen[vid] {
-                        true -> beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, next_p, rem_unseen),
+                        true ->
+                            beyond_rules_loop(
+                                defs,
+                                def_count,
+                                terms,
+                                term_count,
+                                within_ok,
+                                values,
+                                fact_uses,
+                                use_count,
+                                seen,
+                                tstack,
+                                pending,
+                                next_p,
+                                rem_unseen
+                            ),
                         false ->
                             match rem_unseen == 0u64 {
-                                true -> false,
+                                true -> true,
                                 false -> {
                                     seen[vid] = true;
                                     let next_rem: u64 = rem_unseen - 1u64;
@@ -584,6 +683,7 @@ machine beyond_rules_loop(
                                                         defs,
                                                         def_count,
                                                         terms,
+                                                        term_count,
                                                         within_ok,
                                                         values,
                                                         fact_uses,
@@ -601,6 +701,7 @@ machine beyond_rules_loop(
                                                         0u64,
                                                         def_count,
                                                         terms,
+                                                        term_count,
                                                         within_ok,
                                                         values,
                                                         fact_uses,
@@ -618,6 +719,7 @@ machine beyond_rules_loop(
                                                                         defs,
                                                                         def_count,
                                                                         terms,
+                                                                        term_count,
                                                                         within_ok,
                                                                         values,
                                                                         fact_uses,
@@ -628,7 +730,7 @@ machine beyond_rules_loop(
                                                                         scan.pending_len,
                                                                         next_rem
                                                                     ),
-                                                                false -> false
+                                                                false -> true
                                                             }
                                                     }
                                                 }
@@ -671,7 +773,7 @@ public machine beyond_rules(
         true -> false,
         false ->
             match tstack.length <= 1048576u64 && pending.length <= 1048576u64 {
-                false -> false,
+                false -> true,
                 true -> {
                     compute_within_rules(terms, term_count, within_ok);
                     zero_seen(seen, 0u64, values.length);
@@ -680,7 +782,21 @@ public machine beyond_rules(
                         true -> values.length,
                         false -> 1048576u64
                     };
-                    beyond_rules_loop(defs, def_count, terms, within_ok, values, fact_uses, use_count, seen, tstack, pending, goal_value_count, init_rem)
+                    beyond_rules_loop(
+                        defs,
+                        def_count,
+                        terms,
+                        term_count,
+                        within_ok,
+                        values,
+                        fact_uses,
+                        use_count,
+                        seen,
+                        tstack,
+                        pending,
+                        goal_value_count,
+                        init_rem
+                    )
                 }
             }
     }
