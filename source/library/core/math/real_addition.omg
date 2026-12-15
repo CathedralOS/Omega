@@ -244,3 +244,9 @@ public machine packed_sum(
         _ -> (|real|::project(output))
     }
 }
+
+public machine swapped(
+    pair: PackedPair
+) -> PackedPair {
+    PackedPair { left: pair.right, right: pair.left }
+}

@@ -37,3 +37,17 @@ timeout 300 omega --check --verify samples/programs/verification/real_multiplica
 To check rejection in a copy, replace the last call's `output` argument
 with `pair.left`. The equality supplied for the product cannot justify
 projecting one factor.
+
+## Commutativity on representatives
+
+[The commutativity example](commutativity.omg) proves equality in `Real`
+after projecting the two products. Both input orders have the same
+maximum magnitude bound and therefore choose the same sample index.
+Commutativity of rational multiplication gives equal samples. Their
+distance meets the convergence bound at every positive index, which
+justifies equality of the projections. Callers supply arbitrary regular
+representatives for this theorem.
+
+```sh
+timeout 240 omega --check --verify samples/programs/verification/real_multiplication/commutativity.omg </dev/null
+```

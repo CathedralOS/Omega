@@ -196,7 +196,7 @@ machine sum_regular(
     |sums|::packed_regular(inputs(left, right), first, second);
 }
 
-machine sum_representative(
+public machine sum_representative(
     left: Regular,
     right: Regular
 ) -> Regular {
@@ -250,7 +250,7 @@ machine product_regular(
     |products|::regular(inputs(left, right), first, second);
 }
 
-machine product_representative(
+public machine product_representative(
     left: Regular,
     right: Regular
 ) -> Regular {
@@ -285,20 +285,6 @@ public machine multiply(
 ) -> Real {
     Quotient::define::<product_representative, product_respects>(a, b)
 }
-
-// Commutativity remains a separate admission from the two operations.
-
-boundary machine real_add_commutative(
-    a: Real,
-    b: Real
-)
-    ensures |proof|::Identity::<Real>(add(a, b), add(b, a));
-
-boundary machine real_multiply_commutative(
-    a: Real,
-    b: Real
-)
-    ensures |proof|::Identity::<Real>(multiply(a, b), multiply(b, a));
 
 // Negation exchanges the two signed coordinates. It leaves the denominator
 // and the sampling index unchanged, so it preserves every distance bound.
@@ -409,4 +395,109 @@ public machine subtract(
     right: Real
 ) -> Real {
     add(left, negate(right))
+}
+
+// Equal rational samples meet the convergence bound at every positive
+// index. Prove the pointwise condition before boxing it for the quotient.
+machine equal_within(
+    left: |rat|::Rat,
+    right: |rat|::Rat,
+    position: |nat|::Nat
+)
+    requires |proof|::Identity::<|rat|::Rat>(left, right)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(left, right, |nat|::four(), position), |nat|::Nat::Zero)
+{
+    |rat|::rat_within_reflexive(left, |nat|::four(), position);
+}
+
+machine sum_swap_at(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(sum_representative(left, right), sum_representative(right, left), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    |sums|::packed_commutative(inputs(left, right), position);
+    equal_within(
+        |cauchy|::sample(sum_representative(left, right).samples, position),
+        |cauchy|::sample(sum_representative(right, left).samples, position),
+        position
+    );
+}
+
+machine product_swap_at(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(product_representative(left, right), product_representative(right, left), positive_index(index)), |nat|::Nat::Zero)
+{
+    let position: |nat|::Nat = positive_index(index);
+    |products|::packed_commutative(inputs(left, right), position);
+    equal_within(
+        |cauchy|::sample(product_representative(left, right).samples, position),
+        |cauchy|::sample(product_representative(right, left).samples, position),
+        position
+    );
+}
+
+machine sum_commutes(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures Pointwise(sum_representative(left, right), sum_representative(right, left))
+{
+    sum_swap_at(left, right, index);
+}
+
+machine product_commutes(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    ensures Pointwise(product_representative(left, right), product_representative(right, left))
+{
+    product_swap_at(left, right, index);
+}
+
+machine convergent_pair(
+    left: Regular,
+    right: Regular
+)
+    requires Pointwise(left, right)
+    ensures converges(left, right)
+{
+}
+
+machine same_class(
+    left: Regular,
+    right: Regular
+)
+    requires converges(left, right)
+    ensures |proof|::Identity::<Real>(left as Real, right as Real)
+{
+}
+
+public machine sum_classes(
+    left: Regular,
+    right: Regular
+)
+    ensures |proof|::Identity::<Real>(sum_representative(left, right) as Real, sum_representative(right, left) as Real)
+{
+    sum_commutes(left, right, |nat|::zero());
+    convergent_pair(sum_representative(left, right), sum_representative(right, left));
+    same_class(sum_representative(left, right), sum_representative(right, left));
+}
+
+public machine product_classes(
+    left: Regular,
+    right: Regular
+)
+    ensures |proof|::Identity::<Real>(product_representative(left, right) as Real, product_representative(right, left) as Real)
+{
+    product_commutes(left, right, |nat|::zero());
+    convergent_pair(product_representative(left, right), product_representative(right, left));
+    same_class(product_representative(left, right), product_representative(right, left));
 }
