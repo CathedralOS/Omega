@@ -1229,9 +1229,13 @@ machine arguments_match(
         base >= program.args.length || offset >= program.args.length - base -> false,
         _ -> {
             let id: u64 = program.args[base + offset] as u64;
+            let slot: u64 = match id > 0 {
+                true -> id - 1,
+                false -> program.insts.length
+            };
             transition {
-                id == 0 || id >(program.inst_count as u64) || id > program.insts.length -> false,
-                !|tside|::types_compatible(@typed.pool, expected[offset], program.insts[id - 1].type_id) -> false,
+                slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
+                !|tside|::types_compatible(@typed.pool, expected[offset], program.insts[slot].type_id) -> false,
                 _ -> arguments_match(program, typed, base, expected, offset + 1)
             }
         }
