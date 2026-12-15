@@ -1711,6 +1711,90 @@ machine encode_x86_64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_MUL_RI -> {
+            transition dst >= 16u8 || lhs >= 16u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let imm_val: u64 = inst.immediate_value;
+                    let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
+                    let fits_imm32: bool = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
+                    let rex: u8 = 72u8 | (
+                        match dst >= 8u8 {
+                            true -> 4u8,
+                            false -> 0u8
+                        }
+                    ) | (
+                        match lhs >= 8u8 {
+                            true -> 1u8,
+                            false -> 0u8
+                        }
+                    );
+                    let modrm: u8 = 192u8 | ((dst & 7u8) << 3u8) | (lhs & 7u8);
+                    let next_len: u64 = match {
+                        fits_imm8 -> {
+                            // `IMUL dst, lhs, imm8` (4 bytes: REX.W 0x6B /r imm8)
+                            let seq: [u8; 4] = [rex, 107u8, modrm, (imm_val & 255u64) as u8];
+                            append_text_slice(@seq[..], 4u64, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        fits_imm32 -> {
+                            // `IMUL dst, lhs, imm32` (7 bytes: REX.W 0x69 /r imm32)
+                            let imm32: u32 = (imm_val & 4294967295u64) as u32;
+                            let seq: [u8; 7] = [
+                                rex,
+                                105u8,
+                                modrm,
+                                (imm32 & 255u32) as u8,
+                                ((imm32 >> 8u32) & 255u32) as u8,
+                                ((imm32 >> 16u32) & 255u32) as u8,
+                                ((imm32 >> 24u32) & 255u32) as u8
+                            ];
+                            append_text_slice(@seq[..], 7u64, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        _ -> {
+                            let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, cursor.text_len, workspace);
+                            let after_copy: u64 = match after_mov > MAX_TEXT_BYTES {
+                                true -> after_mov,
+                                false -> append_x86_copy_i64(dst, lhs, after_mov, workspace)
+                            };
+                            match after_copy > MAX_TEXT_BYTES {
+                                true -> after_copy,
+                                false -> {
+                                    // `IMUL dst, r11` (REX.W | REX.B | (dst>=8 ? REX.R : 0), 0x0F, 0xAF, ModRM(dst, r11))
+                                    let rex_rr: u8 = 73u8 | (
+                                        match dst >= 8u8 {
+                                            true -> 4u8,
+                                            false -> 0u8
+                                        }
+                                    );
+                                    let modrm_rr: u8 = 192u8 | ((dst & 7u8) << 3u8) | 3u8;
+                                    let seq: [u8; 4] = [rex_rr, 15u8, 175u8, modrm_rr];
+                                    append_text_slice(@seq[..], 4u64, after_copy, @mutable workspace.text_bytes)
+                                }
+                            }
+                        }
+                    };
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
         op == |selected_ir|::SEL_OP_NEG -> {
             transition dst >= 16u8 || lhs >= 16u8 {
                 true -> EncodeCursor {
@@ -3026,6 +3110,40 @@ machine encode_aarch64_instruction(
                                     }
                             }
                         }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_MUL_RI -> {
+            transition dst > 30u8 || lhs > 30u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let after_mov: u64 = encode_aarch64_mov_imm64(16u8, inst.immediate_value, cursor.text_len, @mutable workspace.text_bytes);
+                    let next_len: u64 = match after_mov > MAX_TEXT_BYTES {
+                        true -> after_mov,
+                        false -> {
+                            let word: u32 = ARM64_OPC_MUL_X | (16u32 << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            append_u32_le_text(word, after_mov, @mutable workspace.text_bytes)
+                        }
+                    };
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
                     }
                 }
             }

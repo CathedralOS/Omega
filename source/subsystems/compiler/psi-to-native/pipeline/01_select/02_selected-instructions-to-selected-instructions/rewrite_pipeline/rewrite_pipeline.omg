@@ -189,11 +189,11 @@ machine opcode_is_imm_def_trackable(
     opcode: u8,
     aux_kind: u8
 ) -> bool {
-    ((opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI) && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING) || opcode == |selected_ir|::SEL_OP_AND_RI
-        || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RI
-        || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16
-        || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32
-        || opcode == |selected_ir|::SEL_OP_NEG
+    ((opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_MUL_RI) && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING)
+        || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RI
+        || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG
 }
 
 machine try_reassociate_imm_chain(
@@ -550,6 +550,34 @@ machine try_reassociate_imm_chain(
                         imm: 0u64,
                         shift: 0u8
                     },
+                op2 == |selected_ir|::SEL_OP_MUL_RI && op1 == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> {
+                    let prod: u64 = c1 *% c2;
+                    let prod_fits_x64: bool = is_x64 && (prod <= 2147483647u64 || prod >= 18446744071562067968u64);
+                    match {
+                        prod == 1u64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_COPY_I64,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        prod == ALL_ONES_U64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_NEG,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        prod_fits_x64 -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MUL_RI,
+                                src_vreg: base,
+                                imm: prod,
+                                shift: 0u8
+                            },
+                        _ -> no_match
+                    }
+                },
                 _ -> no_match
             }
         }
@@ -570,7 +598,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI
 }
 
 machine opcode_is_commutative_rr(
@@ -1045,6 +1073,16 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
         },
         lhs_known && op == |selected_ir|::SEL_OP_NEG -> ConstantFoldOutcome { kind: 1u8, value: 0u64 -% lhs_val, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: lhs_val *% inst.immediate_value,
+                copy_src: 0u64
+            },
+        op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 0u64 ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        op == |selected_ir|::SEL_OP_MUL_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 1u64 ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         // 3. Absorbing and multiplicative/bitwise identities with one known constant.
         op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
@@ -1794,6 +1832,42 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    // 2e2. On x86-64, fold remaining wrapping MUL_RR with a signed imm32 constant into 3-operand SEL_OP_MUL_RI.
+                    let mul_ri_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                    match !folded_in_step0 && is_x64_arch && mul_ri_cand.opcode == |selected_ir|::SEL_OP_MUL_RR && mul_ri_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
+                        true -> {
+                            let mul_rhs_const: bool = mul_ri_cand.source_right_vreg < MAX_REWRITE_VREGS && constants.known[mul_ri_cand.source_right_vreg];
+                            let mul_lhs_const: bool = mul_ri_cand.source_left_vreg < MAX_REWRITE_VREGS && constants.known[mul_ri_cand.source_left_vreg];
+                            match mul_rhs_const || mul_lhs_const {
+                                true -> {
+                                    let mul_reg: u64 = match mul_rhs_const {
+                                        true -> mul_ri_cand.source_left_vreg,
+                                        false -> mul_ri_cand.source_right_vreg
+                                    };
+                                    let mul_imm: u64 = match mul_rhs_const && mul_ri_cand.source_right_vreg < MAX_REWRITE_VREGS {
+                                        true -> constants.values[mul_ri_cand.source_right_vreg],
+                                        false ->
+                                            match mul_ri_cand.source_left_vreg < MAX_REWRITE_VREGS {
+                                                true -> constants.values[mul_ri_cand.source_left_vreg],
+                                                false -> 0u64
+                                            }
+                                    };
+                                    match mul_imm <= 2147483647u64 || mul_imm >= 18446744071562067968u64 {
+                                        true -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MUL_RI;
+                                            program.instructions[cursor].source_left_vreg = mul_reg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = mul_imm;
+                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     // 2f. Reassociate chained RI / shift-RI / ZEXT operations and cancel inverse pairs.
                     let reassoc_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                     let reassoc: ImmReassocResult = try_reassociate_imm_chain(reassoc_cand, constants, addr_arch == |addr_mode|::ARCH_X86_64);
@@ -2534,7 +2608,7 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8
         || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
-        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine opcode_reads_left_operand(
