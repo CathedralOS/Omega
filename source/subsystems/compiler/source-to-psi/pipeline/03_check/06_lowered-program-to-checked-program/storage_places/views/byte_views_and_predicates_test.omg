@@ -130,6 +130,9 @@ machine make_blank_origin(
 ) -> |byte_views_and_predicates|::BackingOriginEntry {
     |byte_views_and_predicates|::BackingOriginEntry {
         origin_kind: origin_kind,
+        converted_source_element: 0u64,
+        converted_target_element: 0u64,
+        converted_target_is_plain_byte: false,
         root_is_parameter: false,
         has_direct_param_shape: false,
         direct_param_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
@@ -728,6 +731,9 @@ public machine test_readable_writable_subslice_fixed_array_and_backing_authentic
     let empty_origin: |byte_views_and_predicates|::BackingOriginEntry = make_blank_origin(|backing_and_writes|::PAYLOAD_ORIGIN_BACKING_EMPTY);
     let lit_origin: |byte_views_and_predicates|::BackingOriginEntry = |byte_views_and_predicates|::BackingOriginEntry {
         origin_kind: |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_LITERAL,
+        converted_source_element: 0u64,
+        converted_target_element: 0u64,
+        converted_target_is_plain_byte: false,
         root_is_parameter: false,
         has_direct_param_shape: false,
         direct_param_shape_kind: |byte_views_and_predicates|::VIEW_SHAPE_OTHER,
@@ -807,6 +813,121 @@ public machine test_readable_writable_subslice_fixed_array_and_backing_authentic
         false,
         0u64,
         |view_cells|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+    // The same conversion may arrive through a helper's return summary.
+    // Neither an unrelated origin nor an access upgrade can reuse it.
+    converted.direct_param_arrives_with_element = false;
+    converted.converted_source_element = 7u64;
+    converted.converted_target_element = 9u64;
+    let returned: [|byte_views_and_predicates|::BackingOriginEntry; 1] = [converted];
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @returned[..],
+        @shared_path_nodes[0..0],
+        true,
+        true,
+        9u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @returned[..],
+        @shared_path_nodes[0..0],
+        true,
+        true,
+        8u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @returned[..],
+        @shared_path_nodes[0..0],
+        true,
+        true,
+        9u64,
+        |view_cells|::ACCESS_MUTABLE_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @returned[..],
+        @shared_path_nodes[0..0],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+
+    converted.converted_target_is_plain_byte = true;
+    let octets: [|byte_views_and_predicates|::BackingOriginEntry; 1] = [converted];
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @octets[..],
+        @shared_path_nodes[0..0],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+
+    converted.converted_source_element = 8u64;
+    let mixed: [|byte_views_and_predicates|::BackingOriginEntry; 2] = [octets[0u64], converted];
+    let two: [|byte_views_and_predicates|::BackingLocationSummary; 1] = [|byte_views_and_predicates|::BackingLocationSummary { origin_offset: 0u64, origin_count: 2u64 }];
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @two[..],
+        @mixed[..],
+        @shared_path_nodes[0..0],
+        false,
+        false,
+        0u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_VIOLATION);
+
+    converted.origin_kind = |backing_and_writes|::PAYLOAD_ORIGIN_INCOMING_CONTENTS;
+    converted.has_descriptor_path = true;
+    converted.converted_source_element = 1u64;
+    converted.converted_target_is_plain_byte = false;
+    let incoming: [|byte_views_and_predicates|::BackingOriginEntry; 1] = [converted];
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @incoming[..],
+        @shared_path_nodes[..],
+        true,
+        true,
+        9u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
+        1u64,
+        true,
+        2u64
+    ) == |byte_views_and_predicates|::VIEW_STATUS_OK);
+    assert_true(|byte_views_and_predicates|::authenticate_view_backing_locations(
+        @one[..],
+        @incoming[..],
+        @escalated_path_nodes[..],
+        true,
+        true,
+        9u64,
+        |view_cells|::ACCESS_SHARED_BORROW,
         1u64,
         true,
         2u64

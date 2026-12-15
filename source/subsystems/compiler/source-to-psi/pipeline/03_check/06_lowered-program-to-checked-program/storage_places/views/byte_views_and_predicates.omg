@@ -506,6 +506,11 @@ public data BackingLocationSummary [copy] {
 
 public data BackingOriginEntry [copy] {
     origin_kind: u64;
+    // Conversion on this origin's original descriptor path, if retained
+    // through a helper return. Zero denotes no structural type.
+    converted_source_element: u64;
+    converted_target_element: u64;
+    converted_target_is_plain_byte: bool;
     // Argument / IncomingSlot / IncomingContents / OwnerBacking fields
     root_is_parameter: bool;
     has_direct_param_shape: bool;
@@ -2530,6 +2535,7 @@ machine authenticate_backing_path_step(
     expected_element_id: u64,
     requested_access: u64,
     current_machine_id: u64,
+    converted_source: u64,
     hops_remaining: u64
 ) -> bool
     terminates by hops_remaining
@@ -2543,7 +2549,7 @@ machine authenticate_backing_path_step(
                 hop.byte_shape_element_id,
                 hop.byte_shape_has_access,
                 hop.byte_shape_access,
-                hop.byte_shape_arrives_with_element,
+                hop.byte_shape_arrives_with_element || (converted_source != 0u64 && converted_source == hop.byte_shape_element_id),
                 typed,
                 has_expected_element,
                 expected_element_id,
@@ -2562,6 +2568,7 @@ machine authenticate_backing_path_step(
                                 expected_element_id,
                                 requested_access,
                                 current_machine_id,
+                                converted_source,
                                 hops_remaining - 1u64
                             ),
                         false ->
@@ -2575,7 +2582,7 @@ machine authenticate_backing_path_step(
                                         hop.array_element_id,
                                         hop.array_element_is_plain_byte,
                                         requested_access,
-                                        hop.array_element_arrives_with_element,
+                                        hop.array_element_arrives_with_element || (converted_source != 0u64 && converted_source == hop.array_element_id),
                                         has_expected_element,
                                         expected_element_id
                                     ),
@@ -2605,6 +2612,7 @@ public machine authenticate_backing_path_hops(
         expected_element_id,
         requested_access,
         current_machine_id,
+        0u64,
         MAX_REFERENCE_DEREF_HOPS
     )
 }
@@ -2618,6 +2626,14 @@ machine authenticate_single_origin(
     requested_access: u64,
     current_machine_id: u64
 ) -> bool {
+    let target_matches: bool = match typed {
+        true -> has_expected_element && expected_element_id == origin.converted_target_element,
+        false -> origin.converted_target_is_plain_byte
+    };
+    let converted_source: u64 = match requested_access == |view_cells|::ACCESS_SHARED_BORROW && origin.converted_target_element != 0u64 && target_matches {
+        true -> origin.converted_source_element,
+        false -> 0u64
+    };
     match origin.origin_kind == |backing_and_writes|::PAYLOAD_ORIGIN_BACKING_ARGUMENT {
         true -> {
             let param_short_circuit: bool = origin.root_is_parameter && origin.has_direct_param_shape && origin.direct_param_storage_access_ok
@@ -2626,7 +2642,7 @@ machine authenticate_single_origin(
                 origin.direct_param_element_id,
                 origin.direct_param_has_access,
                 origin.direct_param_access,
-                origin.direct_param_arrives_with_element,
+                origin.direct_param_arrives_with_element || (converted_source != 0u64 && converted_source == origin.direct_param_element_id),
                 typed,
                 has_expected_element,
                 expected_element_id,
@@ -2645,19 +2661,21 @@ machine authenticate_single_origin(
                                 origin.window_array_element_id,
                                 origin.window_array_element_is_plain_byte,
                                 requested_access,
-                                origin.window_array_arrives_with_element,
+                                origin.window_array_arrives_with_element || (converted_source != 0u64 && converted_source == origin.window_array_element_id),
                                 has_expected_element,
                                 expected_element_id
                             ),
                         false ->
-                            authenticate_backing_path_hops(
+                            authenticate_backing_path_step(
                                 path_nodes,
                                 origin.backing_path_start_hop,
                                 typed,
                                 has_expected_element,
                                 expected_element_id,
                                 requested_access,
-                                current_machine_id
+                                current_machine_id,
+                                converted_source,
+                                MAX_REFERENCE_DEREF_HOPS
                             )
                     }
             }
@@ -2699,14 +2717,16 @@ machine authenticate_single_origin(
                                                 true ->
                                                     match origin.has_descriptor_path {
                                                         true ->
-                                                            authenticate_backing_path_hops(
+                                                            authenticate_backing_path_step(
                                                                 path_nodes,
                                                                 origin.backing_path_start_hop,
                                                                 typed,
                                                                 has_expected_element,
                                                                 expected_element_id,
                                                                 requested_access,
-                                                                current_machine_id
+                                                                current_machine_id,
+                                                                converted_source,
+                                                                MAX_REFERENCE_DEREF_HOPS
                                                             ),
                                                         false -> origin.incoming_view_backing_ok && origin.root_storage_access_ok
                                                     }
