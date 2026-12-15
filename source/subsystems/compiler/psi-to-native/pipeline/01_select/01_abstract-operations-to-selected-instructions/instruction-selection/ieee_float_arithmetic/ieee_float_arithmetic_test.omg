@@ -343,3 +343,111 @@ public machine test_ieee_float_arithmetic_fail_closed_boundaries()
         |ifa|::LiveFloatEntry { value_id: 15u32, register_id: 3u32, vec_only: true }
     ) == 2u64);
 }
+
+public machine test_barrier_and_fp64_uses_above_256_with_dirty_scratch()
+    satisfies IeeeFloatArithmeticTests::run
+    crashes? Trap
+{
+    // 1. 260-block chain (> 256) with barrier at block 0 and dirty queued/worklist scratch.
+    mutable blocks: [|ifa|::CfgBlockSuccessors; 260];
+    mutable succ_pool: [u64; 259];
+    fill_barrier_chain(@mutable blocks[..], @mutable succ_pool[..], 0u64);
+    mutable has_barrier: [bool; 260];
+    has_barrier[0u64] = true;
+    mutable after_barrier: [bool; 260];
+    after_barrier[0u64] = true;
+    mutable queued: [bool; 260];
+    queued[259u64] = true;
+    mutable worklist: [u64; 260];
+    worklist[0u64] = 999u64;
+    let visited: u64 = |ifa|::propagate_barrier_to_block_entries_with_scratch(
+        @blocks[..],
+        @succ_pool[..],
+        @has_barrier[..],
+        @mutable after_barrier[..],
+        @mutable queued[..],
+        @mutable worklist[..]
+    );
+    require_true(visited == 260u64 && !after_barrier[0u64] && after_barrier[1u64] && after_barrier[259u64]);
+
+    // 2. 260 float64 candidates with 259 reverse binding edges (> 256) and dirty CSR scratch.
+    mutable cands: [|ifa|::Float64CandidateRow; 260];
+    mutable edges: [|ifa|::Float64BindingEdge; 259];
+    fill_fp64_chain(@mutable cands[..], @mutable edges[..], 0u64);
+    cands[259u64].has_fp_use = true;
+    mutable fp_wl: [u64; 260];
+    mutable rev_offsets: [u64; 261];
+    rev_offsets[0u64] = 77u64;
+    mutable rev_cursors: [u64; 260];
+    mutable rev_args: [u64; 259];
+    let fp_visited: u64 = |ifa|::propagate_float64_fp_uses_with_scratch(
+        @edges[..],
+        @mutable cands[..],
+        @mutable fp_wl[..],
+        @mutable rev_offsets[..],
+        @mutable rev_cursors[..],
+        @mutable rev_args[..]
+    );
+    require_true(fp_visited == 260u64 && cands[0u64].has_fp_use && cands[128u64].has_fp_use && cands[259u64].has_fp_use);
+
+    machine fill_barrier_chain(
+        bs: @mutable [|ifa|::CfgBlockSuccessors],
+        pool: @mutable [u64],
+        i: u64
+    )
+        requires bs.length == 260u64 && pool.length == 259u64 && i <= bs.length
+        terminates by bs.length - i
+    {
+        transition i < bs.length {
+            false -> {},
+            true -> {
+                match i < pool.length {
+                    true -> {
+                        bs[i] = |ifa|::CfgBlockSuccessors { succ_start: i, succ_count: 1u64 };
+                        pool[i] = i + 1u64;
+                    },
+                    false -> {
+                        bs[i] = |ifa|::CfgBlockSuccessors { succ_start: 259u64, succ_count: 0u64 };
+                    }
+                };
+                fill_barrier_chain(bs, pool, i + 1u64)
+            }
+        }
+    }
+
+    machine fill_fp64_chain(
+        cs: @mutable [|ifa|::Float64CandidateRow],
+        es: @mutable [|ifa|::Float64BindingEdge],
+        i: u64
+    )
+        requires cs.length == 260u64 && es.length == 259u64 && i <= cs.length
+        terminates by cs.length - i
+    {
+        transition i < cs.length {
+            false -> {},
+            true -> {
+                cs[i] = |ifa|::Float64CandidateRow {
+                    value_id: i as u32,
+                    origin_kind: |ifa|::ORIGIN_BLOCK_PARAM,
+                    block_index: 0u32,
+                    def_index: 0u32,
+                    last_use_index: 1u32,
+                    used_in_other_block: false,
+                    has_fp_use: false,
+                    unsupported: false
+                };
+                match i < es.length {
+                    true -> {
+                        es[i] = |ifa|::Float64BindingEdge {
+                            arg_slot: i as u32,
+                            param_slot: (i + 1u64) as u32
+                        };
+                    },
+                    false -> {}
+                };
+                fill_fp64_chain(cs, es, i + 1u64)
+            }
+        }
+    }
+}
+
