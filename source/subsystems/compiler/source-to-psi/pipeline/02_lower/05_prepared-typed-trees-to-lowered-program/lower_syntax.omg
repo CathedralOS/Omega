@@ -263,6 +263,30 @@ machine is_shared_reference_type(
     |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, type_id) == |tside|::REF_ACCESS_SHARED
 }
 
+// An ordinal is local to its case. Ordinary record fields have no tag.
+machine projection_case(
+    typed: @|tside|::TypedSyntaxSideTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64
+) -> u64 {
+    transition slot < typed.member_fields.length {
+        false -> 0,
+        true -> {
+            let field: u64 = typed.member_fields[slot] as u64;
+            transition {
+                field == 0 || field > resolved.symbol_parent.length -> 0,
+                _ -> {
+                    let parent: u32 = resolved.symbol_parent[field - 1];
+                    match |tside|::is_variant(typed, parent) {
+                        true -> parent as u64,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Stage 03 has selected the exact field. Stage 04 owns the layout.
 // Missing evidence must never select the first field by accident.
 machine member_field_offset(
@@ -1269,7 +1293,8 @@ machine finish_lower_expr(
                                         true -> |lpir|::append_inst(program, block_id, |lpir|::OP_COLLECTION_LENGTH, expr_ty, recv_val, 0, 0),
                                         false -> {
                                             let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
-                                            |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, 0u64)
+                                            let variant: u64 = projection_case(typed, resolved, slot);
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, variant)
                                         }
                                     }
                                 },

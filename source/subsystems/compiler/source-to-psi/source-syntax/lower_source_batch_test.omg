@@ -204,7 +204,9 @@ public machine test_record_fields_keep_their_page_owner()
     let mode: u32 = pair.bindings[1].root_syms[1];
     check(first != second && program.field_count == 3);
     check(|ir|::record_for(@program, first) in |ir|::SourceRecord::Fields);
-    check(|ir|::record_for(@program, mode) in |ir|::SourceRecord::Absent);
+    check(|ir|::record_for(@program, mode) in |ir|::SourceRecord::Cases);
+    check(program.case_count == 2 && program.cases[0].count == 0 && program.cases[1].count == 0);
+    check(program.cases[0].symbol != program.cases[1].symbol);
     match |ir|::record_for(@program, second) {
         |ir|::SourceRecord::Fields { first as offset, count } -> check(offset == 2 && count == 1),
         _ -> check(false)
@@ -1578,6 +1580,13 @@ public machine test_applied_case_payloads_keep_their_receiver()
 
     let generic: @[u8] = "data Choice<T> { case Some(value: T); case None; } machine wrap(n: u64) -> Choice<u64> { Choice::Some { value: n } }";
     check(|envelope|::parse_through_check_text(generic, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.case_count == 2 && work.lowered.field_count == 1);
+    check(work.lowered.cases[0].first == 0 && work.lowered.cases[0].count == 1 && work.lowered.cases[1].count == 0);
+    let payload: u32 = work.lowered.fields[0].symbol;
+    work.lowered.fields[0].symbol = 0;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    work.lowered.fields[0].symbol = payload;
     check(work.typed.field_application_count == 1);
     check(work.typed.field_applications[0].type_id == |types|::TYPE_U64);
     work.typed.field_applications[0].type_id = |types|::TYPE_BOOL;
@@ -1684,4 +1693,18 @@ public machine test_window_direct_borrow_is_one_view()
     let view: u64 = work.lowered.blocks[0].term_val_a as u64;
     check(view > 0 && view <= work.lowered.insts.length);
     check(work.lowered.insts[view - 1].op == |ir|::OP_COLLECTION_WINDOW && work.lowered.insts[view - 1].arg_b == 0 && work.lowered.insts[view - 1].imm_u64 == 0);
+}
+
+public machine test_payload_ordinal_belongs_to_its_case()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, _ -> 0u64 } }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.case_count == 2 && work.lowered.insts[3].op == |ir|::OP_FIELD_READ);
+    check(work.lowered.insts[3].imm_u64 == work.lowered.insts[2].imm_u64 && work.lowered.insts[3].arg_b == 1);
+    work.lowered.insts[3].imm_u64 = work.lowered.cases[1].symbol as u64;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
