@@ -6,7 +6,7 @@ pub use crate::assembly::{
 use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
 use crate::paged_roster::paged_roster;
-use arena::{Handle, HandleSpan};
+use arena::{ArenaSpanInserter, Handle, HandleSpan};
 use source_text::SourceSpan;
 
 pub type StatementHandle = Handle<StatementNode>;
@@ -200,6 +200,15 @@ impl StatementTable {
         selectors: impl IntoIterator<Item = TableOutcomeProofSelector>,
     ) -> HandleSpan<TableOutcomeProofSelector> {
         self.outcome_proof_selectors.insert_many(selectors)
+    }
+
+    /// Expose only this arm's rows while parsing. A refused suffix
+    /// leaves the previous arms and their spans intact.
+    pub fn try_insert_outcome_proof_selectors<E>(
+        &mut self,
+        write: impl FnOnce(&mut ArenaSpanInserter<'_, TableOutcomeProofSelector>) -> Result<(), E>,
+    ) -> Result<HandleSpan<TableOutcomeProofSelector>, E> {
+        self.outcome_proof_selectors.try_insert_many_with(write)
     }
 
     pub fn outcome_proof_selectors(

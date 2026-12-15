@@ -1,5 +1,6 @@
 use crate::errors::parse_error::ParseError;
 use crate::token_input::cursor::{Input, ParseResult};
+use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{MatchFieldAction, TableMatchField};
 use syntax_trees::statement::TableOutcomeProofSelector;
@@ -25,7 +26,7 @@ pub(crate) fn check_pattern_binding(
 pub(crate) struct DestructureFields {
     pub(crate) fields: Vec<TableMatchField>,
     pub(crate) has_rest: bool,
-    pub(crate) proof_selectors: Vec<TableOutcomeProofSelector>,
+    pub(crate) proof_selectors: HandleSpan<TableOutcomeProofSelector>,
 }
 
 /// A destructure pattern's `{ fields; proof selectors }`. The field

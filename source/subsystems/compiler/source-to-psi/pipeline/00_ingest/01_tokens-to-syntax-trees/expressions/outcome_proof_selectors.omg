@@ -63,8 +63,8 @@ machine read(
                     transition local {
                         |input|::IdentifierResult::Refused { .. } -> |expressions|::ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
                         |input|::IdentifierResult::Taken { member as binding, rest } -> {
-                            let field: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-                            let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, target.pos);
+                            let field: |tokens|::TokenSpan = spelling_span(output_field.source_span.span);
+                            let name: |tokens|::TokenSpan = spelling_span(binding.source_span.span);
                             let conflict: Conflict = check_prior(source, @page.outcome_proof_selectors[first..index], field, name, false);
                             let separator: u8 = |input|::cursor_code(stream, rest);
                             transition {
