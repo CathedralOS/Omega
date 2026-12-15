@@ -160,7 +160,8 @@ public data StatementTable {
     block_count: u32;
     dispatches: DispatchPage;
     statements: [StatementNode; STATEMENT_CAPACITY];
-    targets: [TransitionTargetNode; DISPATCH_CAPACITY];
+    // Standalone transitions and dispatch arms both allocate targets.
+    targets: [TransitionTargetNode; STATEMENT_CAPACITY];
     count: u32;
     target_count: u32;
     selectors: [TableProofOutputSelector; 128];

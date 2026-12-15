@@ -31,7 +31,9 @@ public const MAX_TYPE_SYMS: u64 = |rside|::MAX_TYPE_SYMS;
 public const MAX_EXPR_SYMS: u64 = |rside|::MAX_EXPR_SYMS;
 public const MAX_WALK_DEPTH: u64 = |rside|::MAX_WALK_DEPTH;
 const WORKLIST_CAP: u64 = 256u64;
-const WORKLIST_FUEL: u64 = 4096u64;
+// One walk can cross all three syntax pages. The stack separately
+// limits the number of pending siblings.
+const WORKLIST_FUEL: u64 = MAX_TYPE_SYMS + MAX_EXPR_SYMS + |flow|::STATEMENT_CAPACITY;
 
 public const SYMBOL_NONE: u32 = |rside|::SYMBOL_NONE;
 public const ROOT_SYMBOL: u32 = |rside|::ROOT_SYMBOL;
