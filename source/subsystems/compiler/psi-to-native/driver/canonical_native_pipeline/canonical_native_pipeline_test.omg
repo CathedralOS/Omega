@@ -199,9 +199,9 @@ public machine test_linux_dying_copy_adds_no_code(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    // Stage 02 folds constant shift count `v2 = 1` into `SHR_S_RI(v1, 1)` and eliminates dead `v2`,
-    // leaving 3 live vregs (`v1`, `v3`, `v4`) where Stage 03 coalesces dying copy `v4 = v3`.
-    require_ok(copied.admitted && copied.allocated_vreg_count == 3u64);
+    // Stage 02 folds constant shift count `v2 = 1` into `SHR_S_RI(v1, 1)`, propagates `v4 = copy(v3)`
+    // into `return v3`, and eliminates both dead `v2` and dead `v4`, leaving 2 live vregs (`v1`, `v3`).
+    require_ok(copied.admitted && copied.allocated_vreg_count == 2u64);
     require_ok(copied.text_byte_length <= plain.text_byte_length && copied.encoded_instruction_count == plain.encoded_instruction_count);
 }
 

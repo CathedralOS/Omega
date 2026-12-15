@@ -274,8 +274,8 @@ public machine test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_z
 
     let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    // Dead constants v2=256, v3=4, v4=0 are automatically eliminated by Stage 02 DCE while v1=8 stays live for signed DIV_RR.
-    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 6u64);
+    // Dead constants v2=256, v3=4, v4=0 and dead trailing copy v9=v8 (propagated into return) are eliminated by DCE.
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 5u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].destination_vreg == 1u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SHR_U_RI);
     require_ok(bufs.selected_program.instructions[1u64].shift_amount == 3u8 && bufs.selected_program.instructions[1u64].source_right_vreg == 0u64);
@@ -284,8 +284,7 @@ public machine test_strength_reduces_unsigned_pow2_div_rem_constant_shifts_and_z
     require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_DIV_RR);
     require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_SHL_RI);
     require_ok(bufs.selected_program.instructions[4u64].shift_amount == 4u8 && bufs.selected_program.instructions[4u64].source_right_vreg == 0u64);
-    require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_COPY_I64);
-    require_ok(bufs.selected_program.instructions[5u64].source_right_vreg == 0u64);
+    require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 8u64);
 }
 
 public machine test_constant_chain_folding_and_self_cancellation_identities(
@@ -387,12 +386,11 @@ public machine test_constant_chain_folding_and_self_cancellation_identities(
 
     let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    // Constant folding + RR->RI folding + DCE collapse the 10-instruction block down to 2 instructions:
-    // `v8 = COPY_I64(v0)` and `v10 = ADD_RI(v8, 42)`!
-    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
-    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_COPY_I64 && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64);
-    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[1u64].immediate_value == 42u64
-        && bufs.selected_program.instructions[1u64].destination_vreg == 10u64);
+    // Constant folding + copy propagation + RR->RI folding + DCE collapse the 10-instruction block down to 1 instruction:
+    // `v10 = ADD_RI(v0, 42)`!
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
+        && bufs.selected_program.instructions[0u64].immediate_value == 42u64 && bufs.selected_program.instructions[0u64].destination_vreg == 10u64);
 }
 
 public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops(
@@ -634,6 +632,91 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
     require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.selected_program.instructions[4u64].immediate_value == 10u64);
     require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO);
     require_ok(bufs.selected_program.instructions[6u64].opcode == |selected_ir|::SEL_OP_SUB_RI && bufs.selected_program.instructions[6u64].immediate_value == 1u64);
+}
+
+public machine test_copy_propagation_chains_and_source_overwrite_invalidation(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. Positive case: transitive copy chain `v1 = copy(v0); v2 = copy(v1); v3 = add_ri(v2, 7); ret v3`
+    //    propagates `v0` through and eliminates both dead copies -> 1 instruction.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 2u64,
+        immediate_value: 7u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3u64,
+        ..
+    };
+    let chain_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(chain_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64
+        && bufs.selected_program.instructions[0u64].immediate_value == 7u64);
+
+    // 2. Negative/invalidation case: overwriting `v0` after `v1 = copy(v0)` MUST invalidate the alias
+    //    so `v2 = add_rr(v1, v0)` still reads the saved pre-overwrite `v1` and new `v0`!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 3u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 3u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 0u64,
+        source_left_vreg: 0u64,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        source_right_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let inv_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(inv_status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 3u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_COPY_I64);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[2u64].source_left_vreg == 1u64
+        && bufs.selected_program.instructions[2u64].source_right_vreg == 0u64);
 }
 
 public machine test_preserves_saturating_mul_without_strength_reduction(
