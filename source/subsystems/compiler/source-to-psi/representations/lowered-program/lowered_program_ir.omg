@@ -72,6 +72,9 @@ public const OP_CASE_INIT: u8 = 38u8;
 // Test the subject SSA value in arg_a against the variant symbol in
 // imm_u64. No payload is constructed or compared. arg_b must be zero.
 public const OP_CASE_TEST: u8 = 39u8;
+// lower/places/writes.rs::establish_zeroed produces a whole place. It
+// has no constructor arguments and consumes no per-field SSA values.
+public const OP_ESTABLISH_ZEROED_STRUCTURAL: u8 = 45u8;
 
 // arg_a is a zero-based offset into the module's immutable literal bytes.
 // arg_b is the decoded length. The type selects a shared view or owned array.
@@ -230,6 +233,9 @@ public data LoweredProgram {
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     residual_ensures: [bool; MAX_LOWERED_MACHINES];
     residual_requires: [bool; MAX_LOWERED_MACHINES];
+    // The declaration page owns the default domain. Its field syntax
+    // is no longer available when lowering a body from another file.
+    zeroable_records: [bool; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
     locals: [LoweredLocal; MAX_LOWERED_LOCALS];
@@ -272,6 +278,7 @@ public machine record_refusal(
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
+    program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.literal_count = 0;
     program.machine_count = 0u32;
     program.identity_count = 0;
@@ -571,6 +578,28 @@ public machine find_machine_by_spec(
             },
             false -> MACHINE_NONE
         }
+    }
+}
+
+// Only established, plain scalar fields may take the zero path. Retain
+// the declaring page's decision even when lowering another module.
+public machine can_zero_record(
+    program: @LoweredProgram,
+    owner: u32
+) -> bool {
+    transition record_for(program, owner) {
+        SourceRecord::Fields { first, count } -> {
+            let base: u64 = first as u64;
+            let size: u64 = count as u64;
+            let id: u64 = owner as u64;
+            transition id > 0 && id <= program.zeroable_records.length {
+                false -> false,
+                true ->
+                    program.zeroable_records[id - 1] && size > 0 && base <= program.field_count && size <= program.field_count - base && base <= program.fields.length
+                        && size <= program.fields.length - base
+            }
+        },
+        _ -> false
     }
 }
 

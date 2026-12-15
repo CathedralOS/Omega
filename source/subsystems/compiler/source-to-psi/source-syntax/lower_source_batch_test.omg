@@ -126,6 +126,50 @@ machine lower_pair(
     )
 }
 
+public machine test_record_defaults_follow_the_declaring_page()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine fresh() -> Pair { let row: Pair; row } data Pair [copy] { count: i32; valid: bool; }";
+    let split: u64 = 47;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    prepare_pair(bytes, split, false, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.machine_count == 1 && program.field_count == 2 && program.arg_count == 0);
+    check(program.fields[0].type_id == |types|::TYPE_I32 && program.fields[1].type_id == |types|::TYPE_BOOL);
+    check(program.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].arg_a == 0 && program.insts[0].arg_b == 0);
+    check(program.insts[1].op == |ir|::OP_STORE_LOCAL && program.insts[1].arg_b == 1);
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(|checking|::is_admitted(@checked));
+    program.insts[0].arg_b = 1;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(!|checking|::is_admitted(@checked));
+    program.insts[0].arg_b = 0;
+    let owner: u64 = pair.bindings[1].root_syms[0] as u64;
+    check(owner > 0 && owner <= program.zeroable_records.length);
+    program.zeroable_records[owner - 1] = false;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(!|checking|::is_admitted(@checked));
+}
+
+public machine test_record_defaults_require_unqualified_fields()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let plain: @[u8] = "machine first() -> u64 { mutable row: Pair; row.b = 4; row.a } data Pair [copy] { a: u64; b: u64; }";
+    check(|envelope|::parse_through_check_text(plain, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let constrained: @[u8] = "data Pair [copy] requires self.a > 0 { a: u64; } machine first() -> u64 { let row: Pair; row.a }";
+    check(!(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let borrowed: @[u8] = "data Row [copy] { value: u64; link: @u64; } machine first() -> u64 { let row: Row; row.value }";
+    check(!(|envelope|::parse_through_check_text(borrowed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let linear: @[u8] = "data Row [linear] { value: u64; } machine first() -> Row { mutable row: Row; row }";
+    check(!(|envelope|::parse_through_check_text(linear, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_record_fields_reject_wrong_projection_ordinal()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

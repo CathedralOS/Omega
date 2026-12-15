@@ -15,7 +15,15 @@ use source-syntax/resolve_source_batch.omg as resolve;
 use source-syntax/type_source_batch.omg as typing;
 use source-syntax/prepare_source_batch.omg as prepare;
 
+// A body can use a data declaration from a later root or selected file.
+// Keep machine order stable while collecting record layouts first.
+data Pass [copy] {
+    case Records;
+    case Machines;
+}
+
 machine emit(
+    pass: Pass,
     source: @[u8],
     decoded: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -33,12 +41,13 @@ machine emit(
         false -> {},
         true -> {
             let root: |parser|::Root = roots.items[index];
-            match root {
-                |parser|::Root::Data { item } ->
+            match (pass, root) {
+                (Pass::Records, |parser|::Root::Data { item }) ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
                             let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
                             |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
+                            |record_storage|::retain_default(@roots.tables, resolved, typed, definition, symbol, program);
                             match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
                                 true -> {
                                     let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
@@ -58,7 +67,7 @@ machine emit(
                         },
                         _ -> {}
                     },
-                |parser|::Root::Machine { declaration } -> {
+                (Pass::Machines, |parser|::Root::Machine { declaration }) -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match {
                         |rside|::body_deferred(resolved, symbol) -> {},
@@ -81,7 +90,7 @@ machine emit(
                 },
                 _ -> {}
             };
-            emit(source, decoded, roots, symbols, resolved, typed, prepared, program, index + 1)
+            emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, program, index + 1)
         }
     }
 }
@@ -99,7 +108,10 @@ public machine lower_prepared_file(
     let used: u64 = parsed.tokens.decoded_byte_len;
     transition parsed.roots.count <= parsed.roots.items.length && used <= parsed.tokens.decoded_bytes.length {
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        true -> emit(source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0)
+        true -> {
+            emit(Pass::Records, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
+            emit(Pass::Machines, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0)
+        }
     }
 }
 
@@ -112,6 +124,7 @@ public data ModuleResult [copy] {
 }
 
 machine visit(
+    pass: Pass,
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     binding: @|resolve|::ResolvedPage,
@@ -136,7 +149,7 @@ machine visit(
             |typing|::load_binding(binding, resolved);
             |typing|::load_page(types, typed);
             |prepare|::load_page(facts, prepared);
-            emit(source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            emit(pass, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
@@ -169,10 +182,24 @@ public machine lower_with_entry(
             mutable prior_facts: |prepare|::PreparedPage;
             |typing|::save_page(typed, @mutable prior);
             |prepare|::save_page(prepared, @mutable prior_facts);
-            let first: ModuleResult = visit(source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
-            let result: ModuleResult = match first in ModuleResult::Complete {
-                false -> first,
-                true -> walk(bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0)
+            let records: ModuleResult = run_pass(
+                Pass::Records,
+                source,
+                parsed,
+                entry,
+                bytes,
+                additional,
+                bindings,
+                pages,
+                facts,
+                resolved,
+                typed,
+                prepared,
+                program
+            );
+            let result: ModuleResult = match records in ModuleResult::Complete {
+                false -> records,
+                true -> run_pass(Pass::Machines, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program)
             };
             |typing|::load_binding(@saved, resolved);
             |typing|::load_page(@prior, typed);
@@ -194,8 +221,33 @@ public machine lower_with_entry(
             result
         }
     }
+}
+
+machine run_pass(
+    pass: Pass,
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve|::ResolvedPage],
+    pages: @[|typing|::TypedPage],
+    facts: @[|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ModuleResult
+    requires additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
+{
+    let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
+    transition first in ModuleResult::Complete {
+        false -> first,
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0)
+    }
 
     machine walk(
+        pass: Pass,
         bytes: @[u8],
         additional: @[|batch|::ParsedSource],
         bindings: @[|resolve|::ResolvedPage],
@@ -223,6 +275,7 @@ public machine lower_with_entry(
                     _ -> {
                         let next: u64 = index + 1;
                         let result: ModuleResult = visit(
+                            pass,
                             @bytes[start..end],
                             @additional[index].parsed,
                             @bindings[index],
@@ -235,7 +288,7 @@ public machine lower_with_entry(
                         );
                         transition result in ModuleResult::Complete {
                             false -> result,
-                            true -> walk(bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next)
+                            true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next)
                         }
                     }
                 }
