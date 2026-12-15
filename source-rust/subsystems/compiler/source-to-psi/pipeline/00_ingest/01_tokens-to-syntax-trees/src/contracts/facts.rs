@@ -239,7 +239,7 @@ fn parse_fact_list<'tokens, 'source>(
                             lifetime_arguments: Box::default(),
                             machine_arguments: Box::default(),
                             arguments: HandleSpan::empty(),
-                            evidence_arguments: Box::default(),
+                            evidence_arguments: Default::default(),
                             operational_acknowledgement: Default::default(),
                         })))
                 }

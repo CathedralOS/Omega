@@ -234,7 +234,13 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
         let acknowledgement = call.operational_acknowledgement;
         assert_eq!(acknowledgement.suspend_modality, suspend, "{target}");
         assert_eq!(acknowledgement.block_modality, block, "{target}");
-        assert_eq!(call.evidence_arguments[0].as_str(&parsed), "proof");
+        assert_eq!(
+            parsed
+                .expressions
+                .evidence_arguments(call.evidence_arguments)[0]
+                .as_str(&parsed),
+            "proof"
+        );
     }
 }
 
@@ -286,7 +292,10 @@ fn tail_targets_preserve_other_receiver_calls_without_reclassifying_state_coordi
                 panic!("bare successor target changed: {target}");
             };
             assert_eq!(
-                parsed.expressions.call(*expression).evidence_arguments[0].as_str(&parsed),
+                parsed
+                    .expressions
+                    .evidence_arguments(parsed.expressions.call(*expression).evidence_arguments)[0]
+                    .as_str(&parsed),
                 "proof"
             );
         } else {
@@ -305,7 +314,13 @@ fn tail_targets_preserve_other_receiver_calls_without_reclassifying_state_coordi
                 assert_eq!(call.target.as_str(&parsed), "next");
             }
             assert_eq!(call.arguments.count(), 1);
-            assert_eq!(call.evidence_arguments[0].as_str(&parsed), "proof");
+            assert_eq!(
+                parsed
+                    .expressions
+                    .evidence_arguments(call.evidence_arguments)[0]
+                    .as_str(&parsed),
+                "proof"
+            );
             if target == "other.next" {
                 let ExpressionNode::Name {
                     members: receiver,

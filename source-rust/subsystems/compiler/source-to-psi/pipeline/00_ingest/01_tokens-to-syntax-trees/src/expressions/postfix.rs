@@ -17,28 +17,29 @@ use syntax_trees::identifier::Identifier;
 /// The end of a call's argument list once its value arguments are
 /// parsed: the optional `;` evidence lane, then the closing `)`.
 pub(crate) fn finish_argument_lanes<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, (Box<[Identifier]>, source_text::SourceSpan)> {
-    let evidence_arguments: Box<[Identifier]> = if input.at_punctuation(PunctuationKind::Semicolon)
-    {
-        input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        if input.at_punctuation(PunctuationKind::RightParen) {
-            return Err(input
-                .error_here("the `;` call-lane separator must be followed by an evidence term"));
-        }
-        let (first, rest) = input.take_identifier()?;
-        let after_comma = rest.take_comma()?;
-        input = after_comma.unwrap_or(rest);
-        // A trailing comma still leaves one term. Allocate its final slice directly.
-        if after_comma.is_none() || input.at_punctuation(PunctuationKind::RightParen) {
-            Box::new([first])
-        } else {
-            let mut terms = Vec::with_capacity(2);
-            terms.push(first);
+) -> ParseResult<'tokens, 'source, (HandleSpan<Identifier>, source_text::SourceSpan)> {
+    if !input.at_punctuation(PunctuationKind::Semicolon) {
+        let rest = input.take_punctuation(PunctuationKind::RightParen, ")")?;
+        return Ok(((HandleSpan::empty(), input.current_source_span()), rest));
+    }
+    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+    if input.at_punctuation(PunctuationKind::RightParen) {
+        return Err(
+            input.error_here("the `;` call-lane separator must be followed by an evidence term")
+        );
+    }
+
+    // Only identifiers can occur here, so no nested expression can interrupt the span.
+    let mut rest = input;
+    let evidence = syntax_trees
+        .expressions
+        .try_insert_evidence_arguments(|terms| {
             loop {
-                let (term, rest) = input.take_identifier()?;
-                terms.push(term);
-                input = rest;
+                let (term, tail) = input.take_identifier()?;
+                terms.insert(term);
+                input = tail;
                 let Some(next) = input.take_comma()? else {
                     break;
                 };
@@ -47,13 +48,10 @@ pub(crate) fn finish_argument_lanes<'tokens, 'source>(
                     break;
                 }
             }
-            terms.into_boxed_slice()
-        }
-    } else {
-        Box::default()
-    };
-    let rest = input.take_punctuation(PunctuationKind::RightParen, ")")?;
-    Ok(((evidence_arguments, input.current_source_span()), rest))
+            rest = input.take_punctuation(PunctuationKind::RightParen, ")")?;
+            Ok(())
+        })?;
+    Ok(((evidence, input.current_source_span()), rest))
 }
 
 pub(crate) fn parse_member_suffix<'tokens, 'source>(
@@ -296,7 +294,7 @@ pub(crate) fn build_call_expression_handle(
     expression: ExpressionHandle,
     static_arguments: StaticCallArguments,
     arguments: HandleSpan<ExpressionHandle>,
-    evidence_arguments: Box<[Identifier]>,
+    evidence_arguments: HandleSpan<Identifier>,
     source: source_text::SourceSpan,
 ) -> Result<ExpressionHandle, ParseError> {
     let callee = expression;

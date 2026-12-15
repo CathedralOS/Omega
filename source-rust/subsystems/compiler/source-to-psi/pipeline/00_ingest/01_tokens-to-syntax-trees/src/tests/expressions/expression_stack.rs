@@ -202,7 +202,13 @@ fn nested_calls_and_arrays_publish_only_their_own_values() {
     };
     assert_eq!([spelling(left), spelling(right)], ["left", "right"]);
     assert_eq!(inner.evidence_arguments.len(), 1);
-    assert_eq!(inner.evidence_arguments[0].as_str(&parsed), "proof");
+    assert_eq!(
+        parsed
+            .expressions
+            .evidence_arguments(inner.evidence_arguments)[0]
+            .as_str(&parsed),
+        "proof"
+    );
     let ExpressionNode::ArrayLiteral(nested) = expressions.expression(nested) else {
         panic!("expected nested array");
     };

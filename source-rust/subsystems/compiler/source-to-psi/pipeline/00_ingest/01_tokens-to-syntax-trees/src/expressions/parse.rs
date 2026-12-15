@@ -976,7 +976,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         frame: ArgumentsFrame,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        let ((evidence_arguments, closing), input) = finish_argument_lanes(input)?;
+        let ((evidence_arguments, closing), input) = finish_argument_lanes(syntax_trees, input)?;
         let arguments = self.finish_values(syntax_trees, frame.value_base);
         debug_assert_eq!(frame.source_start.source_id, closing.source_id);
         let source = SourceSpan::new(

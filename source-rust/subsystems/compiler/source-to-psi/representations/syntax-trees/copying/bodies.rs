@@ -1210,7 +1210,8 @@ impl SyntaxCopy<'_> {
                         .collect()
                 },
                 arguments: self.copy_expression_handle_list(other, call.arguments),
-                evidence_arguments: call.evidence_arguments.clone(),
+                evidence_arguments: self
+                    .copy_expression_identifier_span(other, call.evidence_arguments),
                 operational_acknowledgement: call.operational_acknowledgement,
             })),
             ExpressionNode::Float(value) => ExpressionNode::Float(value.clone()),

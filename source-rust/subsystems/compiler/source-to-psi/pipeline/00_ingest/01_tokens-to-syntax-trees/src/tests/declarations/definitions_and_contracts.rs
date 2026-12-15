@@ -670,12 +670,13 @@ fn parses_positional_erased_evidence_call_lane_after_semicolon() {
         parsed.expressions.expression_handles(call.arguments).len(),
         1
     );
-    assert_eq!(
-        call.evidence_arguments
+    assert!(
+        parsed
+            .expressions
+            .evidence_arguments(call.evidence_arguments)
             .iter()
             .map(|name| name.as_str(&parsed))
-            .collect::<Vec<_>>(),
-        ["first_proof", "second_proof"]
+            .eq(["first_proof", "second_proof"])
     );
 }
 
@@ -704,7 +705,13 @@ fn parses_evidence_only_call_lane_with_leading_semicolon() {
             .expression_handles(call.arguments)
             .is_empty()
     );
-    assert_eq!(call.evidence_arguments[0].as_str(&parsed), "proof");
+    assert_eq!(
+        parsed
+            .expressions
+            .evidence_arguments(call.evidence_arguments)[0]
+            .as_str(&parsed),
+        "proof"
+    );
 }
 
 #[test]
@@ -727,16 +734,14 @@ fn parses_evidence_lane_on_named_transition_without_dropping_it() {
     else {
         panic!("expected named transition target");
     };
-    assert_eq!(
-        parsed
-            .expressions
-            .call(*expression)
-            .evidence_arguments
-            .iter()
-            .map(|name| name.as_str(&parsed))
-            .collect::<Vec<_>>(),
-        ["proof"]
-    );
+    let call = parsed.expressions.call(*expression);
+    let [proof] = parsed
+        .expressions
+        .evidence_arguments(call.evidence_arguments)
+    else {
+        panic!("expected one evidence term");
+    };
+    assert_eq!(proof.as_str(&parsed), "proof");
 }
 
 #[test]

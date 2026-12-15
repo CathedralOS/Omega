@@ -601,15 +601,12 @@ fn lower_nonbinary_expression_node_into_table(
                     .map(|name| lower_name(syntax_trees, name))
                     .collect()
             };
-            let evidence_arguments = if call.evidence_arguments.is_empty() {
-                Box::default()
-            } else {
-                call.evidence_arguments
-                    .iter()
-                    .map(|value| lower_name(syntax_trees, value))
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice()
-            };
+            let evidence_arguments = syntax_trees
+                .expressions
+                .evidence_arguments(call.evidence_arguments)
+                .iter()
+                .map(|term| lower_name(syntax_trees, term))
+                .collect();
             Ok(
                 expression_table(lowerer).insert(ExpressionNode::Call(Box::new(
                     TableCallExpression {

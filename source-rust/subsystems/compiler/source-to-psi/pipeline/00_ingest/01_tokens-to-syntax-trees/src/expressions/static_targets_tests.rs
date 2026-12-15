@@ -384,7 +384,13 @@ fn applied_calls_keep_receiver_and_method_arguments_separate() {
     assert_eq!(method.lifetime_arguments[0].as_str(&syntax), "index");
     assert_eq!(method.machine_arguments[0].path[0].as_str(&syntax), "Key");
     assert_eq!(method.arguments.count(), 1);
-    assert_eq!(method.evidence_arguments[0].as_str(&syntax), "proof");
+    assert_eq!(
+        syntax
+            .expressions
+            .evidence_arguments(method.evidence_arguments)[0]
+            .as_str(&syntax),
+        "proof"
+    );
     let ExpressionNode::TypeExpression(reference) = expressions.expression(method.receiver) else {
         panic!("receiver type");
     };
@@ -460,7 +466,13 @@ fn chained_requirement_calls_retain_only_the_receiver_selection() {
         assert_eq!(call.lifetime_arguments[0].as_str(&syntax), "output");
         assert_eq!(call.machine_arguments[0].path[0].as_str(&syntax), "Policy");
         assert_eq!(call.arguments.count(), 1);
-        assert_eq!(call.evidence_arguments[0].as_str(&syntax), "proof");
+        assert_eq!(
+            syntax
+                .expressions
+                .evidence_arguments(call.evidence_arguments)[0]
+                .as_str(&syntax),
+            "proof"
+        );
     }
     crate::tests::parse_error(
         "machine process_batch() { Owner::<Entry>::Group::<Key>::run::<Policy>(record;) }",

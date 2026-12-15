@@ -373,6 +373,13 @@ fn copied_arguments_keep_nested_arrays_and_repeated_values_in_order() {
     let elements = table.insert_expression_handles([last, empty, first]);
     let array = table.insert(ExpressionNode::ArrayLiteral(elements));
     let arguments = table.insert_expression_handles([first, array, last, array]);
+    let mut evidence_arguments = arena::HandleSpan::empty();
+    for name in ["authenticated", "verified"] {
+        table.append_identifier_path_member_to_span(
+            &mut evidence_arguments,
+            Identifier::generated(name),
+        );
+    }
     let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
         callee: ExpressionHandle::invalid(),
         receiver: ExpressionHandle::invalid(),
@@ -381,13 +388,22 @@ fn copied_arguments_keep_nested_arrays_and_repeated_values_in_order() {
         lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),
         arguments,
-        evidence_arguments: Box::default(),
+        evidence_arguments,
         operational_acknowledgement: Default::default(),
     })));
 
     let mut destination = crate::SyntaxTrees::new_with_generation(source.source_id, 90);
     let copied = destination.copy_expression_from(&source, call);
     let table = &destination.expressions;
+    let evidence = table.call(copied).evidence_arguments;
+    assert_eq!(evidence.start().generation(), 90);
+    assert!(
+        table
+            .evidence_arguments(evidence)
+            .iter()
+            .map(|name| name.as_str(&destination))
+            .eq(["authenticated", "verified"])
+    );
     let &[left, nested, right, repeated] = table.expression_handles(table.call(copied).arguments)
     else {
         panic!("four call arguments")
@@ -421,6 +437,7 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
     let argument = table.insert(ExpressionNode::Boolean(true));
     let arguments = table.insert_expression_handles([argument]);
     let name = table.append_identifier_path_member(Identifier::generated("operation"));
+    let proof = table.append_identifier_path_member(Identifier::generated("evidence"));
     let callee = table.insert(ExpressionNode::Name {
         members: arena::HandleSpan::from_parts(name, 1),
         application: None,
@@ -433,7 +450,7 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
         lifetime_arguments: Box::default(),
         machine_arguments: Box::default(),
         arguments,
-        evidence_arguments: vec![Identifier::generated("evidence")].into_boxed_slice(),
+        evidence_arguments: arena::HandleSpan::from_parts(proof, 1),
         operational_acknowledgement: Default::default(),
     })));
     let span =
@@ -462,6 +479,11 @@ fn call_acknowledgement_preserves_shared_forest_and_call_payload() {
     restored.operational_acknowledgement = retained.operational_acknowledgement;
     assert_eq!(format!("{restored:?}"), format!("{retained:?}"));
     assert_eq!(table.expression_handles(current.arguments), &[argument]);
+    assert_eq!(current.evidence_arguments, retained.evidence_arguments);
+    assert!(std::ptr::eq(
+        table.evidence_arguments(current.evidence_arguments),
+        snapshot.evidence_arguments(retained.evidence_arguments)
+    ));
     assert_eq!(current.callee, callee);
     assert_eq!(retained.callee, callee);
     assert_eq!(table.source_span(call), span);
