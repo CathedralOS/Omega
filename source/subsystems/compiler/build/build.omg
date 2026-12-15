@@ -55,6 +55,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "planning/registered-tests" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "planning/source" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project-build" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project-build/driver" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers/acceptance-and-validation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers/closure-recovery" }));

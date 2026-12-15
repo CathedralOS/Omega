@@ -16,6 +16,9 @@ use {build_planning_package_review_provider_review}/provider_closure_and_lifetim
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
 use {build_registered_tests_observations}/result_assessment.omg as test_ra;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
+use {compiler_project_build_driver}/driver.omg as project_build_driver;
+use {compiler_build_settings}/normalized_settings.omg as settings_norm;
+use {compiler_build_settings}/settings_extract.omg;
 
 public trait CompilerBuildRootTests {
     machine run()
@@ -140,4 +143,40 @@ public machine test_root_manifest_planner_wiring()
     // Negative twin: unknown target fails closed through root facade.
     |root_build|::plan_manifest(@manifest, "pkg/build.omg", "unknown_arch", request, @mutable validated_plan);
     require_true(validated_plan.status == |manifest_planner|::PLAN_ERR_INVALID_TARGET);
+}
+
+public machine test_root_project_build_driver_wiring()
+    satisfies CompilerBuildRootTests::run
+    crashes? Trap
+{
+    let settings_req: |project_build_driver|::SettingsPhaseRequest = |project_build_driver|::SettingsPhaseRequest {
+        setting_field_shape_kind: |settings_extract|::SHAPE_PRIMITIVE_SCALAR,
+        setting_field_is_erased: false,
+        setting_array_has_literal_extent: true,
+        proof_expansion_terms_raw: 64u64,
+        build_opt_tags: [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        build_opt_count: 1u64,
+        rollback_opt_tags: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
+        rollback_opt_count: 0u64,
+        disable_all_optimizations: false,
+        x86_deployment_claim: |settings_norm|::X86_CLAIM_BASELINE,
+        has_explicit_elf_interpreter: false,
+        tests_disabled: false
+    };
+    let ok_settings: |project_build_driver|::SettingsPhaseResult = |project_build_driver|::resolve_and_validate_settings(
+        "linux_x86_64",
+        "proof",
+        "",
+        @settings_req
+    );
+    require_true(ok_settings.status == |project_build_driver|::DRIVER_OK);
+
+    // Negative twin: non-realizable or unknown target fails closed through driver.
+    let bad_settings: |project_build_driver|::SettingsPhaseResult = |project_build_driver|::resolve_and_validate_settings(
+        "unknown_target",
+        "proof",
+        "",
+        @settings_req
+    );
+    require_true(bad_settings.status == |project_build_driver|::DRIVER_ERR_UNKNOWN_TARGET);
 }
