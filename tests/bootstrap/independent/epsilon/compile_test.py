@@ -227,6 +227,20 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
             assert fields[12] == 0 and fields[13] == 0, fields
         request_report['cases'].append({'name': name, 'input': identity(payload), 'output': identity(actual)})
 
+    # Place either a bad lead or a valid four-byte scalar at each
+    # position in a group. A later error still uses its own lead.
+    for prefix in range(8, 16):
+        ascii_prefix = b'x' * prefix
+        mixed = ascii_prefix + b'\xf0\x90\x80\x80' + b'y' * 9
+        for payload, result in (
+                (ascii_prefix + b'\xff' + b'x' * 8, (0, prefix)),
+                (mixed, (1, 0)),
+                (mixed + b'\xed\xa0\x80', (0, len(mixed))),
+                (mixed + b'\xf0\x90\x80', (0, len(mixed)))):
+            reply = observe(executable, payload)
+            assert reply[:5] == b'\0' + struct.pack('<i', 42)
+            assert struct.unpack('<14i', reply[5:])[12:] == result, payload
+
     for label, payload, failure in ocreq_lineage_cases():
         reply = observe(executable, payload)
         assert reply[:5] == b'\0' + struct.pack('<i', 42), label
