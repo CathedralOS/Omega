@@ -31,16 +31,24 @@ public machine bit_u64(
     }
 }
 
-/// Validates that `row_ids[0..num_types]` is strictly ascending (no duplicates).
+/// Validates that `row_ids[0..num_types]` is strictly ascending and non-zero.
 public machine validate_sorted_unique_ids(
     row_ids: @[u64],
     num_types: u64
 ) -> GraphCheckResult
     requires num_types <= MAX_TYPES && num_types <= row_ids.length
 {
-    match num_types <= 1u64 {
+    match num_types == 0u64 {
         true -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 },
-        _ -> scan(row_ids, num_types, 1u64)
+        _ ->
+            match row_ids[0u64] == 0u64 {
+                true -> GraphCheckResult { status: GRAPH_ERR_DUPLICATE, offending_id: 0u64 },
+                _ ->
+                    match num_types == 1u64 {
+                        true -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 },
+                        _ -> scan(row_ids, num_types, 1u64)
+                    }
+            }
     }
 
     machine scan(
@@ -67,7 +75,7 @@ public machine validate_sorted_unique_ids(
 
 /// Looks up `id` in strictly sorted `row_ids[0..num_types]`, using an O(1)
 /// dense-slot fast path before falling back to binary search.
-/// Returns `MAX_TYPES` when not found.
+/// Returns `MAX_TYPES` when not found or when `row_ids` is not strictly ascending and non-zero.
 public machine find_row(
     row_ids: @[u64],
     num_types: u64,
@@ -76,7 +84,7 @@ public machine find_row(
     requires num_types <= MAX_TYPES && num_types <= row_ids.length
     ensures result <= MAX_TYPES
 {
-    match id >= 1u64 {
+    match id >= 1u64 && validate_sorted_unique_ids(row_ids, num_types).status == GRAPH_OK {
         false -> MAX_TYPES,
         _ -> {
             let slot: u64 = id - 1u64;
@@ -152,8 +160,14 @@ public machine validate_acyclic(
         && num_types < child_offsets.length
         && child_ids.length <= 18446744073709551615u64 - num_types
 {
-    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
-    walk_roots(row_ids, num_types, child_offsets, child_ids, @mutable visits[..], 0u64)
+    let id_check: GraphCheckResult = validate_sorted_unique_ids(row_ids, num_types);
+    match id_check.status == GRAPH_OK {
+        false -> id_check,
+        true -> {
+            mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+            walk_roots(row_ids, num_types, child_offsets, child_ids, @mutable visits[..], 0u64)
+        }
+    }
 
     machine walk_roots(
         row_ids: @[u64],
@@ -278,8 +292,18 @@ public machine storage_reachable_from(
         && num_types < child_offsets.length
         && child_ids.length <= 18446744073709551615u64 - num_types
 {
-    mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
-    visit_roots(row_ids, num_types, child_offsets, child_ids, roots, roots.length, @mutable visits[..])
+    let id_check: GraphCheckResult = validate_sorted_unique_ids(row_ids, num_types);
+    match id_check.status == GRAPH_OK {
+        false -> ReachResult {
+                status: id_check.status,
+                offending_id: id_check.offending_id,
+                mask: 0u64
+            },
+        true -> {
+            mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
+            visit_roots(row_ids, num_types, child_offsets, child_ids, roots, roots.length, @mutable visits[..])
+        }
+    }
 
     machine visit_roots(
         row_ids: @[u64],

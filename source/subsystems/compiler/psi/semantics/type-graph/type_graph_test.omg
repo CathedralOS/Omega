@@ -181,3 +181,28 @@ public machine test_cycles_and_missing_children()
     let miss_res: |tg|::GraphCheckResult = |tg|::validate_acyclic(@one_id[..], 1u64, @one_off[..], @miss_child[..]);
     require_true(miss_res.status == |tg|::GRAPH_ERR_MISSING && miss_res.offending_id == 2u64);
 }
+
+public machine test_unsorted_and_zero_ids_fail_closed()
+    satisfies TypeGraphTests::run
+    crashes? Trap
+{
+    // Zero type ID is rejected even for a single-element catalog.
+    let zero_id: [u64; 1] = [0u64];
+    let zero_off: [u64; 2] = [0u64, 0u64];
+    let empty_children: [u64; 1] = [0u64];
+    let z_check: |tg|::GraphCheckResult = |tg|::validate_sorted_unique_ids(@zero_id[..], 1u64);
+    require_true(z_check.status == |tg|::GRAPH_ERR_DUPLICATE && z_check.offending_id == 0u64);
+    let z_acyc: |tg|::GraphCheckResult = |tg|::validate_acyclic(@zero_id[..], 1u64, @zero_off[..], @empty_children[..0u64]);
+    require_true(z_acyc.status == |tg|::GRAPH_ERR_DUPLICATE && z_acyc.offending_id == 0u64);
+
+    // Unsorted row_ids fail closed in find_row, validate_acyclic, and storage_reachable_from.
+    let unsorted_ids: [u64; 2] = [20u64, 10u64];
+    let unsorted_off: [u64; 3] = [0u64, 0u64, 0u64];
+    let root10: [u64; 1] = [10u64];
+    require_true(|tg|::find_row(@unsorted_ids[..], 2u64, 10u64) == |tg|::MAX_TYPES);
+    require_true(|tg|::find_row(@unsorted_ids[..], 2u64, 20u64) == |tg|::MAX_TYPES);
+    let u_acyc: |tg|::GraphCheckResult = |tg|::validate_acyclic(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64]);
+    require_true(u_acyc.status == |tg|::GRAPH_ERR_DUPLICATE && u_acyc.offending_id == 10u64);
+    let u_reach: |tg|::ReachResult = |tg|::storage_reachable_from(@unsorted_ids[..], 2u64, @unsorted_off[..], @empty_children[..0u64], @root10[..]);
+    require_true(u_reach.status == |tg|::GRAPH_ERR_DUPLICATE && u_reach.offending_id == 10u64 && u_reach.mask == 0u64);
+}

@@ -81,14 +81,113 @@ public machine validate_roster_canonical(
     }
 }
 
+data CountFitResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 /// 1:1 port of `validation::transport_scalar_bindings`: skips non-value sources
 /// in O(1) and binary-searches sorted `facts` by `value_id` in O(log F + k).
+/// Fails closed returning 0 without mutating `out` if `facts` is unsorted,
+/// any binding has an unknown `source_kind`, or matched rows exceed `out.length`.
 public machine transport_scalar_bindings(
     facts: @[ScalarFactRow],
     bindings: @[ScalarBindingRow],
     out: @mutable [ScalarFactRow]
 ) -> u64 {
-    walk_bindings(facts, bindings, out, 0u64, 0u64)
+    match facts_non_decreasing(facts) && bindings_fit_and_valid(facts, bindings, 0u64, 0u64, out.length) {
+        false -> 0u64,
+        true -> walk_bindings(facts, bindings, out, 0u64, 0u64)
+    }
+
+    machine facts_non_decreasing(
+        facts: @[ScalarFactRow]
+    ) -> bool {
+        match facts.length <= 1u64 {
+            true -> true,
+            false -> check_facts(facts, 1u64)
+        }
+
+        machine check_facts(
+            facts: @[ScalarFactRow],
+            idx: u64
+        ) -> bool
+            requires idx >= 1u64 && idx <= facts.length
+            terminates by facts.length - idx
+        {
+            transition idx < facts.length {
+                false -> true,
+                true ->
+                    match facts[idx - 1u64].value_id <= facts[idx].value_id {
+                        false -> false,
+                        true -> check_facts(facts, idx + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine count_matching_within(
+        facts: @[ScalarFactRow],
+        source_id: u64,
+        fi: u64,
+        counted: u64,
+        cap: u64
+    ) -> CountFitResult
+        requires fi <= facts.length && counted <= cap
+        ensures result.count <= cap
+        terminates by facts.length - fi
+    {
+        transition fi < facts.length {
+            false -> CountFitResult { ok: true, count: counted },
+            true ->
+                match facts[fi].value_id != source_id {
+                    true -> CountFitResult { ok: true, count: counted },
+                    false ->
+                        match counted < cap {
+                            false -> CountFitResult { ok: false, count: counted },
+                            true -> count_matching_within(facts, source_id, fi + 1u64, counted + 1u64, cap)
+                        }
+                }
+        }
+    }
+
+    machine bindings_fit_and_valid(
+        facts: @[ScalarFactRow],
+        bindings: @[ScalarBindingRow],
+        bi: u64,
+        counted: u64,
+        cap: u64
+    ) -> bool
+        requires bi <= bindings.length && counted <= cap
+        terminates by bindings.length - bi
+    {
+        transition bi < bindings.length {
+            false -> true,
+            true -> {
+                let b: ScalarBindingRow = bindings[bi];
+                match b.source_kind == BIND_NON_VALUE {
+                    true -> bindings_fit_and_valid(facts, bindings, bi + 1u64, counted, cap),
+                    false ->
+                        match b.source_kind == BIND_VALUE {
+                            false -> false,
+                            true -> {
+                                let start: u64 = lower_bound(facts, b.source_id, 0u64, facts.length);
+                                match start <= facts.length {
+                                    false -> false,
+                                    true -> {
+                                        let step: CountFitResult = count_matching_within(facts, b.source_id, start, counted, cap);
+                                        match step.ok {
+                                            false -> false,
+                                            true -> bindings_fit_and_valid(facts, bindings, bi + 1u64, step.count, cap)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
 
     machine lower_bound(
         facts: @[ScalarFactRow],
@@ -220,7 +319,7 @@ public machine unique_structural_domain(
 ) -> DomainLookup {
     match dense {
         true ->
-            match domain_id >= 1u64 && domain_id - 1u64 < domains.length {
+            match structural_domains_are_dense(domains) && domain_id >= 1u64 && domain_id - 1u64 < domains.length {
                 true -> DomainLookup { found: true, index: domain_id - 1u64 },
                 _ -> DomainLookup { found: false, index: 0u64 }
             },
@@ -260,7 +359,7 @@ public machine strip_carrier_qualified_identity(
     carrier: @[u8]
 ) -> FamilySlice {
     let none: FamilySlice = FamilySlice { matched: false, start: 0u64, len: 0u64 };
-    match qualified.length <= carrier.length {
+    match carrier.length == 0u64 || qualified.length <= carrier.length {
         true -> none,
         _ -> {
             let carrier_start: u64 = qualified.length - carrier.length;
