@@ -1,3 +1,6 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/build_operands.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/root_operands.omg;
+use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 // Stage 01. Append roots in source order. Each path refers to the same
 // identifier page, and every import is also addressable in import order.
 use {source_parser_token_input}/token_input.omg as input;
@@ -122,7 +125,7 @@ machine finish(
     source_id: u32,
     generation: u32,
     roots: @mutable ParsedRootItems,
-    pending: @|qualifiers|::Pending
+    pending: @mutable |qualifiers|::Pending
 ) -> ParseResult {
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
@@ -142,6 +145,7 @@ machine finish(
             );
             transition checked {
                 |imports|::FileImportCheck::Valid -> {
+                    resolve_root_operands(source, roots, pending);
                     transition |qualifiers|::attach(source, generation, @mutable roots.imports[0..count], pending, @mutable roots.qualifiers) {
                         true -> ParseResult::Complete,
                         false -> ParseResult::Incomplete
@@ -509,6 +513,93 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_MODULE && after.pos < after.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) ->
                     ParseResult::Refused { error: |expected|::retired_module(start, end) },
                 _ -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) }
+            }
+        }
+    }
+}
+
+// An operation record may be declared after its calls. Resolve the marked
+// operands against the complete page, including aliases on conformances.
+machine resolve_root_operands(
+    source: @[u8],
+    roots: @ParsedRootItems,
+    pending: @mutable |qualifiers|::Pending
+) {
+    let used: u64 = pending.count;
+    let count: u64 = roots.count;
+    transition used > 0 && used <= pending.rows.length && count <= roots.items.length {
+        true -> {
+            |build_operands|::mark(source, @roots.tables.expressions, @mutable pending.rows[..used]);
+            let needed: |uses|::RootScanRequirements = |uses|::analyze_root_scan_requirements(@pending.rows[..used]);
+            match needed.needs_root_operand_traits {
+                false -> {},
+                true -> {
+                    let named: bool = record(source, @roots.items[..count], "Build", true, 0);
+                    resolve(source, @roots.items[..count], @roots.tables, named, @mutable pending.rows[..used], 0);
+                }
+            };
+        },
+        false -> {}
+    }
+
+    machine record(
+        source: @[u8],
+        items: @[Root],
+        name: @[u8],
+        include_alias: bool,
+        i: u64
+    ) -> bool
+        requires i <= items.length
+        terminates by items.length - i
+    {
+        transition i == items.length {
+            true -> false,
+            false -> {
+                let item: Root = items[i];
+                let found: bool = match item {
+                    Root::Trait { declaration } -> |root_operands|::named(source, declaration.name, name),
+                    Root::Conformance { declaration } -> include_alias && |root_operands|::named(source, declaration.alias, name),
+                    _ -> false
+                };
+                transition found {
+                    true -> true,
+                    false -> record(source, items, name, include_alias, i + 1)
+                }
+            }
+        }
+    }
+
+    machine resolve(
+        source: @[u8],
+        items: @[Root],
+        tables: @|trees|::SyntaxTreeTables,
+        named: bool,
+        rows: @mutable [|uses|::Occurrence],
+        i: u64
+    )
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> {},
+            true -> {
+                let role: |uses|::QualifierUse = rows[i].role;
+                match role {
+                    |uses|::QualifierUse::RootOperand { schema } -> {
+                        let name: |ids|::Identifier = |root_operands|::schema_name(tables, schema);
+                        let start: u64 = name.source_span.span.start;
+                        let end: u64 = name.source_span.span.end;
+                        let local: bool = start < end && end <= source.length && record(source, items, @source[start..end], false, 0);
+                        match named || local {
+                            true -> {
+                                rows[i].role = |uses|::QualifierUse::Host;
+                            },
+                            false -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                resolve(source, items, tables, named, rows, i + 1)
             }
         }
     }

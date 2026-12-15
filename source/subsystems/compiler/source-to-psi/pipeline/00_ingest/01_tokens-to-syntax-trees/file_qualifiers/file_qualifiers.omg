@@ -298,3 +298,34 @@ public machine file_qualifier(
         role: resolve_file_qualifier_role(occurrence.role, api_matches_reflect_import, has_local_build_record, schema_matches_local_trait)
     }
 }
+
+// A static operand covers its whole application, including any nested
+// arguments. Unrelated occurrences of the same spelling keep their role.
+public machine mark_range(
+    rows: @mutable [Occurrence],
+    start: u64,
+    end: u64,
+    role: QualifierUse
+) {
+    let count: u64 = rows.length;
+    let first: u64 = first_at_or_after(rows, start, 0, count);
+    fill(rows, first, end, role)
+
+    machine fill(
+        rows: @mutable [Occurrence],
+        i: u64,
+        end: u64,
+        role: QualifierUse
+    )
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length && rows[i].offset < end {
+            true -> {
+                rows[i].role = role;
+                fill(rows, i + 1, end, role)
+            },
+            false -> {}
+        }
+    }
+}
