@@ -1,3 +1,4 @@
+use {omega}/language/core/math/exponential.omg;
 use arithmetic.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -7,9 +8,9 @@ use {system}/console.omg;
 machine main()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 {
-    let valid: bool = |arithmetic|::complete(256, true);
+    let valid: bool = |arithmetic|::complete(512, true);
     transition valid {
-        true -> emit(256),
+        true -> emit(512),
         _ -> fail()
     }
     machine fail() {
@@ -20,11 +21,11 @@ machine main()
 machine emit(
     remaining: u64
 )
-    requires remaining <= 256
+    requires remaining <= 512
     terminates by remaining
     reaches |process_authority|::StandardOutput
 {
-    let value: u64 = |arithmetic|::exponential(256 - remaining);
+    let value: u64 = |exponential|::exp_q8_billionths(512 - remaining);
     |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 1000000000) % 10));
     |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 100000000) % 10));
     |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_exact(48 + (value / 10000000) % 10));
