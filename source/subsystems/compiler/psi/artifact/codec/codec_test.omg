@@ -1,3 +1,4 @@
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {wire}/digest_encoder.omg as de;
 use {psi_publication_records}/checked_program_entry.omg as cpe;
 use {psi_publication_records}/published_entry.omg as publication;
@@ -27,11 +28,9 @@ use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
 use canonical_publish.omg as canon;
-use program_interfaces.omg as interfaces;
+use tests/fixtures/entry/program.omg as entry_fixture;
 use calling_policy_requests.omg as policies;
 use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
-use {compiler_foundation}/semantic-records/identity.omg as abi_identity;
-use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {psi_artifact_wire}/operation_evidence.omg as oevd;
 
 public data CodecTestBufs {
@@ -76,40 +75,7 @@ machine require_ok(
 machine sample_digest(
     fill: u8
 ) -> [u8; 32] {
-    [
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill,
-        fill
-    ]
+    |entry_fixture|::sample_digest(fill)
 }
 
 machine sample_psi_id(
@@ -1391,34 +1357,11 @@ public machine test_canonical_entry_contracts(
     crashes? Trap
 {
     unit_program(bufs);
-    // SharedSurface with local identities App and Entry, one receiver,
-    // no type arguments, lifetime arguments, requirements or methods.
-    let surface: [u8; 54] = "\x02\0\0\0\x02\0\0\0\x03\0\0\0App\x05\0\0\0Entry\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
-    bufs.input.interfaces.schema_count = 1;
-    let declaration: |ssw|::ByteSpan = text(@mutable bufs.input, "Entry");
-    let application: |ssw|::ByteSpan = text(@mutable bufs.input, "App");
-    let data_span: |ssw|::ByteSpan = text(@mutable bufs.input, @surface[..]);
-    bufs.input.interfaces.schemas[0] = |interfaces|::ServiceSchema {
-        declaration: declaration,
-        application: application,
-        surface: data_span,
-        custody: |publication|::custody_package(sample_digest(17))
-    };
-    let linux: |ssw|::ByteSpan = text(@mutable bufs.input, "linux_x86_64");
-    let windows: |ssw|::ByteSpan = text(@mutable bufs.input, "windows_x86_64");
-    bufs.input.interfaces.entry_count = 2;
-    bufs.input.interfaces.entries[0] = |interfaces|::EntryContract {
-        target: linux,
-        machine_id: 1,
-        schema_index: 0,
-        physical_source_digest: sample_digest(7)
-    };
-    bufs.input.interfaces.entries[1] = |interfaces|::EntryContract {
-        target: windows,
-        machine_id: 1,
-        schema_index: 0,
-        physical_source_digest: sample_digest(9)
-    };
+    |entry_fixture|::add_contracts(@mutable bufs.input, sample_digest(7), sample_digest(9));
+    let linux: |ssw|::ByteSpan = bufs.input.interfaces.entries[0].target;
+    let windows: |ssw|::ByteSpan = bufs.input.interfaces.entries[1].target;
+    let declaration: |ssw|::ByteSpan = bufs.input.interfaces.schemas[0].declaration;
+    let application: |ssw|::ByteSpan = bufs.input.interfaces.schemas[0].application;
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(published.ok && published.written > 0 && bufs.scratch.metadata.entry_custody_count == 1);
     require_ok(selected(bufs, published.written, "linux_x86_64"));
@@ -1426,44 +1369,9 @@ public machine test_canonical_entry_contracts(
     require_ok(!selected(bufs, published.written, "linux_aarch64"));
     require_ok(!selected(bufs, published.written, ""));
     require_ok(!executable(bufs, published.written));
-    let requirement: |ssw|::ByteSpan = text(@mutable bufs.input, "Entry::call");
-    let reason: |ssw|::ByteSpan = text(@mutable bufs.input, "no policy");
-    let operand: |ssw|::ByteSpan = text(@mutable bufs.input, "T");
-    // Framed FNV-1a of Entry::call, App and the type operand T at ordinal zero.
-    let signature: u64 = 9667183479448375686u64;
-    bufs.input.interfaces.calling.operand_count = 1;
-    bufs.input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
-        ordinal: 0u32,
-        kind: 0u8,
-        id_start: operand.start,
-        id_len: operand.len
-    };
-    bufs.input.interfaces.calling.abi_count = 1;
-    bufs.input.interfaces.calling.abis[0] = |policies|::Abi {
-        id: signature,
-        requirement: requirement,
-        application: application,
-        operands: |policies|::Range { first: 0, count: 1 },
-        ..
-    };
-    bufs.input.interfaces.calling.request_count = 1;
-    bufs.input.interfaces.calling.requests[0] = |policies|::Request {
-        declaration: declaration,
-        custody: |publication|::custody_package(sample_digest(17)),
-        display_name: declaration,
-        instances: |policies|::Range { first: 0, count: 1 },
-        ..
-    };
-    bufs.input.interfaces.calling.instance_count = 1;
-    bufs.input.interfaces.calling.instances[0] = |policies|::Instance {
-        application: application,
-        declaration: 1u32,
-        machine_id: 1,
-        signatures: |policies|::Range { first: 0, count: 1 },
-        ..
-    };
-    bufs.input.interfaces.calling.signature_count = 1;
-    bufs.input.interfaces.calling.signatures[0] = signature;
+    |entry_fixture|::add_calling(@mutable bufs.input);
+    let reason: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "no policy");
+    let signature: u64 = bufs.input.interfaces.calling.signatures[0];
     let supplied: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(supplied.ok && bufs.scratch.metadata.calling_custody_count == 1 && executable(bufs, supplied.written));
     bufs.input.interfaces.calling.request_count = 2;
@@ -1543,14 +1451,6 @@ public machine test_canonical_entry_contracts(
         crashes? Trap
     {
         require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    }
-
-    machine text(
-        input: @mutable |canon|::CanonicalPublishInput,
-        value: @[u8]
-    ) -> |ssw|::ByteSpan {
-        let start: u64 = |canon|::push_name_bytes(input, value);
-        |ssw|::ByteSpan { start: start, len: value.length }
     }
 
     machine selected(
