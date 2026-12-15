@@ -186,6 +186,12 @@ public data EmitSummary [copy] {
     emitted_spans: u64;
 }
 
+machine is_valid_call_state(
+    state: u8
+) -> bool {
+    state == CALL_STATE_IMPORT || state == CALL_STATE_FIXED_ACTIVATION
+}
+
 // 1:1 port of fragment_emission::fragment_call_state.
 public machine fragment_call_state(
     state: u8
@@ -349,8 +355,8 @@ public machine translate_foreign_fixup(
                         _ -> ForeignFixupResult { error: FE_OK, placed: empty_foreign_placed() }
                     },
                 _ ->
-                    match !origin.has_foreign || f.boundary_id != origin.foreign_boundary || f.ordinal != origin.foreign_ordinal || row.has_branch
-                            || row.internal_fixup.present {
+                    match !origin.has_foreign || !is_valid_call_state(f.state) || f.boundary_id != origin.foreign_boundary || f.ordinal != origin.foreign_ordinal
+                            || row.has_branch || row.internal_fixup.present {
                         true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
                         _ -> {
                             let op_off: u64 = f.opcode_row_offset as u64;
@@ -405,9 +411,9 @@ public machine translate_callback_materialization(
     let code_off: u64 = cb.code_row_offset as u64;
     let p_off: u64 = cb.patch_row_offset as u64;
     let pageoff: u64 = cb.page_offset_patch_row_offset as u64;
-    match offset <= MAX_U64 - code_off && offset <= MAX_U64 - p_off && offset <= MAX_U64 - pageoff {
+    match cb.encoding_kind == CB_ENC_X86_REL32 {
         true ->
-            match cb.encoding_kind == CB_ENC_X86_REL32 {
+            match offset <= MAX_U64 - code_off && offset <= MAX_U64 - p_off {
                 true ->
                     CallbackTranslateResult {
                         error: FE_OK,
@@ -420,8 +426,12 @@ public machine translate_callback_materialization(
                             page_offset_patch_function_offset: 0u64
                         }
                     },
-                _ ->
-                    match cb.encoding_kind == CB_ENC_AARCH64_PAGE_ADDR {
+                _ -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
+            },
+        _ ->
+            match cb.encoding_kind == CB_ENC_AARCH64_PAGE_ADDR {
+                true ->
+                    match offset <= MAX_U64 - code_off && offset <= MAX_U64 - p_off && offset <= MAX_U64 - pageoff {
                         true ->
                             CallbackTranslateResult {
                                 error: FE_OK,
@@ -434,10 +444,10 @@ public machine translate_callback_materialization(
                                     page_offset_patch_function_offset: offset + pageoff
                                 }
                             },
-                        _ -> CallbackTranslateResult { error: FE_ERR_ROOT_MISMATCH, placed: empty }
-                    }
-            },
-        _ -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
+                        _ -> CallbackTranslateResult { error: FE_ERR_OFFSET_OVERFLOW, placed: empty }
+                    },
+                _ -> CallbackTranslateResult { error: FE_ERR_ROOT_MISMATCH, placed: empty }
+            }
     }
 }
 
@@ -664,7 +674,7 @@ machine emit_blocks_loop(
                 _ -> {
                     let start: u64 = blk.inst_start;
                     let count: u64 = blk.inst_count;
-                    transition start <= rows.length && start <= origins.length {
+                    transition start == out_span_pos && start <= rows.length && start <= origins.length {
                         true -> {
                             let res: EmitSummary = emit_instructions_loop(
                                 origins,
@@ -732,14 +742,23 @@ public machine emit_function_fragment(
     out_bytes: @mutable [u8],
     out_spans: @mutable [EmittedSpanRow]
 ) -> EmitSummary {
-    let res: EmitSummary = emit_blocks_loop(blocks, origins, rows, row_bytes, 0u64, 0u64, out_bytes, 0u64, out_spans, 0u64);
-    match res.error == FE_OK && res.total_bytes != expected_byte_count {
+    match rows.length != origins.length {
         true -> EmitSummary {
                 error: FE_ERR_ROOT_MISMATCH,
-                total_bytes: res.total_bytes,
-                emitted_spans: res.emitted_spans
+                total_bytes: 0u64,
+                emitted_spans: 0u64
             },
-        _ -> res
+        _ -> {
+            let res: EmitSummary = emit_blocks_loop(blocks, origins, rows, row_bytes, 0u64, 0u64, out_bytes, 0u64, out_spans, 0u64);
+            match res.error == FE_OK && (res.total_bytes != expected_byte_count || res.emitted_spans != rows.length) {
+                true -> EmitSummary {
+                        error: FE_ERR_ROOT_MISMATCH,
+                        total_bytes: res.total_bytes,
+                        emitted_spans: res.emitted_spans
+                    },
+                _ -> res
+            }
+        }
     }
 }
 
@@ -800,10 +819,13 @@ public machine validate_foreign_call_fixup(
                     }
             },
         _ ->
-            match s.present && p.present && !origin.import_free && origin.has_foreign && origin.foreign_boundary == s.boundary_id && origin.foreign_ordinal == s.ordinal
-                    && !row.has_branch && !row.internal_fixup.present && p.boundary_id == s.boundary_id && p.ordinal == s.ordinal && p.kind == s.kind
-                    && p.state == fragment_call_state(s.state) && matches_relative_offset(row.offset, s.opcode_row_offset, p.opcode_function_offset)
-                    && matches_relative_offset(row.offset, s.patch_row_offset, p.patch_function_offset) && matches_relative_offset(
+            match s.present && p.present && !origin.import_free && origin.has_foreign && is_valid_call_state(s.state) && origin.foreign_boundary == s.boundary_id
+                    && origin.foreign_ordinal == s.ordinal && !row.has_branch && !row.internal_fixup.present && p.boundary_id == s.boundary_id
+                    && p.ordinal == s.ordinal && p.kind == s.kind && p.state == fragment_call_state(s.state) && matches_relative_offset(
+                    row.offset,
+                    s.opcode_row_offset,
+                    p.opcode_function_offset
+                ) && matches_relative_offset(row.offset, s.patch_row_offset, p.patch_function_offset) && matches_relative_offset(
                     row.offset,
                     s.reference_row_offset,
                     p.reference_function_offset
@@ -822,8 +844,9 @@ public machine validate_instruction_span(
     span: EmittedSpanRow,
     claimed_bytes: @[u8]
 ) -> u8 {
-    let header_ok: bool = span.instruction_id == row.instruction_id && span.alternative == row.alternative && span.offset == row.offset && span.bytes_len == row.bytes_len
-        && span.provenance_tag == origin.provenance_tag && span.control_tag == origin.control_tag && span.has_branch == row.has_branch && span.branch_tag == row.branch_tag;
+    let header_ok: bool = span.instruction_id == row.instruction_id && span.alternative == row.alternative && span.offset == row.offset && span.bytes_start == span.offset
+        && span.bytes_len == row.bytes_len && span.provenance_tag == origin.provenance_tag && span.control_tag == origin.control_tag && span.has_branch == row.has_branch
+        && span.branch_tag == row.branch_tag;
     match !header_ok {
         true -> FE_ERR_ARTIFACT_MISMATCH,
         _ -> {
@@ -836,17 +859,22 @@ public machine validate_instruction_span(
                     let img_ok: bool = match img_s.fields_kind == IMG_FIELDS_NONE && img_p.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
                         true -> true,
                         _ ->
-                            match img_s.fields_kind != IMG_FIELDS_NONE && img_p.fields_kind == img_s.fields_kind && origin.has_image_ref && img_s.reference_id == origin.image_ref_id
-                                    && img_p.reference_id == origin.image_ref_id {
+                            match img_s.fields_kind != IMG_FIELDS_NONE && img_p.fields_kind == img_s.fields_kind && origin.has_image_ref && !row.has_branch
+                                    && img_s.reference_id == origin.image_ref_id && img_p.reference_id == origin.image_ref_id {
                                 true ->
                                     match img_s.fields_kind == IMG_FIELDS_X86_REL32 {
-                                        true -> matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset),
+                                        true ->
+                                            matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset) && img_p.page_offset_patch_function_offset == 0u64,
                                         _ ->
-                                            matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset) && matches_relative_offset(
-                                                row.offset,
-                                                img_s.page_offset_patch_row_offset,
-                                                img_p.page_offset_patch_function_offset
-                                            )
+                                            match img_s.fields_kind == IMG_FIELDS_AARCH64_PAGE_ADDR {
+                                                true ->
+                                                    matches_relative_offset(row.offset, img_s.patch_row_offset, img_p.patch_function_offset) && matches_relative_offset(
+                                                        row.offset,
+                                                        img_s.page_offset_patch_row_offset,
+                                                        img_p.page_offset_patch_function_offset
+                                                    ),
+                                                _ -> false
+                                            }
                                     },
                                 _ -> false
                             }
