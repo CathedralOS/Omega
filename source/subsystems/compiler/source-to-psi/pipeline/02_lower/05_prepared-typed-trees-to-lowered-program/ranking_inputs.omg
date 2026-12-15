@@ -15,6 +15,45 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 
+// Keep the selected declaration identity through specialization. The
+// admitted slice view and the built-in length member rank the same local.
+public machine progress(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    declaration: @|machines|::Machine,
+    program: @|lpir|::LoweredProgram,
+    first_local: u32
+) -> |lpir|::MachineProgress {
+    transition {
+        !declaration.terminates_guarantee -> |lpir|::MachineProgress { may_diverge: true, .. },
+        declaration.ranking_subjects.count != 1 || declaration.ranking_range.arena_index != 0 -> |lpir|::MachineProgress { .. },
+        _ -> {
+            let subject: Operand = operand(tables, typed, declaration.ranking_subjects.start.arena_index as u64);
+            let id: u64 = subject.handle.arena_index as u64;
+            let index: u64 = match id > 0 && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
+                false -> 0,
+                true ->
+                    match tables.expressions.nodes[id - 1] {
+                        |exprs|::ExpressionNode::Member { value } ->
+                            match typed.member_fields[id - 1] == 0 && subject.ty == |tside|::TYPE_U64 {
+                                true -> value.receiver.arena_index as u64,
+                                false -> 0
+                            },
+                        _ -> id
+                    }
+            };
+            transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Name {
+                false -> |lpir|::MachineProgress { .. },
+                true -> {
+                    let local: u32 = |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, resolved.expr_syms[index - 1]);
+                    |lpir|::MachineProgress { rank_local: local, .. }
+                }
+            }
+        }
+    }
+}
+
 public machine refusal(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
