@@ -1310,6 +1310,7 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let i64_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(64u16);
     let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
 
     bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
         id: 1u64,
@@ -1363,16 +1364,54 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
         right: 6u64,
         ..
     };
-    bufs.publish_input.op_count = 7u64;
+    bufs.publish_input.ops[7] = |scalar_body|::ScalarOperation {
+        id: 8u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_ty },
+        kind: |scalar_body|::INTEGER_LESS_THAN,
+        left: 4u64,
+        right: 1u64,
+        ..
+    };
+    bufs.publish_input.op_count = 8u64;
     bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1u64,
         first_param: 0u64,
         param_count: 0u64,
         first_op: 0u64,
-        op_count: 7u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 7u64 }
+        op_count: 8u64,
+        exit: |scalar_body|::ScalarExit::Conditional {
+            condition: 8u64,
+            when_true: |scalar_body|::ScalarSuccessor {
+                edge: 1u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar_body|::ScalarSuccessor {
+                edge: 2u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        }
     };
-    bufs.publish_input.blocks.count = 1u64;
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 8u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 3u64, value: 7u64 }
+    };
+    bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
+        id: 3u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 8u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 4u64, value: 5u64 }
+    };
+    bufs.publish_input.blocks.count = 3u64;
     let pkg_key: [u8; 32] = [
         5u8,
         5u8,
@@ -1421,7 +1460,7 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
         first_param: 0u64,
         param_count: 0u64,
         first_block: 0u64,
-        block_count: 1u64,
+        block_count: 3u64,
         entry_block: 1u64,
         result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u64_ty },
         ..
@@ -1460,8 +1499,10 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
     bufs.publish_input.ops[1].result.scalar_type = u8_ty;
     bufs.publish_input.ops[2].result.scalar_type = u8_ty;
     bufs.publish_input.op_count = 3u64;
+    bufs.publish_input.blocks.count = 1u64;
     bufs.publish_input.blocks.rows[0].op_count = 3u64;
     bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 };
+    bufs.publish_input.machines[0].block_count = 1u64;
     bufs.publish_input.machines[0].result = |scalar_body|::ScalarValue { id: 3u64, scalar_type: u8_ty };
     let pub_narrow: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
@@ -1477,4 +1518,3 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
     );
     require_ok(!narrow_res.admitted);
 }
-
