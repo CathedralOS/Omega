@@ -19,6 +19,7 @@ Read [the repository rules](../../../AGENTS.md) and the [evidence ledger](../../
 1. Run the smallest existing test that reaches the suspected consumer. If a helper passes while the executable still contains the work, call the default pipeline with the same input. Save the first differing output and the exact filter in the ledger.
 2. Check the distinguishing input on both twins before changing production code. Reuse the same build of the compiler for fixture-only edits. If the baseline already takes the predicted shortcut, choose a case that still fails.
 3. After a fix, run that filter first. If the intermediate result changes but the executable does not, follow the next boundary before adding another optimization. Once the focused result holds, batch the surrounding tests, application check, target emissions and lint. Repeat affected checks after a rebase.
+4. Finish edits to a test executable before running its suite. The fact transport telemetry test relaunches its own binary. A simultaneous rebuild can replace the file and break the child launch. If that happens, verify the executable path and rerun the suite alone.
 
 ## Establish the baseline
 
@@ -45,7 +46,9 @@ When the checker and the final instruction disagree, find the first differing pa
 | Two exact operations share a register | Match both typed SSA definitions, operators and operands. Keep each accepted proof identity separately. Change a type or reuse one proof twice. | `mut_2_duplicate_exact_defs` |
 | A field read looks like an old value after a call | Distinguish the captured SSA value from a fresh load. Verify place, field, type and the absence of intervening effects before capture. Try using the initializer for the load after the write. | `mut_3_mutating_write_and_call` |
 | A loop increment uses a different register and a literal | Check the incoming edge and typed binding. Resolve simultaneous arguments once. At joins check every predecessor. Match the literal to the source operation and change the increment in the control. | `tier4_native_fact_transport_packet_checksum_loop`, `a_forwarded_cursor_must_use_the_same_argument_and_increment` |
-| A register range disappears | Check which passes actually ran on this function. Look for edits to definitions, block numbering, incoming ABI normalization and register numbering. Test both the untouched path and a rewrite that invalidates the mapping. | `selected_value_ranges_seed_aegraph_and_without_selected_drops_them` |
+| A graph helper succeeds but the default optimizer keeps an extension | Check whether the pass receives the selected table on this function. Compare an untouched function with one whose definitions, register IDs or block IDs can change. | `selected_value_ranges_seed_aegraph_and_without_selected_drops_them`, `baseline_graph_uses_selected_ranges_only_when_the_word_fits` |
+| A bound reaches the optimizer but has no effect | Follow the call result, canonical copy and graph class separately. Check the actual operand of the first use. A full-word copy preserves all bits. An extension establishes a new value. Try 255, 256 and a bound only on the extension result. Compare the optimized callers and execute both. | `baseline_graph_uses_selected_ranges_only_when_the_word_fits`, `tier4_native_fact_transport_returned_range` |
+| One target still emits the work | Inspect the selected instruction before graph construction. A shift may already be part of another operand. Compare known zeros and ones for fused and separate forms, including an overlapping bit and both directions of right shift. Verify both binaries. | `fused_shifted_operands_keep_the_same_known_bits` |
 
 Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
 
@@ -54,6 +57,9 @@ export OMEGA_LIBRARY_ROOT=$PWD/source/library
 timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_packet_checksum_loop -- --nocapture </dev/null
 timeout 1200 mbx test --locked -p published-object-verification --lib a_forwarded_cursor_must_use_the_same_argument_and_increment </dev/null
 timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib selected_value_ranges_seed_aegraph_and_without_selected_drops_them </dev/null
+timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib baseline_graph_uses_selected_ranges_only_when_the_word_fits </dev/null
+timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib fused_shifted_operands_keep_the_same_known_bits </dev/null
+timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_returned_range -- --nocapture </dev/null
 ```
 
 ## Measure three outcomes separately
@@ -66,7 +72,9 @@ timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions
 
 Make the smallest general fix at the owner. Demonstrate that a regression fails on the untouched compiler and passes with the change. Keep the negative control. Run focused checks and affected-crate Clippy. Use the [ledger's commands](../../../wiki/development/fact_preservation.md#reproduction) to compare registered Psi and native tests, run the published executable and inspect machine code. Find addresses anew from calls and jumps. Count through return without padding. Report both bytes and instructions.
 
-For timings alternate baseline-first and candidate-first in pairs. Keep host, affinity, inputs and caller layout comparable. Report sample counts, medians, order effects, and selection/optimization cost separately. For a tiny probe without a timed loop, report only static results and measured compilation costs. Never extrapolate a synthetic result to applications.
+When the distinguishing cases fit in a small domain, sweep it with an independent formula. Keep that test entry separate from the one used for size or timing.
+
+For timings alternate baseline-first and candidate-first in pairs. Separate timing runs from concurrent rebuilds and test suites. Label any overlap and report noisy runs as inconclusive. Keep host, affinity, inputs and caller layout comparable. Report sample counts, medians, order effects, and selection/optimization cost separately. For a tiny probe without a timed loop, report only static results and measured compilation costs. Never extrapolate a synthetic result to applications.
 
 ## Improve the next iteration
 

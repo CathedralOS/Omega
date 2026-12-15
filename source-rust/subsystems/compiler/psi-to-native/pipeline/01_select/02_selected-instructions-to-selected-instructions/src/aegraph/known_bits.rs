@@ -2,6 +2,7 @@
 //! Equivalent nodes can contribute independent proofs about the same bits.
 
 use super::egraph::{AeGraph, EClassId, ENode, RegFileClass};
+use selected_instructions::{ShiftDirection, ShiftedAluOp};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct KnownBits {
@@ -43,48 +44,69 @@ impl KnownBits {
         }
     }
 
+    fn binary(self, op: ShiftedAluOp, rhs: Self) -> Self {
+        match op {
+            ShiftedAluOp::Add => self.add(rhs),
+            ShiftedAluOp::Subtract => Self::default(),
+            ShiftedAluOp::BitwiseAnd => Self {
+                known_zeros: self.known_zeros | rhs.known_zeros,
+                known_ones: self.known_ones & rhs.known_ones,
+            },
+            ShiftedAluOp::BitwiseOr => Self {
+                known_zeros: self.known_zeros & rhs.known_zeros,
+                known_ones: self.known_ones | rhs.known_ones,
+            },
+            ShiftedAluOp::BitwiseXor => Self {
+                known_zeros: (self.known_zeros & rhs.known_zeros)
+                    | (self.known_ones & rhs.known_ones),
+                known_ones: (self.known_ones & rhs.known_zeros)
+                    | (self.known_zeros & rhs.known_ones),
+            },
+        }
+    }
+
+    fn shifted(self, dir: ShiftDirection, s: u8) -> Self {
+        match dir {
+            ShiftDirection::Left => Self {
+                known_zeros: !(!self.known_zeros << s),
+                known_ones: self.known_ones << s,
+            },
+            ShiftDirection::RightUnsigned => Self {
+                known_zeros: !(!self.known_zeros >> s),
+                known_ones: self.known_ones >> s,
+            },
+            ShiftDirection::RightSigned => Self {
+                known_zeros: ((self.known_zeros as i64) >> s) as u64,
+                known_ones: ((self.known_ones as i64) >> s) as u64,
+            },
+        }
+    }
+
     fn transfer(node: ENode, get: impl Fn(EClassId) -> Self) -> Self {
         match node {
             ENode::Const(value) => Self::constant(value),
             ENode::Add(a, b) => get(a).add(get(b)),
             ENode::AddImm(a, imm) => get(a).add(Self::constant(i64::from(imm) as u64)),
-            ENode::And(a, b) => {
-                let (a, b) = (get(a), get(b));
-                Self {
-                    known_zeros: a.known_zeros | b.known_zeros,
-                    known_ones: a.known_ones & b.known_ones,
-                }
-            }
-            ENode::Or(a, b) => {
-                let (a, b) = (get(a), get(b));
-                Self {
-                    known_zeros: a.known_zeros & b.known_zeros,
-                    known_ones: a.known_ones | b.known_ones,
-                }
-            }
-            ENode::Xor(a, b) => {
-                let (a, b) = (get(a), get(b));
-                Self {
-                    known_zeros: (a.known_zeros & b.known_zeros) | (a.known_ones & b.known_ones),
-                    known_ones: (a.known_ones & b.known_zeros) | (a.known_zeros & b.known_ones),
-                }
-            }
+            ENode::And(a, b) => get(a).binary(ShiftedAluOp::BitwiseAnd, get(b)),
+            ENode::Or(a, b) => get(a).binary(ShiftedAluOp::BitwiseOr, get(b)),
+            ENode::Xor(a, b) => get(a).binary(ShiftedAluOp::BitwiseXor, get(b)),
             ENode::Not(a) => Self {
                 known_zeros: get(a).known_ones,
                 known_ones: get(a).known_zeros,
             },
-            ENode::ShlImm(a, s) if s < 64 => Self {
-                known_zeros: !(!get(a).known_zeros << s),
-                known_ones: get(a).known_ones << s,
-            },
-            ENode::ShrUImm(a, s) if s < 64 => Self {
-                known_zeros: !(!get(a).known_zeros >> s),
-                known_ones: get(a).known_ones >> s,
-            },
-            ENode::ShrSImm(a, s) if s < 64 => Self {
-                known_zeros: ((get(a).known_zeros as i64) >> s) as u64,
-                known_ones: ((get(a).known_ones as i64) >> s) as u64,
-            },
+            ENode::ShlImm(a, s) if s < 64 => get(a).shifted(ShiftDirection::Left, s),
+            ENode::ShrUImm(a, s) if s < 64 => get(a).shifted(ShiftDirection::RightUnsigned, s),
+            ENode::ShrSImm(a, s) if s < 64 => get(a).shifted(ShiftDirection::RightSigned, s),
+            ENode::AddShiftedLeft { base, index, shift } if (1..=63).contains(&shift) => {
+                get(base).add(get(index).shifted(ShiftDirection::Left, shift))
+            }
+            ENode::ShiftedAlu {
+                op,
+                dir,
+                lhs,
+                rhs,
+                shift,
+            } if (1..=63).contains(&shift) => get(lhs).binary(op, get(rhs).shifted(dir, shift)),
             ENode::ExtractBits(input, shift, width)
                 if super::egraph::valid_extract(shift, width) =>
             {
@@ -394,6 +416,65 @@ mod tests {
                 known_zeros: !255,
                 known_ones: 0
             }
+        );
+    }
+
+    #[test]
+    fn fused_shifted_operands_keep_the_same_known_bits() {
+        use selected_instructions::{ShiftDirection as Dir, ShiftedAluOp as Op};
+
+        let a = EClassId(0);
+        let b = EClassId(1);
+        let fused = |op, dir, shift| ENode::ShiftedAlu {
+            op,
+            dir,
+            lhs: a,
+            rhs: b,
+            shift,
+        };
+        // AArch64 selects this form before the graph sees the two operators.
+        let intersect = |max| {
+            KnownBits::transfer(fused(Op::BitwiseAnd, Dir::Left, 8), |id| {
+                KnownBits::from_bounds(0, if id == a { max } else { 255 })
+            })
+        };
+        assert_eq!(intersect(255), KnownBits::constant(0));
+        assert_eq!(intersect(256).known_zeros, !(1 << 8));
+
+        let left = KnownBits::from_bounds(32, 63);
+        let right = KnownBits::from_bounds(u64::MAX - 255, u64::MAX);
+        let input = |id| if id == a { left } else { right };
+        for shift in [1, 8, 31, 63] {
+            for (dir, separate) in [
+                (Dir::Left, ENode::ShlImm(b, shift)),
+                (Dir::RightUnsigned, ENode::ShrUImm(b, shift)),
+                (Dir::RightSigned, ENode::ShrSImm(b, shift)),
+            ] {
+                let shifted = KnownBits::transfer(separate, input);
+                for (op, node) in [
+                    (Op::Add, ENode::Add(a, b)),
+                    (Op::Subtract, ENode::Sub(a, b)),
+                    (Op::BitwiseAnd, ENode::And(a, b)),
+                    (Op::BitwiseOr, ENode::Or(a, b)),
+                    (Op::BitwiseXor, ENode::Xor(a, b)),
+                ] {
+                    let expected =
+                        KnownBits::transfer(node, |id| if id == a { left } else { shifted });
+                    assert_eq!(KnownBits::transfer(fused(op, dir, shift), input), expected);
+                    if dir == Dir::Left && op == Op::Add {
+                        let add = ENode::AddShiftedLeft {
+                            base: a,
+                            index: b,
+                            shift,
+                        };
+                        assert_eq!(KnownBits::transfer(add, input), expected);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            KnownBits::transfer(fused(Op::BitwiseAnd, Dir::Left, 64), input),
+            KnownBits::default()
         );
     }
 

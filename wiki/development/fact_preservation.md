@@ -12,6 +12,7 @@ This ledger records individual native code experiments. The [transport inventory
 | 4 | A sealed byte read proves `index < length`. Index 1 of two bytes is valid and index 2 is outside. | Selection now recognizes a second length of the exact shared descriptor immediately after the checked read. | `read_here` fell from 6 / 22 to 3 / 8. `read_next` retained the conditional result at 7 / 26. | [Segmented packet checksum](../../samples/programs/collections/segmented_packet_checksum/main.omg) checks before reading. |
 | 5 | A store to bytes 0–7 of a record preserves bytes 8–15. Writing 6 over 10 in the same field must give XOR 12. | Local load elimination keeps one single-definition base and disjoint byte spans. The existing cleanup transfers work. | `sibling` fell from 5 / 15 to 4 / 11. `same_field` retained both loads at 5 / 16. | [Round-robin jobs](../../samples/programs/systems/round_robin_jobs/main.omg) updates worker fields and moves owned tickets. |
 | 6 | The loop passes `word` unchanged. Shifting it on the back edge changes the result for 56 over two iterations from 0 to 4. | Scalar loop motion checks the inputs, preheader, flag uses and register pressure. | The `invariant` loop fell from 8 / 28 to 5 / 18 per taken iteration. `varying` retained 9 / 31. | [Byte pattern search](../../samples/programs/text/byte_pattern_search/main.omg) changes the slice as it walks. |
+| [7](https://github.com/CathedralOS/Omega/pull/17561) | A return value at most 255 has no bits in common with `salt << 8`. At `(256, 1)` the wider callee gives 257 instead of 1. | Selection → stable register copy → graph result class → known bits. | The bounded caller fell from 8 instructions / 27 bytes to 5 / 17. The control stayed at 8 / 27. | `heat_grid` returned 45. |
 
 ## Run 1. Guarded masks
 
@@ -48,15 +49,13 @@ The invariant medians fell by 16.4% and 15.4%. The varying loop's median moved i
 
 We timed six alternating pairs of fresh builds of the whole fixture. Median selection time fell from 27.23 to 18.69 ms and optimization time from 30.15 to 26.32 ms. Their combined median went from 57.38 to 44.18 ms, with four faster pairs. The paired median difference was +3.11 ms when the baseline ran first and −11.90 ms when the candidate ran first. Median elapsed build time went from 2.825 to 2.680 seconds, with three faster pairs. The order effect and small sample leave the compilation cost uncertain.
 
-### What to check on the next run
+### Lessons from the first six runs
 
 Trace both the default optimization selection and any explicitly enabled pass. A trace inside the packed promotion pass alone missed the baseline scalar path. When two descriptor lengths get distinct IDs, record the exact reads and intervening effects before considering reuse. Check work settlements on ordinary field reads even if the obligation list is empty.
 
-**Open question from [the live audit](https://github.com/CathedralOS/Omega/pull/17467).** Does baseline scalar optimization receive a callee's return bound when no addressing or control-flow rewrite changed the function? Compare `(bounded(word) & (salt << 8)) ^ salt` with a callee that admits 256 instead of 255. Use `salt <= 255` and have each callee return the input within its bound and zero above it. At `word = 256`, `salt = 1`, the answers must be 1 and 257. The Linux x86-64 probe on `b767796eec5` kept a shift, AND and XOR in both bodies. Trace the return range from selection to the graph optimizer and check the first point where the register identity may change.
-
 ### Timing procedure
 
-For compiler costs, pin each compiler process to CPUs 1 and 2 with `taskset -c 1,2`. Use fresh build directories for six pairs and alternate which compiler runs first. Record the third TSV column in microseconds for Native 05 and 06 and measure elapsed process time separately. Omit both validator flags for this timing run.
+For compiler costs, pin each compiler process to CPUs 1 and 2 with `taskset -c 1,2`. Use fresh build directories for six pairs and alternate which compiler runs first. Record the third TSV column in microseconds for Native 05 and 06 and measure elapsed process time separately. Omit the validator flags for this timing run.
 
 To time the loop, make two temporary copies of `fact_probes`. In the entry only, replace `check();` with the following code. For the second copy replace `invariant` with `varying` and `7` with `5`. Build each with the two validators. The timed entry still runs the registered checks after verifying the long loop.
 
@@ -72,6 +71,40 @@ To time the loop, make two temporary copies of `fact_probes`. In the entry only,
 
 Run each executable with `time timeout 5 taskset -c "$cpu" "$out/image/omega-program" </dev/null` for 16 pairs per CPU on logical CPUs 1 and 2. Alternate which binary goes first and keep the raw process times.
 
+## Run 7. A bound on a returned word
+
+[The live audit](https://github.com/CathedralOS/Omega/pull/17467) left a question about the default graph optimizer. In [the paired callers](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/returned_range/main.omg) a byte-sized return makes `(bounded(word) & (salt << 8)) ^ salt` equal to `salt`. Both callers require `salt <= 255`. The callees return the input through their bound and zero above it. Only the control admits 256.
+
+### Two places the range stopped
+
+1. The graph helper accepted a range, but the default optimizer discarded the register table unconditionally. On `791c8930bb9`, `baseline_graph_uses_selected_ranges_only_when_the_word_fits` kept `ZeroExtendU8` before `BitwiseNotI64` for 255. Keeping the table on an unchanged function fixed the direct-input test. Both callers in the executable still contained the shift, AND and XOR.
+2. In a trace of that partial repair, selection assigned the call result to register 4. Only its canonical copy in register 5 carried the word bound. The optimizer combined them into the graph class for register 4 and ignored the range on the copy. The same test with the bound only on the copy failed. Refining each scalar result class at its definition lets known-bits analysis prove the AND is zero. A bound only on the result of an extension cannot remove that extension.
+
+Addressing cleanup and conditional conversion can invalidate the mapping. In those cases the pass drops selected ranges and keeps source facts. The graph still ignores multi-definition ranges and treats vector lanes separately. `tier4_native_fact_transport_returned_range` checks x86-64 accounting and compares the optimized callers by name on x86-64 and Arm64. It runs the distinguishing inputs through Psi and, on Linux x86-64, through the published program.
+
+### Measured result
+
+We compared `e5b4bcb5144` with [the patch](https://github.com/CathedralOS/Omega/pull/17561) on the same base. Both compilers used the dev profile at opt-level 0. The fixture used the default optimization settings. Only the bounded caller can discard the intersection. The call itself remains.
+
+| Linux target | Bounded body, instructions / bytes | Wider body, instructions / bytes | Whole fixture, selected | Optimized through encoded | Image bytes |
+| --- | --- | --- | ---: | --- | --- |
+| x86-64 | 8 / 27 → 5 / 17 | 8 / 27, identical bytes | 70 | 54 → 52 | 4,392 → 4,392 |
+| Arm64 | 8 / 32 → 7 / 28 | 8 / 32, identical bytes | 68 | 52 → 51 | 4,392 → 4,388 |
+
+On x86-64 the shift, AND and XOR disappeared. Padding absorbed the ten saved bytes. On Arm64, selection had already combined the shift and AND. The first patch left the Arm64 image byte-identical because the graph knew no bits for that combined instruction. `fused_shifted_operands_keep_the_same_known_bits` reported zero known bits where all 64 bits should be zero. Applying the existing shift and arithmetic rules to both forms replaced `and x0, x0, x1, lsl #8` and `eor x0, x1, x0` with `mov x0, x1`. Both forms still treat subtraction conservatively.
+
+All three validators passed for both compilers on Linux x86-64, Linux Arm64, Windows x86-64 and macOS Arm64. We ran the Linux binaries locally on x86-64 and under QEMU on Arm64. The registered x86-64 test agreed with Psi. We checked emission only on Windows and macOS. The x86-64 `heat_grid` application also uses a return bound of 255. Its image stayed byte-identical and returned 45. This is a regression check. We did not measure an application speedup.
+
+As an additional check, a temporary entry visited indices 66,047 through zero, with `word = index >> 8` and `salt = index & 255`. For all 66,048 pairs it required `mix == salt`. It required `control == (salt | 256)` when the word was 256 and the salt was odd, and `control == salt` otherwise. Both Linux targets passed with all three validators. This sweep is separate from the size measurements.
+
+Six alternating compiler pairs on CPUs 1 and 2 overlapped the test suites. Median selection time went from 30.26 to 25.72 ms and median optimization time from 61.53 to 36.29 ms. Their combined median went from 95.62 to 70.64 ms. The median paired change was −43.90 ms with the baseline first and −29.24 ms with the candidate first. Median process time went from 9.90 to 8.66 s. The order effect and concurrent load make this run inconclusive.
+
+### What to check next
+
+Two follow-up probes on Linux x86-64 used the same patch on `791c8930bb9`. Adding an XOR with a field at offset 8 kept the improvement. Moving the expression into a nested machine exposed a different case. Each caller passed 7 when `word < 10` and the callee result otherwise. Both helpers required only `salt <= 255` and kept the shift, AND and XOR. Explicitly requiring `value <= 255` in the first helper and `value <= 256` in the control reduced only the first helper from 5 instructions / 14 bytes to 2 / 4. All three validators passed and both variants executed successfully.
+
+Can a private machine safely infer the common bound from every incoming transition? Start with those two edges and add one reachable edge passing 256. First establish that the caller set is complete and each edge proves the bound. Keep the operation for an unknown caller or an incompatible edge. An inferred entry bound must never become an unchecked public precondition.
+
 ## Live fact accounting
 
 A comparison of two endpoints can miss a fact that disappears during a rewrite and returns before allocation. With `--validator FactTransportAccounting`, the Rust compiler retains the actual selection output and the plans after SIMD normalization, addressing, structural rewrites and selected optimization. It checks the accepted site, proof identity, contract clause and scope through allocation and the physical program read back from the encoder. The audit also checks exact operations at each distinct selected plan. A shared arithmetic result needs matching typed SSA definitions and both original proofs. A read immediately after record construction can use the scalar initializer of the same field. A block parameter can use the value supplied by its unique incoming edge. The verifier checks a folded immediate against the literal from the original operation.
@@ -86,9 +119,10 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | `fact_probes` | 66 | 0 | 31 | 0 | 97 |
 | `range_sweep` | 112 | 0 | 84 | 0 | 196 |
 | `segmented_packet_checksum` | 57 | 1 | 28 | 0 | 86 |
-| **Total** | **542** | **37** | **639** | **0** | **1,218** |
+| `returned_range` | 33 | 0 | 21 | 0 | 54 |
+| **Total** | **575** | **37** | **660** | **0** | **1,272** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These six workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These seven workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -99,7 +133,7 @@ The live native tests require complete accounting even in a normal test run. For
 
 ## Reproduction
 
-From a clean worker, set `case_name=range_sweep` for the first run. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
+From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6 or `case_name=returned_range` for run 7. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
