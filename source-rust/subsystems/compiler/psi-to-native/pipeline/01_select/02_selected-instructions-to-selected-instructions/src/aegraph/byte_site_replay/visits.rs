@@ -101,6 +101,7 @@ struct StackCall {
     site: String,
     arguments: String,
     expected: usize,
+    pointers: usize,
 }
 
 struct Contract {
@@ -620,15 +621,39 @@ impl Visits {
         incoming: &mut super::bindings::incoming::Incoming,
     ) {
         for call in &self.stack {
-            incoming.call(owner, &call.target, &call.arguments, call.expected);
+            incoming.call(
+                owner,
+                &call.target,
+                &call.arguments,
+                call.expected,
+                call.pointers,
+            );
         }
     }
 
-    pub(super) fn verify_stack(&mut self, input: &super::bindings::Input, stream: &str) {
+    pub(super) fn verify_stack(
+        &mut self,
+        input: &super::bindings::Input,
+        stream: &str,
+    ) -> Vec<u64> {
+        let mut pointers = Vec::new();
         for call in self.stack.drain(..) {
-            let checked = input.check_stack(stream, call.position, &call.site, &call.arguments);
+            let prior = pointers.len();
+            let checked = input.check_stack(
+                stream,
+                call.position,
+                &call.site,
+                &call.arguments,
+                &mut pointers,
+            );
+            assert_eq!(
+                pointers.len() - prior,
+                call.pointers,
+                "incomplete structural stack coverage"
+            );
             assert_eq!(checked, call.expected, "incomplete scalar stack coverage");
         }
+        pointers
     }
 
     pub(super) fn output() -> Self {
@@ -837,6 +862,7 @@ impl Visits {
                         }
                         if architecture == "X86_64" {
                             let prior = self.x86_inputs.stack_scalars;
+                            let prior_pointers = self.x86_inputs.stack_structural;
                             self.x86_inputs.check_x86(
                                 call,
                                 contract,
@@ -846,13 +872,15 @@ impl Visits {
                                 self.strict,
                             );
                             let expected = self.x86_inputs.stack_scalars - prior;
-                            if expected > 0 {
+                            let pointers = self.x86_inputs.stack_structural - prior_pointers;
+                            if expected > 0 || pointers > 0 {
                                 self.stack.push(StackCall {
                                     target: contract.target.clone(),
                                     position,
                                     site: contract.site.clone(),
                                     arguments: contract.arguments.clone(),
                                     expected,
+                                    pointers,
                                 });
                             }
                         } else if contract.target.starts_with("Machine(") {

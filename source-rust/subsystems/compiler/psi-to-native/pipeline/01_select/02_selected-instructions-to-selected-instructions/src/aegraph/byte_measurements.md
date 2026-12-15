@@ -368,9 +368,9 @@ On x86-64, consume integer register operands in RDI, RSI, RDX, RCX, R8,
 R9 order, including indirect pointers. Check each fixed view and reject
 extra or missing operands. After those six registers, check consecutive
 eight-byte stack slots and report scalar and structural counts separately.
-For calls with stack scalars, check the outgoing stores at both the visit
+For calls with stack scalars or borrowed pointers, check the outgoing stores at both the visit
 and publication. Reconstruct the expected store suffix in argument order
-from the contract, including any intervening structural pointer stores.
+from the contract, including calls with only pointer stores.
 The opcode records the outgoing slot identity and appends
 `#offset:size:alignment` from the selected function’s slot table.
 Require the correct operation, argument index, role, byte offset, store
@@ -389,9 +389,18 @@ exclusive use of the raw result. Older captures missing these opcodes
 fail the check. The incoming report counts distinct formals separately
 from matched call arguments, which can refer to the same formal.
 
+For an indirect borrowed argument on the stack, check the eight-byte
+pointer store, its unique reaching writer, the store scratch and the
+callee's pointer load from the corresponding parameter slot. Check the
+pointee size and alignment against the declared shape. Compare transport
+place IDs across observations within each function. Caller and callee
+place IDs belong to separate namespaces. Report incoming pointer formals
+and matched pointer arguments separately from scalars.
+
 The audit assumes the selected contract and register declarations.
-Structural pointer contents, the semantics of the input writer, physical
-frame layout and machine encoding still need their own evidence. The separate retained-call
+A forwarded pointer can name an earlier place. Proving the relation to
+the original borrow, pointee contents, input writer semantics, physical
+frame layout and machine encoding still needs separate evidence. The separate retained-call
 gate continues to refuse x86 stack inputs.
 This register audit does not cover Windows x64 or vector calling conventions.
 
