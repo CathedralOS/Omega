@@ -299,10 +299,12 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
     );
     require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
     require_ok(x64_img.encoded_instruction_count == 6u64);
-    require_ok(bufs.workspace.patch_count == 2u64);
+    // Block 1's taken target (block 2) is immediately adjacent, so Stage 04 inverts JNE -> JE block 3
+    // and elides the trailing JMP (1 branch patch instead of 2).
+    require_ok(bufs.workspace.patch_count == 1u64);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
-    // 2. AArch64 macOS signed Mach-O with 3-block conditional branch + backpatched B.cond / B word offsets.
+    // 2. AArch64 macOS signed Mach-O with 3-block conditional branch + backpatched B.EQ to block 3.
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
         @bufs.bound,
@@ -312,7 +314,7 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
     );
     require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
     require_ok(arm_img.encoded_instruction_count == 6u64);
-    require_ok(bufs.workspace.patch_count == 2u64);
+    require_ok(bufs.workspace.patch_count == 1u64);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: branch to nonexistent target block 99 fails closed.
@@ -1340,3 +1342,188 @@ public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(
     require_ok(arm_saved.text_byte_length >= 16u64 && arm_saved.text_byte_length - 16u64 == arm_base.text_byte_length);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
 }
+
+public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. Verify all 8 canonical TERM_COND_* (2..9) fused branch opcodes on x86-64 and AArch64.
+    // Block 1 has CMP_RR(r0, r1) + SEL_TERM_FUSED_CMP_BRANCH(taken=3, fallthrough=2);
+    // since fallthrough=2 is adjacent, Stage 04 elides the trailing JMP/B and emits only Jcc/B.cond -> block 3.
+    let expected_x64_jcc: [u8; 8] = [133u8, 132u8, 130u8, 140u8, 131u8, 141u8, 134u8, 135u8];
+    let expected_arm_cond: [u8; 8] = [1u8, 0u8, 3u8, 11u8, 2u8, 10u8, 9u8, 8u8];
+    verify_all_conds(bufs, @expected_x64_jcc, @expected_arm_cond, 0u64);
+
+    // 2. Verify SEL_TERM_JUMP fallthrough elision saves 5 bytes on x86-64 and 4 bytes on AArch64.
+    seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 2u64,
+        ..
+    };
+    let x64_fall: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_fall.admitted && bufs.workspace.patch_count == 0u64);
+    bufs.bound.terminators[0].taken_target_block = 3u64;
+    let x64_jmp: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_jmp.admitted && bufs.workspace.patch_count == 1u64);
+    require_ok(x64_fall.text_byte_length <= 4096u64 && x64_jmp.text_byte_length == x64_fall.text_byte_length + 5u64);
+
+    seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 2u64,
+        ..
+    };
+    let arm_fall: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_fall.admitted && bufs.workspace.patch_count == 0u64);
+    bufs.bound.terminators[0].taken_target_block = 3u64;
+    let arm_jmp: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_jmp.admitted && bufs.workspace.patch_count == 1u64);
+    require_ok(arm_fall.text_byte_length <= 4096u64 && arm_jmp.text_byte_length == arm_fall.text_byte_length + 4u64);
+
+    // 3. Verify branch inversion on taken == next_block_id (I64_LT = 5 -> I64_GE = 7 -> x86 JGE 0x8D / ARM64 GE 10).
+    seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 0u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: 1u8,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 5u64, // I64_LT; inverted to I64_GE (0x8D) since taken=2 is next block
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    let x64_inv: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_inv.admitted && bufs.workspace.patch_count == 1u64);
+    // CMP r0, r1 is 3 bytes (48 39 C8); JGE rel32 starts at byte 3 -> [0F, 8D, ...]
+    require_ok(bufs.workspace.text_bytes[3] == 15u8 && bufs.workspace.text_bytes[4] == 141u8);
+
+    // 4. Negative twins: invalid branch_condition_kind on fused and non-fused branches fail closed.
+    bufs.bound.terminators[0].branch_condition_kind = 99u64;
+    let bad_fused_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_fused_x64.admitted && bad_fused_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    bufs.bound.terminators[0].terminator_kind = |selected_ir|::SEL_TERM_COND_BRANCH;
+    bufs.bound.terminators[0].condition_preg = 0u8;
+    bufs.bound.terminators[0].branch_condition_kind = 5u64;
+    let bad_cond_x64: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_cond_x64.admitted && bad_cond_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    machine verify_all_conds(
+        b: @mutable EmitTestBuffers,
+        x64_jccs: @[u8; 8],
+        arm_conds: @[u8; 8],
+        idx: u64
+    )
+        requires idx <= 8u64
+        terminates by 8u64 - idx
+        crashes? Trap
+    {
+        transition idx < 8u64 {
+            false -> {},
+            true -> {
+                let cond_kind: u64 = idx + 2u64;
+                seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable b.bound);
+                b.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_CMP_RR,
+                    destination_preg: |bound_ir|::PHYS_REG_NONE,
+                    destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                    source_left_preg: 0u8,
+                    source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                    source_right_preg: 1u8,
+                    source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                    ..
+                };
+                b.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+                    terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+                    branch_condition_kind: cond_kind,
+                    taken_target_block: 3u64,
+                    fallthrough_target_block: 2u64,
+                    ..
+                };
+                let x64_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+                    @b.bound,
+                    |target_profile_mod|::PROFILE_LINUX_X64,
+                    @mutable b.workspace,
+                    @mutable b.image_output[..]
+                );
+                require_ok(x64_res.admitted && b.workspace.patch_count == 1u64);
+                require_ok(b.workspace.text_bytes[3] == 15u8 && b.workspace.text_bytes[4] == x64_jccs[idx]);
+
+                seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable b.bound);
+                b.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+                    opcode: |selected_ir|::SEL_OP_CMP_RR,
+                    destination_preg: |bound_ir|::PHYS_REG_NONE,
+                    destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                    source_left_preg: 0u8,
+                    source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                    source_right_preg: 1u8,
+                    source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+                    ..
+                };
+                b.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+                    terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+                    branch_condition_kind: cond_kind,
+                    taken_target_block: 3u64,
+                    fallthrough_target_block: 2u64,
+                    ..
+                };
+                let arm_res: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+                    @b.bound,
+                    |target_profile_mod|::PROFILE_LINUX_ARM64,
+                    @mutable b.workspace,
+                    @mutable b.image_output[..]
+                );
+                require_ok(arm_res.admitted && b.workspace.patch_count == 1u64);
+                // CMP x0, x1 is 4 bytes; B.cond starts at byte 4, low nibble is cond[3:0].
+                require_ok((b.workspace.text_bytes[4] & 15u8) == arm_conds[idx]);
+                verify_all_conds(b, x64_jccs, arm_conds, idx + 1u64)
+            }
+        }
+    }
+}
+
