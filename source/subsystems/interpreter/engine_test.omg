@@ -2224,3 +2224,115 @@ public machine test_element_write_requires_u64_counts(
     require_ok(unchanged.found && unchanged.val.lo == 10u64);
     require_ok(is_malformed(run_element_access(bufs, true, 1u64, scalar_u64_type(), scalar_i64_type())));
 }
+
+// A no-normal call enters a fresh frame and may crash, but cannot resume
+// its caller by returning unit. Check the target even before execution.
+machine no_normal_fixture(
+    bufs: @mutable EngineTestBufs,
+    callee: u64,
+    returns: bool,
+    transfer: bool
+) -> u64 {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let start: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 0u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 19u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 901u64);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], callee);
+    // Runtime and erased scalars, erased proofs, structural arguments.
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    match transfer {
+        false -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+        },
+        true -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+        }
+    };
+    // No requirement obligations and a single unconditional Trap route.
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
+    _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+    let next: u64 = writer.offset;
+    register_entry_machine(bufs, 0u64, start, next);
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 0u32);
+    match returns {
+        true -> write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902u64),
+        false -> {
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 4u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 902u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
+        }
+    };
+    bufs.tables.machines[1u64] = bufs.tables.machines[0u64];
+    bufs.tables.machines[1u64].body.machine_id = 2u64;
+    bufs.tables.machines[1u64].body.blocks_start = next;
+    bufs.tables.machines[1u64].body.blocks_end = writer.offset;
+    writer.offset
+}
+
+machine check_no_normal_call(
+    bufs: @mutable EngineTestBufs,
+    callee: u64,
+    returns: bool,
+    transfer: bool
+)
+    terminates?
+    crashes? Trap
+{
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
+    summary.counts.machine_count = 2u64;
+    let length: u64 = no_normal_fixture(bufs, callee, returns, transfer);
+    transition length <= 4096u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            let status: u8 = |eng|::init(semantic, @summary, @bufs.tables, 10u64, @mutable bufs.vm);
+            match callee != 2u64 || transfer {
+                true -> require_ok(status == |eng|::INIT_ERR_MALFORMED && bufs.vm.frame_depth == 0u64),
+                false -> {
+                    require_ok(status == |eng|::INIT_OK);
+                    let call: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                    require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64);
+                    require_ok(bufs.vm.frames[1u64].no_normal && bufs.vm.frames[1u64].machine_id == 2u64);
+                    let result: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                    require_ok(result.kind == 2u8);
+                    match returns {
+                        true -> require_ok(is_malformed(result.event)),
+                        false -> require_ok(is_trap_crash(result.event))
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_invoke_no_normal_checks_target_and_suspends_caller(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    check_no_normal_call(bufs, 3u64, false, false);
+    check_no_normal_call(bufs, 2u64, false, true);
+    check_no_normal_call(bufs, 2u64, false, false);
+    check_no_normal_call(bufs, 2u64, true, false);
+}
