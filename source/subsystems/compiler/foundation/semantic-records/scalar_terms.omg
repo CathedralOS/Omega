@@ -1992,12 +1992,13 @@ public machine normalize_wide_result(
 ) -> bool
     requires node_index < MAX_FULL_SCALAR_NODES
 {
-    let kind: u8 = arena.nodes[node_index].kind;
-    let carrier: |integer_types|::IntegerType = arena.nodes[node_index].primary_int_type;
     let magnitude: EvaluatedMagnitude = output.magnitudes[node_index];
-    match (kind == SCALAR_KIND_EXACT_ADD || kind == SCALAR_KIND_EXACT_SUBTRACT) && magnitude.length != 0u16 && !output.integers[node_index].some {
-        true -> store_wide_literal(arena, node_index, carrier, magnitude.negative, evaluated_limbs(output, node_index)) == SCALAR_OK,
-        false -> false
+    transition {
+        magnitude.length == 0u16 || output.integers[node_index].some || arena.nodes[node_index].kind == SCALAR_KIND_WIDE_INTEGER -> false,
+        _ -> {
+            let carrier: |integer_types|::OptIntegerType = scalar_type_as_integer(full_scalar_node_type(@arena.nodes[node_index]));
+            carrier.some && store_wide_literal(arena, node_index, carrier.value, magnitude.negative, evaluated_limbs(output, node_index)) == SCALAR_OK
+        }
     }
 }
 
@@ -2075,9 +2076,45 @@ public machine eval_full_scalar_arena(
                     length: arena.nodes[node_index].child_len
                 };
             },
+            kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST -> record_conversion(arena, output, node_index),
             (kind == SCALAR_KIND_EXACT_ADD || kind == SCALAR_KIND_EXACT_SUBTRACT) && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
                 eval_wide_add_or_sub(arena, output, node_index),
             _ -> {}
+        }
+    }
+
+    // Casts and widening preserve the mathematical value. A checked
+    // conversion can reuse the operand's range even when the target
+    // needs a different compact representation.
+    machine record_conversion(
+        arena: @FullScalarArena,
+        output: @mutable FullScalarEvalTable,
+        node_index: u64
+    )
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let operand: u64 = arena.nodes[node_index].left_node as u64;
+        match operand < node_index && validate_full_scalar_node(arena, node_index) == SCALAR_OK {
+            false -> {},
+            true -> {
+                let target: |integer_types|::IntegerType = arena.nodes[node_index].secondary_int_type;
+                let magnitude: EvaluatedMagnitude = output.magnitudes[operand];
+                let compact: |integer_types|::OptIntegerVal = |integer_types|::compact_from_magnitude(
+                    target,
+                    magnitude.negative,
+                    evaluated_limbs(output, operand)
+                );
+                transition {
+                    compact.some -> {
+                        output.integers[node_index] = ScalarOptTypedInt { some: true, integer_type: target, value: compact.value };
+                        output.magnitudes[node_index] = magnitude;
+                    },
+                    |integer_types|::int_type_admits_wide(target, magnitude.negative, evaluated_limbs(output, operand)) -> {
+                        output.magnitudes[node_index] = magnitude;
+                    },
+                    _ -> {}
+                }
+            }
         }
     }
 
@@ -2171,8 +2208,7 @@ public machine eval_full_scalar_arena(
                     value: arena.nodes[node_index].integer_value
                 },
             kind == SCALAR_KIND_IEEE_FLOAT_BITS -> eval_float_bits(arena, node_index),
-            kind == SCALAR_KIND_INTEGER_BITWISE_NOT || kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST ->
-                eval_unary_int(arena, output, node_index, kind),
+            kind == SCALAR_KIND_INTEGER_BITWISE_NOT -> eval_bitwise_not(arena, output, node_index),
             full_scalar_is_shift_kind(kind) -> eval_shift_int(arena, output, node_index, kind),
             kind > SCALAR_KIND_INTEGER_LESS_OR_EQUAL && full_scalar_is_binary_kind(kind) -> eval_binary_int(arena, output, node_index, kind),
             _ -> none_typed_int()
@@ -2201,11 +2237,10 @@ public machine eval_full_scalar_arena(
         }
     }
 
-    machine eval_unary_int(
+    machine eval_bitwise_not(
         arena: @FullScalarArena,
         output: @mutable FullScalarEvalTable,
-        node_index: u64,
-        kind: u8
+        node_index: u64
     ) -> ScalarOptTypedInt
         requires node_index < MAX_FULL_SCALAR_NODES
     {
@@ -2215,21 +2250,12 @@ public machine eval_full_scalar_arena(
             true -> {
                 let operand_val: ScalarOptTypedInt = output.integers[operand_index];
                 let source_type: |integer_types|::IntegerType = arena.nodes[node_index].primary_int_type;
-                let target_type: |integer_types|::IntegerType = arena.nodes[node_index].secondary_int_type;
                 match operand_val.some && |integer_types|::int_type_eq(operand_val.integer_type, source_type) {
                     false -> none_typed_int(),
                     true -> {
-                        let computed: |integer_types|::OptIntegerVal = match kind {
-                            16u8 -> |integer_types|::int_type_bitwise_not(source_type, operand_val.value),
-                            17u8 -> |integer_types|::int_type_widen_val(source_type, target_type, operand_val.value),
-                            _ -> |integer_types|::int_type_exact_cast_val(source_type, target_type, operand_val.value)
-                        };
-                        let result_type: |integer_types|::IntegerType = match kind == SCALAR_KIND_INTEGER_BITWISE_NOT {
-                            true -> source_type,
-                            false -> target_type
-                        };
+                        let computed: |integer_types|::OptIntegerVal = |integer_types|::int_type_bitwise_not(source_type, operand_val.value);
                         match computed.some {
-                            true -> ScalarOptTypedInt { some: true, integer_type: result_type, value: computed.value },
+                            true -> ScalarOptTypedInt { some: true, integer_type: source_type, value: computed.value },
                             false -> none_typed_int()
                         }
                     }

@@ -521,6 +521,34 @@ machine push_conversion(
     result.node_index
 }
 
+public machine test_conversions_switch_storage_and_feed_arithmetic(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let word: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
+    let wider: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 65u16).value;
+    let maximum: u16 = push_compact(buffers, word, |integer_types|::int_val_u(0xffffffffffffffffu64));
+    let promoted: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, word, wider, maximum);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, wider, promoted, maximum, true);
+    let round_trip: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EXACT_CAST, wider, word, promoted);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, word, round_trip, maximum, true);
+    let zero: u16 = push_compact(buffers, wider, |integer_types|::int_val_s(0i64));
+    let negative: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, wider, zero, promoted);
+    let unbounded: |integer_types|::IntegerType = |integer_types|::int_type_unbounded(|integer_carrier|::SIGN_SIGNED);
+    let lifted: u16 = push_conversion(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_WIDEN, wider, unbounded, negative);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unbounded, lifted, negative, true);
+    let index: u64 = require_index(round_trip as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    require_true(buffers.eval_table.integers[index].some && buffers.eval_table.integers[index].value.unsigned_val == 0xffffffffffffffffu64);
+    // The promotion must not outlive the source type check when reusing scratch.
+    let conversion: u64 = require_index(promoted as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    buffers.scalars_a.nodes[conversion].primary_int_type = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 32u16).value;
+    check_unknown(buffers, wider, promoted);
+    check_unknown(buffers, word, round_trip);
+}
+
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )
