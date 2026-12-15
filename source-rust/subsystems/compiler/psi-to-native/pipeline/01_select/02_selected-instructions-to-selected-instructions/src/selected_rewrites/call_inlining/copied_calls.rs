@@ -2,6 +2,7 @@
 //! Identify each copy by block and call order, independently of the inliner's
 //! instruction map and the order in which contracts happen to be stored.
 mod parameters;
+mod stack;
 
 use selected_instructions::{
     SelectedCallContract, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
@@ -15,6 +16,7 @@ use register_model::RegisterOperandAccess;
 use super::CallSitePosition;
 
 pub(super) struct Source {
+    stack: stack::Stack,
     outer: SelectedCallContract,
     instruction: SelectedInstruction,
     block: usize,
@@ -48,14 +50,17 @@ impl Source {
                 (instruction, Some(*psi_return_edge))
             }
         };
+        let outer = contract(caller, instruction)?.clone();
+        let position = match site {
+            CallSitePosition::Body(position) => position,
+            CallSitePosition::TailCall => source.instructions.len(),
+        };
         Ok(Self {
-            outer: contract(caller, instruction)?.clone(),
+            stack: stack::Stack::capture(caller, outer.owner, block, position)?,
+            outer,
             instruction: instruction.clone(),
             block,
-            position: match site {
-                CallSitePosition::Body(position) => position,
-                CallSitePosition::TailCall => source.instructions.len(),
-            },
+            position,
             inputs: instruction
                 .operands
                 .iter()
@@ -285,7 +290,8 @@ impl Source {
         if seen.len() != callee.calls.len() {
             return Err("unaccounted callee contract");
         }
-        self.check_parameters(caller, callee, enclosing, environment)
+        self.check_parameters(caller, callee, enclosing, environment)?;
+        self.stack.check(self, caller, callee, enclosing)
     }
 }
 
