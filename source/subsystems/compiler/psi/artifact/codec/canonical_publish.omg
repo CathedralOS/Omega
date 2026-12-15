@@ -2556,7 +2556,10 @@ machine intern_schemas(
                     let declaration: u32 = intern_identity(scratch, @input.name_pool[d..d + dl]);
                     let application: u32 = intern_identity(scratch, @input.name_pool[a..a + al]);
                     let key: |interfaces|::SchemaKey = |interfaces|::SchemaKey { declaration: declaration, application: application };
-                    |interfaces|::insert(@mutable scratch.schema_keys, index, key) && intern_schemas(input, scratch, index + 1)
+                    transition |interfaces|::insert(@mutable scratch.schema_keys, index, key) {
+                        true -> intern_schemas(input, scratch, index + 1),
+                        false -> false
+                    }
                 }
             }
         }
