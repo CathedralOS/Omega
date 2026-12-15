@@ -3373,7 +3373,8 @@ machine encode_terminator(
                                     match same_target {
                                         true ->
                                             match taken_is_next {
-                                                true -> EncodeCursor {
+                                                true ->
+                                                    EncodeCursor {
                                                         status: EMIT_OK,
                                                         site: 0u64,
                                                         text_len: cursor.text_len,
@@ -3391,13 +3392,15 @@ machine encode_terminator(
                                                         0u8
                                                     );
                                                     match ok_p {
-                                                        true -> EncodeCursor {
+                                                        true ->
+                                                            EncodeCursor {
                                                                 status: EMIT_OK,
                                                                 site: 0u64,
                                                                 text_len: final_len,
                                                                 encoded_count: cursor.encoded_count +% 1u64
                                                             },
-                                                        false -> EncodeCursor {
+                                                        false ->
+                                                            EncodeCursor {
                                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                                 site: site,
                                                                 text_len: 0u64,
@@ -3435,13 +3438,15 @@ machine encode_terminator(
                                             match needs_fallthrough_jmp {
                                                 false ->
                                                     match ok_jcc {
-                                                        true -> EncodeCursor {
+                                                        true ->
+                                                            EncodeCursor {
                                                                 status: EMIT_OK,
                                                                 site: 0u64,
                                                                 text_len: after_jcc,
                                                                 encoded_count: cursor.encoded_count +% 1u64
                                                             },
-                                                        false -> EncodeCursor {
+                                                        false ->
+                                                            EncodeCursor {
                                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                                 site: site,
                                                                 text_len: 0u64,
@@ -3460,13 +3465,15 @@ machine encode_terminator(
                                                         0u8
                                                     );
                                                     match ok_patches {
-                                                        true -> EncodeCursor {
+                                                        true ->
+                                                            EncodeCursor {
                                                                 status: EMIT_OK,
                                                                 site: 0u64,
                                                                 text_len: final_len,
                                                                 encoded_count: cursor.encoded_count +% 1u64
                                                             },
-                                                        false -> EncodeCursor {
+                                                        false ->
+                                                            EncodeCursor {
                                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                                 site: site,
                                                                 text_len: 0u64,
@@ -3492,7 +3499,8 @@ machine encode_terminator(
                                     match same_target {
                                         true ->
                                             match taken_is_next {
-                                                true -> EncodeCursor {
+                                                true ->
+                                                    EncodeCursor {
                                                         status: EMIT_OK,
                                                         site: 0u64,
                                                         text_len: cursor.text_len,
@@ -3509,13 +3517,15 @@ machine encode_terminator(
                                                         0u8
                                                     );
                                                     match ok_p {
-                                                        true -> EncodeCursor {
+                                                        true ->
+                                                            EncodeCursor {
                                                                 status: EMIT_OK,
                                                                 site: 0u64,
                                                                 text_len: final_len,
                                                                 encoded_count: cursor.encoded_count +% 1u64
                                                             },
-                                                        false -> EncodeCursor {
+                                                        false ->
+                                                            EncodeCursor {
                                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                                 site: site,
                                                                 text_len: 0u64,
@@ -3551,13 +3561,15 @@ machine encode_terminator(
                                             match needs_fallthrough_jmp {
                                                 false ->
                                                     match ok_bcond {
-                                                        true -> EncodeCursor {
+                                                        true ->
+                                                            EncodeCursor {
                                                                 status: EMIT_OK,
                                                                 site: 0u64,
                                                                 text_len: after_bcond,
                                                                 encoded_count: cursor.encoded_count +% 1u64
                                                             },
-                                                        false -> EncodeCursor {
+                                                        false ->
+                                                            EncodeCursor {
                                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                                 site: site,
                                                                 text_len: 0u64,
@@ -3575,13 +3587,15 @@ machine encode_terminator(
                                                         0u8
                                                     );
                                                     match ok_patches {
-                                                        true -> EncodeCursor {
+                                                        true ->
+                                                            EncodeCursor {
                                                                 status: EMIT_OK,
                                                                 site: 0u64,
                                                                 text_len: final_len,
                                                                 encoded_count: cursor.encoded_count +% 1u64
                                                             },
-                                                        false -> EncodeCursor {
+                                                        false ->
+                                                            EncodeCursor {
                                                                 status: EMIT_REFUSAL_CODE_ENCODING,
                                                                 site: site,
                                                                 text_len: 0u64,

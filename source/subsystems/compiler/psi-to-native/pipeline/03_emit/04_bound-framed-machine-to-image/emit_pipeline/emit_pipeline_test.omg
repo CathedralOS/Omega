@@ -1527,7 +1527,6 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     }
 }
 
-
 public machine test_parameter_move_precedes_first_branch_target(
     bufs: @mutable EmitTestBuffers
 )
