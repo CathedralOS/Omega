@@ -28,27 +28,48 @@ fn bare_binding(trees: &SyntaxTrees, head: ExpressionHandle) -> Option<&str> {
     Some(name.as_str(trees))
 }
 
-#[derive(Clone, Copy)]
-struct CaptureCopyEntry {
-    source_capture: Handle<MatchSubjectCapture>,
-    copied_capture: Handle<MatchSubjectCapture>,
+// Each changed match contributes one pair of parallel spans. The parser
+// keeps the scope on its stack and the capture handles in their own arena.
+enum CaptureScope<'outer> {
+    Empty,
+    Match {
+        original: HandleSpan<Handle<MatchSubjectCapture>>,
+        rewritten: HandleSpan<Handle<MatchSubjectCapture>>,
+        outer: &'outer Self,
+    },
 }
 
-type SubjectCopies = Vec<CaptureCopyEntry>;
+impl CaptureScope<'_> {
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
 
-fn lookup_copied_capture(
-    captures: &[CaptureCopyEntry],
-    target_capture: Handle<MatchSubjectCapture>,
-) -> Handle<MatchSubjectCapture> {
-    if !target_capture.is_valid() {
-        return Handle::invalid();
-    }
-    for entry in captures.iter().rev() {
-        if entry.source_capture == target_capture {
-            return entry.copied_capture;
+    fn copied_capture(
+        &self,
+        trees: &SyntaxTrees,
+        target: Handle<MatchSubjectCapture>,
+    ) -> Handle<MatchSubjectCapture> {
+        if !target.is_valid() {
+            return Handle::invalid();
         }
+        let mut scope = self;
+        while let Self::Match {
+            original,
+            rewritten,
+            outer,
+        } = scope
+        {
+            let sources = trees.expressions.match_capture_handles(*original);
+            if let Some(index) = sources.iter().rposition(|&source| source == target) {
+                let copy = trees.expressions.match_capture_handles(*rewritten)[index];
+                if copy != target {
+                    return copy;
+                }
+            }
+            scope = outer;
+        }
+        Handle::invalid()
     }
-    Handle::invalid()
 }
 
 /// Keep one compact reference per active binding. The syntax tree already
@@ -189,19 +210,14 @@ pub(crate) fn rewrite_row_bindings(
     expression: ExpressionHandle,
     bindings: &[BoundField],
 ) -> ExpressionHandle {
-    rewrite_expression(
-        syntax_trees,
-        expression,
-        bindings,
-        &mut SubjectCopies::new(),
-    )
+    rewrite_expression(syntax_trees, expression, bindings, &CaptureScope::Empty)
 }
 
 fn rewrite_expression(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
     fields: &[BoundField],
-    captures: &mut SubjectCopies,
+    captures: &CaptureScope<'_>,
 ) -> ExpressionHandle {
     if fields.is_empty() && captures.is_empty() {
         return expression;
@@ -244,7 +260,7 @@ fn rewrite_expression(
         | ExpressionNode::RequirementBinding(_)
         | ExpressionNode::ZeroValue(_) => RewritePlan::Identity,
         ExpressionNode::SavedSubject(saved) => {
-            let copied = lookup_copied_capture(captures, saved.capture);
+            let copied = captures.copied_capture(syntax_trees, saved.capture);
             if copied.is_valid() {
                 RewritePlan::SavedSubject(TableSavedSubject {
                     component: saved.component,
@@ -297,8 +313,20 @@ fn rewrite_expression(
     let rewritten = match plan {
         RewritePlan::Identity => return expression,
         RewritePlan::Match(dispatch) => {
-            let outer_captures = captures.len();
+            // Sibling subjects all resolve in the outer scope. Only the arms
+            // see the completed mapping, including any nested matches.
             let subjects = rewrite_match_subjects(syntax_trees, dispatch, fields, captures);
+            let scope;
+            let captures = if subjects == dispatch.subjects {
+                captures
+            } else {
+                scope = CaptureScope::Match {
+                    original: dispatch.subjects,
+                    rewritten: subjects,
+                    outer: captures,
+                };
+                &scope
+            };
             let mut arms = dispatch.arms;
             for arm_index in 0..dispatch.arms.count() {
                 let original =
@@ -339,7 +367,6 @@ fn rewrite_expression(
                     );
                 }
             }
-            captures.truncate(outer_captures);
             if subjects == dispatch.subjects && arms == dispatch.arms {
                 return expression;
             }
@@ -526,47 +553,28 @@ fn rewrite_expression(
     rewritten
 }
 
-/// Keep the original capture span until a subject actually reads an outer
-/// binding. Siblings resolve in the enclosing scope, so pending copies have
-/// invalid source handles until the last subject has been rewritten.
 fn rewrite_match_subjects(
     trees: &mut SyntaxTrees,
     dispatch: TableMatchExpression,
     fields: &[BoundField],
-    captures: &mut SubjectCopies,
+    captures: &CaptureScope<'_>,
 ) -> HandleSpan<Handle<MatchSubjectCapture>> {
-    let base = captures.len();
-    for index in 0..dispatch.subjects.len() {
-        let capture = trees.expressions.match_captures(dispatch)[index];
+    let mut subjects = dispatch.subjects;
+    for offset in 0..dispatch.subjects.count() {
+        let capture = trees.expressions.match_captures(dispatch)[offset as usize];
         let original = trees.expressions.match_subject(capture).subject;
         let rewritten = rewrite_expression(trees, original, fields, captures);
-        if rewritten == original {
-            continue;
-        }
-        if captures.len() == base {
-            let subjects = trees.expressions.match_captures(dispatch);
-            captures.extend(subjects.iter().map(|&source| CaptureCopyEntry {
-                source_capture: Handle::invalid(),
-                copied_capture: source,
-            }));
-        }
-        captures[base + index].copied_capture = trees.expressions.insert_match_subject(rewritten);
-    }
-    let copies = &mut captures[base..];
-    if copies.is_empty() {
-        return dispatch.subjects;
-    }
-    for (entry, &source) in copies
-        .iter_mut()
-        .zip(trees.expressions.match_captures(dispatch))
-    {
-        if entry.copied_capture != source {
-            entry.source_capture = source;
+        if rewritten != original {
+            let replacement = trees.expressions.insert_match_subject(rewritten);
+            trees.expressions.rewrite_match_capture(
+                dispatch.subjects,
+                &mut subjects,
+                offset,
+                replacement,
+            );
         }
     }
-    trees
-        .expressions
-        .insert_match_captures(copies.iter().map(|entry| entry.copied_capture))
+    subjects
 }
 
 /// A pattern binding is visible throughout a block arm, so each statement and
@@ -579,7 +587,7 @@ fn rewrite_block_statements(
     syntax_trees: &mut SyntaxTrees,
     block: TableBlockExpression,
     fields: &[BoundField],
-    captures: &mut SubjectCopies,
+    captures: &CaptureScope<'_>,
 ) -> Option<ExpressionNode> {
     use syntax_trees::statement::{StatementNode, TableAssignment};
     let mut visible = Cow::Borrowed(fields);
@@ -693,7 +701,7 @@ fn rewrite_arm_pattern(
     pattern: &mut MatchPattern,
     outer: &[BoundField],
     visible: &mut Cow<'_, [BoundField]>,
-    captures: &mut SubjectCopies,
+    captures: &CaptureScope<'_>,
 ) -> bool {
     let pattern = match pattern {
         MatchPattern::Wildcard => return false,
@@ -753,7 +761,7 @@ fn rewrite_dispatch_statement(
     trees: &mut SyntaxTrees,
     dispatch: Handle<syntax_trees::statement::TableDispatch>,
     fields: &[BoundField],
-    captures: &mut SubjectCopies,
+    captures: &CaptureScope<'_>,
 ) {
     use syntax_trees::statement::TransitionGuardNode;
 
@@ -806,7 +814,7 @@ fn rewrite_optional_expression(
     syntax_trees: &mut SyntaxTrees,
     expression: ExpressionHandle,
     fields: &[BoundField],
-    captures: &mut SubjectCopies,
+    captures: &CaptureScope<'_>,
 ) -> ExpressionHandle {
     if expression.is_valid() {
         rewrite_expression(syntax_trees, expression, fields, captures)
@@ -819,7 +827,7 @@ fn rewrite_expression_span(
     syntax_trees: &mut SyntaxTrees,
     expressions: HandleSpan<ExpressionHandle>,
     fields: &[BoundField],
-    captures: &mut SubjectCopies,
+    captures: &CaptureScope<'_>,
 ) -> HandleSpan<ExpressionHandle> {
     if expressions.is_empty() || (fields.is_empty() && captures.is_empty()) {
         return expressions;
@@ -860,46 +868,47 @@ fn single_destructured_field_name(
 
 #[cfg(test)]
 mod tests {
-    use super::{CaptureCopyEntry, Cow, Handle, filter_shadowed_bindings, lookup_copied_capture};
+    use super::{CaptureScope, Cow, Handle, SyntaxTrees, filter_shadowed_bindings};
 
     #[test]
-    fn capture_lookup_respects_active_and_pending_scopes() {
+    fn capture_lookup_respects_nested_scopes_and_generations() {
+        let mut trees = SyntaxTrees::default();
         let target = Handle::from_parts(3, 1);
         let other_page = Handle::from_parts(3, 2);
-        let outer = Handle::from_parts(20, 7);
+        let outer_copy = Handle::from_parts(20, 7);
         let other_copy = Handle::from_parts(20, 8);
-        let inner = Handle::from_parts(30, 7);
-        let mut captures = [
-            CaptureCopyEntry {
-                source_capture: target,
-                copied_capture: outer,
-            },
-            CaptureCopyEntry {
-                source_capture: other_page,
-                copied_capture: other_copy,
-            },
-            CaptureCopyEntry {
-                source_capture: Handle::invalid(),
-                copied_capture: inner,
-            },
-        ];
-        assert_eq!(
-            lookup_copied_capture(&captures, Handle::invalid()),
-            Handle::invalid()
+        let inner_copy = Handle::from_parts(30, 7);
+        let outer = CaptureScope::Match {
+            original: trees
+                .expressions
+                .insert_match_captures([target, other_page]),
+            rewritten: trees
+                .expressions
+                .insert_match_captures([outer_copy, other_copy]),
+            outer: &CaptureScope::Empty,
+        };
+        let inner = CaptureScope::Match {
+            original: trees
+                .expressions
+                .insert_match_captures([target, other_page]),
+            rewritten: trees
+                .expressions
+                .insert_match_captures([inner_copy, other_page]),
+            outer: &outer,
+        };
+        assert_eq!(inner.copied_capture(&trees, target), inner_copy);
+        assert_eq!(inner.copied_capture(&trees, other_page), other_copy);
+        assert_eq!(outer.copied_capture(&trees, target), outer_copy);
+        assert!(!inner.copied_capture(&trees, Handle::invalid()).is_valid());
+        assert!(
+            !inner
+                .copied_capture(&trees, Handle::from_parts(9, 1))
+                .is_valid()
         );
-        assert_eq!(lookup_copied_capture(&captures, target), outer);
-        captures[2].source_capture = target;
-        assert_eq!(lookup_copied_capture(&captures, target), inner);
-        assert_eq!(lookup_copied_capture(&captures, other_page), other_copy);
-        assert_eq!(lookup_copied_capture(&captures[..2], target), outer);
-        assert_eq!(
-            lookup_copied_capture(&captures[..1], other_page),
-            Handle::invalid()
-        );
-        assert_eq!(lookup_copied_capture(&[], target), Handle::invalid());
-        assert_eq!(
-            lookup_copied_capture(&captures, Handle::from_parts(9, 1)),
-            Handle::invalid()
+        assert!(
+            !CaptureScope::Empty
+                .copied_capture(&trees, target)
+                .is_valid()
         );
     }
 

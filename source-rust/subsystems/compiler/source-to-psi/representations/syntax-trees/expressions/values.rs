@@ -119,7 +119,26 @@ impl ExpressionTable {
     }
 
     pub fn match_captures(&self, dispatch: TableMatchExpression) -> &[Handle<MatchSubjectCapture>] {
-        self.match_capture_handles.span_or_empty(dispatch.subjects)
+        self.match_capture_handles(dispatch.subjects)
+    }
+
+    pub fn match_capture_handles(
+        &self,
+        subjects: HandleSpan<Handle<MatchSubjectCapture>>,
+    ) -> &[Handle<MatchSubjectCapture>] {
+        self.match_capture_handles.span_or_empty(subjects)
+    }
+
+    /// Keep the original handle span until the first changed subject.
+    pub fn rewrite_match_capture(
+        &mut self,
+        original: HandleSpan<Handle<MatchSubjectCapture>>,
+        subjects: &mut HandleSpan<Handle<MatchSubjectCapture>>,
+        offset: u32,
+        capture: Handle<MatchSubjectCapture>,
+    ) {
+        let slot = rewrite_slot(&mut self.match_capture_handles, original, subjects, offset);
+        self.set_match_capture(slot, capture);
     }
 
     pub(crate) fn set_match_capture(
