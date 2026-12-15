@@ -1905,3 +1905,345 @@ public machine verify_foreign_result_chain(
             }
     }
 }
+
+// Foreign structural pointer export verification (`retained/foreign.rs`, #18062)
+// and masked array field direct store overlap & guard checks (`image/index/address/stores.rs`,
+// `bindings/image/masked.rs`, #18035, #18044).
+public const BIND_STATUS_FOREIGN_EXPORT_COUNT: u8 = 22u8;
+public const BIND_STATUS_FOREIGN_EXPORT_SLOT: u8 = 23u8;
+public const BIND_STATUS_FOREIGN_EXPORT_PLACE: u8 = 24u8;
+public const BIND_STATUS_FOREIGN_EXPORT_REGISTER: u8 = 25u8;
+public const BIND_STATUS_FOREIGN_EXPORT_UNSUPPORTED_ABI: u8 = 26u8;
+public const BIND_STATUS_FOREIGN_EXPORT_INVALID_BORROW: u8 = 27u8;
+
+public const BIND_STATUS_MASKED_STORE_BAD_RANGE: u8 = 28u8;
+public const BIND_STATUS_MASKED_STORE_UNKNOWN_WIDTH: u8 = 29u8;
+public const BIND_STATUS_MASKED_STORE_MISSING: u8 = 30u8;
+public const BIND_STATUS_MASKED_STORE_OVERLAPPING: u8 = 31u8;
+public const BIND_STATUS_MASKED_STORE_BAD_ADDRESS: u8 = 32u8;
+
+public const FOREIGN_ARCH_X86_64: u8 = 1u8;
+public const FOREIGN_ARCH_AARCH64: u8 = 2u8;
+
+public const FOREIGN_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const FOREIGN_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public data ForeignExportSpec [copy] {
+    slot: u64;
+    place: u64;
+    ordinal: u64;
+    view_reg: u32;
+}
+
+public data ObservedForeignPointer [copy] {
+    slot: u64;
+    place: u64;
+    param_ordinal: u64;
+    entry_view_reg: u32;
+}
+
+public data ForeignWrapperExportInput [copy] {
+    architecture: u8;
+    has_valid_parameter_order: bool;
+    boundary_slot: u64;
+    actual_path_empty: bool;
+    actual_access: u8;
+    formal_access: u8;
+    actual_place: u64;
+    param_place: u64;
+    param_position: u64;
+    param_ordinal: u64;
+    param_access: u8;
+    param_structural_type: u64;
+    formal_structural_type: u64;
+    formal_is_primitive_scalar: bool;
+    scalar_param_count: u64;
+    all_scalars_single_register_int: bool;
+    all_prior_structurals_borrowed_scalar: bool;
+    descriptor_placement_matches: bool;
+}
+
+public data ForeignWrapperExportResult [copy] {
+    status: u8;
+    export: ForeignExportSpec;
+}
+
+public data DirectMemoryWriteRow [copy] {
+    position: u64;
+    reachable: bool;
+    is_local_rsp_spill: bool;
+    spill_slot_index: u64;
+    is_write_access: bool;
+    displacement: i64;
+    write_width_bytes: u64;
+    is_indexed_scale_8: bool;
+}
+
+public machine foreign_wrapper_argument_view(
+    architecture: u8,
+    argument_index: u64
+) -> u32 {
+    match architecture == FOREIGN_ARCH_X86_64 {
+        true ->
+            match argument_index {
+                0u64 -> 24u32,
+                1u64 -> 20u32,
+                2u64 -> 15u32,
+                3u64 -> 10u32,
+                4u64 -> 36u32,
+                5u64 -> 40u32,
+                _ -> 0u32
+            },
+        false ->
+            match architecture == FOREIGN_ARCH_AARCH64 && argument_index < 8u64 {
+                true -> (argument_index as u32) * 2u32,
+                false -> 0u32
+            }
+    }
+}
+
+machine foreign_export_err(
+    status: u8
+) -> ForeignWrapperExportResult {
+    ForeignWrapperExportResult {
+        status: status,
+        export: ForeignExportSpec { slot: 0u64, place: 0u64, ordinal: 0u64, view_reg: 0u32 }
+    }
+}
+
+// Mirrors `Call::exports` (`retained/foreign.rs`, #18062):
+// validates direct borrowed scalar exports of a retained foreign wrapper and resolves
+// the expected entry ABI register view for `X86_64` (SysV 6-reg) or `Aarch64` (X0..X7).
+public machine validate_foreign_wrapper_export(
+    input: ForeignWrapperExportInput
+) -> ForeignWrapperExportResult {
+    let borrow_access_ok: bool = input.actual_access == FOREIGN_ACCESS_SHARED_BORROW || input.actual_access == FOREIGN_ACCESS_MUTABLE_BORROW;
+    let borrow_ok: bool = input.has_valid_parameter_order && input.actual_path_empty && borrow_access_ok && input.actual_access == input.formal_access
+        && input.actual_place == input.param_place && input.param_position == input.param_ordinal && input.param_access == input.actual_access
+        && input.param_structural_type == input.formal_structural_type && input.formal_is_primitive_scalar;
+    match !borrow_ok {
+        true -> foreign_export_err(BIND_STATUS_FOREIGN_EXPORT_INVALID_BORROW),
+        false ->
+            match !input.all_scalars_single_register_int || !input.all_prior_structurals_borrowed_scalar || !input.descriptor_placement_matches
+                    || input.scalar_param_count > 8u64 || input.param_ordinal > 8u64 {
+                true -> foreign_export_err(BIND_STATUS_FOREIGN_EXPORT_UNSUPPORTED_ABI),
+                false -> {
+                    let arg_index: u64 = input.scalar_param_count + input.param_ordinal;
+                    let arch_supported: bool = (input.architecture == FOREIGN_ARCH_X86_64 && arg_index < 6u64) || (input.architecture == FOREIGN_ARCH_AARCH64
+                        && arg_index < 8u64);
+                    match !arch_supported {
+                        true -> foreign_export_err(BIND_STATUS_FOREIGN_EXPORT_UNSUPPORTED_ABI),
+                        false -> {
+                            let view: u32 = foreign_wrapper_argument_view(input.architecture, arg_index);
+                            ForeignWrapperExportResult {
+                                status: BIND_STATUS_OK,
+                                export: ForeignExportSpec {
+                                    slot: input.boundary_slot,
+                                    place: input.actual_place,
+                                    ordinal: input.param_ordinal,
+                                    view_reg: view
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine verify_foreign_exports_loop(
+    observed: @[ObservedForeignPointer],
+    expected: @[ForeignExportSpec],
+    index: u64
+) -> u8
+    requires observed.length == expected.length
+    requires index <= expected.length
+    terminates by expected.length - index
+{
+    match index >= expected.length {
+        true -> BIND_STATUS_OK,
+        false -> {
+            let obs: ObservedForeignPointer = observed[index];
+            let exp: ForeignExportSpec = expected[index];
+            match obs.slot != exp.slot {
+                true -> BIND_STATUS_FOREIGN_EXPORT_SLOT,
+                false ->
+                    match obs.place != exp.place {
+                        true -> BIND_STATUS_FOREIGN_EXPORT_PLACE,
+                        false ->
+                            match obs.param_ordinal != exp.ordinal || obs.entry_view_reg != exp.view_reg {
+                                true -> BIND_STATUS_FOREIGN_EXPORT_REGISTER,
+                                false -> verify_foreign_exports_loop(observed, expected, index + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `Foreign::check_exports` (`retained/foreign.rs`, #18062).
+public machine verify_foreign_pointer_exports(
+    observed: @[ObservedForeignPointer],
+    expected: @[ForeignExportSpec]
+) -> u8 {
+    match observed.length != expected.length {
+        true -> BIND_STATUS_FOREIGN_EXPORT_COUNT,
+        false -> verify_foreign_exports_loop(observed, expected, 0u64)
+    }
+}
+
+// Mirrors `Update::threshold` (`image/index.rs`, #18035):
+// Increment checks `< (1 << bits) - 1`, Decrement checks `>= 1`. Fails closed to 0 on invalid bits.
+public machine masked_store_guard_threshold(
+    is_increment: bool,
+    mask_bits: u8
+) -> u8 {
+    match is_increment {
+        false -> 1u8,
+        true ->
+            match mask_bits == 0u8 || mask_bits >= 8u8 {
+                true -> 0u8,
+                false -> (1u8 << mask_bits) - 1u8
+            }
+    }
+}
+
+// Exact signed-displacement interval overlap check:
+// `[displacement, displacement + write_width_bytes)` overlaps `[field_offset, field_end)`
+// without signed/unsigned overflow (`stores.rs`, #18044).
+public machine displacement_interval_overlaps_field(
+    displacement: i64,
+    write_width_bytes: u64,
+    field_offset: u64,
+    field_end: u64
+) -> bool {
+    match write_width_bytes == 0u64 || field_offset >= field_end {
+        true -> false,
+        false ->
+            match displacement >= 0i64 {
+                true -> {
+                    let start_u64: u64 = displacement as u64;
+                    match start_u64 >= field_end {
+                        true -> false,
+                        false ->
+                            match start_u64 >= field_offset {
+                                true -> true,
+                                false -> write_width_bytes >(field_offset - start_u64)
+                            }
+                    }
+                },
+                false -> {
+                    // `displacement < 0`: compute `neg_mag = -displacement` in `u64` safely.
+                    // `i64::MIN = -9223372036854775808` has magnitude `9223372036854775808u64`.
+                    let neg_mag: u64 = match displacement == -9223372036854775808i64 {
+                        true -> 9223372036854775808u64,
+                        false -> (0i64 - displacement) as u64
+                    };
+                    match write_width_bytes <= neg_mag {
+                        true -> false,
+                        false -> (write_width_bytes - neg_mag) > field_offset
+                    }
+                }
+            }
+    }
+}
+
+data MaskedStoreScanState [copy] {
+    status: u8;
+    match_count: u64;
+    matched_index: u64;
+}
+
+machine scan_masked_array_direct_stores_loop(
+    writes: @[DirectMemoryWriteRow],
+    local_slot_count: u64,
+    field_offset: u64,
+    field_end: u64,
+    index: u64,
+    match_count: u64,
+    matched_index: u64
+) -> MaskedStoreScanState
+    requires index <= writes.length
+    terminates by writes.length - index
+{
+    match index >= writes.length {
+        true -> MaskedStoreScanState {
+                status: BIND_STATUS_OK,
+                match_count: match_count,
+                matched_index: matched_index
+            },
+        false -> {
+            let row: DirectMemoryWriteRow = writes[index];
+            let skip_row: bool = !row.reachable || !row.is_write_access || (row.is_local_rsp_spill && row.spill_slot_index < local_slot_count);
+            match skip_row {
+                true -> scan_masked_array_direct_stores_loop(writes, local_slot_count, field_offset, field_end, index + 1u64, match_count, matched_index),
+                false ->
+                    match row.write_width_bytes == 0u64 {
+                        true -> MaskedStoreScanState {
+                                status: BIND_STATUS_MASKED_STORE_UNKNOWN_WIDTH,
+                                match_count: match_count,
+                                matched_index: matched_index
+                            },
+                        false -> {
+                            let overlaps: bool = displacement_interval_overlaps_field(row.displacement, row.write_width_bytes, field_offset, field_end);
+                            match !overlaps {
+                                true ->
+                                    scan_masked_array_direct_stores_loop(
+                                        writes,
+                                        local_slot_count,
+                                        field_offset,
+                                        field_end,
+                                        index + 1u64,
+                                        match_count,
+                                        matched_index
+                                    ),
+                                false ->
+                                    match match_count >= 1u64 {
+                                        true ->
+                                            MaskedStoreScanState {
+                                                status: BIND_STATUS_MASKED_STORE_OVERLAPPING,
+                                                match_count: match_count,
+                                                matched_index: matched_index
+                                            },
+                                        false ->
+                                            scan_masked_array_direct_stores_loop(writes, local_slot_count, field_offset, field_end, index + 1u64, 1u64, index)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `Flow::guarded_store` direct-write extent check (`image/index/address/stores.rs`, #18044):
+// verifies that across all reachable non-spill writes, the sole write overlapping `[field_offset, field_end)`
+// is the expected indexed scale-8 store at `field_offset`.
+public machine check_masked_array_direct_stores(
+    writes: @[DirectMemoryWriteRow],
+    local_slot_count: u64,
+    field_offset: u64,
+    field_end: u64,
+    expected_store_position: u64
+) -> u8 {
+    match field_offset >= field_end || field_end > 9223372036854775807u64 {
+        true -> BIND_STATUS_MASKED_STORE_BAD_RANGE,
+        false -> {
+            let scan: MaskedStoreScanState = scan_masked_array_direct_stores_loop(writes, local_slot_count, field_offset, field_end, 0u64, 0u64, 0u64);
+            match scan.status != BIND_STATUS_OK {
+                true -> scan.status,
+                false ->
+                    match scan.match_count != 1u64 || scan.matched_index >= writes.length {
+                        true -> BIND_STATUS_MASKED_STORE_MISSING,
+                        false -> {
+                            let write: DirectMemoryWriteRow = writes[scan.matched_index];
+                            match write.position == expected_store_position && write.is_indexed_scale_8 && write.displacement == (field_offset as i64) {
+                                true -> BIND_STATUS_OK,
+                                false -> BIND_STATUS_MASKED_STORE_BAD_ADDRESS
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

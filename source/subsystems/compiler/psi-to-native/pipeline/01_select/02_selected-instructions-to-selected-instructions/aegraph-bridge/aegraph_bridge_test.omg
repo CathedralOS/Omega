@@ -7273,3 +7273,173 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
     );
     require_true(!bad_sense.discharged);
 }
+
+public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
+    _bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    // 1. Retained foreign pointer exports (#18062):
+    // X86_64 wrapper with 1 scalar param + structural ordinal 1 -> arg_index 2 -> X86Rdx (view 15).
+    let x86_res: |ba|::ForeignWrapperExportResult = |ba|::validate_foreign_wrapper_export(|ba|::ForeignWrapperExportInput {
+        architecture: |ba|::FOREIGN_ARCH_X86_64,
+        has_valid_parameter_order: true,
+        boundary_slot: 2u64,
+        actual_path_empty: true,
+        actual_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
+        formal_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
+        actual_place: 11u64,
+        param_place: 11u64,
+        param_position: 1u64,
+        param_ordinal: 1u64,
+        param_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
+        param_structural_type: 5u64,
+        formal_structural_type: 5u64,
+        formal_is_primitive_scalar: true,
+        scalar_param_count: 1u64,
+        all_scalars_single_register_int: true,
+        all_prior_structurals_borrowed_scalar: true,
+        descriptor_placement_matches: true
+    });
+    require_true(x86_res.status == |ba|::BIND_STATUS_OK && x86_res.export.view_reg == 15u32 && x86_res.export.slot == 2u64);
+
+    // Aarch64 wrapper with 2 scalar params + structural ordinal 1 -> arg_index 3 -> X3 (view 6).
+    let arm_res: |ba|::ForeignWrapperExportResult = |ba|::validate_foreign_wrapper_export(|ba|::ForeignWrapperExportInput {
+        architecture: |ba|::FOREIGN_ARCH_AARCH64,
+        has_valid_parameter_order: true,
+        boundary_slot: 3u64,
+        actual_path_empty: true,
+        actual_access: |ba|::FOREIGN_ACCESS_MUTABLE_BORROW,
+        formal_access: |ba|::FOREIGN_ACCESS_MUTABLE_BORROW,
+        actual_place: 22u64,
+        param_place: 22u64,
+        param_position: 1u64,
+        param_ordinal: 1u64,
+        param_access: |ba|::FOREIGN_ACCESS_MUTABLE_BORROW,
+        param_structural_type: 6u64,
+        formal_structural_type: 6u64,
+        formal_is_primitive_scalar: true,
+        scalar_param_count: 2u64,
+        all_scalars_single_register_int: true,
+        all_prior_structurals_borrowed_scalar: true,
+        descriptor_placement_matches: true
+    });
+    require_true(arm_res.status == |ba|::BIND_STATUS_OK && arm_res.export.view_reg == 6u32);
+
+    // Negative twin: projected borrow (non-empty path) or overflowed x86 register slot fails closed.
+    let proj_bad: |ba|::ForeignWrapperExportResult = |ba|::validate_foreign_wrapper_export(|ba|::ForeignWrapperExportInput {
+        architecture: |ba|::FOREIGN_ARCH_X86_64,
+        has_valid_parameter_order: true,
+        boundary_slot: 2u64,
+        actual_path_empty: false,
+        actual_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
+        formal_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
+        actual_place: 11u64,
+        param_place: 11u64,
+        param_position: 1u64,
+        param_ordinal: 1u64,
+        param_access: |ba|::FOREIGN_ACCESS_SHARED_BORROW,
+        param_structural_type: 5u64,
+        formal_structural_type: 5u64,
+        formal_is_primitive_scalar: true,
+        scalar_param_count: 1u64,
+        all_scalars_single_register_int: true,
+        all_prior_structurals_borrowed_scalar: true,
+        descriptor_placement_matches: true
+    });
+    require_true(proj_bad.status == |ba|::BIND_STATUS_FOREIGN_EXPORT_INVALID_BORROW);
+
+    let expected_exports: [|ba|::ForeignExportSpec; 2] = [x86_res.export, arm_res.export];
+    mutable observed_exports: [|ba|::ObservedForeignPointer; 2] = [
+        |ba|::ObservedForeignPointer {
+            slot: 2u64,
+            place: 11u64,
+            param_ordinal: 1u64,
+            entry_view_reg: 15u32
+        },
+        |ba|::ObservedForeignPointer {
+            slot: 3u64,
+            place: 22u64,
+            param_ordinal: 1u64,
+            entry_view_reg: 6u32
+        }
+    ];
+    require_true(|ba|::verify_foreign_pointer_exports(@observed_exports[..], @expected_exports[..]) == |ba|::BIND_STATUS_OK);
+    // Altered entry register view fails closed.
+    observed_exports[1u64].entry_view_reg = 4u32;
+    require_true(|ba|::verify_foreign_pointer_exports(@observed_exports[..], @expected_exports[..]) == |ba|::BIND_STATUS_FOREIGN_EXPORT_REGISTER);
+
+    // 2. Masked store guard threshold (#18035) and overlapping direct store check (#18044):
+    require_true(|ba|::masked_store_guard_threshold(true, 4u8) == 15u8);
+    require_true(|ba|::masked_store_guard_threshold(false, 4u8) == 1u8);
+    require_true(|ba|::masked_store_guard_threshold(true, 0u8) == 0u8);
+
+    // Field occupies [64, 192). Adjacent controls [56, 64) and [192, 200) do not overlap;
+    // boundary-crossing writes [60, 68) and [188, 196) and negative-start crossing [-4, 68) overlap.
+    require_true(!|ba|::displacement_interval_overlaps_field(56i64, 8u64, 64u64, 192u64));
+    require_true(!|ba|::displacement_interval_overlaps_field(192i64, 8u64, 64u64, 192u64));
+    require_true(|ba|::displacement_interval_overlaps_field(60i64, 8u64, 64u64, 192u64));
+    require_true(|ba|::displacement_interval_overlaps_field(188i64, 8u64, 64u64, 192u64));
+    require_true(|ba|::displacement_interval_overlaps_field(-4i64, 72u64, 64u64, 192u64));
+    require_true(!|ba|::displacement_interval_overlaps_field(-4i64, 68u64, 64u64, 192u64));
+
+    // Clean trace: local RSP spill inside local_slot_count + adjacent write + sole indexed store at offset 64.
+    mutable writes: [|ba|::DirectMemoryWriteRow; 4] = [
+        |ba|::DirectMemoryWriteRow {
+            position: 10u64,
+            reachable: true,
+            is_local_rsp_spill: true,
+            spill_slot_index: 2u64,
+            is_write_access: true,
+            displacement: 64i64,
+            write_width_bytes: 8u64,
+            is_indexed_scale_8: false
+        },
+        |ba|::DirectMemoryWriteRow {
+            position: 11u64,
+            reachable: true,
+            is_local_rsp_spill: false,
+            spill_slot_index: 0u64,
+            is_write_access: true,
+            displacement: 56i64,
+            write_width_bytes: 8u64,
+            is_indexed_scale_8: false
+        },
+        |ba|::DirectMemoryWriteRow {
+            position: 12u64,
+            reachable: true,
+            is_local_rsp_spill: false,
+            spill_slot_index: 0u64,
+            is_write_access: true,
+            displacement: 64i64,
+            write_width_bytes: 8u64,
+            is_indexed_scale_8: true
+        },
+        |ba|::DirectMemoryWriteRow {
+            position: 13u64,
+            reachable: true,
+            is_local_rsp_spill: false,
+            spill_slot_index: 0u64,
+            is_write_access: true,
+            displacement: 192i64,
+            write_width_bytes: 8u64,
+            is_indexed_scale_8: false
+        }
+    ];
+    require_true(|ba|::check_masked_array_direct_stores(@writes[..], 4u64, 64u64, 192u64, 12u64) == |ba|::BIND_STATUS_OK);
+
+    // Negative twin 1: adjacent write redirected to cross into [64, 192) -> overlapping rejection.
+    writes[1u64].displacement = 60i64;
+    require_true(|ba|::check_masked_array_direct_stores(@writes[..], 4u64, 64u64, 192u64, 12u64) == |ba|::BIND_STATUS_MASKED_STORE_OVERLAPPING);
+
+    // Negative twin 2: unknown write width (0) fails closed.
+    writes[1u64].displacement = 56i64;
+    writes[3u64].write_width_bytes = 0u64;
+    require_true(|ba|::check_masked_array_direct_stores(@writes[..], 4u64, 64u64, 192u64, 12u64) == |ba|::BIND_STATUS_MASKED_STORE_UNKNOWN_WIDTH);
+
+    // Negative twin 3: out-of-frame RSP write (spill_slot_index >= local_slot_count) is not exempt.
+    writes[3u64].write_width_bytes = 8u64;
+    writes[0u64].spill_slot_index = 4u64;
+    require_true(|ba|::check_masked_array_direct_stores(@writes[..], 4u64, 64u64, 192u64, 12u64) == |ba|::BIND_STATUS_MASKED_STORE_OVERLAPPING);
+}
