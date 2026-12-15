@@ -146,6 +146,7 @@ public data ResolvedSyntaxSideTable {
     symbol_parent: [u32; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
     module_is_foundation: [bool; MAX_SYMBOLS];
+    module_in_build_scope: [bool; MAX_SYMBOLS];
     first_fixed_core: u32;
     symbol_is_public: [bool; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
@@ -531,11 +532,14 @@ public machine lexical_candidate(
                                 // and sibling machines, but never enclosing runtime bindings.
                                 let kind: u8 = resolved.symbol_kind[scope_index];
                                 let inherit_runtime: bool = allow_runtime && kind != KIND_MACHINE && kind != KIND_STATE;
-                                // An imported file inherits builtins, never its importer's declarations.
+                                // Named prelude modules and Build imports see the
+                                // shared declarations indexed after the entry file.
+                                // Product imports still inherit only builtins.
                                 transition kind == KIND_MODULE && resolved.has_file_selection {
                                     true -> {
                                         let seed: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name_id, namespace_mask);
-                                        let shared: bool = resolved.symbol_name[scope_index] != 0 && seed > resolved.entry_end && seed <= resolved.shared_end;
+                                        let prelude: bool = resolved.symbol_name[scope_index] != 0 || resolved.module_in_build_scope[scope_index];
+                                        let shared: bool = prelude && seed > resolved.entry_end && seed <= resolved.shared_end;
                                         transition seed > 0 && (seed as u64) <= MAX_SYMBOLS && (shared || resolved.symbol_decl_index[(seed - 1) as u64] == NO_ROOT_DECLARATION) {
                                             true -> seed,
                                             false -> SYMBOL_NONE
@@ -678,6 +682,7 @@ public machine insert_symbol_raw(
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
             resolved.module_is_foundation[slot] = false;
+            resolved.module_in_build_scope[slot] = false;
             resolved.symbol_decl_index[slot] = decl_index;
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.machine_attached_data[slot] = SYMBOL_NONE;

@@ -3,6 +3,7 @@
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/foundation_import.omg as foundation;
 use source-syntax/parse_source_batch.omg as batch;
 use {symbol_resolved_trees_source_inputs}/source_inputs.omg as file_inputs;
@@ -504,6 +505,9 @@ public machine resolve_imported_with_entry(
                 bindings[index] = ResolvedPage { module_scope: owner, .. };
                 match owner > |rside|::ROOT_SYMBOL && (owner as u64) <= |rside|::MAX_SYMBOLS {
                     true -> {
+                        // assembly/toolchain.rs::append_build_prelude selects by
+                        // dependency scope, including files reached through imports.
+                        resolved.module_in_build_scope[(owner - 1) as u64] = pages[index].file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
                         resolved.module_is_foundation[(owner - 1) as u64] = |foundation|::is_foundation(bytes, pages[index].file);
                     },
                     false -> {}
