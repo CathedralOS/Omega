@@ -838,6 +838,34 @@ public machine int_divrem(
     }
 }
 
+machine wrapping_shift_count(
+    count: ScalarVal,
+    width: u64
+) -> u64
+    requires width > 0u64
+{
+    // A power-of-two width divides the limb radix, so neither the high
+    // limb nor sign extension can change the remainder.
+    transition count.hi == 0u64 || (width & (width - 1u64)) == 0u64 {
+        true -> count.lo % width,
+        false -> {
+            let negative: bool = is_negative_val(count);
+            let magnitude: U128Pair = match negative {
+                true -> u128_neg(count.lo, count.hi),
+                false -> U128Pair { lo: count.lo, hi: count.hi }
+            };
+            let remainder: u64 = match magnitude.hi == 0u64 {
+                true -> magnitude.lo % width,
+                false -> u128_divmod_loop(magnitude.lo, magnitude.hi, width, 0u64, 0u64, 0u64, 0u64, 0u64, 128u16).r_lo
+            };
+            match negative && remainder != 0u64 {
+                true -> wsub64(width, remainder),
+                false -> remainder
+            }
+        }
+    }
+}
+
 public machine int_shift(
     val: ScalarVal,
     count: ScalarVal,
@@ -853,7 +881,7 @@ public machine int_shift(
         true -> ArithResult { status: ARITH_TRAP, val: zero_val() },
         false -> {
             let eff64: u64 = match wrapping_mode {
-                true -> count.lo % ew64,
+                true -> wrapping_shift_count(count, ew64),
                 false -> count.lo
             };
             let eff_shift: u16 = eff64 as u16;

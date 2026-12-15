@@ -48,3 +48,23 @@ public machine test_exact_left_shift_checks_the_result()
     require_ok(|vals|::int_shift(below, one, signed, 8, false, false).status == |vals|::ARITH_TRAP);
     require_ok(|vals|::int_shift(above, one, signed, 8, false, false).status == |vals|::ARITH_TRAP);
 }
+
+public machine test_wrapping_shifts_reduce_the_entire_count()
+    satisfies ValueTests::run
+    crashes? Trap
+{
+    let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
+    let signed: u8 = |places|::INT_WIRE_SIGNED;
+    let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 7, 1, 0);
+    let neg: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 245, 0);
+    let multiple: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 249, 0);
+    let wide: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128, 0, 1);
+    // -11, -7 and 2^64 have Euclidean remainders 3, 0 and 2 modulo 7.
+    let left: |vals|::ArithResult = |vals|::int_shift(one, neg, unsigned, 7, false, true);
+    require_ok(left.status == |vals|::ARITH_OK && left.val.lo == 8);
+    require_ok(|vals|::int_shift(one, multiple, unsigned, 7, true, true).val.lo == 1);
+    let right: |vals|::ArithResult = |vals|::int_shift(left.val, wide, unsigned, 7, true, true);
+    require_ok(right.status == |vals|::ARITH_OK && right.val.lo == 2);
+    require_ok(|vals|::int_shift(one, neg, unsigned, 7, false, false).status == |vals|::ARITH_TRAP);
+    require_ok(|vals|::int_shift(one, wide, unsigned, 7, true, false).status == |vals|::ARITH_TRAP);
+}
