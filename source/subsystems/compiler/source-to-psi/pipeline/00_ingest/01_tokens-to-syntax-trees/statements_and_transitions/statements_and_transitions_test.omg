@@ -654,17 +654,24 @@ public machine test_dispatch_preserves_the_enclosing_delimiter()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
     let cursor: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
-    let limit: u64 = tables.statements.statements.length;
+    let limit: u64 = tables.statements.targets.length;
     tables.statements.target_count = limit as u32;
     assert_true(|sequence|::parse_statements(source, @stream, cursor, 9u32, false, @mutable tables) in |sequence|::Result::Incomplete);
     assert_true(tables.statements.dispatches.used.arms == 0 && tables.statements.count == 0);
     tables.statements.target_count = (limit - 1) as u32;
+    let dispatch_limit: u64 = tables.statements.dispatches.items.length;
+    tables.statements.dispatches.used.count = dispatch_limit as u32;
+    assert_true(|sequence|::parse_statements(source, @stream, cursor, 9u32, false, @mutable tables) in |sequence|::Result::Incomplete);
+    assert_true((tables.statements.target_count as u64) == limit - 1 && tables.statements.dispatches.used.arms == 0);
+    assert_true((tables.statements.dispatches.used.count as u64) == dispatch_limit && tables.statements.count == 0);
+    tables.statements.dispatches.used.count = (dispatch_limit - 1) as u32;
     match |sequence|::parse_statements(source, @stream, cursor, 9u32, false, @mutable tables) {
         |sequence|::Result::Parsed { handles, rest } -> {
             assert_true(handles.count == 1 && rest.pos == 8 && tables.statements.dispatches.used.arms == 1);
             assert_true((tables.statements.target_count as u64) == limit);
             assert_true(tables.statements.targets[limit - 1] in |control_flow|::TransitionTargetNode::Terminal);
-            assert_true(tables.statements.dispatches.items[0].source_span.span.end == 18);
+            assert_true((tables.statements.dispatches.used.count as u64) == dispatch_limit);
+            assert_true(tables.statements.dispatches.items[dispatch_limit - 1].source_span.span.end == 18);
         },
         _ -> {
             crash Trap;

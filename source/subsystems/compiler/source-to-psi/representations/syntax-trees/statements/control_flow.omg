@@ -86,15 +86,17 @@ public data TableOutcomeProofSelector [copy] {
 
 // Dispatches from every machine share these pages. Count rows separately
 // since one arm can use several patterns, and a tail can use a target alone.
-public const DISPATCH_CAPACITY: u64 = 256u64;
+// The saved Psi driver has 279 dispatches across its machine bodies.
+public const DISPATCH_CAPACITY: u64 = 320u64;
+public const TRANSITION_TARGET_CAPACITY: u64 = 1024u64;
 
 public data DispatchPage {
     items: [TableDispatch; DISPATCH_CAPACITY];
     subjects: [|rel|::PageHandle; |values|::SUBJECT_CAPTURE_CAPACITY];
     // Each arm needs a target. A tuple can spend several pattern slots
     // on one arm, so its pattern budget is checked independently.
-    arms: [DispatchArm; STATEMENT_CAPACITY];
-    patterns: [DispatchPattern; STATEMENT_CAPACITY];
+    arms: [DispatchArm; TRANSITION_TARGET_CAPACITY];
+    patterns: [DispatchPattern; TRANSITION_TARGET_CAPACITY];
     outcome_proof_selectors: [TableOutcomeProofSelector; DISPATCH_CAPACITY];
     used: DispatchCheckpoint;
 }
@@ -149,9 +151,10 @@ public data StatementNode [copy] {
     case Expression(expression: |rel|::PageHandle);
 }
 
-// One file can contain hundreds of calls spread across many bodies.
-// Handle pages and the statement rows they address share the file limit.
-public const STATEMENT_CAPACITY: u64 = 1024u64;
+// The integer order proofs use over 1,400 statements but fewer than
+// 300 targets. Size statement rows and both handle pages independently
+// of the dispatch arms, patterns and targets.
+public const STATEMENT_CAPACITY: u64 = 1536u64;
 
 public data StatementTable {
     assembly: |assembly|::Page;
@@ -164,7 +167,7 @@ public data StatementTable {
     dispatches: DispatchPage;
     statements: [StatementNode; STATEMENT_CAPACITY];
     // Standalone transitions and dispatch arms both allocate targets.
-    targets: [TransitionTargetNode; STATEMENT_CAPACITY];
+    targets: [TransitionTargetNode; TRANSITION_TARGET_CAPACITY];
     count: u32;
     target_count: u32;
     selectors: [TableProofOutputSelector; 128];
