@@ -391,10 +391,24 @@ public machine test_equality_owns_type_operands()
         },
         _ -> check(false)
     };
+}
+
+public machine test_grouped_and_qualified_type_operands()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f<T>() requires (Box<u8>) != T {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::TypeExpression);
     check(|syntax|::parse_text("machine f<T>() requires T == |foo|::Box<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f<T>() requires T == [u8; 4] {}", @mutable file) in |syntax|::ParseResult::Complete);
+}
+
+public machine test_type_operands_do_not_consume_comparisons()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f<T>() requires T == call<u8>() {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f<T>() requires T == f(Box<u8>) {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f<T>() requires x < y > z {}", @mutable file) in |syntax|::ParseResult::Parse);

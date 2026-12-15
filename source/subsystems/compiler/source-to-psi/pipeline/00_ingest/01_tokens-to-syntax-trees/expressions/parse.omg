@@ -1616,7 +1616,11 @@ machine primary_name_value(
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, rest);
     let candidate: bool = match code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS {
-        true -> (|input|::after_static_argument_list(stream, rest) in |input|::StaticArgumentEnd::Closed),
+        true ->
+            match |input|::after_static_argument_list(stream, rest) {
+                |input|::StaticArgumentEnd::Closed { rest as after,.. } -> accepts_type_operand(source, stream, stack, depth, after),
+                _ -> false
+            },
         false -> code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in")
     };
     transition candidate && !(stack.goal in Goal::ConstInteger) {
