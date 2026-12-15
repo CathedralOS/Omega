@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/build_ops.omg as ops;
 // Stage 03 call-result resolution and Build selection protocol dispatch over flat
 // zero-allocation tables.
 // Mirrors:
@@ -243,30 +244,13 @@ public machine probe_computed_receiver_chain(
 
 // --- Build selection protocol planning (`build_selections.rs`) ---
 
-public const REQ_SERVICE_DESCRIBE: u8 = 0u8;
-public const REQ_SERVICE_ENABLE_UNSAFE: u8 = 1u8;
-public const REQ_PROVIDER_READINESS: u8 = 2u8;
-public const REQ_EXCLUSION: u8 = 3u8;
-public const REQ_ENTRY_PATH: u8 = 4u8;
-public const REQ_ENTRY_DESC: u8 = 5u8;
-public const REQ_DECL_PROVIDER: u8 = 6u8;
-public const REQ_DECL_SERVICE_DESC: u8 = 7u8;
-public const REQ_DECL_BIND_NATIVE: u8 = 8u8;
-public const REQ_DECL_TEST_GROUP: u8 = 9u8;
-public const REQ_DECL_DESCRIBE_FIELD: u8 = 10u8;
+public data BuildSelectionRequest [copy] {
+    case Entry(description: bool);
+    case Exclusion;
+    case Product(operation: u8);
+}
 
-public const PROTO_INVALID: u8 = 0u8;
-public const PROTO_DESCRIBE_SERVICE: u8 = 1u8;
-public const PROTO_ENABLE_UNSAFE: u8 = 2u8;
-public const PROTO_AWAIT_PROVIDER: u8 = 3u8;
-public const PROTO_EXCLUDE: u8 = 4u8;
-public const PROTO_BIND: u8 = 5u8;
-public const PROTO_BIND_DESCRIPTION: u8 = 6u8;
-public const PROTO_SELECT: u8 = 7u8;
-public const PROTO_SELECT_PROVIDER_OPTION: u8 = 8u8;
-public const PROTO_BIND_NATIVE: u8 = 9u8;
-public const PROTO_REGISTER_TEST_GROUP: u8 = 10u8;
-public const PROTO_DESCRIBE_FIELD: u8 = 11u8;
+public const PROTO_INVALID: u8 = 255u8;
 
 public const HELPER_NONE: u8 = 0u8;
 public const HELPER_RECEIVER: u8 = 1u8;
@@ -284,137 +268,64 @@ public data BuildSelectionPlan [copy] {
     helper1_kind: u8;
 }
 
-// Plans Build selection protocol operation, preparation phase, and inline 0..2
-// value helper wraps without heap Vec allocations (mirrors `build_selections::lower`).
+// Mirror build_selections::lower. Only ordinary arguments participate in
+// dispatch. Product paths supply declaration identities, never runtime values.
 public machine plan_build_selection_protocol(
-    req_kind: u8,
+    request: BuildSelectionRequest,
     arg_count: u64
 ) -> BuildSelectionPlan {
-    let op: u8 = match req_kind {
-        0u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_DESCRIBE_SERVICE,
+    let op: u8 = match request {
+        BuildSelectionRequest::Entry { description } ->
+            match {
+                description && arg_count == 2 -> |ops|::SEL_PROTO_BIND_DESCRIPTION,
+                !description && arg_count == 1 -> |ops|::SEL_PROTO_BIND,
                 _ -> PROTO_INVALID
             },
-        1u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_ENABLE_UNSAFE,
+        BuildSelectionRequest::Exclusion ->
+            match arg_count == 2 {
+                true -> |ops|::SEL_PROTO_EXCLUDE,
+                false -> PROTO_INVALID
+            },
+        BuildSelectionRequest::Product { operation } -> {
+            let recording: |ops|::ProductRecordingOperation = |ops|::build_op_product_recording_operation(operation);
+            match {
+                operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION && arg_count == 1 -> |ops|::SEL_PROTO_DESCRIBE_SERVICE,
+                operation == |ops|::BUILD_OP_ENABLE_UNSAFE && arg_count == 1 -> |ops|::SEL_PROTO_ENABLE_UNSAFE,
+                operation == |ops|::BUILD_OP_PROVIDER_READINESS && arg_count == 1 -> |ops|::SEL_PROTO_AWAIT_PROVIDER,
+                operation == |ops|::BUILD_OP_PROVIDER_SELECTION && arg_count == 1 -> |ops|::SEL_PROTO_SELECT,
+                operation == |ops|::BUILD_OP_PROVIDER_SELECTION && arg_count == 2 -> |ops|::SEL_PROTO_SELECT_PROVIDER_OPTION,
+                recording.found && arg_count == recording.ordinary_operand_count -> recording.protocol_op,
                 _ -> PROTO_INVALID
-            },
-        2u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_AWAIT_PROVIDER,
-                _ -> PROTO_INVALID
-            },
-        3u8 ->
-            match arg_count == 2u64 {
-                true -> PROTO_EXCLUDE,
-                _ -> PROTO_INVALID
-            },
-        4u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_BIND,
-                _ -> PROTO_INVALID
-            },
-        5u8 ->
-            match arg_count == 2u64 {
-                true -> PROTO_BIND_DESCRIPTION,
-                _ -> PROTO_INVALID
-            },
-        6u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_SELECT,
-                _ ->
-                    match arg_count == 2u64 {
-                        true -> PROTO_SELECT_PROVIDER_OPTION,
-                        _ -> PROTO_INVALID
-                    }
-            },
-        7u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_DESCRIBE_SERVICE,
-                _ -> PROTO_INVALID
-            },
-        8u8 ->
-            match arg_count == 3u64 {
-                true -> PROTO_BIND_NATIVE,
-                _ -> PROTO_INVALID
-            },
-        9u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_REGISTER_TEST_GROUP,
-                _ -> PROTO_INVALID
-            },
-        10u8 ->
-            match arg_count == 1u64 {
-                true -> PROTO_DESCRIBE_FIELD,
-                _ -> PROTO_INVALID
-            },
-        _ -> PROTO_INVALID
-    };
-    match op == PROTO_INVALID {
-        true ->
-            BuildSelectionPlan {
-                protocol_op: PROTO_INVALID,
-                needs_preparation: false,
-                uses_tests_facet: false,
-                helper_count: 0u8,
-                helper0_pos: 0u8,
-                helper0_kind: HELPER_NONE,
-                helper1_pos: 0u8,
-                helper1_kind: HELPER_NONE
-            },
-        _ -> {
-            let uses_tests: bool = req_kind == REQ_DECL_TEST_GROUP;
-            let describes: bool = op == PROTO_DESCRIBE_FIELD;
-            let needs_receiver_helper: bool = !uses_tests && !describes;
-            let second_kind: u8 = match req_kind == REQ_EXCLUSION {
-                true -> HELPER_EXCLUSION,
-                _ ->
-                    match op == PROTO_BIND_NATIVE {
-                        true -> HELPER_TARGET,
-                        _ -> HELPER_NONE
-                    }
-            };
-            match needs_receiver_helper {
-                true ->
-                    match second_kind != HELPER_NONE {
-                        true ->
-                            BuildSelectionPlan {
-                                protocol_op: op,
-                                needs_preparation: !describes,
-                                uses_tests_facet: uses_tests,
-                                helper_count: 2u8,
-                                helper0_pos: 0u8,
-                                helper0_kind: HELPER_RECEIVER,
-                                helper1_pos: 1u8,
-                                helper1_kind: second_kind
-                            },
-                        _ ->
-                            BuildSelectionPlan {
-                                protocol_op: op,
-                                needs_preparation: !describes,
-                                uses_tests_facet: uses_tests,
-                                helper_count: 1u8,
-                                helper0_pos: 0u8,
-                                helper0_kind: HELPER_RECEIVER,
-                                helper1_pos: 0u8,
-                                helper1_kind: HELPER_NONE
-                            }
-                    },
-                _ ->
-                    BuildSelectionPlan {
-                        protocol_op: op,
-                        needs_preparation: !describes,
-                        uses_tests_facet: uses_tests,
-                        helper_count: 0u8,
-                        helper0_pos: 0u8,
-                        helper0_kind: HELPER_NONE,
-                        helper1_pos: 0u8,
-                        helper1_kind: HELPER_NONE
-                    }
             }
         }
+    };
+    let tests: bool = op == |ops|::SEL_PROTO_REGISTER_TEST_GROUP;
+    let describes: bool = op == |ops|::SEL_PROTO_DESCRIBE_PARAMETER || op == |ops|::SEL_PROTO_DESCRIBE_FIELD || op == |ops|::SEL_PROTO_DESCRIBE_CASE;
+    let receiver: bool = op != PROTO_INVALID && !tests && !describes;
+    let second: u8 = match {
+        op == |ops|::SEL_PROTO_EXCLUDE -> HELPER_EXCLUSION,
+        op == |ops|::SEL_PROTO_BIND_NATIVE || op == |ops|::SEL_PROTO_EXPORT_NATIVE || op == |ops|::SEL_PROTO_SELECT_PROVIDER -> HELPER_TARGET,
+        _ -> HELPER_NONE
+    };
+    BuildSelectionPlan {
+        protocol_op: op,
+        needs_preparation: op != PROTO_INVALID && !describes,
+        uses_tests_facet: tests,
+        helper_count: match {
+            second != HELPER_NONE -> 2,
+            receiver -> 1,
+            _ -> 0
+        },
+        helper0_pos: 0,
+        helper0_kind: match receiver {
+            true -> HELPER_RECEIVER,
+            false -> HELPER_NONE
+        },
+        helper1_pos: match second == HELPER_NONE {
+            true -> 0,
+            false -> 1
+        },
+        helper1_kind: second
     }
 }
 

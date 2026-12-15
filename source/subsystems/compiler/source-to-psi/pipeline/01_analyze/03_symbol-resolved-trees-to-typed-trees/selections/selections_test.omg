@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/build_ops.omg as ops;
 use call_results_and_build_selections.omg as crb;
 use casts_and_domain_selections.omg as cds;
 use equality_lowering_and_folding.omg as elf;
@@ -86,18 +87,35 @@ public machine test_call_results_peel_receiver_probe_and_build_selections()
     require_true(!p_name.rooted_at_call);
 
     // 4. Build selection protocol & inline value-helper planning.
-    let b_nat: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_DECL_BIND_NATIVE, 3u64);
-    require_true(b_nat.protocol_op == |crb|::PROTO_BIND_NATIVE && b_nat.needs_preparation && b_nat.helper_count == 2u8);
+    let b_nat: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
+        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_NATIVE_BINDING },
+        3u64
+    );
+    require_true(b_nat.protocol_op == |ops|::SEL_PROTO_BIND_NATIVE && b_nat.needs_preparation && b_nat.helper_count == 2u8);
     require_true(b_nat.helper0_pos == 0u8 && b_nat.helper0_kind == |crb|::HELPER_RECEIVER);
     require_true(b_nat.helper1_pos == 1u8 && b_nat.helper1_kind == |crb|::HELPER_TARGET);
 
-    let b_test: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_DECL_TEST_GROUP, 1u64);
-    require_true(b_test.protocol_op == |crb|::PROTO_REGISTER_TEST_GROUP && b_test.uses_tests_facet && b_test.helper_count == 0u8);
+    let b_test: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
+        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_TEST_GROUP_REGISTRATION },
+        1u64
+    );
+    require_true(b_test.protocol_op == |ops|::SEL_PROTO_REGISTER_TEST_GROUP && b_test.uses_tests_facet && b_test.helper_count == 0u8);
 
-    let b_desc: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_DECL_DESCRIBE_FIELD, 1u64);
-    require_true(b_desc.protocol_op == |crb|::PROTO_DESCRIBE_FIELD && !b_desc.needs_preparation && b_desc.helper_count == 0u8);
+    let b_desc: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
+        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_FIELD_DESCRIPTION },
+        1u64
+    );
+    require_true(b_desc.protocol_op == |crb|::PROTO_INVALID);
+    let field: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(
+        |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_FIELD_DESCRIPTION },
+        0
+    );
+    require_true(field.protocol_op == |ops|::SEL_PROTO_DESCRIBE_FIELD && !field.needs_preparation && field.helper_count == 0);
+    let provider: |crb|::BuildSelectionRequest = |crb|::BuildSelectionRequest::Product { operation: |ops|::BUILD_OP_PROVIDER_SELECTION };
+    let target: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(provider, 3);
+    require_true(target.protocol_op == |ops|::SEL_PROTO_SELECT_PROVIDER && target.helper_count == 2 && target.helper1_kind == |crb|::HELPER_TARGET);
 
-    let b_bad: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::REQ_EXCLUSION, 1u64);
+    let b_bad: |crb|::BuildSelectionPlan = |crb|::plan_build_selection_protocol(|crb|::BuildSelectionRequest::Exclusion, 1u64);
     require_true(b_bad.protocol_op == |crb|::PROTO_INVALID);
 }
 

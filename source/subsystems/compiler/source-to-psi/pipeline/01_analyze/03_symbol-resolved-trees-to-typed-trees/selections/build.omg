@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use selections_test.omg as stest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage03_selections" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = builder.tests.group::<|stest|::Stage03SelectionsTests::run>();
 }

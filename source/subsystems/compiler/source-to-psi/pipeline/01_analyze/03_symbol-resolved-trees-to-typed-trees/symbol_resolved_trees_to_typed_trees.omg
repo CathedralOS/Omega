@@ -257,8 +257,6 @@ machine verify_group_call_and_item_subpackages(
         false,
         @empty_visiting[..],
         @empty_fields[..],
-        0u8,
-        0u64,
         0u64,
         0u64,
         typed

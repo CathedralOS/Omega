@@ -28,7 +28,6 @@ use {stage03_constructor_applications}/package_construction_and_cohort.omg as pk
 use {stage03_declarations_and_progress}/cohort_dispatch_and_const_lookup.omg as decl_cohort;
 use {stage03_declarations_and_progress}/progress_and_ranking.omg as decl_prog;
 use {stage03_declarations_and_progress}/traits_providers_and_escapes.omg as decl_trait;
-use {stage03_selections}/call_results_and_build_selections.omg as sel_build;
 use {stage03_selections}/equality_preparation.omg as sel_eq;
 use {stage03_selections}/operator_calls.omg as sel_op;
 use {stage03_items_and_atomics}/atomic_calls.omg as atomics;
@@ -451,7 +450,7 @@ public machine join_const_types_canonical(
 }
 
 // Validates operator selection ambiguity, core binary meaning, synthesized equality
-// fields, and build selection protocol via `stage03_selections`.
+// fields via `stage03_selections`.
 public machine validate_operator_and_equality_selection(
     operator_counts: |sel_op|::OperatorSelectionCounts,
     check_operator: bool,
@@ -462,19 +461,12 @@ public machine validate_operator_and_equality_selection(
     is_evidence: bool,
     visiting_identities: @[u64],
     synthesized_fields: @[|sel_eq|::SynthesizedFieldRow],
-    build_req_kind: u8,
-    build_arg_count: u64,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
     requires synthesized_fields.length <= 1048576u64
 {
-    let build_plan: |sel_build|::BuildSelectionPlan = |sel_build|::plan_build_selection_protocol(build_req_kind, build_arg_count);
-    match build_plan.needs_preparation {
-        true -> {},
-        false -> {}
-    };
     let core_meaning: u32 = |sel_op|::classify_core_binary_meaning(core_binary_input);
 
     let operator_ok: bool = match check_operator {
