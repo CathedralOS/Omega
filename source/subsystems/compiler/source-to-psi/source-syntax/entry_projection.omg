@@ -11,7 +11,7 @@ use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as rel;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
-use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
+use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 use {typed_trees_region_scopes_and_projection}/service_projection_correspondence.omg as scopes;
 
