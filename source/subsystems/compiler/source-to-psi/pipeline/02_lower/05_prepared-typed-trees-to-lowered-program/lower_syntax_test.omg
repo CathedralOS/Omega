@@ -322,13 +322,13 @@ public machine test_lower_match_to_multiblock_cfg_and_refuse_unsupported()
         }
     };
 
-    // Negative twin: 3-arm match fails closed with LOWER_REFUSAL_UNSUPPORTED_EXPR.
+    // The span claims three arms but only two have been published.
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Match {
         value: |exprs|::TableMatchExpression { subjects: make_span(0u64, 1u64), arms: make_span(0u64, 3u64) }
     };
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine(source, @tables, @resolved, @typed, @prepared, @params, @clauses, sel_decl, sel_sym, @mutable program);
-    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
 
 machine set_sym_type(

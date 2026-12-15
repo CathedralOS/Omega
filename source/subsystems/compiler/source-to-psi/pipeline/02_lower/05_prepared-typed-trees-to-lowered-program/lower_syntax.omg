@@ -1,3 +1,4 @@
+use match_rows.omg as rows;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 // Stage 05 translation cliff: lowers frozen `SyntaxTreeTables` + Stage 02/03/04
 // additive side-tables into flat SSA/CFG `LoweredProgram` IR.
@@ -51,6 +52,7 @@ const WORK_MEMBERSHIP: u8 = 13u8;
 const WORK_DOMAIN_FOLD: u8 = 14u8;
 const WORK_DOMAIN_RETURN: u8 = 15u8;
 const WORK_INDEX_RETURN: u8 = 16u8;
+const WORK_MATCH_ROW: u8 = 17u8;
 
 data LowerWorkItem [copy] {
     kind: u8;
@@ -275,32 +277,6 @@ machine resolve_member_field_offset(
     }
 }
 
-machine extract_boolean_pattern(
-    tables: @|trees|::SyntaxTreeTables,
-    pattern_expr: |rel|::PageHandle
-) -> u8 {
-    transition pattern_expr.arena_index == 0u32 {
-        true -> 0u8,
-        false -> {
-            let expr_slot: u64 = (pattern_expr.arena_index - 1u32) as u64;
-            transition expr_slot < tables.expressions.nodes.length {
-                false -> 0u8,
-                true -> {
-                    let pattern_node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
-                    match pattern_node {
-                        |exprs|::ExpressionNode::Boolean { value } ->
-                            match value {
-                                true -> 2u8,
-                                false -> 1u8
-                            },
-                        _ -> 0u8
-                    }
-                }
-            }
-        }
-    }
-}
-
 // A terminal boolean dispatch captures one subject. Its arms exit the
 // machine directly, unlike a match expression whose values join.
 data BooleanExit [copy] {
@@ -326,7 +302,7 @@ machine dispatch_exit(
             let selector: u8 = match tables.statements.dispatches.patterns[p - 1].pattern {
                 |exprs|::MatchPattern::Value { value } ->
                     match value.generation == generation && value.arena_index as u64 <= tables.expressions.count {
-                        true -> extract_boolean_pattern(tables, value),
+                        true -> |rows|::boolean_pattern(@tables.expressions, value),
                         false -> 0u8
                     },
                 _ -> 0u8
@@ -410,145 +386,6 @@ machine expand_boolean_dispatch(
         push_work_ext(stack, WORK_RETURN_EXPR, target, |rel|::PageHandle { .. }, 0, 0, program);
         push_work(stack, WORK_EXPR_EXPAND, target, 0, program);
         push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, block, 0, program);
-    }
-}
-
-machine resolve_boolean_match_arms(
-    tables: @|trees|::SyntaxTreeTables,
-    arms_span: |rel|::PageHandleSpan
-) -> |s5_cond|::DecisionArmsResult {
-    let invalid_result: |s5_cond|::DecisionArmsResult = |s5_cond|::DecisionArmsResult { valid: false, selected_expr: 0u64, remaining_expr: 0u64 };
-    transition arms_span.count == 0u32 || arms_span.count > 4u32 || arms_span.start.arena_index == 0u32 {
-        true -> invalid_result,
-        false -> {
-            let arm_base: u64 = (arms_span.start.arena_index - 1u32) as u64;
-            let arm_total: u64 = arms_span.count as u64;
-            transition arm_base <= tables.expressions.arms.length && arm_total <= tables.expressions.arms.length - arm_base {
-                false -> invalid_result,
-                true -> {
-                    mutable arm_specs: [|s5_cond|::MatchArmSpec; 4] = [
-                        |s5_cond|::MatchArmSpec { selector_kind: 0u64, selector_bool: false, expr_id: 0u64 },
-                        |s5_cond|::MatchArmSpec { selector_kind: 0u64, selector_bool: false, expr_id: 0u64 },
-                        |s5_cond|::MatchArmSpec { selector_kind: 0u64, selector_bool: false, expr_id: 0u64 },
-                        |s5_cond|::MatchArmSpec { selector_kind: 0u64, selector_bool: false, expr_id: 0u64 }
-                    ];
-                    mutable spec_count: u64 = 0u64;
-                    mutable has_default: bool = false;
-                    mutable default_expr: u64 = 0u64;
-                    mutable parse_ok: bool = true;
-                    collect_arm_specs(
-                        tables,
-                        arm_base,
-                        0u64,
-                        arm_total,
-                        @mutable arm_specs,
-                        @mutable spec_count,
-                        @mutable has_default,
-                        @mutable default_expr,
-                        @mutable parse_ok
-                    );
-                    match parse_ok {
-                        false -> invalid_result,
-                        true -> |s5_cond|::decision_arms(@arm_specs, spec_count, has_default, default_expr, true)
-                    }
-                }
-            }
-        }
-    }
-
-    machine collect_arm_specs(
-        tables: @|trees|::SyntaxTreeTables,
-        arm_base: u64,
-        arm_offset: u64,
-        arm_total: u64,
-        arm_specs: @mutable [|s5_cond|::MatchArmSpec; 4],
-        spec_count: @mutable u64,
-        has_default: @mutable bool,
-        default_expr: @mutable u64,
-        parse_ok: @mutable bool
-    )
-        requires arm_offset <= arm_total && arm_base <= tables.expressions.arms.length && arm_total <= tables.expressions.arms.length - arm_base
-        terminates by arm_total - arm_offset
-    {
-        transition arm_offset < arm_total && $parse_ok {
-            true -> {
-                let arm: |exprs|::TableMatchArm = tables.expressions.arms[arm_base + arm_offset];
-                let arm_value_id: u64 = arm.value.arena_index as u64;
-                match arm.patterns.count == 0u32 {
-                    true -> {
-                        match $has_default {
-                            true -> {
-                                $parse_ok = false;
-                            },
-                            false -> {
-                                $has_default = true;
-                                $default_expr = arm_value_id;
-                            }
-                        };
-                    },
-                    false -> {
-                        match arm.patterns.count == 1u32 && arm.patterns.start.arena_index > 0u32 {
-                            false -> {
-                                $parse_ok = false;
-                            },
-                            true -> {
-                                let pattern_slot: u64 = (arm.patterns.start.arena_index - 1u32) as u64;
-                                match pattern_slot < tables.expressions.patterns.length {
-                                    false -> {
-                                        $parse_ok = false;
-                                    },
-                                    true -> {
-                                        let pattern: |exprs|::MatchPattern = tables.expressions.patterns[pattern_slot];
-                                        match pattern {
-                                            |exprs|::MatchPattern::Wildcard -> {
-                                                match $has_default {
-                                                    true -> {
-                                                        $parse_ok = false;
-                                                    },
-                                                    false -> {
-                                                        $has_default = true;
-                                                        $default_expr = arm_value_id;
-                                                    }
-                                                };
-                                            },
-                                            |exprs|::MatchPattern::Value { value } -> {
-                                                let bool_tag: u8 = extract_boolean_pattern(tables, value);
-                                                match bool_tag == 0u8 {
-                                                    true -> {
-                                                        $parse_ok = false;
-                                                    },
-                                                    false -> {
-                                                        let next_slot: u64 = $spec_count;
-                                                        match next_slot < 4u64 {
-                                                            true -> {
-                                                                arm_specs[next_slot] = |s5_cond|::MatchArmSpec {
-                                                                    selector_kind: 1u64,
-                                                                    selector_bool: bool_tag == 2u8,
-                                                                    expr_id: arm_value_id
-                                                                };
-                                                                $spec_count = next_slot + 1u64;
-                                                            },
-                                                            false -> {
-                                                                $parse_ok = false;
-                                                            }
-                                                        };
-                                                    }
-                                                };
-                                            },
-                                            _ -> {
-                                                $parse_ok = false;
-                                            }
-                                        };
-                                    }
-                                };
-                            }
-                        };
-                    }
-                };
-                collect_arm_specs(tables, arm_base, arm_offset + 1u64, arm_total, arm_specs, spec_count, has_default, default_expr, parse_ok)
-            },
-            false -> {}
-        }
     }
 }
 
@@ -1100,6 +937,17 @@ machine finish_lower_expr(
                                     };
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_BOOL, expr_ty, 0u32, 0u32, imm)
                                 },
+                                |exprs|::ExpressionNode::SavedSubject { value } -> {
+                                    let captured: |rel|::PageHandle = |rows|::captured(@tables.expressions, value.capture, handle.generation);
+                                    let saved: u32 = get_expr_val(val_map, captured);
+                                    match saved != |lpir|::VALUE_NONE && value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS {
+                                        true -> saved,
+                                        false -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
+                                            |lpir|::VALUE_NONE
+                                        }
+                                    }
+                                },
                                 |exprs|::ExpressionNode::Name { .. } -> {
                                     let sym: u32 = resolved.expr_syms[slot];
                                     let bound: u32 = predicate_value(val_map, sym);
@@ -1275,185 +1123,110 @@ machine finish_lower_expr(
     }
 }
 
+// Schedule one authored row at a time. The miss edge resumes the same
+// match at the next row. All paths consume the subject's original SSA
+// value and deliver their selected result to the same block parameter.
 machine expand_match_expr(
-    tables: @|trees|::SyntaxTreeTables,
-    typed: @|tside|::TypedSyntaxSideTable,
-    match_handle: |rel|::PageHandle,
-    match_slot: u64,
-    match_expr: |exprs|::TableMatchExpression,
+    table: @|exprs|::ExpressionTable,
+    work: LowerWorkItem,
+    expression: |exprs|::TableMatchExpression,
+    result: u32,
+    span: |rel|::SyntaxSpan,
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
-)
-    requires match_slot < |pside|::MAX_PREPARED_EXPRS && match_slot < tables.expressions.spans.length
-{
-    let expr_ty: u32 = typed.expr_types[match_slot];
-    let span_start: u64 = tables.expressions.spans[match_slot].span.start;
-    let span_end: u64 = tables.expressions.spans[match_slot].span.end;
-    transition match_expr.arms.count == 1u32 {
-        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span_start, span_end, 0u32),
-        false -> {
-            transition match_expr.arms.count != 2u32 || match_expr.arms.start.arena_index == 0u32 {
-                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32),
-                false -> {
-                    let arm0_slot: u64 = (match_expr.arms.start.arena_index - 1u32) as u64;
-                    let arm1_slot: u64 = arm0_slot + 1u64;
-                    transition arm1_slot >= tables.expressions.arms.length {
-                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32),
-                        false -> {
-                            let arm0: |exprs|::TableMatchArm = tables.expressions.arms[arm0_slot];
-                            let arm1: |exprs|::TableMatchArm = tables.expressions.arms[arm1_slot];
-                            transition match_expr.subjects.count == 0u32 {
-                                true -> {
-                                    // Subjectless `match { cond -> arm0, _ -> arm1 }`.
-                                    transition arm0.guard.arena_index == 0u32 {
-                                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32),
-                                        false ->
-                                            enqueue_two_way_branch(
-                                                match_handle,
-                                                expr_ty,
-                                                arm0.guard,
-                                                |rel|::PageHandle { .. },
-                                                arm0.value,
-                                                arm1.value,
-                                                stack,
-                                                program
-                                            )
-                                    }
-                                },
-                                false -> {
-                                    let subj_idx: u32 = match_expr.subjects.start.arena_index;
-                                    let pat_idx: u32 = arm0.patterns.start.arena_index;
-                                    transition match_expr.subjects.count != 1u32 || arm0.patterns.count != 1u32 || subj_idx == 0u32 || pat_idx == 0u32 {
-                                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32),
-                                        false -> {
-                                            let subj_slot: u64 = (subj_idx - 1u32) as u64;
-                                            let pat_slot: u64 = (pat_idx - 1u32) as u64;
-                                            transition subj_slot >= tables.expressions.subjects.length || pat_slot >= tables.expressions.patterns.length {
-                                                true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32),
-                                                false -> {
-                                                    let subj_handle: |rel|::PageHandle = tables.expressions.subjects[subj_slot].subject;
-                                                    let pat0: |exprs|::MatchPattern = tables.expressions.patterns[pat_slot];
-                                                    match pat0 {
-                                                        |exprs|::MatchPattern::Value { value as pat_handle } -> {
-                                                            match pat_handle.arena_index > 0u32 {
-                                                                true -> {
-                                                                    let pat_node_slot: u64 = (pat_handle.arena_index - 1u32) as u64;
-                                                                    match pat_node_slot < tables.expressions.nodes.length {
-                                                                        true -> {
-                                                                            let pat_node: |exprs|::ExpressionNode = tables.expressions.nodes[pat_node_slot];
-                                                                            match pat_node {
-                                                                                |exprs|::ExpressionNode::Boolean { .. } -> {
-                                                                                    let decision: |s5_cond|::DecisionArmsResult = resolve_boolean_match_arms(
-                                                                                        tables,
-                                                                                        match_expr.arms
-                                                                                    );
-                                                                                    match !decision.valid || decision.selected_expr == 0u64 || decision.remaining_expr == 0u64
-                                                                                            || decision.selected_expr > 4294967295u64 || decision.remaining_expr > 4294967295u64 {
-                                                                                        true ->
-                                                                                            |lpir|::record_refusal(
-                                                                                                program,
-                                                                                                |lpir|::LOWER_REFUSAL_INVALID_TRANSITION,
-                                                                                                span_start,
-                                                                                                span_end,
-                                                                                                0u32
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            let true_expr: |rel|::PageHandle = |rel|::PageHandle {
-                                                                                                arena_index: decision.selected_expr as u32,
-                                                                                                generation: 1u32
-                                                                                            };
-                                                                                            let false_expr: |rel|::PageHandle = |rel|::PageHandle {
-                                                                                                arena_index: decision.remaining_expr as u32,
-                                                                                                generation: 1u32
-                                                                                            };
-                                                                                            enqueue_two_way_branch(
-                                                                                                match_handle,
-                                                                                                expr_ty,
-                                                                                                subj_handle,
-                                                                                                |rel|::PageHandle { .. },
-                                                                                                true_expr,
-                                                                                                false_expr,
-                                                                                                stack,
-                                                                                                program
-                                                                                            );
-                                                                                        }
-                                                                                    };
-                                                                                },
-                                                                                _ ->
-                                                                                    enqueue_two_way_branch(
-                                                                                        match_handle,
-                                                                                        expr_ty,
-                                                                                        subj_handle,
-                                                                                        pat_handle,
-                                                                                        arm0.value,
-                                                                                        arm1.value,
-                                                                                        stack,
-                                                                                        program
-                                                                                    )
-                                                                            };
-                                                                        },
-                                                                        false ->
-                                                                            |lpir|::record_refusal(
-                                                                                program,
-                                                                                |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-                                                                                span_start,
-                                                                                span_end,
-                                                                                0u32
-                                                                            )
-                                                                    };
-                                                                },
-                                                                false ->
-                                                                    |lpir|::record_refusal(
-                                                                        program,
-                                                                        |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
-                                                                        span_start,
-                                                                        span_end,
-                                                                        0u32
-                                                                    )
-                                                            };
-                                                        },
-                                                        _ -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0u32)
-                                                    };
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+) {
+    let first: bool = work.kind == WORK_EXPR_EXPAND;
+    let offset: u32 = match first {
+        true -> 0,
+        false -> work.aux_u32
+    };
+    let subjects: |rel|::PageHandleSpan = expression.subjects;
+    let arms: |rel|::PageHandleSpan = expression.arms;
+    let subject: |rel|::PageHandle = match subjects.count == 1 {
+        true -> |rows|::captured(table, subjects.start, work.handle.generation),
+        false -> |rel|::PageHandle { .. }
+    };
+    let end: u64 = (arms.start.arena_index as u64) + (arms.count as u64);
+    let row: |rows|::Row = |rows|::read(table, arms, offset);
+    let tests_value: bool = row.comparison.arena_index != 0;
+    let guarded: bool = row.guard.arena_index != 0;
+    let tag: u8 = |rows|::boolean_pattern(table, row.comparison);
+    let last: bool = (offset as u64) + 1 == arms.count as u64;
+    transition {
+        subjects.count > 1 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, 0),
+        end >(table.arm_count as u64) + 1 || end > table.arms.length + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation || (subjects.count == 1 && subject.arena_index == 0) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
+        row.refusal != 0 -> |lpir|::record_refusal(program, row.refusal, span.start, span.end, 0),
+        tests_value && subject.arena_index == 0 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
+        last && (guarded || (tests_value && !|rows|::remaining_boolean(table, arms, offset, tag))) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
+        !last && !tests_value && !guarded -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
+        offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
+        _ -> {
+            let selected: u32 = match last {
+                true -> 0,
+                false -> |lpir|::append_block(program)
+            };
+            let missed: u32 = match last {
+                true -> 0,
+                false -> |lpir|::append_block(program)
+            };
+            let join: u32 = match first {
+                true -> |lpir|::append_block(program),
+                false -> work.local_id
+            };
+            let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
+            // The worklist is LIFO. Leave the join below all the rows.
+            match first {
+                true -> push_work_ext(stack, WORK_MATCH_JOIN, work.handle, empty, join, result, program),
+                false -> {}
+            };
+            match !last && offset < 4294967295 {
+                true -> {
+                    push_work_ext(stack, WORK_MATCH_ROW, work.handle, empty, join, offset + 1, program);
+                    push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, missed, 0, program);
+                },
+                false -> {}
+            };
+            push_work_ext(stack, WORK_MATCH_END_ARM, row.value, empty, join, result, program);
+            push_work(stack, WORK_EXPR_EXPAND, row.value, 0, program);
+            match !last {
+                true -> {
+                    push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, selected, 0, program);
+                    let hit: u32 = match guarded && tests_value {
+                        true -> |lpir|::append_block(program),
+                        false -> selected
+                    };
+                    match guarded {
+                        true -> {
+                            push_work_ext(stack, WORK_MATCH_BRANCH, row.guard, empty, selected, missed, program);
+                            push_work(stack, WORK_EXPR_EXPAND, row.guard, 0, program);
+                            match tests_value {
+                                true -> push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, hit, 0, program),
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match {
+                        tag != 0 -> {
+                            let edges: |s5_cond|::DecisionArms = |s5_cond|::decision_arms(tag == 2, hit, missed);
+                            push_work_ext(stack, WORK_MATCH_BRANCH, subject, empty, edges.on_true, edges.on_false, program);
+                        },
+                        tests_value -> {
+                            push_work_ext(stack, WORK_MATCH_BRANCH, subject, row.comparison, hit, missed, program);
+                            push_work(stack, WORK_EXPR_EXPAND, row.comparison, 0, program);
+                        },
+                        _ -> {}
+                    };
+                },
+                false -> {}
+            };
+            match first && subject.arena_index != 0 {
+                true -> push_work(stack, WORK_EXPR_EXPAND, subject, 0, program),
+                false -> {}
             }
         }
-    }
-
-    machine enqueue_two_way_branch(
-        match_handle: |rel|::PageHandle,
-        expr_ty: u32,
-        cond_handle: |rel|::PageHandle,
-        pat_handle: |rel|::PageHandle,
-        true_expr: |rel|::PageHandle,
-        false_expr: |rel|::PageHandle,
-        stack: @mutable LowerWorkStack,
-        program: @mutable |lpir|::LoweredProgram
-    ) {
-        let then_blk: u32 = |lpir|::append_block(program);
-        let else_blk: u32 = |lpir|::append_block(program);
-        let join_blk: u32 = |lpir|::append_block(program);
-        // Push in reverse execution order (LIFO worklist).
-        push_work_ext(stack, WORK_MATCH_JOIN, match_handle, |rel|::PageHandle { .. }, join_blk, expr_ty, program);
-        push_work_ext(stack, WORK_MATCH_END_ARM, false_expr, |rel|::PageHandle { .. }, join_blk, expr_ty, program);
-        push_work(stack, WORK_EXPR_EXPAND, false_expr, 0u32, program);
-        push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, else_blk, 0u32, program);
-        push_work_ext(stack, WORK_MATCH_END_ARM, true_expr, |rel|::PageHandle { .. }, join_blk, expr_ty, program);
-        push_work(stack, WORK_EXPR_EXPAND, true_expr, 0u32, program);
-        push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, then_blk, 0u32, program);
-        push_work_ext(stack, WORK_MATCH_BRANCH, cond_handle, pat_handle, then_blk, else_blk, program);
-        match pat_handle.arena_index != 0u32 {
-            true -> push_work(stack, WORK_EXPR_EXPAND, pat_handle, 0u32, program),
-            false -> {}
-        };
-        push_work(stack, WORK_EXPR_EXPAND, cond_handle, 0u32, program);
     }
 }
 
@@ -1872,7 +1645,7 @@ machine drain_lower_worklist(
                 true -> {
                     let work: LowerWorkItem = stack.items[top_idx];
                     match {
-                        work.kind == WORK_EXPR_EXPAND -> {
+                        work.kind == WORK_EXPR_EXPAND || work.kind == WORK_MATCH_ROW -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
@@ -1924,7 +1697,16 @@ machine drain_lower_worklist(
                                                 },
                                                 |exprs|::ExpressionNode::Match { value } ->
                                                     match folded.kind == |pside|::CONST_NONE {
-                                                        true -> expand_match_expr(tables, typed, work.handle, slot, value, stack, program),
+                                                        true ->
+                                                            expand_match_expr(
+                                                                @tables.expressions,
+                                                                work,
+                                                                value,
+                                                                typed.expr_types[slot],
+                                                                tables.expressions.spans[slot].span,
+                                                                stack,
+                                                                program
+                                                            ),
                                                         false -> push_work(stack, WORK_EXPR_FINISH, work.handle, 0, program)
                                                     },
                                                 _ -> {

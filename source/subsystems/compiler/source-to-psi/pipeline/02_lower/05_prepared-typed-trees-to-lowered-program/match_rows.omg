@@ -1,0 +1,135 @@
+// read/bodies/dispatch.rs::read_match_rows. Keep the value comparison
+// separate from the guard so a failed comparison skips the guard entirely.
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/relocation.omg as rel;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {stage05_lower_conditions_content_joins}/conditions.omg;
+
+public data Row [copy] {
+    comparison: |rel|::PageHandle;
+    guard: |rel|::PageHandle;
+    value: |rel|::PageHandle;
+    refusal: u8;
+}
+
+machine valid(
+    table: @|exprs|::ExpressionTable,
+    expression: |rel|::PageHandle,
+    generation: u32
+) -> bool {
+    let index: u64 = expression.arena_index as u64;
+    index > 0 && expression.generation == generation && index <= table.count && index <= table.nodes.length
+}
+
+public machine captured(
+    table: @|exprs|::ExpressionTable,
+    capture: |rel|::PageHandle,
+    generation: u32
+) -> |rel|::PageHandle {
+    let at: u64 = capture.arena_index as u64;
+    transition at > 0 && capture.generation == generation && at <= table.subject_count as u64 && at <= table.subjects.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let entry: |exprs|::MatchSubjectCapture = table.subjects[at - 1];
+            match (entry.purpose in |exprs|::SubjectCapturePurpose::Match) && valid(table, entry.subject, generation) {
+                true -> entry.subject,
+                false -> |rel|::PageHandle { .. }
+            }
+        }
+    }
+}
+
+public machine read(
+    table: @|exprs|::ExpressionTable,
+    arms: |rel|::PageHandleSpan,
+    offset: u32
+) -> Row {
+    let invalid: Row = Row { refusal: |ir|::LOWER_REFUSAL_INVALID_HANDLE, .. };
+    let unsupported: Row = Row { refusal: |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, .. };
+    let generation: u32 = arms.start.generation;
+    let at: u64 = match arms.start.arena_index > 0 {
+        true -> ((arms.start.arena_index - 1) as u64) + (offset as u64),
+        false -> table.arms.length
+    };
+    transition {
+        offset < arms.count && at < table.arm_count as u64 && at < table.arms.length -> {
+            let arm: |exprs|::TableMatchArm = table.arms[at];
+            let index: u64 = arm.patterns.start.arena_index as u64;
+            let plain: Row = Row { value: arm.value, guard: arm.guard, .. };
+            transition {
+                !valid(table, arm.value, generation) || (arm.guard.arena_index != 0 && !valid(table, arm.guard, generation)) -> invalid,
+                arm.patterns.count == 0 -> plain,
+                arm.patterns.count != 1 -> unsupported,
+                arm.patterns.start.generation == generation && index > 0 && index <= table.pattern_count as u64 && index <= table.patterns.length -> {
+                    let selector: |exprs|::MatchPattern = table.patterns[index - 1];
+                    match selector {
+                        |exprs|::MatchPattern::Wildcard -> plain,
+                        |exprs|::MatchPattern::Destructure { pattern } ->
+                            match pattern.subject_binding.arena_index != 0 && pattern.fields.count == 0 && pattern.head.arena_index == 0 {
+                                true -> plain,
+                                false -> unsupported
+                            },
+                        |exprs|::MatchPattern::Value { value } ->
+                            match valid(table, value, generation) {
+                                true -> Row { comparison: value, guard: arm.guard, value: arm.value, .. },
+                                false -> invalid
+                            }
+                    }
+                },
+                _ -> invalid
+            }
+        },
+        _ -> invalid
+    }
+}
+
+// A last literal is a fallback only if a preceding unguarded Boolean
+// test excludes its complement on every path that reaches this row.
+public machine remaining_boolean(
+    table: @|exprs|::ExpressionTable,
+    arms: |rel|::PageHandleSpan,
+    remaining: u32,
+    last: u8
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 || last == 0 {
+        true -> false,
+        false -> {
+            let prior: Row = read(table, arms, remaining - 1);
+            let tag: u8 = boolean_pattern(table, prior.comparison);
+            transition prior.guard.arena_index == 0 && tag != 0 {
+                true -> {
+                    |conditions|::complements(tag, last)
+                },
+                false -> remaining_boolean(table, arms, remaining - 1, last)
+            }
+        }
+    }
+}
+
+public machine boolean_pattern(
+    table: @|exprs|::ExpressionTable,
+    pattern_expr: |rel|::PageHandle
+) -> u8 {
+    transition pattern_expr.arena_index == 0u32 {
+        true -> 0u8,
+        false -> {
+            let expr_slot: u64 = (pattern_expr.arena_index - 1u32) as u64;
+            transition expr_slot < table.nodes.length {
+                false -> 0u8,
+                true -> {
+                    let pattern_node: |exprs|::ExpressionNode = table.nodes[expr_slot];
+                    match pattern_node {
+                        |exprs|::ExpressionNode::Boolean { value } ->
+                            match value {
+                                true -> 2u8,
+                                false -> 1u8
+                            },
+                        _ -> 0u8
+                    }
+                }
+            }
+        }
+    }
+}
