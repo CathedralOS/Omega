@@ -6,6 +6,63 @@ use crate::source_state::trait_definition::AppliedTraitScope;
 use diagnostics::{RefusalKind, ResolutionRefusalKind, TypingRefusalKind};
 
 #[test]
+fn trait_lifetime_slots_keep_repeated_and_reordered_binders() {
+    let resolved = crate::resolve_fixture(
+        "trait Lease<'left, 'right, 'view> {}
+         Borrowed<'storage, 'access> satisfies Lease<'access, 'storage, 'access> {}
+         trait Reads<'source, 'target> { machine read() reaches none; }
+         machine inspect<'input, 'output>() satisfies Reads<'output, 'input>::read reaches none {}",
+    );
+    let typed = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let borrowed = typed
+        .conformances()
+        .iter()
+        .find(|record| typed.symbols.name(record.symbol) == "Borrowed")
+        .expect("named conformance");
+    assert_eq!(borrowed.trait_lifetime_arguments, [1, 0, 1]);
+    let inspect = typed
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "inspect")
+        .expect("machine with an exact requirement");
+    let requirements = typed.machine_trait_conformances(inspect);
+    assert_eq!(requirements.len(), 1);
+    assert_eq!(requirements[0].trait_lifetime_arguments, [1, 0]);
+}
+
+#[test]
+fn trait_lifetime_slots_refuse_an_unknown_later_binder() {
+    let resolved = crate::resolve_fixture(
+        "trait Lease<'left, 'right> {}
+         Borrowed<'storage> satisfies Lease<'storage, 'missing> {}",
+    );
+    let error = crate::lower_symbol_resolved_trees(&resolved).expect_err("missing lifetime");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::InvalidLifetimeArgument
+        ))
+    );
+    assert!(error.message.contains("Borrowed") && error.message.contains("missing"));
+}
+
+#[test]
+fn trait_lifetime_slots_report_the_missing_machine_argument() {
+    let source = "trait Reads<'source, 'target> { machine read() reaches none; }
+                  machine inspect<'input>() satisfies Reads<'input, 'missing>::read reaches none {}";
+    let resolved = crate::resolve_fixture(source);
+    let error = crate::lower_symbol_resolved_trees(&resolved).expect_err("missing lifetime");
+    assert_eq!(
+        error.refusal_kind,
+        Some(RefusalKind::Typing(
+            TypingRefusalKind::InvalidLifetimeArgument
+        ))
+    );
+    let span = error.source_span.expect("lifetime argument span").span;
+    assert_eq!(&source[span.start..span.end], "missing");
+}
+
+#[test]
 fn declared_conformer_cannot_be_more_visible_than_its_requirement() {
     let private_trait_public_conformer = r#"
         trait Secret {
