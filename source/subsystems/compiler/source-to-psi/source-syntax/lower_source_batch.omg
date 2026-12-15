@@ -3,6 +3,7 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/parameter_bounds.omg;
+use {prepared_typed_trees_to_lowered_program}/record_storage.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
@@ -35,10 +36,11 @@ machine emit(
             match root {
                 |parser|::Root::Data { item } ->
                     match item {
-                        |records|::DataItem::Definition { definition } ->
-                            match definition.requires_facts.count > 0 {
+                        |records|::DataItem::Definition { definition } -> {
+                            let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
+                            |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
+                            match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
                                 true -> {
-                                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
                                     let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
                                     |parameter_bounds|::lower(
                                         @roots.tables,
@@ -52,7 +54,8 @@ machine emit(
                                     );
                                 },
                                 false -> {}
-                            },
+                            };
+                        },
                         _ -> {}
                     },
                 |parser|::Root::Machine { declaration } -> {

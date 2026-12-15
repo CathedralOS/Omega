@@ -197,7 +197,27 @@ public data FieldBound [copy] {
     endpoint: u64;
 }
 
+// Declaration handles are module-wide. Page-local member indices expire
+// when Stage 05 changes source, so keep the exact field declarations in
+// prepared order. An absent row is distinct from an empty record.
+public const MAX_RECORD_SYMBOLS: u64 = 4096;
+public data SourceRecord [copy] {
+    case Absent;
+    case Fields(first: u32, count: u32);
+}
+
+public data SourceField [copy] {
+    symbol: u32;
+    type_id: u32;
+    erased: bool;
+    explicit_identity: bool;
+    identity: u64;
+}
+
 public data LoweredProgram {
+    records: [SourceRecord; MAX_RECORD_SYMBOLS];
+    fields: [SourceField; MAX_RECORD_SYMBOLS];
+    field_count: u64;
     field_bounds: [FieldBound; MAX_FIELD_BOUNDS];
     field_bound_count: u64;
     literal_bytes: [u8; MAX_LITERAL_BYTES];
@@ -258,6 +278,8 @@ public machine init_lowered_program(
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;
+    program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
+    program.field_count = 0;
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.local_count = 0u32;
@@ -549,5 +571,16 @@ public machine find_machine_by_spec(
             },
             false -> MACHINE_NONE
         }
+    }
+}
+
+public machine record_for(
+    program: @LoweredProgram,
+    symbol: u32
+) -> SourceRecord {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= program.records.length {
+        true -> program.records[id - 1],
+        false -> SourceRecord::Absent
     }
 }

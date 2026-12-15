@@ -126,6 +126,54 @@ machine lower_pair(
     )
 }
 
+public machine test_record_fields_reject_wrong_projection_ordinal()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Status { code: u64; active: bool; } machine code(x: @Status) -> u64 { x.code }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let value: u64 = work.lowered.blocks[0].term_val_a as u64;
+    check(value > 0 && value <= work.lowered.insts.length);
+    check(work.lowered.insts[value - 1].op == |ir|::OP_FIELD_READ);
+    work.lowered.insts[value - 1].arg_b = 1;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(!|verdict|::is_admitted(@work.verdict));
+    work.lowered.insts[value - 1].arg_b = 2;
+    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    check(!|verdict|::is_admitted(@work.verdict));
+}
+
+public machine test_record_fields_keep_their_page_owner()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data First { id: u64; active: bool; }data Second { id: u8; } data Mode { case A; case B; }";
+    let split: u64 = 37;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    prepare_pair(bytes, split, false, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    let first: u32 = pair.bindings[0].root_syms[0];
+    let second: u32 = pair.bindings[1].root_syms[0];
+    let mode: u32 = pair.bindings[1].root_syms[1];
+    check(first != second && program.field_count == 3);
+    check(|ir|::record_for(@program, first) in |ir|::SourceRecord::Fields);
+    check(|ir|::record_for(@program, mode) in |ir|::SourceRecord::Absent);
+    match |ir|::record_for(@program, second) {
+        |ir|::SourceRecord::Fields { first as offset, count } -> check(offset == 2 && count == 1),
+        _ -> check(false)
+    };
+    check(program.fields[0].type_id == |types|::TYPE_U64 && program.fields[1].type_id == |types|::TYPE_BOOL && program.fields[2].type_id == |types|::TYPE_U8);
+    check(program.fields[0].symbol != program.fields[2].symbol);
+    let symbol: u64 = program.fields[1].symbol as u64;
+    check(symbol > 0 && symbol <= pair.prepared.sym_field_offset.length);
+    pair.prepared.sym_field_offset[symbol - 1] = 0;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
+    check(program.field_count == 0 && |ir|::record_for(@program, first) in |ir|::SourceRecord::Absent);
+}
+
 public machine test_constants_keep_the_selected_nullary_case()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
