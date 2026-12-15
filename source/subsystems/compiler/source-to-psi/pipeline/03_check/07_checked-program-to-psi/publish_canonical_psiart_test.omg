@@ -471,6 +471,61 @@ public machine test_fixed_array_places_and_constant_projections(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
+public machine test_zeroed_record_place(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = insert(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Counter");
+    let value: u32 = insert(@mutable resolved, |resolved_table|::KIND_FIELD, owner, "value");
+    let ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
+    let slot: u64 = owner as u64;
+    require_ok(slot > 0 && slot <= program.records.length && value > 0 && (value as u64) <= typed.sym_types.length);
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_U64;
+    program.records[slot - 1] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |lowered_ir|::SourceField { symbol: value, type_id: |typed_table|::TYPE_U64, .. };
+    program.field_count = 1;
+    program.zeroable_records[slot - 1] = true;
+    let local: u32 = |lowered_ir|::append_local(@mutable program, 100, ty, false, true);
+    program.machines[0].local_count = 1;
+    let zero: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, ty, local, zero, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, ty, local, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 1 && bufs.workspace.input.machines[0].structural_place_count == 1);
+    require_ok(bufs.workspace.input.struct_op_count == 1 && bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    require_ok(bufs.workspace.input.struct_op_results[0].place_id == bufs.workspace.input.structural_places[0].place_id);
+    require_ok(bufs.workspace.input.structural_places[0].kind.id_a == 4 && bufs.workspace.input.structural_places[0].kind.id_b == 1);
+    require_ok(bufs.workspace.value_places[5] != 0 && bufs.workspace.value_places[5] == bufs.workspace.value_places[3]);
+    program.zeroable_records[slot - 1] = false;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.zeroable_records[slot - 1] = true;
+    program.insts[3].arg_b = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[3].arg_b = 0;
+    program.insts[4].arg_b = 2;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    machine insert(
+        table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        kind: u8,
+        owner: u32,
+        text: @[u8]
+    ) -> u32 {
+        let name: u32 = |resolved_table|::intern_name(@mutable table.names, text);
+        |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
+    }
+}
+
 public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls(
     bufs: @mutable CanonicalPsiartTestBufs
 )
@@ -991,9 +1046,20 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
     require_ok(!res_bad_type.ok && res_bad_type.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE && res_bad_type.written == 0u64);
     program.machines[0].return_type = |typed_table|::TYPE_U64;
 
-    // 8. Unsupported opcode (`OP_FIELD_READ`) fails closed.
+    // 8. A field read on a scalar has an invalid receiver. An unknown
+    // opcode must still fail before any artifact is written.
     let saved_op: u8 = program.insts[2].op;
     program.insts[2].op = |lowered_ir|::OP_FIELD_READ;
+    let malformed: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!malformed.ok && malformed.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND && malformed.written == 0);
+    program.insts[2].op = 255u8;
     let res_bad_op: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,

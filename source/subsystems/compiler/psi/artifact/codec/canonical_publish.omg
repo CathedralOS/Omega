@@ -2529,43 +2529,93 @@ public machine push_fixed_scalar_array(
             transition array != 0 {
                 false -> 0,
                 true -> {
-                    input.structural_places[place] = PublishedStructuralPlace {
-                        place_id: place + 1,
-                        kind: |places|::StructuralPlaceWire {
-                            tag: |places|::PLACE_OPERATION_RESULT,
-                            id_a: producer,
-                            id_b: array,
-                            ..
-                        }
-                    };
-                    input.structural_place_count = place + 1;
-                    input.struct_op_results[result] = PublishedStructOpResult {
-                        place_id: place + 1,
-                        structural_type: array,
-                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
-                        ..
-                    };
-                    input.struct_op_result_count = result + 1;
-                    input.struct_ops[item] = PublishedStructOp {
-                        op_tag: |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
-                        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
-                        result_idx: result as u32,
-                        first_a: first as u32,
-                        count_a: count as u32,
-                        ..
-                    };
-                    input.struct_op_count = item + 1;
-                    input.ops[op] = |scalar|::ScalarOperation {
-                        id: producer,
-                        kind: OP_STRUCTURAL_DISPATCH,
-                        constant: item,
-                        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
-                        ..
-                    };
-                    input.op_count = op + 1;
-                    place + 1
+                    push_structural_home(
+                        input,
+                        producer,
+                        array,
+                        |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                        |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
+                        first as u32,
+                        count as u32
+                    )
                 }
             }
+        }
+    }
+}
+
+// Zeroed structural storage has a place and an operation identity,
+// with neither a scalar result nor a list of constructor operands.
+public machine push_zeroed_record(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64
+) -> u64 {
+    let index: u64 = storage -| 1;
+    transition producer > 0 && storage > 0 && index < input.structural_type_count && index < input.structural_types.length {
+        false -> 0,
+        true -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[index];
+            let nonlinear: bool = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
+            transition nonlinear && row.id == storage && row.shape_tag == |stype|::TAG_RECORD_PACKED && row.field_count > 0 {
+                true -> push_structural_home(input, producer, storage, row.multiplicity, |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0, 0),
+                false -> 0
+            }
+        }
+    }
+}
+
+machine push_structural_home(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    multiplicity: u8,
+    tag: u8,
+    first: u32,
+    count: u32
+) -> u64 {
+    let place: u64 = input.structural_place_count;
+    let result: u64 = input.struct_op_result_count;
+    let item: u64 = input.struct_op_count;
+    let op: u64 = input.op_count;
+    transition place < input.structural_places.length && result < input.struct_op_results.length && item < input.struct_ops.length && op < input.ops.length {
+        false -> 0,
+        true -> {
+            input.structural_places[place] = PublishedStructuralPlace {
+                place_id: place + 1,
+                kind: |places|::StructuralPlaceWire {
+                    tag: |places|::PLACE_OPERATION_RESULT,
+                    id_a: producer,
+                    id_b: storage,
+                    ..
+                }
+            };
+            input.structural_place_count = place + 1;
+            input.struct_op_results[result] = PublishedStructOpResult {
+                place_id: place + 1,
+                structural_type: storage,
+                multiplicity: multiplicity,
+                ..
+            };
+            input.struct_op_result_count = result + 1;
+            input.struct_ops[item] = PublishedStructOp {
+                op_tag: tag,
+                result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+                result_idx: result as u32,
+                first_a: first,
+                count_a: count,
+                ..
+            };
+            input.struct_op_count = item + 1;
+            input.ops[op] = |scalar|::ScalarOperation {
+                id: producer,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+                ..
+            };
+            input.op_count = op + 1;
+            place + 1
         }
     }
 }
