@@ -34,8 +34,8 @@ data VregAllocationState {
     problem: SelectedDomains;
     homes: [u64; 128];
     planned: bool;
-    // The checked x86 shift uses RCX for the count, R10 for the extended
-    // input and R11 for the overflow check.
+    // Checked trapping shifts reserve fixed scratch registers (x86-64: RCX/R10/R11; AArch64: x14/x15/x16).
+    abi: u8;
     trapping_live: [u64; 2];
     domain_of: [u64; 1025];
     vregs: [u64; 128];
@@ -145,6 +145,7 @@ machine init_vreg_state(
     state.graph.parameters = [0u64, 0u64];
     state.return_vreg = 0u64;
     state.planned = false;
+    state.abi = abi;
     state.trapping_live = [0, 0];
     clear_vregs(state, 0u64);
     clear_pool(state, 0u64);
@@ -419,8 +420,13 @@ machine build_domains(
                         false -> pool
                     };
                     let trapped: bool = (state.trapping_live[domain >> 6] & (1u64 << (domain & 63))) != 0;
+                    let is_x86_abi: bool = state.abi == |frame_proto|::ABI_SYSV_AMD64 || state.abi == |frame_proto|::ABI_MICROSOFT_X64;
+                    let trap_clobber_mask: u64 = match is_x86_abi {
+                        true -> pinned_mask(state, 1u8, 0u64) | pinned_mask(state, 10u8, 0u64) | pinned_mask(state, 11u8, 0u64),
+                        false -> pinned_mask(state, 14u8, 0u64) | pinned_mask(state, 15u8, 0u64) | pinned_mask(state, 16u8, 0u64)
+                    };
                     let allowed: u64 = match trapped {
-                        true -> available & ~(pinned_mask(state, 1, 0) | pinned_mask(state, 10, 0) | pinned_mask(state, 11, 0)),
+                        true -> available & ~trap_clobber_mask,
                         false -> available
                     };
                     let mask: u64 = match
