@@ -174,6 +174,48 @@ public machine test_wide_integer_literals_retain_both_words()
     }
 }
 
+public machine test_application_publishes_wide_integer_locals()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    publish(
+        "machine main() crashes? Trap { let x: i128 = 85070591730234615865843651857942052864i128; let y: i128 = x <<% 1u64; }",
+        @mutable work,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    publish(
+        "machine main() { let x: i128 = -85070591730234615865843651857942052865i128; let y: i128 = x <<% 1u64; }",
+        @mutable work,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    publish("machine main() { let x: u128 = 18446744073709551616u128; let y: u128 = x >>% 64u64; }", @mutable work, @mutable publication, @mutable bytes[..]);
+    publish(
+        "machine main() { mutable x: u128 = 36893488147419103232u128; x = ~x; let flag: bool = x == 0u128; }",
+        @mutable work,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(|envelope|::parse_through_check_text("machine main() { let x: u128 = 18446744073709551616u128; let y: u128 = x <<% true; }", @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+
+    machine publish(
+        source: @[u8],
+        work: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        output: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, work, publication, output);
+        check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= output.length);
+    }
+}
+
 public machine test_structured_call_operands()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
