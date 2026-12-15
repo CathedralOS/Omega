@@ -166,8 +166,7 @@ machine sort_machine_entries_loop(
             insert_machine_entry_step(entries, outer_index, key_entry);
             sort_machine_entries_loop(entries, outer_index + 1, entry_count)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -188,8 +187,7 @@ machine populate_machine_index_loop(
             };
             populate_machine_index_loop(functions, function_count, fill_index + 1, entries)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -207,8 +205,7 @@ public machine build_machine_index(
         true -> {
             sort_machine_entries_loop(@mutable index.entries, 1, function_count);
         },
-        _ -> {
-        }
+        _ -> {}
     };
     index
 }
@@ -425,8 +422,7 @@ machine build_csr_graph_loop(
             edge_offsets[caller_index + 1] = after_tail;
             build_csr_graph_loop(functions, function_count, machines, caller_index + 1, after_tail, edge_offsets, edge_targets, has_self_loop, call_counts)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -456,13 +452,11 @@ machine mark_scc_cyclic_loop(
                 true -> {
                     in_cycle[member] = true;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             mark_scc_cyclic_loop(order, mark_index + 1, order_len, in_cycle)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -488,8 +482,7 @@ machine pop_tarjan_scc_loop(
                 true -> {
                     on_stack[member] = false;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             let next_order_len: u64 = match order_len < MAX_FUNCTIONS {
                 true -> {
@@ -555,8 +548,7 @@ machine tarjan_dfs_loop(
                     let frame: TarjanDfsFrame = dfs_stack[top_slot];
                     let current_node: u64 = frame.node_index;
                     match current_node >= function_count {
-                        true -> {
-                        },
+                        true -> {},
                         _ -> {
                             let row_end_raw: u64 = edge_offsets[current_node + 1];
                             let row_end: u64 = match row_end_raw <= MAX_GRAPH_EDGES {
@@ -623,16 +615,14 @@ machine tarjan_dfs_loop(
                                                                 remaining_steps - 1
                                                             )
                                                         },
-                                                        _ -> {
-                                                        }
+                                                        _ -> {}
                                                     },
                                                 _ -> {
                                                     match on_stack[callee_node] {
                                                         true -> {
                                                             lowlink[current_node] = min_u64(lowlink[current_node], discovery_index[callee_node]);
                                                         },
-                                                        _ -> {
-                                                        }
+                                                        _ -> {}
                                                     };
                                                     tarjan_dfs_loop(
                                                         function_count,
@@ -677,12 +667,10 @@ machine tarjan_dfs_loop(
                                                         true -> {
                                                             mark_scc_cyclic_loop(order, scc_start, pop_res.next_order_len, in_cycle);
                                                         },
-                                                        _ -> {
-                                                        }
+                                                        _ -> {}
                                                     };
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                             pop_res
                                         },
@@ -696,12 +684,10 @@ machine tarjan_dfs_loop(
                                                 true -> {
                                                     lowlink[parent_node] = min_u64(lowlink[parent_node], lowlink[current_node]);
                                                 },
-                                                _ -> {
-                                                }
+                                                _ -> {}
                                             };
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     let next_order_len: u64 = match popped.next_order_len <= MAX_FUNCTIONS {
                                         true -> popped.next_order_len,
@@ -768,8 +754,7 @@ machine tarjan_dfs_loop(
                                                 remaining_steps - 1
                                             )
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     },
                                 _ ->
                                     tarjan_dfs_loop(
@@ -792,12 +777,10 @@ machine tarjan_dfs_loop(
                                         remaining_steps - 1
                                     )
                             },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
             },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -814,8 +797,7 @@ machine fill_unvisited_loop(
             discovery_index[fill_index] = UNVISITED_INDEX;
             fill_unvisited_loop(discovery_index, fill_index + 1, function_count)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1105,8 +1087,7 @@ machine copy_work_rows_loop(
             dest_work[copy_index] = source_work[copy_index];
             copy_work_rows_loop(source_work, work_count, copy_index + 1, dest_work)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -1117,84 +1098,68 @@ public machine split_call_site_provenance(
     requires input.work_count <= MAX_WORK
 {
     mutable out: SplitCallProvenanceResult;
-    match input.has_tail_return_edge {
-        true -> {
-            let entry_edge_count: u64 = filter_non_return_edges_loop(@input.edges, input.edge_count, input.tail_return_edge_id, 0, @mutable out.entry_edges, 0);
-            out.entry_edge_count = entry_edge_count;
-            mutable entry_work_buf: [WorkSettlementRow; 8];
-            mutable tail_exit_buf: [WorkSettlementRow; 8];
-            partition_tail_work_loop(
-                @input.work,
-                input.work_count,
-                input.tail_return_edge_id,
-                0,
-                @mutable entry_work_buf,
-                0,
-                @mutable tail_exit_buf,
-                0,
-                @mutable out
-            );
-            let entry_work_count: u64 = match out.entry_work_count <= MAX_WORK {
-                true -> out.entry_work_count,
-                _ -> MAX_WORK
-            };
-            let tail_exit_count: u64 = match out.tail_exit_work_count <= MAX_WORK {
-                true -> out.tail_exit_work_count,
-                _ -> MAX_WORK
-            };
-            copy_work_rows_loop(@entry_work_buf, entry_work_count, 0, @mutable out.entry_work);
-            copy_work_rows_loop(@tail_exit_buf, tail_exit_count, 0, @mutable out.tail_exit_work);
-            match entry_edge_count == 0 && entry_work_count == 0 && input.obligation_count == 0 {
+    // Check the unsplit input first so unclaimed return-edge work settlements fail closed.
+    let unsplit_claimed_ok: bool = work_settles_only_claimed_sites_loop(
+        @input.work,
+        input.work_count,
+        input.call_operation_id,
+        @input.edges,
+        input.edge_count,
+        0
+    );
+    match unsplit_claimed_ok {
+        false -> {
+            out.valid = false;
+            out
+        },
+        true ->
+            match input.has_tail_return_edge {
                 true -> {
-                    out.valid = true;
-                    out.has_entry = false;
-                    out
-                },
-                _ -> {
-                    let claimed_ok: bool = work_settles_only_claimed_sites_loop(
-                        @out.entry_work,
-                        entry_work_count,
-                        input.call_operation_id,
-                        @out.entry_edges,
-                        entry_edge_count,
+                    let entry_edge_count: u64 = filter_non_return_edges_loop(
+                        @input.edges,
+                        input.edge_count,
+                        input.tail_return_edge_id,
+                        0,
+                        @mutable out.entry_edges,
                         0
                     );
-                    match claimed_ok {
+                    out.entry_edge_count = entry_edge_count;
+                    mutable entry_work_buf: [WorkSettlementRow; 8];
+                    mutable tail_exit_buf: [WorkSettlementRow; 8];
+                    partition_tail_work_loop(
+                        @input.work,
+                        input.work_count,
+                        input.tail_return_edge_id,
+                        0,
+                        @mutable entry_work_buf,
+                        0,
+                        @mutable tail_exit_buf,
+                        0,
+                        @mutable out
+                    );
+                    let entry_work_count: u64 = match out.entry_work_count <= MAX_WORK {
+                        true -> out.entry_work_count,
+                        _ -> MAX_WORK
+                    };
+                    let tail_exit_count: u64 = match out.tail_exit_work_count <= MAX_WORK {
+                        true -> out.tail_exit_work_count,
+                        _ -> MAX_WORK
+                    };
+                    copy_work_rows_loop(@entry_work_buf, entry_work_count, 0, @mutable out.entry_work);
+                    copy_work_rows_loop(@tail_exit_buf, tail_exit_count, 0, @mutable out.tail_exit_work);
+                    match entry_edge_count == 0 && entry_work_count == 0 && input.obligation_count == 0 {
                         true -> {
                             out.valid = true;
-                            out.has_entry = true;
-                            out.entry_operation_id = input.call_operation_id;
-                            out.entry_obligation_count = input.obligation_count;
-                            out
-                        },
-                        _ -> {
-                            out.valid = false;
-                            out
-                        }
-                    }
-                }
-            }
-        },
-        _ ->
-            match input.work_count == 0 && input.obligation_count == 0 {
-                true -> {
-                    out.valid = true;
-                    out.has_entry = false;
-                    out
-                },
-                _ ->
-                    match input.edge_count > 0 {
-                        true -> {
-                            out.valid = false;
+                            out.has_entry = false;
                             out
                         },
                         _ -> {
                             let claimed_ok: bool = work_settles_only_claimed_sites_loop(
-                                @input.work,
-                                input.work_count,
+                                @out.entry_work,
+                                entry_work_count,
                                 input.call_operation_id,
                                 @out.entry_edges,
-                                0,
+                                entry_edge_count,
                                 0
                             );
                             match claimed_ok {
@@ -1203,8 +1168,6 @@ public machine split_call_site_provenance(
                                     out.has_entry = true;
                                     out.entry_operation_id = input.call_operation_id;
                                     out.entry_obligation_count = input.obligation_count;
-                                    out.entry_work_count = input.work_count;
-                                    copy_work_rows_loop(@input.work, input.work_count, 0, @mutable out.entry_work);
                                     out
                                 },
                                 _ -> {
@@ -1213,6 +1176,47 @@ public machine split_call_site_provenance(
                                 }
                             }
                         }
+                    }
+                },
+                _ ->
+                    match input.edge_count > 0 {
+                        true -> {
+                            out.valid = false;
+                            out
+                        },
+                        _ ->
+                            match input.work_count == 0 && input.obligation_count == 0 {
+                                true -> {
+                                    out.valid = true;
+                                    out.has_entry = false;
+                                    out
+                                },
+                                _ -> {
+                                    let claimed_ok: bool = work_settles_only_claimed_sites_loop(
+                                        @input.work,
+                                        input.work_count,
+                                        input.call_operation_id,
+                                        @out.entry_edges,
+                                        0,
+                                        0
+                                    );
+                                    match claimed_ok {
+                                        true -> {
+                                            out.valid = true;
+                                            out.has_entry = true;
+                                            out.entry_operation_id = input.call_operation_id;
+                                            out.entry_obligation_count = input.obligation_count;
+                                            out.entry_work_count = input.work_count;
+                                            copy_work_rows_loop(@input.work, input.work_count, 0, @mutable out.entry_work);
+                                            out
+                                        },
+                                        _ -> {
+                                            out.valid = false;
+                                            out
+                                        }
+                                    }
+                                }
+                            }
                     }
             }
     }

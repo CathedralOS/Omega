@@ -337,13 +337,13 @@ machine fallthrough_reaches_loop(
                         true -> {
                             let next_index: u64 = fallthrough_next[cursor_index];
                             match next_index >= block_count {
-                                true -> false,
+                                true -> true,
                                 _ -> fallthrough_reaches_loop(fallthrough_next, has_fallthrough, block_count, next_index, forbidden_index, remaining_steps - 1)
                             }
                         }
                     }
             },
-        _ -> false
+        _ -> true
     }
 }
 
@@ -408,7 +408,7 @@ public machine can_merge_single_predecessor_pair(
                                 candidate.b1_index,
                                 fallthrough_edge_count + 1
                             ),
-                        _ -> false
+                        _ -> true
                     },
                 _ -> false
             };
