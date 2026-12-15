@@ -387,47 +387,63 @@ public data AppProbeResult [copy] {
 machine enclosing_matches_prefix(
     enclosing: @[u32],
     original: @[OriginalBinderSpec],
-    cursor: u64
+    position: u64
 ) -> bool
-    requires enclosing.length <= 4096u64
-    requires enclosing.length <= original.length
-    requires cursor <= enclosing.length
-    terminates by enclosing.length - cursor
+    requires enclosing.length <= original.length, position <= enclosing.length
+    terminates by enclosing.length - position
 {
-    transition cursor == enclosing.length {
-        true -> true,
-        false -> {
-            transition original[cursor].symbol == enclosing[cursor] {
-                false -> false,
-                true -> enclosing_matches_prefix(enclosing, original, cursor + 1u64)
-            }
-        }
+    transition {
+        position == enclosing.length -> true,
+        original[position].symbol != enclosing[position] -> false,
+        _ -> enclosing_matches_prefix(enclosing, original, position + 1)
     }
 }
 
 machine copied_matches_suffix(
     copied: @[CopiedBinderSpec],
     original: @[OriginalBinderSpec],
-    prefix_len: u64,
-    cursor: u64
-) -> u8
-    requires original.length <= 4096u64
-    requires prefix_len <= original.length
-    requires copied.length == original.length - prefix_len
-    requires cursor <= copied.length
-    terminates by copied.length - cursor
+    prefix_length: u64,
+    position: u64
+) -> bool
+    requires prefix_length <= original.length, copied.length == original.length - prefix_length
+    requires position <= copied.length
+    terminates by copied.length - position
 {
-    transition cursor == copied.length {
-        true -> TRIM_OK,
-        false -> {
-            let orig: OriginalBinderSpec = original[prefix_len + cursor];
-            let copy_b: CopiedBinderSpec = copied[cursor];
-            transition copy_b.generated_from == orig.symbol {
-                false -> TRIM_ERR_MISSING_BINDER,
+    transition {
+        position == copied.length -> true,
+        original[prefix_length + position].symbol != copied[position].generated_from -> false,
+        _ -> copied_matches_suffix(copied, original, prefix_length, position + 1)
+    }
+}
+
+// A miss returns the length of the searched span. Position zero is usable.
+machine original_binder_position(
+    original: @[OriginalBinderSpec],
+    symbol: u32,
+    increasing: bool,
+    first: u64,
+    remaining: u64
+) -> u64
+    requires first <= original.length, remaining <= original.length - first
+    terminates by remaining
+{
+    transition remaining > 0 {
+        false -> original.length,
+        true -> {
+            let offset: u64 = match increasing {
+                true -> remaining / 2,
+                false -> 0
+            };
+            let after_probe: u64 = remaining - 1;
+            transition offset <= after_probe && offset < original.length - first {
+                false -> original.length,
                 true -> {
-                    transition copy_b.kind == orig.kind && copy_b.bounds_hash == orig.bounds_hash {
-                        false -> TRIM_ERR_BINDER_PROPERTY,
-                        true -> copied_matches_suffix(copied, original, prefix_len, cursor + 1u64)
+                    let position: u64 = first + offset;
+                    let candidate: u32 = original[position].symbol;
+                    transition {
+                        candidate == symbol -> position,
+                        increasing && candidate > symbol -> original_binder_position(original, symbol, increasing, first, offset),
+                        _ -> original_binder_position(original, symbol, increasing, position + 1, after_probe - offset)
                     }
                 }
             }
@@ -435,248 +451,121 @@ machine copied_matches_suffix(
     }
 }
 
-machine fill_suffix_positions(
-    prefix_len: u64,
-    count: u64,
-    out: @mutable [u32],
-    cursor: u64
-) -> u64
-    requires prefix_len <= 4096u64
-    requires count <= 4096u64
-    requires out.length <= 1048576u64
-    requires count <= out.length
-    requires cursor <= count
-    terminates by count - cursor
-{
-    transition cursor == count {
-        true -> count,
-        false -> {
-            out[cursor] = (prefix_len + cursor) as u32;
-            fill_suffix_positions(prefix_len, count, out, cursor + 1u64)
-        }
-    }
+data OriginalBinderOrder [copy] {
+    status: u8;
+    increasing: bool;
 }
 
-machine has_duplicate_symbol_inner(
+// Increasing declarations are distinct by construction. Search the preceding
+// span only once the source stops being strictly ordered.
+machine original_binder_order(
     original: @[OriginalBinderSpec],
-    needle: u32,
-    cursor: u64
-) -> bool
-    requires original.length <= 4096u64
-    requires cursor <= original.length
-    terminates by original.length - cursor
+    position: u64,
+    increasing: bool
+) -> OriginalBinderOrder
+    requires position <= original.length
+    terminates by original.length - position
 {
-    transition cursor == original.length {
-        true -> false,
-        false -> {
-            transition original[cursor].symbol == needle {
-                true -> true,
-                false -> has_duplicate_symbol_inner(original, needle, cursor + 1u64)
+    transition {
+        position == original.length -> OriginalBinderOrder { status: TRIM_OK, increasing: increasing },
+        original[position].symbol == 0 -> OriginalBinderOrder { status: TRIM_ERR_MISSING_BINDER, .. },
+        _ -> {
+            let symbol: u32 = original[position].symbol;
+            let ordered: bool = increasing && (position == 0 || original[position - 1].symbol < symbol);
+            transition !ordered && original_binder_position(@original[..position], symbol, increasing, 0, position) < position {
+                true -> OriginalBinderOrder { status: TRIM_ERR_REPEATED_BINDER, .. },
+                false -> original_binder_order(original, position + 1, ordered)
             }
         }
     }
 }
 
-machine original_has_duplicate_binders(
-    original: @[OriginalBinderSpec],
-    cursor: u64
-) -> bool
-    requires original.length <= 4096u64
-    requires cursor <= original.length
-    terminates by original.length - cursor
-{
-    transition cursor == original.length {
-        true -> false,
-        false -> {
-            transition has_duplicate_symbol_inner(original, original[cursor].symbol, cursor + 1u64) {
-                true -> true,
-                false -> original_has_duplicate_binders(original, cursor + 1u64)
-            }
-        }
-    }
-}
-
-machine find_original_binder(
-    original: @[OriginalBinderSpec],
-    needle: u32,
-    cursor: u64
-) -> u64
-    requires original.length <= 4096u64
-    requires cursor <= original.length
-    terminates by original.length - cursor
-{
-    transition cursor == original.length {
-        true -> 18446744073709551615u64,
-        false -> {
-            transition original[cursor].symbol == needle {
-                true -> cursor,
-                false -> find_original_binder(original, needle, cursor + 1u64)
-            }
-        }
-    }
-}
-
-machine verify_all_enclosing_present(
+machine all_enclosing_present(
     enclosing: @[u32],
     original: @[OriginalBinderSpec],
-    cursor: u64
+    increasing: bool,
+    position: u64
 ) -> bool
-    requires enclosing.length <= 4096u64
-    requires original.length <= 4096u64
-    requires cursor <= enclosing.length
-    terminates by enclosing.length - cursor
+    requires position <= enclosing.length
+    terminates by enclosing.length - position
 {
-    transition cursor == enclosing.length {
-        true -> true,
-        false -> {
-            let pos: u64 = find_original_binder(original, enclosing[cursor], 0u64);
-            transition pos == 18446744073709551615u64 {
-                true -> false,
-                false -> verify_all_enclosing_present(enclosing, original, cursor + 1u64)
-            }
-        }
+    transition {
+        position == enclosing.length -> true,
+        original_binder_position(original, enclosing[position], increasing, 0, original.length) == original.length -> false,
+        _ -> all_enclosing_present(enclosing, original, increasing, position + 1)
     }
 }
 
-machine resolve_reordered_copied_binders(
+machine resolve_copied_binders(
     copied: @[CopiedBinderSpec],
     original: @[OriginalBinderSpec],
-    out: @mutable [u32],
-    cursor: u64
+    positions: @mutable [u32],
+    prefix_length: u64,
+    positional: bool,
+    increasing: bool,
+    position: u64
 ) -> u8
-    requires copied.length <= 4096u64
-    requires original.length <= 4096u64
-    requires out.length <= 1048576u64
-    requires copied.length <= out.length
-    requires cursor <= copied.length
-    terminates by copied.length - cursor
+    requires original.length <= 4294967295
+    requires prefix_length <= original.length
+    requires copied.length <= positions.length, position <= copied.length
+    terminates by copied.length - position
 {
-    transition cursor == copied.length {
-        true -> TRIM_OK,
-        false -> {
-            let copy_b: CopiedBinderSpec = copied[cursor];
-            let pos: u64 = find_original_binder(original, copy_b.generated_from, 0u64);
-            transition pos < original.length {
-                false -> TRIM_ERR_MISSING_BINDER,
-                true -> {
-                    let orig: OriginalBinderSpec = original[pos];
-                    transition copy_b.kind == orig.kind && copy_b.bounds_hash == orig.bounds_hash {
-                        false -> TRIM_ERR_BINDER_PROPERTY,
-                        true -> {
-                            out[cursor] = pos as u32;
-                            resolve_reordered_copied_binders(copied, original, out, cursor + 1u64)
-                        }
-                    }
+    transition position < copied.length {
+        false -> TRIM_OK,
+        true -> {
+            let parameter: CopiedBinderSpec = copied[position];
+            let source_position: u64 = match positional && position < original.length - prefix_length {
+                true -> prefix_length + position,
+                false -> original_binder_position(original, parameter.generated_from, increasing, 0, original.length)
+            };
+            transition {
+                source_position >= original.length -> TRIM_ERR_MISSING_BINDER,
+                parameter.kind != original[source_position].kind || parameter.bounds_hash != original[source_position].bounds_hash -> TRIM_ERR_BINDER_PROPERTY,
+                _ -> {
+                    positions[position] = source_position as u32;
+                    resolve_copied_binders(copied, original, positions, prefix_length, positional, increasing, position + 1)
                 }
             }
         }
     }
 }
 
-// 1:1 port of Stage 04 `remaining_arguments` positional prefix/suffix fast path
-// with fallback to reordered binder position lookup.
+// Mirror remaining_arguments. Only remaining_count entries are usable on success.
 public machine plan_remaining_arguments_trim(
     original: @[OriginalBinderSpec],
     enclosing: @[u32],
     copied: @[CopiedBinderSpec],
-    arg_count: u64,
+    argument_count: u64,
     out_positions: @mutable [u32]
 ) -> RemainingTrimResult
-    requires original.length <= 4096u64
-    requires enclosing.length <= 4096u64
-    requires copied.length <= 4096u64
-    requires out_positions.length <= 1048576u64
+    requires original.length <= 4294967295
     requires copied.length <= out_positions.length
 {
-    transition original.length == arg_count {
-        false -> RemainingTrimResult {
-                status: TRIM_ERR_ARITY,
-                used_positional_fast_path: false,
-                enclosing_count: 0u64,
-                remaining_count: 0u64
-            },
-        true -> {
-            transition original_has_duplicate_binders(original, 0u64) {
-                true -> RemainingTrimResult {
-                        status: TRIM_ERR_REPEATED_BINDER,
-                        used_positional_fast_path: false,
-                        enclosing_count: 0u64,
-                        remaining_count: 0u64
-                    },
-                false -> {
-                    transition enclosing.length <= original.length {
-                        true -> {
-                            let prefix_ok: bool = enclosing_matches_prefix(enclosing, original, 0u64);
-                            transition prefix_ok && copied.length == original.length - enclosing.length {
-                                true -> {
-                                    let suffix_status: u8 = copied_matches_suffix(copied, original, enclosing.length, 0u64);
-                                    transition suffix_status == TRIM_OK {
-                                        true -> {
-                                            let written: u64 = fill_suffix_positions(enclosing.length, copied.length, out_positions, 0u64);
-                                            RemainingTrimResult {
-                                                status: TRIM_OK,
-                                                used_positional_fast_path: true,
-                                                enclosing_count: enclosing.length,
-                                                remaining_count: written
-                                            }
-                                        },
-                                        false -> {
-                                            transition suffix_status == TRIM_ERR_BINDER_PROPERTY {
-                                                true ->
-                                                    RemainingTrimResult {
-                                                        status: TRIM_ERR_BINDER_PROPERTY,
-                                                        used_positional_fast_path: true,
-                                                        enclosing_count: enclosing.length,
-                                                        remaining_count: 0u64
-                                                    },
-                                                false -> {
-                                                    let fb: u8 = resolve_reordered_copied_binders(copied, original, out_positions, 0u64);
-                                                    RemainingTrimResult {
-                                                        status: fb,
-                                                        used_positional_fast_path: false,
-                                                        enclosing_count: enclosing.length,
-                                                        remaining_count: match fb == TRIM_OK {
-                                                            true -> copied.length,
-                                                            false -> 0u64
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition verify_all_enclosing_present(enclosing, original, 0u64) {
-                                        false ->
-                                            RemainingTrimResult {
-                                                status: TRIM_ERR_MISSING_BINDER,
-                                                used_positional_fast_path: false,
-                                                enclosing_count: 0u64,
-                                                remaining_count: 0u64
-                                            },
-                                        true -> {
-                                            let fb: u8 = resolve_reordered_copied_binders(copied, original, out_positions, 0u64);
-                                            RemainingTrimResult {
-                                                status: fb,
-                                                used_positional_fast_path: false,
-                                                enclosing_count: enclosing.length,
-                                                remaining_count: match fb == TRIM_OK {
-                                                    true -> copied.length,
-                                                    false -> 0u64
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false ->
-                            RemainingTrimResult {
-                                status: TRIM_ERR_MISSING_BINDER,
-                                used_positional_fast_path: false,
-                                enclosing_count: 0u64,
-                                remaining_count: 0u64
-                            }
+    transition {
+        original.length != argument_count -> RemainingTrimResult { status: TRIM_ERR_ARITY, .. },
+        enclosing.length > original.length -> RemainingTrimResult { status: TRIM_ERR_MISSING_BINDER, .. },
+        _ -> {
+            let order: OriginalBinderOrder = original_binder_order(original, 0, true);
+            let prefix: bool = enclosing_matches_prefix(enclosing, original, 0);
+            transition {
+                order.status != TRIM_OK -> RemainingTrimResult { status: order.status, .. },
+                !prefix && !all_enclosing_present(enclosing, original, order.increasing, 0) -> RemainingTrimResult { status: TRIM_ERR_MISSING_BINDER, .. },
+                _ -> {
+                    let positional: bool = prefix && copied.length == original.length - enclosing.length && copied_matches_suffix(
+                        copied,
+                        original,
+                        enclosing.length,
+                        0
+                    );
+                    let status: u8 = resolve_copied_binders(copied, original, out_positions, enclosing.length, positional, order.increasing, 0);
+                    RemainingTrimResult {
+                        status: status,
+                        used_positional_fast_path: positional,
+                        enclosing_count: enclosing.length,
+                        remaining_count: match status == TRIM_OK {
+                            true -> copied.length,
+                            false -> 0
+                        }
                     }
                 }
             }
