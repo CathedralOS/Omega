@@ -62,6 +62,22 @@ public machine test_forwarding_index_rows_and_constants()
     require_true(!c5.some && !c9.some);
     require_true(|fi|::constant_lookup_steps(0u64) == 2u64);
     require_true(|fi|::constant_lookup_steps(8u64) == 6u64);
+    // Unsorted rows and unsorted constant carriers (including separated duplicates) must fail closed.
+    let unsorted_rows: [|fi|::InstAccessEntry; 3] = [
+        |fi|::InstAccessEntry { instruction_id: 20u32, row_position: 0u64 },
+        |fi|::InstAccessEntry { instruction_id: 10u32, row_position: 1u64 },
+        |fi|::InstAccessEntry { instruction_id: 20u32, row_position: 2u64 }
+    ];
+    let bad_row_span: |fi|::RowSpan = |fi|::lookup_instruction_rows(@unsorted_rows[..], 3u64, 20u32);
+    require_true(bad_row_span.len == 0u64);
+
+    let unsorted_carriers: [|fi|::ConstantCarrier; 3] = [
+        |fi|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 1u64 },
+        |fi|::ConstantCarrier { value_id: 7u32, has_literal: true, literal: 42u64 },
+        |fi|::ConstantCarrier { value_id: 5u32, has_literal: true, literal: 2u64 }
+    ];
+    let bad_c5: |cb|::OptU64 = |fi|::lookup_unique_constant(@unsorted_carriers[..], 3u64, 5u32);
+    require_true(!bad_c5.some);
 }
 
 public machine test_dead_compare_units_sides_and_liveness()
@@ -205,6 +221,33 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
     require_true(b2.len == 1u64 && b2.start < 5u64 && pred_blocks[b2.start] == 0u64);
     require_true(b3.len == 2u64 && b3.start < 4u64 && pred_blocks[b3.start] == 1u64 && pred_blocks[b3.start + 1u64] == 2u64);
     require_true(oob.len == 0u64);
+
+    // Unsorted source blocks or out-of-range source/target blocks must fail closed with zeroed offsets.
+    let unsorted_edges: [|fi|::DirectedBlockEdge; 2] = [
+        |fi|::DirectedBlockEdge { source_block: 2u64, target_block: 3u64 },
+        |fi|::DirectedBlockEdge { source_block: 1u64, target_block: 3u64 }
+    ];
+    require_true(|fi|::build_csr_predecessors(
+        4u64,
+        @unsorted_edges[..],
+        2u64,
+        @mutable last_pred[..],
+        @mutable pred_offsets[..],
+        @mutable pred_write[..],
+        @mutable pred_blocks[..]
+    ) == 0u64);
+    require_true(pred_offsets[4u64] == 0u64);
+
+    let oob_edges: [|fi|::DirectedBlockEdge; 1] = [|fi|::DirectedBlockEdge { source_block: 0u64, target_block: 9u64 }];
+    require_true(|fi|::build_csr_predecessors(
+        4u64,
+        @oob_edges[..],
+        1u64,
+        @mutable last_pred[..],
+        @mutable pred_offsets[..],
+        @mutable pred_write[..],
+        @mutable pred_blocks[..]
+    ) == 0u64);
 }
 
 public machine test_deferred_index_head_cycle_detection()
@@ -276,6 +319,43 @@ public machine test_deferred_index_head_cycle_detection()
         3u64,
         @bad_offsets[..],
         @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
+    // Duplicate or out-of-range deferred block IDs and out-of-range predecessors must fail closed (true).
+    let dup_deferred_blocks: [u64; 3] = [3u64, 3u64, 2u64];
+    require_true(|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        3u64,
+        @dup_deferred_blocks[..],
+        3u64,
+        @deferred_pred_offsets[..],
+        @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
+    let oob_deferred_blocks: [u64; 3] = [1u64, 9u64, 3u64];
+    require_true(|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        3u64,
+        @oob_deferred_blocks[..],
+        3u64,
+        @deferred_pred_offsets[..],
+        @deferred_pred_blocks[..],
+        @mutable deferred_index[..],
+        @mutable seen[..],
+        @mutable stack[..]
+    ));
+    let oob_pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 9u64];
+    require_true(|fi|::is_head_block_in_deferred_cycle(
+        4u64,
+        3u64,
+        @deferred_blocks[..],
+        3u64,
+        @deferred_pred_offsets[..],
+        @oob_pred_blocks[..],
         @mutable deferred_index[..],
         @mutable seen[..],
         @mutable stack[..]
