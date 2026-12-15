@@ -266,6 +266,9 @@ data OmegaSourceUnit {
 
 data OmegaSourceSet {
     packages: [OmegaSourcePackage; 2048];
+    // Package ordinal by trusted role (1 core, 2 system), or -1 if absent.
+    // Ordinary packages have no unique ordinal, so slot zero is unused.
+    trusted_package: [i32; 3];
     dependencies: [OmegaSourceDependency; 4096];
     // Validated edge ordinals grouped by requester, in packet order.
     first_dependency: [i32; 2048];

@@ -2,6 +2,8 @@
 // It validates immutable source ranges and requester-local package edges. It
 // does not obtain source bytes, infer packages from paths, or resolve imports.
 machine OmegaSourceSet::single(@mutable self, length: i32) {
+    self.trusted_package[1] = -1;
+    self.trusted_package[2] = -1;
     self.package_count = 1;
     self.packages[0].role = 0;
     self.packages[0].name.start = 0;
@@ -71,6 +73,8 @@ machine OmegaSourceSet::identifier_range(@mutable self, source: @[u8], start: i3
 }
 
 machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
+    self.trusted_package[1] = -1;
+    self.trusted_package[2] = -1;
     transition (self.package_count > 0) && (self.package_count <= 2048) &&
         (self.unit_count > 0) && (self.unit_count <= 16384) &&
         (self.dependency_count >= 0) && (self.dependency_count <= 4096) {
@@ -93,26 +97,22 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     }
     machine package_role(index: i32) {
         self.first_dependency[index] = self.dependency_count;
-        // Package ordinals retain identity. Only the two trusted roles
-        // must be unique, so ordinary packages need no prefix scan.
         transition self.packages[index].role {
             0 -> package(index + 1)
-            1 -> prior_role(index, 0)
-            2 -> prior_role(index, 0)
+            1 -> trusted(index, 1)
+            2 -> trusted(index, 2)
             _ -> return 0
         }
     }
-    machine prior_role(index: i32, prior: i32) {
-        transition prior < index {
-            true -> distinct_role(index, prior)
-            _ -> package(index + 1)
-        }
-    }
-    machine distinct_role(index: i32, prior: i32) {
-        transition self.packages[index].role != self.packages[prior].role {
-            true -> prior_role(index, prior + 1)
+    machine trusted(index: i32, role: i32) {
+        transition self.trusted_package[role] < 0 {
+            true -> retain(index, role)
             _ -> return 0
         }
+    }
+    machine retain(index: i32, role: i32) {
+        self.trusted_package[role] = index;
+        transition true { true -> package(index + 1) }
     }
     // Prepend in reverse order. Every link points to a larger ordinal
     // already checked for this requester, or the edge-count sentinel.
