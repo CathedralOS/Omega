@@ -1601,6 +1601,11 @@ public machine check_word_return(
                         true -> {
                             let lo: u64 = word_extreme(st, clauses, left, x, op == TK_MINUS, limit);
                             let hi: u64 = word_extreme(st, clauses, right, y, false, limit);
+                            let constant: u64 = match left == MAX_VARS {
+                                true -> x,
+                                _ -> y
+                            };
+                            check_ordered_return(st, clauses, kind, left, op, right, constant, false);
                             match !word_fits(op, lo, hi, limit) {
                                 true -> set_err(st, ERR_CHECKING),
                                 _ -> {}
@@ -1613,6 +1618,65 @@ public machine check_word_return(
             };
             st.pos = saved;
             next_tok(st);
+        },
+        _ -> {}
+    };
+}
+
+// A strict comparison between parameters of the same unsigned width
+// leaves room for one step toward the other parameter. A non-strict
+// comparison still proves the difference in the ordered direction.
+machine check_ordered_return(
+    st: @mutable CompilerState,
+    clauses: u64,
+    kind: u64,
+    left: u64,
+    op: u64,
+    right: u64,
+    literal_value: u64,
+    narrow: bool
+) {
+    st.pos = clauses;
+    next_tok(st);
+    match span_is(st, st.tok_start, st.tok_len, "requires") {
+        true -> {
+            rank_token(st, PKT_CAP, MAX_OPS);
+            let first: u64 = word_operand(st, kind);
+            rank_token(st, PKT_CAP, MAX_OPS);
+            let order: u64 = st.tok_kind;
+            rank_token(st, PKT_CAP, MAX_OPS);
+            let second: u64 = word_operand(st, kind);
+            rank_token(st, PKT_CAP, MAX_OPS);
+            let forward: bool = order == TK_LT || order == TK_LE;
+            let reverse: bool = order == TK_GT || order == TK_GE;
+            match first < MAX_VARS && second < MAX_VARS && st.tok_kind == TK_LBRACE && (forward || reverse) {
+                true -> {
+                    let smaller: u64 = match forward {
+                        true -> first,
+                        _ -> second
+                    };
+                    let larger: u64 = match forward {
+                        true -> second,
+                        _ -> first
+                    };
+                    let strict: bool = order == TK_LT || order == TK_GT;
+                    let has_literal: bool = left == MAX_VARS || right == MAX_VARS;
+                    let scaled: bool = has_literal && op == TK_STAR && literal_value <= 1;
+                    let adding: bool = op == TK_PLUS && has_literal && literal_value == 0;
+                    let difference: bool = op == TK_MINUS && left == larger && right == smaller;
+                    let identity: bool = op == TK_MINUS && right == MAX_VARS && literal_value == 0;
+                    let successor: bool = op == TK_PLUS && left == smaller;
+                    let predecessor: bool = op == TK_MINUS && left == larger;
+                    let moves: bool = strict && right == MAX_VARS && literal_value == 1 && (successor || predecessor);
+                    let complement: bool = op == TK_MINUS && left == MAX_VARS && ((kind == SCALAR_U32 && literal_value == 4294967295) || (kind == SCALAR_U64
+                        && literal_value == 18446744073709551615));
+                    match narrow || !(scaled || adding || difference || identity || moves || complement) {
+                        true -> set_err(st, ERR_CHECKING),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
         },
         _ -> {}
     };
@@ -1643,6 +1707,7 @@ machine check_byte_cast(
                         _ -> 18446744073709551615
                     };
                     let hi: u64 = word_extreme(st, clauses, slot, 0, false, limit);
+                    check_ordered_return(st, clauses, source, slot, 0, MAX_VARS, 0, true);
                     match hi > 255 {
                         true -> set_err(st, ERR_CHECKING),
                         _ -> {}
