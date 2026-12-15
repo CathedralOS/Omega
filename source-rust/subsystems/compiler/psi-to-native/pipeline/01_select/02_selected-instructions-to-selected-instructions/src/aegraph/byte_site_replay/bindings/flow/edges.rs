@@ -18,7 +18,7 @@ impl Flow {
         registers: &mut [Register],
         blocks: &[usize],
         rows: &[Site],
-    ) {
+    ) -> Vec<super::super::EdgeCopies> {
         let records = payload
             .strip_prefix("edges1;")
             .unwrap()
@@ -39,7 +39,9 @@ impl Flow {
         let mut incoming = vec![0; records.len()];
         let mut assignments = vec![Assignments::default(); registers.len()];
         let mut ordinal = 0;
+        let mut copies = Vec::with_capacity(records.len());
         for (index, record) in records.iter().enumerate() {
+            let mut verified = Some(Vec::new());
             let mut fields = record.split('~').skip(1);
             assert_eq!(
                 fields.next().unwrap().parse::<u32>().unwrap(),
@@ -60,13 +62,14 @@ impl Flow {
                 let transports = numbers(edge.next().unwrap());
                 let (triples, remainder) = transports.as_chunks::<3>();
                 assert!(edge.next().is_none() && remainder.is_empty());
-                for &[argument, parameter, value] in triples {
+                if !triples.is_empty() && self.successors[index][1].is_some() {
+                    verified = None;
+                }
+                for (slot, &[argument, parameter, value]) in triples.iter().enumerate() {
                     accesses = accesses
                         .strip_prefix(&format!("u{argument},d{parameter},"))
                         .expect("edge transport disagrees with register walk");
-                    if !registers[argument].unsigned_word || registers[argument].class != 0 {
-                        continue;
-                    }
+                    let argument_type = declarations[argument].split('~').nth(2).unwrap();
                     let mut declaration = declarations[parameter].split('~').skip(3);
                     let origin = declaration.next().unwrap();
                     let binding = declaration.next().unwrap();
@@ -77,6 +80,7 @@ impl Flow {
                         .and_then(|tail| tail.strip_suffix("})"))
                         .and_then(|number| number.parse::<usize>().ok())
                     else {
+                        verified = None;
                         continue;
                     };
                     if declaration.next() != Some("None")
@@ -85,6 +89,21 @@ impl Flow {
                                 "BlockParameter{{source_value:ValueId({value}),block:SelectedBlockId({selected}),parameter_index:{position}}}"
                             )
                     {
+                        verified = None;
+                        continue;
+                    }
+                    if position != slot
+                        || registers[argument].class != 0
+                        || registers[parameter].class != 0
+                        || declarations[parameter].split('~').nth(2) != Some(argument_type)
+                    {
+                        verified = None;
+                    }
+                    if let Some(pairs) = &mut verified {
+                        pairs.push((argument, parameter));
+                    }
+                    // Keep range analysis restricted to unsigned words.
+                    if !registers[argument].unsigned_word || registers[argument].class != 0 {
                         continue;
                     }
                     let assignment = &mut assignments[parameter];
@@ -94,7 +113,11 @@ impl Flow {
                         assignment.count += 1;
                     }
                 }
+                if !accesses.is_empty() {
+                    verified = None;
+                }
             }
+            copies.push(verified);
             assert!(fields.next().is_none(), "extra successor");
         }
         assert!(flat.is_empty(), "unattributed edge operands");
@@ -111,5 +134,6 @@ impl Flow {
                 register.parameter_block = Some(block);
             }
         }
+        copies
     }
 }
