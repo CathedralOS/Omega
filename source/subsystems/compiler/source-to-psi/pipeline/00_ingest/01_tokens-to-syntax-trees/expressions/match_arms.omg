@@ -16,16 +16,15 @@ public data Phase [copy] {
 
 public data Frame [copy] {
     phase: Phase;
-    start: u64;
+    match_start_token: u64;
     arm_base: u64;
-    arm_start: u64;
+    arm_start_token: u64;
     input_end: u64;
     subjects: |rel|::PageHandleSpan;
     pattern: |rel|::PageHandle;
     decomposition: |values|::TableDestructurePattern;
     binding_base: u64;
     duplicate: |tokens|::TokenSpan;
-    head_pos: u64;
     guard: |rel|::PageHandle;
 }
 
@@ -264,7 +263,10 @@ public machine push(
                 value: value,
                 source_span: |rel|::SyntaxSourceSpan {
                     source_id: rest.source_id as u64,
-                    span: |rel|::SyntaxSpan { start: frame.arm_start, end: arm_end(stream, rest.pos) }
+                    span: |rel|::SyntaxSpan {
+                        start: |tokens|::stream_span(stream, frame.arm_start_token).start as u64,
+                        end: arm_end(stream, rest.pos)
+                    }
                 }
             };
             pending.bound = frame.binding_base;

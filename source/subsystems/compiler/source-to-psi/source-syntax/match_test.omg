@@ -69,7 +69,7 @@ public machine test_nested_match_arms_remain_contiguous()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { match x { 0 -> y, _ -> match { ok -> a, _ -> b } } }";
+    let source: @[u8] = "machine choose() { match choice { 0 -> other, _ -> match { ready -> first /* gap */, _ -> last } /* outside */ } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.arm_count == 4 && file.roots.tables.expressions.subject_count == 1);
     match file.roots.tables.expressions.nodes[6] {
@@ -80,8 +80,6 @@ public machine test_nested_match_arms_remain_contiguous()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.arms[0].guard.arena_index == 4 && file.roots.tables.expressions.arms[0].patterns.count == 0);
-    check(file.roots.tables.expressions.arms[1].guard.arena_index == 0 && file.roots.tables.expressions.arms[1].value.arena_index == 6);
     match file.roots.tables.expressions.nodes[7] {
         |values|::ExpressionNode::Match { value } -> {
             check(value.subjects.count == 1 && value.arms.start.arena_index == 3 && value.arms.count == 2);
@@ -90,8 +88,19 @@ public machine test_nested_match_arms_remain_contiguous()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.arms[2].value.arena_index == 3 && file.roots.tables.expressions.arms[3].value.arena_index == 7);
-    check(file.roots.tables.expressions.arms[3].source_span.span.end == 62);
+    check(file.roots.tables.expressions.spans[6].span.start == 51 && file.roots.tables.expressions.spans[6].span.end == 96);
+    check(file.roots.tables.expressions.spans[7].span.start == 19 && file.roots.tables.expressions.spans[7].span.end == 112);
+    let condition: |values|::TableMatchArm = file.roots.tables.expressions.arms[0];
+    let fallback: |values|::TableMatchArm = file.roots.tables.expressions.arms[1];
+    let zero: |values|::TableMatchArm = file.roots.tables.expressions.arms[2];
+    let nested: |values|::TableMatchArm = file.roots.tables.expressions.arms[3];
+    check(condition.guard.arena_index == 4 && condition.patterns.count == 0);
+    check(fallback.guard.arena_index == 0 && fallback.value.arena_index == 6);
+    check(zero.value.arena_index == 3 && nested.value.arena_index == 7);
+    check(condition.source_span.span.start == 59 && condition.source_span.span.end == 73);
+    check(fallback.source_span.span.start == 85 && fallback.source_span.span.end == 94);
+    check(zero.source_span.span.start == 34 && zero.source_span.span.end == 44);
+    check(nested.source_span.span.start == 46 && nested.source_span.span.end == 96);
     check(|syntax|::parse_text("machine f() { match x && y { true -> T { x: 1 }, _ -> T { x: 2 } }.x }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.field_count == 2);
     check(|syntax|::parse_text("machine f() { match !flag { true -> a, false -> b } }", @mutable file) in |syntax|::ParseResult::Complete);

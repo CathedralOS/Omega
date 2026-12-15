@@ -292,6 +292,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Identifier::new(spelling, location)
     }
 
+    /// Absolute position in this token stream, including trivia.
+    pub(crate) fn token_position(&self) -> u32 {
+        self.start
+    }
+
+    pub(crate) fn source_span_from_token(self, start: u32) -> SourceSpan {
+        Self { start, ..self }.source_span_until(self)
+    }
+
     pub(crate) fn source_span_until(self, rest: Self) -> SourceSpan {
         debug_assert_eq!(self.source_id, rest.source_id);
         debug_assert!(

@@ -230,7 +230,7 @@ struct PendingOperator {
     policy: ArithmeticDomain,
 }
 
-enum Frame<'tokens, 'source> {
+enum Frame {
     /// Restores the caller's nesting depth (and constant position) when the
     /// expression it entered is finished.
     RestoreDepth {
@@ -273,7 +273,7 @@ enum Frame<'tokens, 'source> {
         value_base: usize,
     },
     StructLiteral(StructLiteralFrame),
-    Match(Box<MatchFrame<'tokens, 'source>>),
+    Match(MatchFrame),
     DestructureField(Identifier),
 }
 
@@ -314,14 +314,16 @@ struct StructLiteralFrame {
     field_base: usize,
 }
 
-struct MatchFrame<'tokens, 'source> {
-    start: Input<'tokens, 'source>,
+// Save token positions so the match fits on the shared stack. The returning
+// cursor supplies the stream needed to finish both spans.
+struct MatchFrame {
+    match_start_token: u32,
     subject_base: usize,
     tuple: bool,
     pattern_base: usize,
     binding_base: usize,
     arm_base: usize,
-    arm_start: Input<'tokens, 'source>,
+    arm_start_token: u32,
     phase: MatchPhase,
 }
 
@@ -333,7 +335,7 @@ enum MatchPhase {
 
 #[derive(Default)]
 pub(crate) struct Machine<'tokens, 'source> {
-    frames: Vec<Frame<'tokens, 'source>>,
+    frames: Vec<Frame>,
     operators: Vec<PendingOperator>,
     prefixes: Vec<UnaryPrefix<'tokens, 'source>>,
     // Calls and arrays share a stack of handles. Closing a list publishes
@@ -463,7 +465,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     fn resume(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        frame: Frame<'tokens, 'source>,
+        frame: Frame,
         value: ExpressionHandle,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
@@ -1185,20 +1187,20 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     ))
                 }
                 KeywordKind::Match => {
-                    let start = input;
+                    let match_start_token = input.token_position();
                     let input = input.take_keyword(KeywordKind::Match, "match")?;
                     let subjectless = input.at_punctuation(PunctuationKind::LeftBrace);
                     let tuple = input.leading_paren_group_has_top_level_comma();
-                    let state = Box::new(MatchFrame {
-                        start,
+                    let state = MatchFrame {
+                        match_start_token,
                         subject_base: self.pending_subjects.len(),
                         tuple,
                         pattern_base: self.pending_patterns.len(),
                         binding_base: self.pending_bindings.len(),
                         arm_base: self.pending_arms.len(),
-                        arm_start: start,
+                        arm_start_token: match_start_token,
                         phase: MatchPhase::Subject,
-                    });
+                    };
                     // `match { a > b -> a, _ -> b }`: no subject; each arm tests a
                     // condition over existing values (patterns.md, "Bare names in
                     // dispatch arms").
@@ -1532,11 +1534,11 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     fn match_value(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        mut state: Box<MatchFrame<'tokens, 'source>>,
+        state: MatchFrame,
         value: ExpressionHandle,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
-        match std::mem::replace(&mut state.phase, MatchPhase::Subject) {
+        match state.phase {
             MatchPhase::Subject => {
                 self.pending_subjects
                     .push(syntax_trees.expressions.insert_match_subject(value));
@@ -1565,11 +1567,11 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     fn match_arms(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        mut state: Box<MatchFrame<'tokens, 'source>>,
+        mut state: MatchFrame,
         input: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
         if !input.at_punctuation(PunctuationKind::RightBrace) {
-            state.arm_start = input;
+            state.arm_start_token = input.token_position();
             let subjects = &self.pending_subjects[state.subject_base..];
             if subjects.is_empty() {
                 if input.at_contextual("_") {
@@ -1617,16 +1619,17 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                     subjects,
                     arms,
                 }));
-        syntax_trees
-            .expressions
-            .set_source_span(expression, state.start.source_span_until(input));
+        syntax_trees.expressions.set_source_span(
+            expression,
+            input.source_span_from_token(state.match_start_token),
+        );
         Ok(Step::Value(expression, input))
     }
 
     fn match_after_pattern(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        mut state: Box<MatchFrame<'tokens, 'source>>,
+        mut state: MatchFrame,
         guard: ExpressionHandle,
         rest: Input<'tokens, 'source>,
     ) -> StepResult<'tokens, 'source> {
@@ -1646,7 +1649,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     fn match_arm(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        state: Box<MatchFrame<'tokens, 'source>>,
+        state: MatchFrame,
         guard: ExpressionHandle,
         value: ExpressionHandle,
         rest: Input<'tokens, 'source>,
@@ -1666,7 +1669,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             patterns,
             guard,
             value,
-            source_span: state.arm_start.source_span_until(rest),
+            source_span: rest.source_span_from_token(state.arm_start_token),
         });
         self.match_arms(syntax_trees, state, rest.after_dispatch_arm()?)
     }
