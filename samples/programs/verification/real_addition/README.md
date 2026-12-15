@@ -17,17 +17,19 @@ gives the output bound at n. Interpret these fractions at positive n.
 The zero index is used only for denominator validity and the
 division-free form of the bound.
 
-The input is a pair of functions from natural indices to rationals.
+The input to `sum` is a pair of functions from natural indices to rationals.
 The construction takes evidence of positivity and regularity and projects
-the resulting sequence into `Real`. A caller holding only two opaque
-`Real` values still needs a quotient lift. The existing declaration
-`Real::add` is separate.
+the resulting sequence into `Real`. [A caller with two opaque values](real.omg)
+can instead use `|real|::add(left, right)`. The quotient lift uses the stored
+conditions and proves congruence for both inputs. This replaces the old
+bodyless `Real::add` declaration.
 
 Run the proof-only consumer from the repository root.
 
 ```sh
 export OMEGA_LIBRARY_ROOT="$PWD/source/library"
 timeout 850 omega --check --verify samples/programs/verification/real_addition/addition.omg </dev/null
+timeout 200 omega --check --verify samples/programs/verification/real_addition/real.omg </dev/null
 ```
 
 As a negative check in a copy of the library, change just the right
@@ -44,10 +46,8 @@ positivity and regularity for this specific sequence. `packed_related`
 checks the distance bound at each index under replacement of both inputs.
 
 `packed_sum` projects a caller-supplied sequence only when the caller proves
-it is exactly `source(added(pair))`. This still requires the sequence as an
-argument because partially applied mathematical definitions are available
-in proof clauses. The example does not extract a representative from an
-opaque real.
+it is exactly `source(added(pair))`. The quotient operation constructs
+the sequence internally and needs no output argument.
 
 ```sh
 timeout 180 omega --check --verify samples/programs/verification/real_addition/packed.omg </dev/null
