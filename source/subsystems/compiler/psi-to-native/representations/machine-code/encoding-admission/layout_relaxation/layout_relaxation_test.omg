@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -441,4 +440,93 @@ public machine test_fallthrough_elision_and_usage()
     assert_true(|lr|::validate_fallthrough_usage(@before_blocks[..], @before_rows[..], budget, bad_iter_usage) == |lr|::ERR_ARTIFACT_MISMATCH);
     assert_true(|lr|::exact_displacement_matches(10u64, 18u64, -8i64));
     assert_true(!|lr|::exact_displacement_matches(10u64, 18u64, 8i64));
+}
+
+public machine test_layout_relaxation_unsorted_duplicates_oob_and_family_fail_closed()
+    satisfies LayoutRelaxationTests::run
+    crashes? Trap
+{
+    // Duplicate block IDs fail blocks_sorted_by_id.
+    let dup_blocks: [|lr|::BlockLayout; 2] = [
+        |lr|::BlockLayout {
+            block: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 1u64,
+            offset: 2u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    assert_true(!|lr|::blocks_sorted_by_id(@dup_blocks[..]));
+
+    // Unsorted/duplicate offset tables fail lookup_block_offset.
+    let unsorted_offsets: [|lr|::BlockOffsetEntry; 2] = [
+        |lr|::BlockOffsetEntry { block: 2u64, offset: 4u64 },
+        |lr|::BlockOffsetEntry { block: 1u64, offset: 0u64 }
+    ];
+    assert_true(!|lr|::lookup_block_offset(@unsorted_offsets[..], 2u64).found);
+
+    // Out-of-bounds block instruction range fails validate_fallthrough_usage.
+    let oob_blocks: [|lr|::BlockLayout; 2] = [
+        |lr|::BlockLayout {
+            block: 0u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 5u64,
+            inst_len: 1u64
+        },
+        |lr|::BlockLayout {
+            block: 1u64,
+            offset: 2u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        }
+    ];
+    let one_row: [|lr|::FormRow; 1] = [|lr|::FormRow { instruction: 1u64, offset: 0u64, byte_len: 2u64, bytes_hash: 1u64, alternative_id: 1u64, alternative_family: 0u64, internal_fixup: 0u64, foreign_fixup: 0u64, image_fixup: 0u64, branch: none_branch() }];
+    let budget: |lr|::WorkBudget = |lr|::WorkBudget {
+        max_rule_evaluations: 10u64,
+        max_candidates: 10u64,
+        max_commits: 10u64,
+        max_iterations: 2u64
+    };
+    let zero_usage: |lr|::WorkUsage = |lr|::WorkUsage {
+        rule_evaluations: 1u64,
+        candidates: 0u64,
+        commits: 0u64,
+        iterations: 1u64
+    };
+    assert_true(|lr|::validate_fallthrough_usage(@oob_blocks[..], @one_row[..], budget, zero_usage) == |lr|::ERR_ARTIFACT_MISMATCH);
+
+    // alternative_family mismatch on a non-branch row fails validate_function_transition.
+    let hdr: |lr|::LayoutHeader = |lr|::LayoutHeader {
+        selected: 1u64,
+        machine: 2u64,
+        pre_layout: 3u64,
+        policy: 4u64,
+        architecture: |lr|::ARCH_X86_64,
+        function_machine: 10u64,
+        function_byte_count: 2u64
+    };
+    let single_block: [|lr|::BlockLayout; 1] = [|lr|::BlockLayout { block: 0u64, offset: 0u64, byte_count: 2u64, inst_start: 0u64, inst_len: 1u64 }];
+    let single_offset: [|lr|::BlockOffsetEntry; 1] = [|lr|::BlockOffsetEntry { block: 0u64, offset: 0u64 }];
+    let bad_after_row: [|lr|::FormRow; 1] = [|lr|::FormRow { instruction: 1u64, offset: 0u64, byte_len: 2u64, bytes_hash: 1u64, alternative_id: 1u64, alternative_family: |lr|::FAMILY_JUMP, internal_fixup: 0u64, foreign_fixup: 0u64, image_fixup: 0u64, branch: none_branch() }];
+    let empty_forms: [|lr|::FormAlternative; 0] = [];
+    assert_true(|lr|::validate_function_transition(
+        hdr,
+        hdr,
+        @single_block[..],
+        @single_block[..],
+        @one_row[..],
+        @bad_after_row[..],
+        @single_offset[..],
+        @empty_forms[..],
+        false
+    ) == |lr|::ERR_ARTIFACT_MISMATCH);
 }

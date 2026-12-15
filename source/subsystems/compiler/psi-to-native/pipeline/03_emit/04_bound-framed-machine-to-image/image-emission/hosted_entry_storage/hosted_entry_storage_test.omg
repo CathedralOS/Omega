@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -73,4 +72,31 @@ public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
     assert_true(|hes|::validate_hosted_entry_partitions(true, 256u64, res.partitions, 0u64, res.partitions.end_offset, 0x1000u64) == |hes|::ERR_INVALID_BACKING);
     // Misaligned BSS base fails closed
     assert_true(|hes|::validate_hosted_entry_partitions(true, 64u64, res.partitions, 0u64, res.partitions.end_offset, 0x1008u64) == |hes|::ERR_INVALID_BACKING);
+
+    // Unaligned stack_byte_count fails closed.
+    assert_true(|hes|::place_hosted_entry_partitions(120u64, 0u64, @ok_recipes[..], false, @mutable placements[..]).status == |hes|::ERR_INVALID_BACKING);
+
+    // Error on a later recipe leaves out_placements completely untouched.
+    let mixed_recipes: [|hes|::PrivateRamRecipe; 2] = [
+        |hes|::PrivateRamRecipe {
+            alignment: 16u64,
+            contents_bytes: 16u64,
+            observation_header_bytes: 16u64
+        },
+        |hes|::PrivateRamRecipe {
+            alignment: 24u64,
+            contents_bytes: 16u64,
+            observation_header_bytes: 16u64
+        }
+    ];
+    mutable guard_placements: [|hes|::PrivateRamPlacement; 2] = [
+        |hes|::PrivateRamPlacement { offset: 999u64, header_offset: 888u64, end: 777u64 },
+        |hes|::PrivateRamPlacement { offset: 666u64, header_offset: 555u64, end: 444u64 }
+    ];
+    let bad_mix: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions(128u64, 0u64, @mixed_recipes[..], true, @mutable guard_placements[..]);
+    assert_true(bad_mix.status == |hes|::ERR_INVALID_BACKING && guard_placements[0u64].offset == 999u64 && guard_placements[1u64].offset == 666u64);
+
+    // Non-power-of-two recipe or previous alignment returns 0 from compute_bss_alignment.
+    assert_true(|hes|::compute_bss_alignment(@mixed_recipes[..], 16u64) == 0u64);
+    assert_true(|hes|::compute_bss_alignment(@ok_recipes[..], 24u64) == 0u64);
 }
