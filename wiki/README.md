@@ -180,6 +180,9 @@ public spellings.
   [acceptance](spec/packages/acceptance.md), and the
   [workflow guide](language_guide/packages.md).
 
+[Collection design](development/collections.md) covers operation costs, service
+reach and reproducible iteration for library authors.
+
 Bootstrap contracts live beside the chain; start at
 [edge contracts](../bootstrap/CONTRACT.md) and
 [minimization](../bootstrap/MINIMIZATION.md). Alternative-chain tradeoffs are

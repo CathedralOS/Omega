@@ -126,6 +126,9 @@ determine exactly how much memory each operation accesses.
 
 ## Allocation and growing collections
 
+See [collection design](../../wiki/development/collections.md) for operation costs,
+seed handling and stable ID assignment.
+
 An allocator strategy manages actual backing; a selected allocation service
 provides operations. Selecting a provider does not construct or capture a mutable
 runtime allocator. Its state, backing, access and lifecycle must still be
