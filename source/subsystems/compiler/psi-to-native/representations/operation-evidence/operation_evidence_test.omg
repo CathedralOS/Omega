@@ -63,6 +63,13 @@ public machine test_provenance_and_completion_claims(
     let e2: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_node(9u64, 11u32));
     require_true(e2.len == 13u64 && e2.bytes[0] == 2u8 && e2.bytes[1] == 9u8 && e2.bytes[9] == 11u8);
 
+    let e_bad: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::ValueDefinitionSite {
+        kind: 99u8,
+        block: 9u64,
+        position_or_node: 11u32
+    });
+    require_true(e_bad.len == 0u64);
+
     // CompletionClaimSource prefers `entry_input` over `content_root`, falls back to `content_root`.
     let c_both: |cc|::CompletionClaimSource = |cc|::CompletionClaimSource {
         claim: 1u64,

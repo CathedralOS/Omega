@@ -210,8 +210,7 @@ public machine realization_intrinsic(
                 r.intrinsic_bytes[i] = src[i];
                 copy_intr(r, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -246,6 +245,44 @@ public machine companion_native_binding(
     }
 }
 
+public machine companion_is_valid(
+    c: @BoundaryApplicationRealizationCompanion
+) -> bool {
+    let r: @BoundaryApplicationRealization = @c.realization;
+    let role_ok: bool = r.role <= ROLE_NATIVE_BINDING && has_strong_commitments(r) && (r.role != ROLE_EXACT_COMPILER_INTRINSIC || (r.intrinsic_len as u64) <= INTRINSIC_MAX_BYTES);
+    let plan_ok: bool = match r.role == ROLE_NATIVE_BINDING {
+        true -> !c.has_selected_plan,
+        _ -> c.has_selected_plan && digest32_is_nonzero(@c.selected_plan_digest)
+    };
+    role_ok && plan_ok
+}
+
+machine ops_strictly_ascending(
+    ops: @[u64]
+) -> bool {
+    match ops.length <= 1u64 {
+        true -> true,
+        _ -> walk(ops, 0u64)
+    }
+
+    machine walk(
+        ops: @[u64],
+        i: u64
+    ) -> bool
+        requires ops.length >= 2u64 && i <= ops.length - 1u64
+        terminates by ops.length - 1u64 - i
+    {
+        transition i < ops.length - 1u64 {
+            true ->
+                match ops[i] < ops[i + 1u64] {
+                    true -> walk(ops, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
 // Construct and align `TerminalBoundaryApplicationRealizations` 1:1 against sorted `demand_ops`.
 public machine realizations_new(
     terminal_psi: TerminalPsiIdentity,
@@ -255,28 +292,48 @@ public machine realizations_new(
 ) -> u8 {
     out.terminal_psi = terminal_psi;
     out.count = 0u64;
-    match input.length != demand_ops.length {
+    match input.length != demand_ops.length || !ops_strictly_ascending(demand_ops) {
         true -> REAL_ERR_DEMAND_MISMATCH,
         _ ->
             match input.length <= REAL_MAX_ROWS {
-                true -> {
-                    copy_in(input, out, 0u64);
-                    out.count = input.length;
-                    match input.length > 1u64 {
-                        true -> sort_ops(out, input.length, 1u64),
-                        _ -> {
+                true ->
+                    match all_valid_in(input, 0u64) {
+                        false -> REAL_ERR_EMPTY_COMMITMENT,
+                        true -> {
+                            copy_in(input, out, 0u64);
+                            out.count = input.length;
+                            match input.length > 1u64 {
+                                true -> sort_ops(out, input.length, 1u64),
+                                _ -> {}
+                            };
+                            match ops_align(out, demand_ops, 0u64) {
+                                true -> REAL_OK,
+                                _ -> {
+                                    out.count = 0u64;
+                                    REAL_ERR_DEMAND_MISMATCH
+                                }
+                            }
                         }
-                    };
-                    match ops_align(out, demand_ops, 0u64) {
-                        true -> REAL_OK,
-                        _ -> {
-                            out.count = 0u64;
-                            REAL_ERR_DEMAND_MISMATCH
-                        }
-                    }
-                },
+                    },
                 _ -> REAL_ERR_CAPACITY
             }
+    }
+
+    machine all_valid_in(
+        input: @[BoundaryApplicationRealizationCompanion],
+        i: u64
+    ) -> bool
+        requires i <= input.length
+        terminates by input.length - i
+    {
+        transition i < input.length {
+            true ->
+                match companion_is_valid(@input[i]) {
+                    true -> all_valid_in(input, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
     }
 
     machine copy_in(
@@ -292,8 +349,7 @@ public machine realizations_new(
                 out.rows[i] = input[i];
                 copy_in(input, out, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -311,8 +367,7 @@ public machine realizations_new(
                 ins_op(out, i, key);
                 sort_ops(out, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -359,7 +414,7 @@ public machine realizations_validate_for_demands(
     demand_terminal: @TerminalPsiIdentity,
     demand_ops: @[u64]
 ) -> u8 {
-    match !psi_identity_eq(@reals.terminal_psi, demand_terminal) || reals.count != demand_ops.length || demand_ops.length > REAL_MAX_ROWS {
+    match !psi_identity_eq(@reals.terminal_psi, demand_terminal) || reals.count != demand_ops.length || demand_ops.length > REAL_MAX_ROWS || !ops_strictly_ascending(demand_ops) {
         true -> REAL_ERR_DEMAND_MISMATCH,
         _ ->
             match check_align(reals, demand_ops, 0u64) {
@@ -378,7 +433,7 @@ public machine realizations_validate_for_demands(
     {
         transition i < demand_ops.length {
             true ->
-                match reals.rows[i].terminal_operation == demand_ops[i] {
+                match reals.rows[i].terminal_operation == demand_ops[i] && companion_is_valid(@reals.rows[i]) {
                     true -> check_align(reals, demand_ops, i + 1u64),
                     _ -> false
                 },

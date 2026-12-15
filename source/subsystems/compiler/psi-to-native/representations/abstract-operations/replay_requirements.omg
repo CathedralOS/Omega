@@ -15,7 +15,7 @@ public data ReplayOpSummary [copy] {
 public machine operation_requires_graph_storage_replay(
     op: ReplayOpSummary
 ) -> bool {
-    op.has_invoke_owned_cleanup || op.kind == OP_CALL_STRUCTURAL_RESULT || op.kind == OP_STORAGE_OR_EFFECT || (op.kind == OP_CALL_STRUCTURAL_UNIT_OR_SCALAR
+    op.has_invoke_owned_cleanup || op.kind > OP_STORAGE_OR_EFFECT || op.kind == OP_CALL_STRUCTURAL_RESULT || op.kind == OP_STORAGE_OR_EFFECT || (op.kind == OP_CALL_STRUCTURAL_UNIT_OR_SCALAR
         && op.has_owned_structural_arg)
 }
 

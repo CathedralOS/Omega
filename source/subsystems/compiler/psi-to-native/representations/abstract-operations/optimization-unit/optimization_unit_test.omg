@@ -35,8 +35,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -60,8 +59,7 @@ machine fill_chain65(
                 true -> {
                     chain_sources[i] = i + 1u64;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             fill_chain65(chain_blocks, chain_offsets, chain_sources, i + 1u64)
         },
@@ -89,13 +87,11 @@ machine check_chain65(
                 true -> {
                     require_ok(!|dom|::dom_contains(sets, chain_blocks[b], chain_blocks[b - 1u64]));
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             check_chain65(sets, chain_blocks, b + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -725,8 +721,10 @@ public machine test_identity_encoding_and_unoptimized_guards(
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_ADDRESS, true) == 4u8);
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, true) == 5u8);
     require_ok(|iu|::encode_integer_carrier_tag(|iu|::CARRIER_UNBOUNDED, false) == 6u8);
+    require_ok(|iu|::encode_integer_carrier_tag(99u8, false) == 0u8);
     require_ok(|iu|::encode_optional_access_tag(false, |iu|::ACCESS_OWNED_TAG) == 0u8);
     require_ok(|iu|::encode_optional_access_tag(true, |iu|::ACCESS_MUTABLE_BORROW_TAG) == 3u8);
+    require_ok(|iu|::encode_optional_access_tag(true, 99u8) == 0u8);
 
     mutable fp_a: [u8; 32];
     mutable fp_b: [u8; 32];
@@ -796,8 +794,7 @@ public machine test_identity_encoding_and_unoptimized_guards(
         terminates by buf.length - byte_index
     {
         transition byte_index < buf.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 buf[byte_index] = value;
                 fill_byte(buf, value, byte_index + 1u64)
