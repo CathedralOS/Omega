@@ -40,6 +40,16 @@ manifests, library, compiler, target and flags. Rebuild when uncertain.
 Always rerun affected builds and tests after rebasing as AGENTS.md requires.
 Record any scoped graph separately from a full product build.
 
+For scoped builds, start from the exact worker revision and apply only the
+intended dependency or probe omissions to that copy. Never copy old source
+files to restore a scope. Compare the staged tree with the worker before
+compiling. Check every changed hunk against the intended omissions, retain
+new dependencies, and confirm edited implementations are identical with
+`cmp`. Record the source commit used to generate the scope separately from
+its eventual merge commit. If a call signature fails, compare the caller
+and callee against the same checkout before editing either. See the
+[resolver mismatch investigation](https://github.com/CathedralOS/Omega/pull/16944).
+
 ## Find the first broken handoff
 
 1. Start new work at the verified `origin/main` revision per AGENTS.md.
