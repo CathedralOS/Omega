@@ -224,6 +224,7 @@ public data CompilerState {
     entry_end: u64;
     // Authored units are dense. Zero means the selected packet row was skipped.
     entry_scope: u64;
+    entry_owner: u64;
     file_scope: u64;
     file_owner: u64;
     entry_idx: u64;
@@ -302,7 +303,7 @@ public data CompilerState {
     // MAX_FIXUPS * MAX_MACHINES * MAX_MACHINES * OUT_CAP fits in 51 bits.
     fx_pos: [u64; 5120];
     incoming: [u64; 1024];
-    // Reuse the blocking queue for the subsequent depth-first walk.
+    // Reuse the effect queue for the subsequent depth-first walk.
     worklist: [u64; 1024];
     walk_depth: u64;
     active: [u64; 1024];
@@ -312,11 +313,15 @@ public data CompilerState {
     self_call: [u8; 1024];
     // 0 requires termination, 1 opts out, 2 has a possible rank.
     termination: [u8; 1024];
-    block_count: u64;
-    may_block: [u8; 1024];
     may_trap: [u8; 1024];
     may_abort: [u8; 1024];
-    must_not_block: [u8; 1024];
+    in_subject: [u8; 1024];
+    process_call: [u8; 1024];
+    ungranted: bool;
+    // First propagate blocking, then ungranted process calls.
+    effect_count: u64;
+    effect_seen: [u8; 1024];
+    effect_forbidden: [u8; 1024];
     acknowledged: bool;
     // One-based destination parameter when a call supplies an argument.
     // At most 1024 * 48 slots. Zero means no pending result constraint.
@@ -2564,6 +2569,7 @@ machine add_src_unit_ok(
     match selected {
         true -> {
             st.entry_scope = TOP_SCOPE + idx + 1;
+            st.entry_owner = owner;
         },
         _ -> {}
     };
@@ -3252,6 +3258,12 @@ machine add_machine_ok(
     st.m_defined[idx] = 0;
     st.m_result[idx] = 0;
     st.m_parent[idx] = parent;
+    match st.file_owner == st.entry_owner {
+        true -> {
+            st.in_subject[idx] = 1;
+        },
+        _ -> {}
+    };
     st.m_count = idx + 1;
     idx
 }
@@ -3643,35 +3655,88 @@ public machine require_nonblocking(
 ) {
     transition index < MAX_MACHINES {
         true -> {
-            st.must_not_block[index] = 1;
+            st.effect_forbidden[index] = 1;
         },
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
 
-public machine mark_blocking(
+// A graph with no Build cannot grant process services. Keep the
+// standalone bootstrap adapter, which has no provider packages.
+public machine record_process_call(
+    st: @mutable CompilerState
+) {
+    let index: u64 = st.cur_fn;
+    match st.has_build == 0 && !st.standalone && index < MAX_MACHINES {
+        true -> {
+            st.ungranted = true;
+            st.process_call[index] = 1;
+        },
+        _ -> {}
+    };
+}
+
+// The application is checked in full. Dependencies are checked for
+// process calls only where the application demands them. A declared
+// reach ceiling by itself does not perform a process operation.
+public machine check_effects(
+    st: @mutable CompilerState
+) {
+    propagate_effect(st, 0);
+    match st.err == ERR_OK && st.ungranted {
+        true -> {
+            st.effect_count = 0;
+            seed_process_calls(st, 0);
+            propagate_effect(st, 0);
+        },
+        _ -> {}
+    };
+
+    machine seed_process_calls(
+        st: @mutable CompilerState,
+        index: u64
+    )
+        requires index <= MAX_MACHINES
+        terminates by MAX_MACHINES - index
+    {
+        transition index < st.m_count && index < MAX_MACHINES && st.err == ERR_OK {
+            true -> {
+                st.effect_seen[index] = 0;
+                st.effect_forbidden[index] = st.in_subject[index];
+                match st.process_call[index] != 0 {
+                    true -> enqueue_effect(st, index),
+                    _ -> {}
+                };
+                seed_process_calls(st, index + 1)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine mark_effect(
     st: @mutable CompilerState,
     index: u64
 ) {
     transition index < MAX_MACHINES {
-        true -> enqueue_blocking(st, index),
+        true -> enqueue_effect(st, index),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
 
-machine enqueue_blocking(
+machine enqueue_effect(
     st: @mutable CompilerState,
     index: u64
 )
     requires index < MAX_MACHINES
 {
-    let count: u64 = st.block_count;
+    let count: u64 = st.effect_count;
     transition {
-        st.may_block[index] != 0 -> {},
+        st.effect_seen[index] != 0 -> {},
         count < MAX_MACHINES -> {
-            st.may_block[index] = 1;
+            st.effect_seen[index] = 1;
             st.worklist[count] = index;
-            st.block_count = count + 1;
+            st.effect_count = count + 1;
         },
         _ -> set_err(st, ERR_CAPACITY)
     }
@@ -3679,19 +3744,19 @@ machine enqueue_blocking(
 
 // Follow calls backwards after all bodies are known. A machine enters
 // the queue at most once, including in a cycle of tail calls.
-public machine check_blocking(
+machine propagate_effect(
     st: @mutable CompilerState,
     cursor: u64
 )
     requires cursor <= MAX_MACHINES
     terminates by MAX_MACHINES - cursor
 {
-    transition cursor < st.block_count && cursor < MAX_MACHINES && st.err == ERR_OK {
+    transition cursor < st.effect_count && cursor < MAX_MACHINES && st.err == ERR_OK {
         true -> {
             let target: u64 = st.worklist[cursor];
             match target < MAX_MACHINES {
                 true -> {
-                    match st.must_not_block[target] != 0 {
+                    match st.effect_forbidden[target] != 0 {
                         true -> set_err(st, ERR_CHECKING),
                         _ -> {
                             let head: u64 = st.incoming[target];
@@ -3701,7 +3766,7 @@ public machine check_blocking(
                 },
                 _ -> set_err(st, ERR_CAPACITY)
             };
-            check_blocking(st, cursor + 1)
+            propagate_effect(st, cursor + 1)
         },
         _ -> {}
     }
@@ -3721,7 +3786,7 @@ machine mark_callers(
         head <= MAX_FIXUPS && fuel > 0 -> {
             let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
             let prior: u64 = link / MAX_MACHINES / MAX_MACHINES;
-            mark_blocking(st, link % MAX_MACHINES);
+            mark_effect(st, link % MAX_MACHINES);
             transition prior < head {
                 true -> mark_callers(st, prior, fuel - 1),
                 _ -> set_err(st, ERR_CAPACITY)
@@ -4069,7 +4134,7 @@ machine helper_ranks(
     }
 }
 
-// Tarjan's algorithm on incoming calls. Blocking analysis has finished,
+// Tarjan's algorithm on incoming calls. Effect analysis has finished,
 // so the incoming heads can now serve as destructive edge cursors.
 // Live discovery numbers are one-based positions in the active stack.
 // A popped component gets a sentinel greater than every live number.
