@@ -39,7 +39,7 @@ pub use provider_choice_inputs::require_canonical_requirement;
 use provider_choice_inputs::requirement_owner;
 
 /// A Build often binds several methods of the same service on several targets.
-fn service_commitments<'program>(
+pub(in super::super) fn service_commitments<'program>(
     typed: &'program TypedTrees,
 ) -> impl FnMut(&crate::source_state::trait_definition::TraitDefinition) -> Result<[u8; 32], Diagnostic>
 + 'program {

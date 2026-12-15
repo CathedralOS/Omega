@@ -860,20 +860,19 @@ fn prepare_lower_and_check_with_mode(
     } else {
         crate::DeclarationUsageAdvisories::default()
     };
-    // Recompute each native supply's service commitment from the final
-    // `TypedTrees` so domain `access Policy` plans resolved in `prepare_roster`
-    // match Stage 05's boundary declarations.
-    for supply in &mut pass.native_supplies {
-        if let Some((owner, _)) = judged
-            .program
-            .trait_machine_signature(supply.selection.requirement)
-        {
-            supply.selection.service_declaration =
-                typed_trees::source_state::service_declarations::service_declaration_commitment(
-                    &judged.program,
-                    owner,
-                )
-                .map_err(|error| vec![error])?;
+    // `prepare_roster` can resolve domain access policies after binding.
+    // Compute each service commitment once against the final trees, then
+    // share it across the service's methods and targets in this Product.
+    {
+        let mut commitments = native_binding_declarations::service_commitments(&judged.program);
+        for supply in &mut pass.native_supplies {
+            if let Some((owner, _)) = judged
+                .program
+                .trait_machine_signature(supply.selection.requirement)
+            {
+                supply.selection.service_declaration =
+                    commitments(owner).map_err(|error| vec![error])?;
+            }
         }
     }
     let reach_policy = resolve_deferred_services(

@@ -153,7 +153,12 @@ impl SourceHost<'_, '_> {
         if let Some((identity, root)) = &self.toolchain_identity_slot {
             return Ok((identity.clone(), root.clone()));
         }
-        let identity = package_compilation::toolchain_library::identity()?;
+        // Keep the store key tied to the same frozen library as the child.
+        // Reopening the live tree here could observe a different revision.
+        let identity = match self.acquisitions.bundled_library_identity() {
+            Some(captured) => captured.to_owned(),
+            None => package_compilation::toolchain_library::identity()?,
+        };
         let root = package_compilation::toolchain_library::root()?;
         self.toolchain_identity_slot = Some((identity.clone(), root.clone()));
         Ok((identity, root))
