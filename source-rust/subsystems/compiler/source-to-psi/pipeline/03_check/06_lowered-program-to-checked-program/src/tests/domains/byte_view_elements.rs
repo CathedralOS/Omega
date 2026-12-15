@@ -513,6 +513,48 @@ machine use(left: u8, right: u8) {}
 }
 
 #[test]
+fn a_shared_subslice_keeps_the_lifetime_of_the_view_expression() {
+    let program = r#"
+        machine window(words: @[u32]) -> @[u16] requires words.length == 2u64 {
+            (words as @[u16])[1u64..4u64]
+        }
+        machine build_entry(words: @[u32]) requires words.length == 2u64 {
+            let result: @[u16] = window(words);
+            match result.length == 3u64 {
+                true -> consume(result[2u64]),
+                false -> {}
+            }
+        }
+        machine consume(value: u16) {}
+    "#;
+    let alias = program.replace(
+        "(words as @[u16])[",
+        "let halves: @[u16] = words as @[u16]; @halves[",
+    );
+    for source in [program, &alias] {
+        assert_eq!(verdict(source), "accepted", "{source}");
+        for range in ["2u64..5u64", "3u64..1u64"] {
+            let refusal = verdict(&source.replace("1u64..4u64", range));
+            assert!(refusal.starts_with("rejected"), "{range}: {refusal}");
+        }
+    }
+    let upgrade = alias.replace("@halves[", "@mutable halves[");
+    let refusal = verdict(&upgrade);
+    assert!(
+        refusal.contains("typed array view whose written access differs from its destination"),
+        "{refusal}"
+    );
+
+    // A descriptor of a local array still cannot leave the machine.
+    let local = alias.replace(
+        "let halves: @[u16] = words as @[u16];",
+        "let local_array: [u16; 4] = [1u16, 2u16, 3u16, 4u16]; let halves: @[u16] = @local_array[..];",
+    );
+    let refusal = verdict(&local);
+    assert!(refusal.contains("does not outlive"), "{refusal}");
+}
+
+#[test]
 fn returned_representation_views_keep_their_backing_for_subslicing() {
     for program in [
         r#"

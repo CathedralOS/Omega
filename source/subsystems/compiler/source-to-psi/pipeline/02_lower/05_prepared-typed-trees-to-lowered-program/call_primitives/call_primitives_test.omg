@@ -94,6 +94,25 @@ public machine test_collection_primitive_views_and_ranges()
     assert_true(|col|::lower_collection_primitive(bad_end).status == |col|::PRIM_ERR_REJECT);
 }
 
+public machine test_shared_range_uses_the_expression_backing()
+    satisfies Stage05CallPrimitivesTests::run
+    crashes? Trap
+{
+    // Slicing a cast and slicing a shared local alias retain the same loan.
+    assert_true(|col|::range_base(true, false, true, false, true) == |col|::RangeBase::Descriptor);
+    assert_true(|col|::range_base(true, false, true, true, true) == |col|::RangeBase::Descriptor);
+    // A nonmatching descriptor cannot supply a window without a reborrow.
+    assert_true(|col|::range_base(false, false, true, false, true) == |col|::RangeBase::Unavailable);
+    assert_true(|col|::range_base(false, false, true, true, true) == |col|::RangeBase::Reborrow);
+    assert_true(|col|::range_base(false, false, true, true, false) == |col|::RangeBase::Unavailable);
+    assert_true(|col|::range_base(true, true, false, false, true) == |col|::RangeBase::Unavailable);
+    assert_true(|col|::range_base(true, true, false, true, true) == |col|::RangeBase::Reborrow);
+
+    mutable explicit_call: |col|::CollectionPrimitiveInput = base_collection_input(|col|::COLL_RANGE, 3u64);
+    explicit_call.arg0_formed_borrow = false;
+    assert_true(|col|::lower_collection_primitive(explicit_call).status == |col|::PRIM_ERR_FOREIGN);
+}
+
 public machine test_collection_primitive_indexing_borrows_and_writes()
     satisfies Stage05CallPrimitivesTests::run
     crashes? Trap
