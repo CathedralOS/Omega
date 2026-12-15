@@ -2566,7 +2566,13 @@ CLI_DEPENDENCIES = {
     'native_driver_image_and_callables': (),
     'native_driver_inputs_and_suppliers': (),
     'native_driver_installation_inputs': (),
-    'native_driver_psi_to_native_facade': (),
+    'native_driver_psi_to_native_facade': (
+        'native_driver_callback_thunks', 'native_driver_compile_body_and_observations',
+        'native_driver_component_settlement', 'native_driver_component_suppliers',
+        'native_driver_dispatch_and_runtime', 'native_driver_handler_order',
+        'native_driver_image_and_callables', 'native_driver_inputs_and_suppliers',
+        'native_driver_installation_inputs',
+    ),
     'native_driver_saved_psi_to_native': (
         'backend_calling_conventions', 'backend_isa_aarch64', 'backend_isa_x86_64',
         'backend_native_artifact', 'backend_target', 'image_macho', 'image_pe',
