@@ -434,6 +434,15 @@ machine put_empty_prelude(
     // 10c. proof_scope
     put_u32(writer, buffer, 0u32); // declarations
     put_u32(writer, buffer, 0u32); // callable_headers
+    put_empty_proof_plan(writer, buffer);
+}
+
+machine put_empty_proof_plan(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8]
+)
+    crashes? Trap
+{
     put_u32(writer, buffer, 0u32); // callables
     put_bool(writer, buffer, false); // has_obligations
     put_bool(writer, buffer, false); // unscoped_recipe
@@ -2125,4 +2134,62 @@ machine check_non_canonical_proof_scope()
     );
     require_true(empty_component_result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && empty_component_result.recursive_component_count == 0u64
         && empty_component_result.next == 0u64);
+}
+
+machine put_known_header(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    declaration: u32,
+    callable: u32
+)
+    crashes? Trap
+{
+    put_u32(writer, buffer, declaration);
+    put_bool(writer, buffer, true);
+    put_u32(writer, buffer, callable);
+    put_optional_package(writer, buffer, false, 0u64);
+    put_bool(writer, buffer, false);
+    put_bool(writer, buffer, false);
+    put_u32(writer, buffer, 0u32);
+    put_bool(writer, buffer, false);
+    put_string(writer, buffer, "no evaluation");
+    put_bool(writer, buffer, false);
+    put_string(writer, buffer, "no sync");
+}
+
+machine check_header_binding(
+    second: u32,
+    expected: u8
+)
+    crashes? Trap
+{
+    mutable data_bytes: [u8; 2048];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    // Only declarations 1 and 3 have headers. Identity 5 is valid in the
+    // table, but it describes the first callable, never the third.
+    put_u32(@mutable writer, @mutable data_bytes[..], 3u32);
+    put_u8(@mutable writer, @mutable data_bytes[..], 2u8);
+    put_machine_declaration(@mutable writer, @mutable data_bytes[..], 2, 3, 4, 2, 5, 1, true);
+    put_u8(@mutable writer, @mutable data_bytes[..], 1u8);
+    put_u32(@mutable writer, @mutable data_bytes[..], 3u32);
+    put_u8(@mutable writer, @mutable data_bytes[..], 2u8);
+    put_machine_declaration(@mutable writer, @mutable data_bytes[..], 3, 4, 5, 0, 6, 1, false);
+    put_u32(@mutable writer, @mutable data_bytes[..], 2u32);
+    put_known_header(@mutable writer, @mutable data_bytes[..], 1, 5);
+    put_known_header(@mutable writer, @mutable data_bytes[..], 3, second);
+    put_empty_proof_plan(@mutable writer, @mutable data_bytes[..]);
+    let end: u64 = writer.offset;
+    require_in_bounds(end, data_bytes.length);
+    mutable scratch: [u32; 1];
+    let result: |prelude|::ProofScopeResult = |prelude|::decode_proof_scope(@data_bytes[..end], 0, 8, @mutable scratch[..]);
+    require_true(result.status == expected);
+    require_true(expected != |codec|::CODEC_OK || result.next == end);
+}
+
+public machine test_proof_header_must_match_its_own_callable()
+    satisfies PreludeAndProofScopeCatalogTests::run
+    crashes? Trap
+{
+    check_header_binding(6, |codec|::CODEC_OK);
+    check_header_binding(5, |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
 }

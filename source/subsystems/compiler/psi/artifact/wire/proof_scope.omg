@@ -298,6 +298,16 @@ machine ps_check_sync_targets(
     }
 }
 
+// Only a callable declaration commits to the header's callable identity.
+// Both readers validate the identity against the text table separately.
+public machine callable_header_matches(
+    is_callable: bool,
+    declared: u32,
+    header: u32
+) -> bool {
+    !is_callable || declared == header
+}
+
 machine ps_check_headers(
     m: @ProofScopeModel,
     i: u64,
@@ -338,11 +348,11 @@ machine ps_check_headers(
                             let decl_row: ProofScopeDeclSpec = m.decls[decl_slot];
                             let callable_valid: bool = match h.callable_ok {
                                 true -> {
-                                    let matches_decl: bool = match decl_row.kind == PS_DECL_CALLABLE {
-                                        true -> decl_row.callable_identity == h.callable_identity,
-                                        _ -> true
-                                    };
-                                    ps_text_valid(m, h.callable_identity) && matches_decl
+                                    ps_text_valid(m, h.callable_identity) && callable_header_matches(
+                                        decl_row.kind == PS_DECL_CALLABLE,
+                                        decl_row.callable_identity,
+                                        h.callable_identity
+                                    )
                                 },
                                 _ -> h.callable_nonempty_reason
                             };
@@ -706,8 +716,7 @@ machine ps_u64_shift(
             arr[idx] = arr[idx - 1u64];
             ps_u64_shift(arr, pos, idx - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -816,13 +825,11 @@ machine ps_seed_machine_owners(
                 true -> {
                     scratch.state_owners[slot] = mach;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             ps_seed_machine_owners(m, scratch, i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 

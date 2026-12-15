@@ -16,6 +16,7 @@
 // decode cleanly end-to-end. Fails closed with zero counts and the original
 // byte offset on any refusal.
 
+use proof_scope.omg as proof;
 use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -769,7 +770,8 @@ machine decode_machine_declaration_stream(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     identity_count: u64,
-    param_types_scratch: @mutable [u32]
+    param_types_scratch: @mutable [u32],
+    header_callable: u32
 ) -> u8 {
     let machine_ident: |wire|::ReadU32Result = read_checked_identity_index(reader, bytes, identity_count, false);
     let state_ident: |wire|::ReadU32Result = match machine_ident.status == |codec|::CODEC_OK {
@@ -792,9 +794,11 @@ machine decode_machine_declaration_stream(
                         true -> read_checked_identity_index(reader, bytes, identity_count, false),
                         false -> |wire|::ReadU32Result { status: params_status, value: 0u32 }
                     };
-                    let result_ident: |wire|::ReadU32Result = match callable_ident.status == |codec|::CODEC_OK {
-                        true -> read_checked_identity_index(reader, bytes, identity_count, false),
-                        false -> |wire|::ReadU32Result { status: callable_ident.status, value: 0u32 }
+                    let result_ident: |wire|::ReadU32Result = match {
+                        callable_ident.status != |codec|::CODEC_OK -> callable_ident,
+                        header_callable != 0 && !|proof|::callable_header_matches(true, callable_ident.value, header_callable) ->
+                            |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 },
+                        _ -> read_checked_identity_index(reader, bytes, identity_count, false)
                     };
                     let contract_digest: OptionalPackageSpan = match result_ident.status == |codec|::CODEC_OK {
                         true -> read_digest_32(reader, bytes, false),
@@ -2960,7 +2964,7 @@ public machine decode_indexed_theorems(
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
-                let decl_status: u8 = decode_machine_declaration_stream(reader, bytes, identity_count, param_types_scratch);
+                let decl_status: u8 = decode_machine_declaration_stream(reader, bytes, identity_count, param_types_scratch, 0);
                 let ensure_ord: |wire|::ReadU32Result = match decl_status == |codec|::CODEC_OK {
                     true -> |wire|::read_u32(reader, bytes),
                     false -> |wire|::ReadU32Result { status: decl_status, value: 0u32 }
@@ -4391,8 +4395,11 @@ public machine decode_proof_scope(
 ) -> ProofScopeResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let decl_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 5u64);
+    // Header IDs increase strictly. A second cursor can walk exactly the
+    // declarations up to each header once, without a fixed-size index.
+    mutable declarations: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
     let decls_status: u8 = match decl_count.status == |codec|::CODEC_OK {
-        true -> read_declarations(@mutable reader, bytes, identity_count, param_types_scratch, decl_count.value),
+        true -> read_declarations(@mutable reader, bytes, identity_count, param_types_scratch, decl_count.value, 0),
         false -> decl_count.status
     };
     let header_count: |wire|::ReadU64Result = match decls_status == |codec|::CODEC_OK {
@@ -4400,7 +4407,17 @@ public machine decode_proof_scope(
         false -> |wire|::ReadU64Result { status: decls_status, value: 0u64 }
     };
     let headers_status: u8 = match header_count.status == |codec|::CODEC_OK {
-        true -> read_callable_headers(@mutable reader, bytes, identity_count, decl_count.value, header_count.value, false, 0u32),
+        true ->
+            read_callable_headers(
+                @mutable reader,
+                @mutable declarations,
+                bytes,
+                identity_count,
+                param_types_scratch,
+                decl_count.value,
+                header_count.value,
+                0u32
+            ),
         false -> header_count.status
     };
     let callable_count: |wire|::ReadU64Result = match headers_status == |codec|::CODEC_OK {
@@ -4554,7 +4571,8 @@ public machine decode_proof_scope(
         bytes: @[u8],
         identity_count: u64,
         param_types_scratch: @mutable [u32],
-        remaining_decls: u64
+        remaining_decls: u64,
+        header_callable: u32
     ) -> u8
         terminates by remaining_decls
     {
@@ -4565,7 +4583,17 @@ public machine decode_proof_scope(
                 let decl_status: u8 = match {
                     decl_tag.status != |codec|::CODEC_OK -> decl_tag.status,
                     decl_tag.value == 1u8 -> read_checked_identity_index(reader, bytes, identity_count, false).status,
-                    decl_tag.value == 2u8 -> decode_machine_declaration_stream(reader, bytes, identity_count, param_types_scratch),
+                    decl_tag.value == 2u8 ->
+                        decode_machine_declaration_stream(
+                            reader,
+                            bytes,
+                            identity_count,
+                            param_types_scratch,
+                            match remaining_decls == 1 {
+                                true -> header_callable,
+                                false -> 0u32
+                            }
+                        ),
                     decl_tag.value == 3u8 -> read_nonempty_string(reader, bytes),
                     decl_tag.value == 4u8 -> {
                         let op_decl: |wire|::ReadU32Result = read_checked_identity_index(reader, bytes, identity_count, false);
@@ -4582,7 +4610,7 @@ public machine decode_proof_scope(
                 };
                 match decl_status != |codec|::CODEC_OK {
                     true -> decl_status,
-                    false -> read_declarations(reader, bytes, identity_count, param_types_scratch, remaining_decls - 1u64)
+                    false -> read_declarations(reader, bytes, identity_count, param_types_scratch, remaining_decls - 1u64, header_callable)
                 }
             }
         }
@@ -4715,11 +4743,12 @@ public machine decode_proof_scope(
 
     machine read_callable_headers(
         reader: @mutable |wire|::WireReader,
+        declarations: @mutable |wire|::WireReader,
         bytes: @[u8],
         identity_count: u64,
+        param_types_scratch: @mutable [u32],
         decl_count: u64,
         remaining_headers: u64,
-        has_previous: bool,
         previous_decl: u32
     ) -> u8
         terminates by remaining_headers
@@ -4730,13 +4759,25 @@ public machine decode_proof_scope(
                 let decl_id: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
                 transition {
                     decl_id.status != |codec|::CODEC_OK -> decl_id.status,
-                    has_previous && decl_id.value <= previous_decl -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
+                    decl_id.value <= previous_decl -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> {
                         let callable_ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                        let callable_status: u8 = match {
-                            callable_ok.status != |codec|::CODEC_OK -> callable_ok.status,
-                            callable_ok.value -> read_checked_identity_index(reader, bytes, identity_count, false).status,
-                            _ -> read_nonempty_string(reader, bytes)
+                        let callable: |wire|::ReadU32Result = match {
+                            callable_ok.status != |codec|::CODEC_OK -> |wire|::ReadU32Result { status: callable_ok.status, value: 0 },
+                            callable_ok.value -> read_checked_identity_index(reader, bytes, identity_count, false),
+                            _ -> |wire|::ReadU32Result { status: read_nonempty_string(reader, bytes), value: 0 }
+                        };
+                        let callable_status: u8 = match callable.status == |codec|::CODEC_OK {
+                            true ->
+                                read_declarations(
+                                    declarations,
+                                    bytes,
+                                    identity_count,
+                                    param_types_scratch,
+                                    (decl_id.value - previous_decl) as u64,
+                                    callable.value
+                                ),
+                            false -> callable.status
                         };
                         let header_package: OptionalPackageSpan = match callable_status == |codec|::CODEC_OK {
                             true -> read_optional_package(reader, bytes, false),
@@ -4780,7 +4821,17 @@ public machine decode_proof_scope(
                         };
                         match sync_status != |codec|::CODEC_OK {
                             true -> sync_status,
-                            false -> read_callable_headers(reader, bytes, identity_count, decl_count, remaining_headers - 1u64, true, decl_id.value)
+                            false ->
+                                read_callable_headers(
+                                    reader,
+                                    declarations,
+                                    bytes,
+                                    identity_count,
+                                    param_types_scratch,
+                                    decl_count,
+                                    remaining_headers - 1u64,
+                                    decl_id.value
+                                )
                         }
                     }
                 }
