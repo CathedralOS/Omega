@@ -187,7 +187,9 @@ fn selected_contract_records_keep_caller_bindings_and_completion_state() {
             restored
                 .expression_table
                 .static_machine_binding_snapshot(caller_bindings),
-            snapshot_rows
+            program
+                .expression_table
+                .static_machine_binding_snapshot(snapshot)
         );
     }
     assert_eq!(
