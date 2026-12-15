@@ -8,7 +8,7 @@ Mechanism (Notes Last Updated: 2026-12-11)
 This file is the public facade spanning Omega's two compiler pipelines:
   - `source-to-psi` (`source_compiler`): target-neutral source ingestion,
     resolution, typing, lowering, lowered-form checking, and Psi publication.
-  - `psi-to-native` (`native_compiler`): target-specific provider realization,
+  - `psi-to-code` (`native_compiler`): target-specific provider realization,
     admission, ABI planning, instruction selection, and ELF/Mach-O/PE/Wasm emission.
 
 Every compilation enters through `compile` / `compile_with_timings` with one of

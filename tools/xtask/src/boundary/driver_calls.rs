@@ -51,11 +51,11 @@ fn operation_owner(relative: &str, name: &str) -> Option<&'static str> {
         return (!allowed).then_some("request source compilation through its driver");
     }
     if name == NATIVE_REQUEST {
-        let owner = relative.strip_prefix("source-rust/subsystems/compiler/psi-to-native/");
+        let owner = relative.strip_prefix("source-rust/subsystems/compiler/psi-to-code/");
         return (!matches!(
             owner,
             Some(
-                "psi_to_native.rs"
+                "psi_to_code.rs"
                     | "driver/driver.rs"
                     | "driver/request.rs"
                     | "driver/inputs/inputs.rs"
@@ -194,14 +194,14 @@ mod tests {
     fn helpers_cannot_reconstruct_the_native_request_or_parked_codec() {
         assert!(
             operation_owner(
-                "source-rust/subsystems/compiler/psi-to-native/driver/request.rs",
+                "source-rust/subsystems/compiler/psi-to-code/driver/request.rs",
                 NATIVE_REQUEST
             )
             .is_none()
         );
         assert!(
             operation_owner(
-                "source-rust/subsystems/compiler/psi-to-native/representations/shortcut.rs",
+                "source-rust/subsystems/compiler/psi-to-code/representations/shortcut.rs",
                 NATIVE_REQUEST
             )
             .is_some()
@@ -215,7 +215,7 @@ mod tests {
         );
         assert!(
             operation_owner(
-                "source-rust/subsystems/compiler/psi-to-native/driver/driver.rs",
+                "source-rust/subsystems/compiler/psi-to-code/driver/driver.rs",
                 "recover_native_derivation_inputs"
             )
             .is_some()

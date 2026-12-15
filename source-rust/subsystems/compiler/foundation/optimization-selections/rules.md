@@ -7,7 +7,7 @@ credit for execution, semantic preservation, or optimality.
 The [optimization contract](../../../../../wiki/spec/build/optimizations.md#release-rollback-and-promotion)
 defines selection and promotion. All names are experimental. An empty
 selection retains baseline graph extraction and placement. See the
-[native search inventory](../../psi-to-native/optimization_inventory.md).
+[native search inventory](../../psi-to-code/optimization_inventory.md).
 There is no debug/release bundle and no `O1`, `O2`, or `O3` alias.
 
 ## Exact rule inventory

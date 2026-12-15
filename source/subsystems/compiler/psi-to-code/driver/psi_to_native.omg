@@ -1,0 +1,266 @@
+// Canonical `compiler_psi_to_code` driver and facade entry point mirroring
+// `source-rust/subsystems/compiler/psi-to-code/{psi_to_code.rs, driver/driver.rs}`.
+// Composes all 10 `driver/*` packages with Stage 04 `encoding_and_layout`,
+// `backend_image_emission`, and `backend_native_artifact`.
+
+use {native_driver_callback_thunks}/callback_thunks.omg as cb_thunks;
+use {native_driver_compile_body_and_observations}/compile_body_and_observations.omg as body_obs;
+use {native_driver_component_settlement}/component_settlement.omg as comp_settle;
+use {native_driver_component_suppliers}/component_suppliers.omg as comp_supp;
+use {native_driver_dispatch_and_runtime}/driver_dispatch_and_runtime.omg as dispatch;
+use {native_driver_handler_order}/handler_order.omg as h_order;
+use {native_driver_image_and_callables}/image_and_callables.omg as img_call;
+use {native_driver_inputs_and_suppliers}/inputs_and_suppliers.omg as in_supp;
+use {native_driver_installation_inputs}/installation_inputs.omg as inst_in;
+use {native_driver_psi_to_native_facade}/psi_to_native.omg as facade;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
+use {psi_artifact_codec}/closed_module.omg;
+use {encoding_and_layout}/resolve_layout.omg as stage04_layout;
+use {selected_instructions_to_bound_framed_machine}/allocate_registers.omg as stage03_alloc;
+use {selected_instructions_to_selected_instructions}/selected_rewrites.omg as stage02_opt;
+use {backend_target_lowering}/target_lowering.omg as stage01_tl;
+use {backend_instruction_selection}/instruction_selection.omg as stage01_is;
+use {selected_slp_vectorize}/slp_vectorize.omg as stage01_slp;
+use {admitted_native_inputs_to_abstract_operations}/admit_lowering.omg as stage00_admit;
+use {backend_image_emission}/final_image_validation.omg as final_img;
+use {backend_native_artifact}/native_artifact.omg as nat_art;
+
+public const DRIVER_OK: u64 = 0u64;
+public const DRIVER_ERR_TARGET_INPUTS: u64 = 1u64;
+public const DRIVER_ERR_DUPLICATE_THUNK_APP: u64 = 2u64;
+public const DRIVER_ERR_REPLAY_CUSTODY: u64 = 3u64;
+public const DRIVER_ERR_COMPONENT_SETTLEMENT: u64 = 4u64;
+public const DRIVER_ERR_HANDLER_ORDER: u64 = 5u64;
+public const DRIVER_ERR_STAGE04_BOUND_FORM: u64 = 6u64;
+public const DRIVER_ERR_FINAL_IMAGE_RELOC: u64 = 7u64;
+
+public data NativeDriverPreflightResult [copy] {
+    status: u64;
+    max_rewrites: u64;
+    supplier_found: bool;
+    bridge_stack_cost: u64;
+    needs_scalar_completion: bool;
+    observation_stage_count: u64;
+    decoded_x86_target: u64;
+    artifact_ok_code: u64;
+}
+
+public machine run_native_driver_preflight(
+    program: |facade|::NativeProgram,
+    sorted_interrupts: @[|cb_thunks|::InstalledInterruptEntryRow],
+    retains_stage_inputs: bool,
+    has_target_replay: bool,
+    replay_belongs_to_facts: bool,
+    component_product: |comp_settle|::ComponentProductRow,
+    component_request: |comp_settle|::ComponentCallRequest,
+    plan_identity_digest: u64,
+    receiver_identities: @[u32],
+    supplier_keys: @[u64],
+    supplier_count: u64,
+    lookup_supplier_key: u64,
+    dep_offsets: @[u64],
+    dep_targets: @[u64],
+    node_count: u64,
+    root_handlers: @[u64],
+    retained_handlers: @[u64],
+    handler_states: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_next: @mutable [u64],
+    before_root: @mutable [u64],
+    after_root: @mutable [u64],
+    has_bridge: bool,
+    bridge_frame_bytes: u32,
+    bridge_call_bias: u32,
+    scalar_demand_count: u64,
+    scalar_condition_count: u64,
+    stage04_form_kind: u64,
+    stage04_sealed_by_binder: bool,
+    text_address: u64,
+    final_text: @[u8],
+    relocation_offset: u64
+) -> NativeDriverPreflightResult
+    requires supplier_count <= supplier_keys.length
+{
+    let budget: |dispatch|::NativeOptimizationBudgetSpec = |dispatch|::native_optimization_budget_spec();
+    let target_status: u64 = |facade|::check_target(program);
+    match target_status == |facade|::FACADE_OK {
+        false ->
+            NativeDriverPreflightResult {
+                status: DRIVER_ERR_TARGET_INPUTS,
+                max_rewrites: budget.max_rewrites,
+                supplier_found: false,
+                bridge_stack_cost: 0u64,
+                needs_scalar_completion: false,
+                observation_stage_count: 0u64,
+                decoded_x86_target: 0u64,
+                artifact_ok_code: |nat_art|::ARTIFACT_OK
+            },
+        true -> {
+            let thunk_status: u32 = |cb_thunks|::check_no_duplicate_applications(sorted_interrupts, 0u64);
+            match thunk_status == |cb_thunks|::OK {
+                false ->
+                    NativeDriverPreflightResult {
+                        status: DRIVER_ERR_DUPLICATE_THUNK_APP,
+                        max_rewrites: budget.max_rewrites,
+                        supplier_found: false,
+                        bridge_stack_cost: 0u64,
+                        needs_scalar_completion: false,
+                        observation_stage_count: 0u64,
+                        decoded_x86_target: 0u64,
+                        artifact_ok_code: |nat_art|::ARTIFACT_OK
+                    },
+                true -> {
+                    let custody: u64 = |body_obs|::validate_target_replay_custody(retains_stage_inputs, has_target_replay, replay_belongs_to_facts);
+                    match custody == |body_obs|::CUSTODY_OK_NONE || custody == |body_obs|::CUSTODY_OK_RETAINED {
+                        false ->
+                            NativeDriverPreflightResult {
+                                status: DRIVER_ERR_REPLAY_CUSTODY,
+                                max_rewrites: budget.max_rewrites,
+                                supplier_found: false,
+                                bridge_stack_cost: 0u64,
+                                needs_scalar_completion: false,
+                                observation_stage_count: 0u64,
+                                decoded_x86_target: 0u64,
+                                artifact_ok_code: |nat_art|::ARTIFACT_OK
+                            },
+                        true -> {
+                            let settled: |comp_settle|::SettledComponentCall = |comp_settle|::join_component_call(
+                                component_product,
+                                component_request,
+                                plan_identity_digest,
+                                receiver_identities
+                            );
+                            match settled.code == |comp_settle|::OK {
+                                false ->
+                                    NativeDriverPreflightResult {
+                                        status: DRIVER_ERR_COMPONENT_SETTLEMENT,
+                                        max_rewrites: budget.max_rewrites,
+                                        supplier_found: false,
+                                        bridge_stack_cost: 0u64,
+                                        needs_scalar_completion: false,
+                                        observation_stage_count: 0u64,
+                                        decoded_x86_target: 0u64,
+                                        artifact_ok_code: |nat_art|::ARTIFACT_OK
+                                    },
+                                true -> {
+                                    let order_res: |h_order|::PlanOrderResult = |h_order|::handler_planning_order(
+                                        dep_offsets,
+                                        dep_targets,
+                                        node_count,
+                                        root_handlers,
+                                        retained_handlers,
+                                        handler_states,
+                                        stack_nodes,
+                                        stack_next,
+                                        before_root,
+                                        after_root
+                                    );
+                                    match order_res.code == |h_order|::OK {
+                                        false ->
+                                            NativeDriverPreflightResult {
+                                                status: DRIVER_ERR_HANDLER_ORDER,
+                                                max_rewrites: budget.max_rewrites,
+                                                supplier_found: false,
+                                                bridge_stack_cost: 0u64,
+                                                needs_scalar_completion: false,
+                                                observation_stage_count: 0u64,
+                                                decoded_x86_target: 0u64,
+                                                artifact_ok_code: |nat_art|::ARTIFACT_OK
+                                            },
+                                        true -> {
+                                            let bound_route_accepted: bool = |stage00_admit|::stage00_scope_target_admitted(0u8, 0u8) && |stage01_tl|::stage01_target_lowering_ready()
+                                                && |stage01_is|::stage01_instruction_selection_ready() && |stage01_slp|::encodable_offset(16u32)
+                                                && |stage02_opt|::stage02_address_mode_admitted(1u8, 16u32, 8u32) && |stage03_alloc|::stage03_frame_protocol_admitted(1u8)
+                                                && |stage04_layout|::admit_sealed_bound_form_accepted(stage04_form_kind, stage04_sealed_by_binder);
+                                            match bound_route_accepted {
+                                                false ->
+                                                    NativeDriverPreflightResult {
+                                                        status: DRIVER_ERR_STAGE04_BOUND_FORM,
+                                                        max_rewrites: budget.max_rewrites,
+                                                        supplier_found: false,
+                                                        bridge_stack_cost: 0u64,
+                                                        needs_scalar_completion: false,
+                                                        observation_stage_count: 0u64,
+                                                        decoded_x86_target: 0u64,
+                                                        artifact_ok_code: |nat_art|::ARTIFACT_OK
+                                                    },
+                                                true -> {
+                                                    let decoded: |final_img|::TargetAddrResult = |final_img|::decode_x86_relative_target(
+                                                        text_address,
+                                                        final_text,
+                                                        relocation_offset
+                                                    );
+                                                    match decoded.status == |final_img|::FIV_OK {
+                                                        false ->
+                                                            NativeDriverPreflightResult {
+                                                                status: DRIVER_ERR_FINAL_IMAGE_RELOC,
+                                                                max_rewrites: budget.max_rewrites,
+                                                                supplier_found: false,
+                                                                bridge_stack_cost: 0u64,
+                                                                needs_scalar_completion: false,
+                                                                observation_stage_count: 0u64,
+                                                                decoded_x86_target: 0u64,
+                                                                artifact_ok_code: |nat_art|::ARTIFACT_OK
+                                                            },
+                                                        true -> {
+                                                            let supp_search: |comp_supp|::SearchResult = |comp_supp|::binary_search_u64(
+                                                                supplier_keys,
+                                                                supplier_count,
+                                                                lookup_supplier_key
+                                                            );
+                                                            let bridge_cost: u64 = |img_call|::bridge_entry_stack_cost(
+                                                                has_bridge,
+                                                                bridge_frame_bytes,
+                                                                bridge_call_bias
+                                                            );
+                                                            let need_scalars_a: bool = |in_supp|::should_complete_scalars(
+                                                                scalar_demand_count,
+                                                                scalar_condition_count
+                                                            );
+                                                            let need_scalars_b: bool = |inst_in|::needs_scalar_completion(
+                                                                scalar_demand_count,
+                                                                scalar_condition_count
+                                                            );
+                                                            let obs: |inst_in|::PipelineObservation = |inst_in|::new_observation(1u32, 0u8);
+                                                            NativeDriverPreflightResult {
+                                                                status: DRIVER_OK,
+                                                                max_rewrites: budget.max_rewrites,
+                                                                supplier_found: supp_search.found,
+                                                                bridge_stack_cost: bridge_cost,
+                                                                needs_scalar_completion: need_scalars_a && need_scalars_b,
+                                                                observation_stage_count: |inst_in|::stage_count(@obs, 0u64),
+                                                                decoded_x86_target: decoded.address,
+                                                                artifact_ok_code: |nat_art|::ARTIFACT_OK
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compile_saved_psi(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8]
+) -> |canonical_native|::CanonicalNativeResult {
+    |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
+        artifact_bytes,
+        load_limits,
+        selected_profile,
+        workspace,
+        image_output
+    )
+}

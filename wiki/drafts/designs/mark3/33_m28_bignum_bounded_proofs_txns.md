@@ -9,7 +9,7 @@
 - Check IEEE-754 order chains (reject empty chains / NaN complements), `int -> float` / `float -> int` exactness, and `-0.0` equality-transport refusal (`CHK_FLOAT_NEG_ZERO_TRANSP`).
 - Add `--floor-only` + 4 scalar bytes on `CheckState` (0 bytes in `CfgStates`), leaf `CexRangeTable` counterexamples, and trait default-arg binding (`bind_default_trait_args`).
 
-## 3. Remaining Backend Verifiers (`source/subsystems/compiler/psi-to-native/`)
+## 3. Remaining Backend Verifiers (`source/subsystems/compiler/psi-to-code/`)
 - `verify_install.omg` (`installation-admission`): check interrupt stacks, reciprocal `sim_mask`, `Bootstrap`/`X86InterruptDelivery` assumptions.
 - `verify_provider.omg` (`provider-admission`): check cohort issuer seals, authority leaves, same-stack budgets.
 - `verify_corresp.omg` (`provider-correspondence`): check 1-to-1 boundary demand and callback body/arity matching.

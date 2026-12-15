@@ -52,7 +52,7 @@ When the checker and the final instruction disagree, find the first differing pa
 | A caller proves a bound but the helper receives a full word | Enumerate checked sites independently. Match each selected call or tail call by caller, operation, target, argument slot, scalar type, source value and ABI register. Read the actual normalized word. Join inputs only for a closed entry. Test a missing or repeated site, a missing range and a third path passing 256. Assert the parameter range before comparing optimized work. | `private_ranges_require_every_distinct_site_and_argument`, `tier4_native_fact_transport_private_range` |
 | One target still emits the work | Inspect the selected instruction before graph construction. A shift may already be part of another operand. Compare known zeros and ones for fused and separate forms, including an overlapping bit and both directions of right shift. Verify both binaries. | `fused_shifted_operands_keep_the_same_known_bits` |
 
-Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
+Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library

@@ -10,7 +10,7 @@ initial 4-pass skeleton.
 - [04_typed-trees-to-prepared-typed-trees/README.md](../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/04_typed-trees-to-prepared-typed-trees/README.md)
 - [05_prepared-typed-trees-to-lowered-program/README.md](../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/README.md)
 - [06_lowered-program-to-checked-program/README.md](../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/06_lowered-program-to-checked-program/README.md)
-- [psi-to-native/README.md](../../../../source-rust/subsystems/compiler/psi-to-native/README.md)
+- [psi-to-code/README.md](../../../../source-rust/subsystems/compiler/psi-to-code/README.md)
 - [build/README.md](../../../../source-rust/subsystems/compiler/build/README.md)
 
 ## Part 1: `source-to-psi` (8 Stages in MARK II)
@@ -25,9 +25,9 @@ initial 4-pass skeleton.
 | **06 Check** | **(1)** Ownership, loans, initialization, payload access, cleanup; **(2)** Intervals, difference-bound zones, crash coverage, rankings; **(3)** **Callees-first private call summaries** (`result_summaries` + `entry_inputs`) and mutual-recursion SCCs; **(4)** **Proof kernel** (predicative sMLTT: `Id`, `W`, quotients, induction/rewriting for laws). | **TWO REAL GAPS IN INITIAL SKELETON:** **(a)** Pass 3 cannot check machines in arbitrary order — private helpers need **callees-first (SCC) order** storing a compact `MachineSummary` in `ProgramArena`; **(b)** Full MARK III needs the **Proof Kernel** beside Engines A and B in Pass 3. |
 | **07 Publish** | Canonical `.psi` wire encoding and validation-subject closure (checking every declaration of subject packages, even unused ones, plus reached dependencies). | **Fits** Pass 4 + Pass 1 subject-root selection. |
 
-## Part 2: `psi-to-native` (14 Stages / ~249,000 Lines in MARK II)
+## Part 2: `psi-to-code` (14 Stages / ~249,000 Lines in MARK II)
 
-Measured in `psi-to-native/README.md` (lines 65–80): MARK II's native backend
+Measured in `psi-to-code/README.md` (lines 65–80): MARK II's native backend
 spans **14 stages (`00`..`15`, ~249K lines of Rust)**.
 
 **MARK II overhead we can drop in MARK III:**

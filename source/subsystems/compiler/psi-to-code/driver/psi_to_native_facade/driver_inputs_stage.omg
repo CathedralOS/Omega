@@ -1,0 +1,280 @@
+/*
+psi-to-code/driver/psi-to-native-facade/driver_inputs_stage.omg:
+Native 01 input preparation stage for the canonical native driver facade.
+Composes `native_driver_inputs_and_suppliers` and `native_driver_installation_inputs`:
+- Installation environment assumption validation (program/target match, root/callback
+  entry membership, retained interrupt registration membership, kind & uniqueness checks)
+- Private entry RAM initializer binding against declared access-view inputs
+- Scalar application completion gating
+- Portable description mode & shared-library export/anchor resolution
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use {native_driver_inputs_and_suppliers}/inputs_and_suppliers.omg;
+use {native_driver_installation_inputs}/installation_inputs.omg;
+
+public const MAX_DRIVER_INPUT_ROWS: u64 = 16u64;
+
+public const INPUTS_STAGE_OK: u64 = 0u64;
+public const INPUTS_STAGE_ERR_CAPACITY: u64 = 1u64;
+public const INPUTS_STAGE_ERR_ASSUMPTIONS: u64 = 2u64;
+public const INPUTS_STAGE_ERR_PRIVATE_ENTRY_RAM: u64 = 3u64;
+public const INPUTS_STAGE_ERR_SCALARS_INCOMPLETE: u64 = 4u64;
+public const INPUTS_STAGE_ERR_SHARED_LIBRARY_EXPORT: u64 = 5u64;
+public const INPUTS_STAGE_ERR_MISSING_DATA_ANCHOR: u64 = 6u64;
+
+public data DriverInputsAdmissionConfig [copy] {
+    artifact_psi_id: u64;
+    target_profile_id: u32;
+    root_entry_machine_id: u32;
+    scalar_demand_count: u64;
+    scalar_condition_count: u64;
+    scalars_completed: bool;
+    provider_export_count: u64;
+    has_package_candidate: bool;
+    is_shared_library_root: bool;
+    matching_data_export_count: u64;
+    matching_machine_export_count: u64;
+}
+
+public data DriverInputsStageResult [copy] {
+    ok: bool;
+    status: u64;
+    detail_code: u64;
+    bootstrap_assumption_count: u64;
+    delivery_assumption_count: u64;
+    matched_private_ram_count: u64;
+    requires_scalar_completion: bool;
+    portable_description_mode: u64;
+    shared_library_export_match: u64;
+    has_data_anchor: bool;
+    data_anchor_machine_id: u64;
+}
+
+machine failed_inputs_result(
+    status: u64,
+    detail_code: u64
+) -> DriverInputsStageResult
+    reaches none
+{
+    DriverInputsStageResult {
+        ok: false,
+        status: status,
+        detail_code: detail_code,
+        bootstrap_assumption_count: 0u64,
+        delivery_assumption_count: 0u64,
+        matched_private_ram_count: 0u64,
+        requires_scalar_completion: false,
+        portable_description_mode: |inputs_and_suppliers|::DESCRIPTION_MODE_NONE,
+        shared_library_export_match: |inputs_and_suppliers|::EXPORT_MATCH_UNRESOLVED,
+        has_data_anchor: false,
+        data_anchor_machine_id: 0u64
+    }
+}
+
+machine project_u32_to_u64(
+    source_items: @[u32],
+    destination: @mutable [u64; 16],
+    item_index: u64
+)
+    requires source_items.length <= MAX_DRIVER_INPUT_ROWS
+    requires item_index <= source_items.length
+    reaches none
+    terminates by source_items.length - item_index
+{
+    transition item_index < source_items.length {
+        true -> {
+            destination[item_index] = source_items[item_index] as u64;
+            project_u32_to_u64(source_items, destination, item_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine project_assumptions(
+    source_rows: @[|installation_inputs|::InstallationAssumptionRow],
+    destination: @mutable [|inputs_and_suppliers|::InstallationAssumptionRow; 16],
+    row_index: u64
+)
+    requires source_rows.length <= MAX_DRIVER_INPUT_ROWS
+    requires row_index <= source_rows.length
+    reaches none
+    terminates by source_rows.length - row_index
+{
+    transition row_index < source_rows.length {
+        true -> {
+            let source_row: |installation_inputs|::InstallationAssumptionRow = source_rows[row_index];
+            destination[row_index] = |inputs_and_suppliers|::InstallationAssumptionRow {
+                description_valid: source_row.description_valid,
+                psi_id: source_row.psi_id,
+                profile_id: source_row.profile_id as u64,
+                entry_machine_id: source_row.entry_machine_id as u64,
+                installation_operation_id: source_row.installation_op_id as u64,
+                assumption_kind: source_row.kind as u64
+            };
+            project_assumptions(source_rows, destination, row_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine prepare_driver_inputs_stage(
+    config: DriverInputsAdmissionConfig,
+    callback_entries: @[u32],
+    interrupt_operations: @[u32],
+    assumptions: @[|installation_inputs|::InstallationAssumptionRow],
+    access_view_inputs: @[|installation_inputs|::AccessViewInputRow],
+    private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
+    anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate]
+) -> DriverInputsStageResult
+    reaches none
+{
+    match callback_entries.length > MAX_DRIVER_INPUT_ROWS || interrupt_operations.length > MAX_DRIVER_INPUT_ROWS || assumptions.length > MAX_DRIVER_INPUT_ROWS
+            || private_entry_ram_initializers.length > MAX_DRIVER_INPUT_ROWS {
+        true -> failed_inputs_result(INPUTS_STAGE_ERR_CAPACITY, 1u64),
+        false -> {
+            mutable callback_ids_wide: [u64; 16];
+            mutable interrupt_ops_wide: [u64; 16];
+            mutable projected_assumptions: [|inputs_and_suppliers|::InstallationAssumptionRow; 16];
+            project_u32_to_u64(callback_entries, @mutable callback_ids_wide, 0u64);
+            project_u32_to_u64(interrupt_operations, @mutable interrupt_ops_wide, 0u64);
+            project_assumptions(assumptions, @mutable projected_assumptions, 0u64);
+
+            let wide_assumption_status: u64 = |inputs_and_suppliers|::validate_installation_assumptions(
+                config.artifact_psi_id,
+                config.target_profile_id as u64,
+                config.root_entry_machine_id as u64,
+                @callback_ids_wide[0u64..callback_entries.length],
+                @interrupt_ops_wide[0u64..interrupt_operations.length],
+                @projected_assumptions[0u64..assumptions.length]
+            );
+            match wide_assumption_status != |inputs_and_suppliers|::ASSUMPTION_OK {
+                true -> failed_inputs_result(INPUTS_STAGE_ERR_ASSUMPTIONS, wide_assumption_status),
+                false -> {
+                    mutable bootstrap_keys: [|installation_inputs|::KeyPair; 16];
+                    mutable delivery_keys: [|installation_inputs|::KeyPair; 16];
+                    let env_validation: |installation_inputs|::ValidateResult = |installation_inputs|::validate_installation_environment_inputs(
+                        config.artifact_psi_id,
+                        config.target_profile_id,
+                        config.root_entry_machine_id,
+                        callback_entries,
+                        interrupt_operations,
+                        assumptions,
+                        @mutable bootstrap_keys[..],
+                        @mutable delivery_keys[..]
+                    );
+                    match env_validation.code != |installation_inputs|::OK {
+                        true -> failed_inputs_result(INPUTS_STAGE_ERR_ASSUMPTIONS, env_validation.code as u64),
+                        false -> {
+                            mutable matched_view_ids: [u32; 16];
+                            let ram_match: |installation_inputs|::MatchRamResult = |installation_inputs|::match_private_entry_ram_inputs(
+                                config.root_entry_machine_id,
+                                access_view_inputs,
+                                private_entry_ram_initializers,
+                                @mutable matched_view_ids[..]
+                            );
+                            match ram_match.code != |installation_inputs|::OK {
+                                true -> failed_inputs_result(INPUTS_STAGE_ERR_PRIVATE_ENTRY_RAM, ram_match.code as u64),
+                                false -> {
+                                    let needs_scalars_wide: bool = |inputs_and_suppliers|::should_complete_scalars(
+                                        config.scalar_demand_count,
+                                        config.scalar_condition_count
+                                    );
+                                    let needs_scalars_env: bool = |installation_inputs|::needs_scalar_completion(
+                                        config.scalar_demand_count,
+                                        config.scalar_condition_count
+                                    );
+                                    let requires_scalars: bool = needs_scalars_wide || needs_scalars_env;
+                                    match requires_scalars && !config.scalars_completed {
+                                        true -> {
+                                            let scalar_detail: u64 = match config.scalar_demand_count <= 18446744073709551615u64 - config.scalar_condition_count {
+                                                true -> config.scalar_demand_count + config.scalar_condition_count,
+                                                false -> 18446744073709551615u64
+                                            };
+                                            failed_inputs_result(INPUTS_STAGE_ERR_SCALARS_INCOMPLETE, scalar_detail)
+                                        },
+                                        false -> {
+                                            let description_mode: u64 = |inputs_and_suppliers|::decide_portable_description_mode(
+                                                config.provider_export_count,
+                                                config.has_package_candidate
+                                            );
+                                            match !config.is_shared_library_root {
+                                                true ->
+                                                    DriverInputsStageResult {
+                                                        ok: true,
+                                                        status: INPUTS_STAGE_OK,
+                                                        detail_code: 0u64,
+                                                        bootstrap_assumption_count: env_validation.bootstrap_count,
+                                                        delivery_assumption_count: env_validation.delivery_count,
+                                                        matched_private_ram_count: ram_match.matched_count,
+                                                        requires_scalar_completion: requires_scalars,
+                                                        portable_description_mode: description_mode,
+                                                        shared_library_export_match: |inputs_and_suppliers|::EXPORT_MATCH_UNIQUE_MACHINE,
+                                                        has_data_anchor: false,
+                                                        data_anchor_machine_id: 0u64
+                                                    },
+                                                false -> {
+                                                    let export_match: u64 = |inputs_and_suppliers|::classify_shared_library_export_match(
+                                                        config.matching_data_export_count,
+                                                        config.matching_machine_export_count
+                                                    );
+                                                    match export_match == |inputs_and_suppliers|::EXPORT_MATCH_UNIQUE_DATA {
+                                                        true -> {
+                                                            mutable found_anchor: bool = false;
+                                                            mutable anchor_machine_id: u64 = 0u64;
+                                                            |inputs_and_suppliers|::select_data_only_anchor_machine(
+                                                                anchor_candidates,
+                                                                @mutable found_anchor,
+                                                                @mutable anchor_machine_id
+                                                            );
+                                                            match !found_anchor {
+                                                                true -> failed_inputs_result(INPUTS_STAGE_ERR_MISSING_DATA_ANCHOR, 0u64),
+                                                                false ->
+                                                                    DriverInputsStageResult {
+                                                                        ok: true,
+                                                                        status: INPUTS_STAGE_OK,
+                                                                        detail_code: 0u64,
+                                                                        bootstrap_assumption_count: env_validation.bootstrap_count,
+                                                                        delivery_assumption_count: env_validation.delivery_count,
+                                                                        matched_private_ram_count: ram_match.matched_count,
+                                                                        requires_scalar_completion: requires_scalars,
+                                                                        portable_description_mode: description_mode,
+                                                                        shared_library_export_match: export_match,
+                                                                        has_data_anchor: true,
+                                                                        data_anchor_machine_id: anchor_machine_id
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match export_match == |inputs_and_suppliers|::EXPORT_MATCH_UNIQUE_MACHINE {
+                                                                false -> failed_inputs_result(INPUTS_STAGE_ERR_SHARED_LIBRARY_EXPORT, export_match),
+                                                                true ->
+                                                                    DriverInputsStageResult {
+                                                                        ok: true,
+                                                                        status: INPUTS_STAGE_OK,
+                                                                        detail_code: 0u64,
+                                                                        bootstrap_assumption_count: env_validation.bootstrap_count,
+                                                                        delivery_assumption_count: env_validation.delivery_count,
+                                                                        matched_private_ram_count: ram_match.matched_count,
+                                                                        requires_scalar_completion: requires_scalars,
+                                                                        portable_description_mode: description_mode,
+                                                                        shared_library_export_match: export_match,
+                                                                        has_data_anchor: false,
+                                                                        data_anchor_machine_id: 0u64
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

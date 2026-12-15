@@ -410,7 +410,7 @@ public data CanonicalPsiartResult = |stage07_canonical|::CanonicalPsiPublishResu
 // End-to-end 8-stage `source-to-psi` frontend compiling Omega source text
 // directly to canonical sealed `PSIART` v4 (`PSITERM\0`) wire bytes consumable
 // by `{psi_artifact_codec}/scalar_inspection.omg`, the Psi interpreter, and
-// `psi-to-native/driver/saved_psi_to_native`.
+// `psi-to-code/driver/saved_psi_to_native`.
 public machine compile_source_to_canonical_psiart_v4(
     source: @[u8],
     workspace: @mutable Stage06Workspace,

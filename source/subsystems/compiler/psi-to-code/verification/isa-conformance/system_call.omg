@@ -1,0 +1,1036 @@
+// 1:1 Omega port of Linux supervisor-call (`SystemCall`) selected-form encoding
+// and machine-effect catalog conformance across `isa-aarch64` and `isa-x86_64`
+// from `source-rust/subsystems/compiler/psi-to-code/tests/isa-conformance/src/system_call.rs`.
+
+use isa_conformance.omg as harness;
+
+public const MAX_SYSCALL_ROWS: u64 = 8u64;
+public const MAX_CATALOG_DECLARATIONS: u64 = 16u64;
+public const REPRESENTATIVE_SYSCALL_COUNT: u64 = 4u64;
+
+public const SYSCALL_ERR_ENCODE_FAILED: u32 = 3001u32;
+public const SYSCALL_ERR_REPLAY_MISMATCH: u32 = 3002u32;
+public const SYSCALL_ERR_CLOBBERS_MISMATCH: u32 = 3003u32;
+public const SYSCALL_ERR_CONTROL_EFFECT_MISMATCH: u32 = 3004u32;
+public const SYSCALL_ERR_STACK_EFFECT_MISMATCH: u32 = 3005u32;
+public const SYSCALL_ERR_BIT_FLIP_ACCEPTED: u32 = 3006u32;
+public const SYSCALL_ERR_STRIPPED_BYTE_ACCEPTED: u32 = 3007u32;
+public const SYSCALL_ERR_WRONG_NUMBER_ACCEPTED: u32 = 3008u32;
+public const SYSCALL_ERR_OTHER_TARGET_ACCEPTED: u32 = 3009u32;
+public const SYSCALL_ERR_NEGATIVE_NUMBER_ACCEPTED: u32 = 3010u32;
+public const SYSCALL_ERR_FORGED_VIEW_ACCEPTED: u32 = 3011u32;
+public const SYSCALL_ERR_CATALOG_ROW_MISSING: u32 = 3012u32;
+public const SYSCALL_ERR_CATALOG_SEMANTIC_MISMATCH: u32 = 3013u32;
+public const SYSCALL_ERR_CATALOG_CALL_MISMATCH: u32 = 3014u32;
+public const SYSCALL_ERR_CATALOG_ENCODED_MISMATCH: u32 = 3015u32;
+public const SYSCALL_ERR_CATALOG_CORRUPTION_ACCEPTED: u32 = 3016u32;
+public const SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL: u32 = 3017u32;
+
+public data SystemCallConstraintRow [copy] {
+    key_family: u8;
+    key_variant: u16;
+    operand_count: u64;
+    fixed_views: [u16; 8];
+    accesses: [u8; 8];
+    clobbers: |harness|::RegisterViewList;
+}
+
+public data SystemCallEncoding [copy] {
+    ok: bool;
+    stream: |harness|::ByteStream;
+    effects: |harness|::MachineEncodedEffects;
+}
+
+public data MachineEffectDeclaration [copy] {
+    constraint_family: u8;
+    constraint_variant: u16;
+    semantic_kind: u8;
+    call_effect_kind: u8;
+    pre_call_stack_alignment: u16;
+    encoded: |harness|::MachineEncodedEffects;
+    expected_clobbers: |harness|::RegisterViewList;
+}
+
+public data MachineEffectCatalog {
+    declaration_count: u64;
+    declarations: [MachineEffectDeclaration; 16];
+    normalized_foreign_count: u64;
+    normalized_foreign_families: [u8; 16];
+}
+
+public machine representative_syscall_number(
+    case_index: u64
+) -> i64
+    reaches none
+{
+    match case_index == 0u64 {
+        true -> 0i64,
+        false ->
+            match case_index == 1u64 {
+                true -> 211i64,
+                false ->
+                    match case_index == 2u64 {
+                        true -> 81985529216486895i64, // 0x0123_4567_89ab_cdef
+                        false -> 9223372036854775807i64 // i64::MAX
+                    }
+            }
+    }
+}
+
+public machine perturbed_representative_syscall_number(
+    case_index: u64
+) -> i64
+    reaches none
+{
+    // Exact `number ^ 1` for each representative syscall number.
+    match case_index == 0u64 {
+        true -> 1i64,
+        false ->
+            match case_index == 1u64 {
+                true -> 210i64,
+                false ->
+                    match case_index == 2u64 {
+                        true -> 81985529216486894i64, // 0x0123_4567_89ab_cdee
+                        false -> 9223372036854775806i64 // i64::MAX ^ 1
+                    }
+            }
+    }
+}
+
+public machine system_call_encoding_invalid(
+) -> SystemCallEncoding
+    reaches none
+{
+    SystemCallEncoding {
+        ok: false,
+        stream: |harness|::byte_stream_empty(),
+        effects: |harness|::MachineEncodedEffects {
+            control: |harness|::CONTROL_EFFECT_FALLTHROUGH_V1,
+            memory: |harness|::memory_effect_none(),
+            stack: |harness|::stack_effect_unchanged(),
+            trap: |harness|::TRAP_BEHAVIOR_NONE_V1,
+            implicit_unit_clobbers: |harness|::register_view_list_empty()
+        }
+    }
+}
+
+public machine system_call_encodings_equal(
+    left: SystemCallEncoding,
+    right: SystemCallEncoding
+) -> bool
+    reaches none
+{
+    left.ok == right.ok && |harness|::byte_streams_equal(left.stream, right.stream) && |harness|::encoded_effects_equal(left.effects, right.effects)
+}
+
+// Expected canonical fixed register views for Linux x86_64 and Linux AArch64
+// supervisor calls across arities 0..=6 (operand 0 is the result/return slot).
+public machine expected_linux_syscall_view(
+    architecture: u8,
+    operand_index: u64
+) -> u16
+    reaches none
+{
+    match architecture == |harness|::ARCH_X86_64 {
+        true ->
+            // rax(0), rdi(7), rsi(6), rdx(2), r10(10), r8(8), r9(9)
+            match operand_index == 0u64 {
+                true -> 0u16,
+                false ->
+                    match operand_index == 1u64 {
+                        true -> 7u16,
+                        false ->
+                            match operand_index == 2u64 {
+                                true -> 6u16,
+                                false ->
+                                    match operand_index == 3u64 {
+                                        true -> 2u16,
+                                        false ->
+                                            match operand_index == 4u64 {
+                                                true -> 10u16,
+                                                false ->
+                                                    match operand_index == 5u64 {
+                                                        true -> 8u16,
+                                                        false ->
+                                                            match operand_index == 6u64 {
+                                                                true -> 9u16,
+                                                                false -> 65535u16
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            },
+        false ->
+            match architecture == |harness|::ARCH_AARCH64 {
+                true ->
+                    // AArch64 Linux ABI: x0(0) return, args x0..x5 (represented distinctly as 0..6 for 7-operand slot roster)
+                    match operand_index == 0u64 {
+                        true -> 0u16,
+                        false ->
+                            match operand_index == 1u64 {
+                                true -> 1u16,
+                                false ->
+                                    match operand_index == 2u64 {
+                                        true -> 2u16,
+                                        false ->
+                                            match operand_index == 3u64 {
+                                                true -> 3u16,
+                                                false ->
+                                                    match operand_index == 4u64 {
+                                                        true -> 4u16,
+                                                        false ->
+                                                            match operand_index == 5u64 {
+                                                                true -> 5u16,
+                                                                false ->
+                                                                    match operand_index == 6u64 {
+                                                                        true -> 6u16,
+                                                                        false -> 65535u16
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    },
+                false -> 65535u16
+            }
+    }
+}
+
+public machine canonical_linux_syscall_clobbers(
+    architecture: u8
+) -> |harness|::RegisterViewList
+    reaches none
+{
+    match architecture == |harness|::ARCH_X86_64 {
+        true -> |harness|::register_view_list_two(1u16, 11u16), // rcx, r11
+        false ->
+            match architecture == |harness|::ARCH_AARCH64 {
+                true -> |harness|::register_view_list_two(8u16, 16u16), // x8, x16
+                false -> |harness|::register_view_list_empty()
+            }
+    }
+}
+
+public machine build_linux_syscall_row(
+    architecture: u8,
+    arity: u64
+) -> SystemCallConstraintRow
+    reaches none
+{
+    mutable row: SystemCallConstraintRow;
+    match (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && arity <= 6u64 {
+        false -> {
+            row.key_family = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+            row.key_variant = 65535u16;
+            row.operand_count = 0u64;
+            row.clobbers = |harness|::register_view_list_empty();
+            row
+        },
+        true -> {
+            row.key_family = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
+            row.key_variant = arity as u16;
+            row.operand_count = arity + 1u64;
+            row.clobbers = canonical_linux_syscall_clobbers(architecture);
+            fill_operands(architecture, 0u64, row.operand_count, @mutable row);
+            row
+        }
+    }
+
+    machine fill_operands(
+        target_arch: u8,
+        operand_index: u64,
+        total_operands: u64,
+        destination: @mutable SystemCallConstraintRow
+    )
+        reaches none
+        requires operand_index <= total_operands && total_operands <= 7u64
+        terminates by total_operands - operand_index
+    {
+        match operand_index < total_operands {
+            false -> {},
+            true -> {
+                destination.fixed_views[operand_index] = expected_linux_syscall_view(target_arch, operand_index);
+                destination.accesses[operand_index] = match operand_index == 0u64 {
+                    true -> |harness|::OPERAND_ACCESS_WRITE,
+                    false -> |harness|::OPERAND_ACCESS_READ
+                };
+                fill_operands(target_arch, operand_index + 1u64, total_operands, destination)
+            }
+        }
+    }
+}
+
+// Encode Linux supervisor calls for x86_64 (`movabs rax, imm64; syscall`) and
+// AArch64 (`movz/movk x8, #imm64; svc #0`), refusing non-Linux targets,
+// negative syscall numbers, and non-canonical operand views/accesses.
+public machine encode_system_call(
+    target_profile: u8,
+    views: |harness|::RegisterViewList,
+    accesses: @[u8],
+    syscall_number: i64
+) -> SystemCallEncoding
+    reaches none
+{
+    let architecture: u8 = |harness|::target_architecture(target_profile);
+    let basic_valid: bool = |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64)
+        && syscall_number >= 0i64 && views.count >= 1u64 && views.count <= 7u64 && accesses.length == views.count;
+    match basic_valid && operands_match_abi(architecture, views, accesses, 0u64, views.count) {
+        false -> system_call_encoding_invalid(),
+        true -> {
+            let number_bits: u64 = syscall_number as u64;
+            mutable stream: |harness|::ByteStream = |harness|::byte_stream_empty();
+            match architecture == |harness|::ARCH_X86_64 {
+                true -> {
+                    // 48 b8 <imm64 LE> 0f 05 (movabs rax, imm64; syscall)
+                    stream.bytes[0u64] = 72u8; // 0x48
+                    stream.bytes[1u64] = 184u8; // 0xb8
+                    write_u64_le(number_bits, 2u64, @mutable stream);
+                    stream.bytes[10u64] = 15u8; // 0x0f
+                    stream.bytes[11u64] = 5u8; // 0x05
+                    stream.length = 12u64;
+                },
+                false -> {
+                    // AArch64: 4-instruction movz/movk x8 + svc #0 (20 bytes)
+                    let hw0: u64 = number_bits & 65535u64;
+                    let hw1: u64 = (number_bits / 65536u64) & 65535u64;
+                    let hw2: u64 = (number_bits / 4294967296u64) & 65535u64;
+                    let hw3: u64 = (number_bits / 281474976710656u64) & 65535u64;
+                    write_u32_le((3531603976u32 | ((hw0 as u32) * 32u32)), 0u64, @mutable stream); // movz x8, hw0
+                    write_u32_le((4070572040u32 | ((hw1 as u32) * 32u32)), 4u64, @mutable stream); // movk x8, hw1, lsl #16
+                    write_u32_le((4072669192u32 | ((hw2 as u32) * 32u32)), 8u64, @mutable stream); // movk x8, hw2, lsl #32
+                    write_u32_le((4074766344u32 | ((hw3 as u32) * 32u32)), 12u64, @mutable stream); // movk x8, hw3, lsl #48
+                    write_u32_le(3556769793u32, 16u64, @mutable stream); // 0xd400_0001 svc #0
+                    stream.length = 20u64;
+                }
+            };
+            SystemCallEncoding {
+                ok: true,
+                stream: stream,
+                effects: |harness|::MachineEncodedEffects {
+                    control: |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1,
+                    memory: |harness|::memory_effect_none(),
+                    stack: |harness|::stack_effect_unchanged(),
+                    trap: |harness|::TRAP_BEHAVIOR_NONE_V1,
+                    implicit_unit_clobbers: canonical_linux_syscall_clobbers(architecture)
+                }
+            }
+        }
+    }
+
+    machine operands_match_abi(
+        target_arch: u8,
+        operand_views: |harness|::RegisterViewList,
+        operand_accesses: @[u8],
+        operand_index: u64,
+        total_operands: u64
+    ) -> bool
+        reaches none
+        requires operand_index <= total_operands && total_operands <= 7u64 && total_operands <= operand_accesses.length
+        terminates by total_operands - operand_index
+    {
+        match operand_index < total_operands {
+            false -> true,
+            true -> {
+                let expected_view: u16 = expected_linux_syscall_view(target_arch, operand_index);
+                let expected_access: u8 = match operand_index == 0u64 {
+                    true -> |harness|::OPERAND_ACCESS_WRITE,
+                    false -> |harness|::OPERAND_ACCESS_READ
+                };
+                match operand_views.views[operand_index] == expected_view && operand_accesses[operand_index] == expected_access {
+                    false -> false,
+                    true -> operands_match_abi(target_arch, operand_views, operand_accesses, operand_index + 1u64, total_operands)
+                }
+            }
+        }
+    }
+
+    machine write_u32_le(
+        word: u32,
+        offset: u64,
+        destination: @mutable |harness|::ByteStream
+    )
+        reaches none
+        requires offset <= 28u64
+    {
+        destination.bytes[offset] = (word & 255u32) as u8;
+        destination.bytes[offset + 1u64] = ((word / 256u32) & 255u32) as u8;
+        destination.bytes[offset + 2u64] = ((word / 65536u32) & 255u32) as u8;
+        destination.bytes[offset + 3u64] = ((word / 16777216u32) & 255u32) as u8;
+    }
+
+    machine write_u64_le(
+        value: u64,
+        offset: u64,
+        destination: @mutable |harness|::ByteStream
+    )
+        reaches none
+        requires offset <= 24u64
+    {
+        let low_word: u32 = (value & 4294967295u64) as u32;
+        let high_word: u32 = (value / 4294967296u64) as u32;
+        write_u32_le(low_word, offset, destination);
+        write_u32_le(high_word, offset + 4u64, destination);
+    }
+}
+
+public machine validate_system_call(
+    target_profile: u8,
+    views: |harness|::RegisterViewList,
+    accesses: @[u8],
+    syscall_number: i64,
+    stream: |harness|::ByteStream
+) -> SystemCallEncoding
+    reaches none
+{
+    let expected: SystemCallEncoding = encode_system_call(target_profile, views, accesses, syscall_number);
+    match expected.ok && |harness|::byte_streams_equal(expected.stream, stream) {
+        true -> expected,
+        false -> system_call_encoding_invalid()
+    }
+}
+
+// 1:1 port of `system_call::conformance`.
+public machine run_system_call_conformance(
+    target_profile: u8,
+    other_target_profile: u8,
+    rows: @[SystemCallConstraintRow],
+    forged_view: u16
+) -> |harness|::ConformanceVerdict
+    reaches none
+{
+    check_rows(target_profile, other_target_profile, rows, forged_view, 0u64, 0u64, 0u64)
+
+    machine check_rows(
+        primary_target: u8,
+        alternate_target: u8,
+        entries: @[SystemCallConstraintRow],
+        bad_view: u16,
+        row_index: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires row_index <= entries.length
+        terminates by entries.length - row_index
+    {
+        match row_index < entries.length {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let row: SystemCallConstraintRow = entries[row_index];
+                match row.operand_count <= 7u64 {
+                    false -> |harness|::verdict_fail(SYSCALL_ERR_ENCODE_FAILED, row_index, 0u64, 0u8, checked_cases, checked_mutations),
+                    true -> {
+                        let views: |harness|::RegisterViewList = |harness|::RegisterViewList { views: row.fixed_views, count: row.operand_count };
+                        let numbers_verdict: |harness|::ConformanceVerdict = check_numbers_for_row(
+                            primary_target,
+                            alternate_target,
+                            row,
+                            views,
+                            row_index,
+                            0u64,
+                            checked_cases,
+                            checked_mutations
+                        );
+                        match numbers_verdict.passed {
+                            false -> numbers_verdict,
+                            true -> {
+                                // Negative syscall number (-1) must be rejected
+                                match encode_system_call(primary_target, views, row.accesses[0u64..row.operand_count], 0i64 - 1i64).ok {
+                                    true ->
+                                        |harness|::verdict_fail(
+                                            SYSCALL_ERR_NEGATIVE_NUMBER_ACCEPTED,
+                                            row_index,
+                                            0u64,
+                                            0u8,
+                                            numbers_verdict.checked_cases,
+                                            numbers_verdict.checked_mutations
+                                        ),
+                                    false -> {
+                                        // Forged view in operand 0 must be rejected
+                                        let forged_ok: bool = match views.count > 0u64 {
+                                            false -> false,
+                                            true -> {
+                                                mutable forged_views: |harness|::RegisterViewList = views;
+                                                forged_views.views[0u64] = bad_view;
+                                                encode_system_call(primary_target, forged_views, row.accesses[0u64..row.operand_count], 211i64).ok
+                                            }
+                                        };
+                                        match forged_ok {
+                                            true ->
+                                                |harness|::verdict_fail(
+                                                    SYSCALL_ERR_FORGED_VIEW_ACCEPTED,
+                                                    row_index,
+                                                    0u64,
+                                                    0u8,
+                                                    numbers_verdict.checked_cases,
+                                                    numbers_verdict.checked_mutations
+                                                ),
+                                            false ->
+                                                check_rows(
+                                                    primary_target,
+                                                    alternate_target,
+                                                    entries,
+                                                    bad_view,
+                                                    row_index + 1u64,
+                                                    numbers_verdict.checked_cases,
+                                                    |harness|::saturating_add_u64(numbers_verdict.checked_mutations, 2u64)
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_numbers_for_row(
+        primary_target: u8,
+        alternate_target: u8,
+        row: SystemCallConstraintRow,
+        views: |harness|::RegisterViewList,
+        row_index: u64,
+        number_index: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires row.operand_count <= 7u64
+        requires number_index <= REPRESENTATIVE_SYSCALL_COUNT
+        terminates by REPRESENTATIVE_SYSCALL_COUNT - number_index
+    {
+        match number_index < REPRESENTATIVE_SYSCALL_COUNT {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let syscall_number: i64 = representative_syscall_number(number_index);
+                let encoded: SystemCallEncoding = encode_system_call(primary_target, views, row.accesses[0u64..row.operand_count], syscall_number);
+                match encoded.ok {
+                    false -> |harness|::verdict_fail(SYSCALL_ERR_ENCODE_FAILED, row_index, number_index, 0u8, checked_cases, checked_mutations),
+                    true -> {
+                        let replayed: SystemCallEncoding = validate_system_call(
+                            primary_target,
+                            views,
+                            row.accesses[0u64..row.operand_count],
+                            syscall_number,
+                            encoded.stream
+                        );
+                        match system_call_encodings_equal(replayed, encoded) {
+                            false -> |harness|::verdict_fail(SYSCALL_ERR_REPLAY_MISMATCH, row_index, number_index, 0u8, checked_cases, checked_mutations),
+                            true ->
+                                match |harness|::register_view_lists_equal(encoded.effects.implicit_unit_clobbers, row.clobbers) {
+                                    false ->
+                                        |harness|::verdict_fail(SYSCALL_ERR_CLOBBERS_MISMATCH, row_index, number_index, 0u8, checked_cases, checked_mutations),
+                                    true ->
+                                        match encoded.effects.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 {
+                                            false ->
+                                                |harness|::verdict_fail(
+                                                    SYSCALL_ERR_CONTROL_EFFECT_MISMATCH,
+                                                    row_index,
+                                                    number_index,
+                                                    0u8,
+                                                    checked_cases,
+                                                    checked_mutations
+                                                ),
+                                            true ->
+                                                match encoded.effects.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1 {
+                                                    false ->
+                                                        |harness|::verdict_fail(
+                                                            SYSCALL_ERR_STACK_EFFECT_MISMATCH,
+                                                            row_index,
+                                                            number_index,
+                                                            0u8,
+                                                            checked_cases,
+                                                            checked_mutations
+                                                        ),
+                                                    true -> {
+                                                        // Full single-bit sweep when number == 211 && operands.len() == 7
+                                                        let flip_verdict: |harness|::ConformanceVerdict = match syscall_number == 211i64 && row.operand_count == 7u64
+                                                                && encoded.stream.length <= |harness|::MAX_STREAM_BYTES {
+                                                            true ->
+                                                                check_syscall_bit_flips(
+                                                                    primary_target,
+                                                                    row,
+                                                                    views,
+                                                                    syscall_number,
+                                                                    encoded.stream,
+                                                                    row_index,
+                                                                    0u64,
+                                                                    encoded.stream.length,
+                                                                    checked_cases,
+                                                                    checked_mutations
+                                                                ),
+                                                            false -> |harness|::verdict_pass(checked_cases, checked_mutations)
+                                                        };
+                                                        match flip_verdict.passed {
+                                                            false -> flip_verdict,
+                                                            true -> {
+                                                                // Stripped first byte &bytes[1..] rejected
+                                                                let stripped: |harness|::ByteStream = |harness|::byte_stream_strip_first(encoded.stream);
+                                                                match validate_system_call(
+                                                                        primary_target,
+                                                                        views,
+                                                                        row.accesses[0u64..row.operand_count],
+                                                                        syscall_number,
+                                                                        stripped
+                                                                    ).ok {
+                                                                    true ->
+                                                                        |harness|::verdict_fail(
+                                                                            SYSCALL_ERR_STRIPPED_BYTE_ACCEPTED,
+                                                                            row_index,
+                                                                            number_index,
+                                                                            0u8,
+                                                                            flip_verdict.checked_cases,
+                                                                            flip_verdict.checked_mutations
+                                                                        ),
+                                                                    false -> {
+                                                                        // Perturbed syscall number (number ^ 1) rejected
+                                                                        let perturbed_number: i64 = perturbed_representative_syscall_number(number_index);
+                                                                        match validate_system_call(
+                                                                                primary_target,
+                                                                                views,
+                                                                                row.accesses[0u64..row.operand_count],
+                                                                                perturbed_number,
+                                                                                encoded.stream
+                                                                            ).ok {
+                                                                            true ->
+                                                                                |harness|::verdict_fail(
+                                                                                    SYSCALL_ERR_WRONG_NUMBER_ACCEPTED,
+                                                                                    row_index,
+                                                                                    number_index,
+                                                                                    0u8,
+                                                                                    flip_verdict.checked_cases,
+                                                                                    flip_verdict.checked_mutations
+                                                                                ),
+                                                                            false -> {
+                                                                                // Validation on another target OS (e.g., Windows/macOS) rejected
+                                                                                match validate_system_call(
+                                                                                        alternate_target,
+                                                                                        views,
+                                                                                        row.accesses[0u64..row.operand_count],
+                                                                                        syscall_number,
+                                                                                        encoded.stream
+                                                                                    ).ok {
+                                                                                    true ->
+                                                                                        |harness|::verdict_fail(
+                                                                                            SYSCALL_ERR_OTHER_TARGET_ACCEPTED,
+                                                                                            row_index,
+                                                                                            number_index,
+                                                                                            0u8,
+                                                                                            flip_verdict.checked_cases,
+                                                                                            flip_verdict.checked_mutations
+                                                                                        ),
+                                                                                    false ->
+                                                                                        check_numbers_for_row(
+                                                                                            primary_target,
+                                                                                            alternate_target,
+                                                                                            row,
+                                                                                            views,
+                                                                                            row_index,
+                                                                                            number_index + 1u64,
+                                                                                            |harness|::saturating_add_u64(flip_verdict.checked_cases, 1u64),
+                                                                                            |harness|::saturating_add_u64(flip_verdict.checked_mutations, 3u64)
+                                                                                        )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_syscall_bit_flips(
+        primary_target: u8,
+        row: SystemCallConstraintRow,
+        views: |harness|::RegisterViewList,
+        syscall_number: i64,
+        stream: |harness|::ByteStream,
+        row_index: u64,
+        byte_index: u64,
+        stream_length: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires row.operand_count <= 7u64
+        requires byte_index <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
+        terminates by stream_length - byte_index
+    {
+        match byte_index < stream_length {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let byte_verdict: |harness|::ConformanceVerdict = check_syscall_byte_bits(
+                    primary_target,
+                    row,
+                    views,
+                    syscall_number,
+                    stream,
+                    row_index,
+                    byte_index,
+                    0u8,
+                    checked_cases,
+                    checked_mutations
+                );
+                match byte_verdict.passed {
+                    false -> byte_verdict,
+                    true ->
+                        check_syscall_bit_flips(
+                            primary_target,
+                            row,
+                            views,
+                            syscall_number,
+                            stream,
+                            row_index,
+                            byte_index + 1u64,
+                            stream_length,
+                            byte_verdict.checked_cases,
+                            byte_verdict.checked_mutations
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_syscall_byte_bits(
+        primary_target: u8,
+        row: SystemCallConstraintRow,
+        views: |harness|::RegisterViewList,
+        syscall_number: i64,
+        stream: |harness|::ByteStream,
+        row_index: u64,
+        byte_index: u64,
+        bit_index: u8,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires row.operand_count <= 7u64
+        requires bit_index <= 8u8
+        terminates by 8u8 - bit_index
+    {
+        match bit_index < 8u8 {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let forged: |harness|::ByteStream = |harness|::byte_stream_flip_bit(stream, byte_index, bit_index);
+                match validate_system_call(primary_target, views, row.accesses[0u64..row.operand_count], syscall_number, forged).ok {
+                    true -> |harness|::verdict_fail(SYSCALL_ERR_BIT_FLIP_ACCEPTED, row_index, byte_index, bit_index, checked_cases, checked_mutations),
+                    false ->
+                        check_syscall_byte_bits(
+                            primary_target,
+                            row,
+                            views,
+                            syscall_number,
+                            stream,
+                            row_index,
+                            byte_index,
+                            bit_index + 1u8,
+                            checked_cases,
+                            |harness|::saturating_add_u64(checked_mutations, 1u64)
+                        )
+                }
+            }
+        }
+    }
+}
+
+// Validate a MachineEffectCatalog against supervisor-call invariants.
+public machine validate_machine_effect_catalog(
+    catalog: @MachineEffectCatalog
+) -> bool
+    reaches none
+{
+    let count: u64 = catalog.declaration_count;
+    match count <= MAX_CATALOG_DECLARATIONS {
+        false -> false,
+        true -> check_declarations(catalog, 0u64, count)
+    }
+
+    machine check_declarations(
+        source_catalog: @MachineEffectCatalog,
+        declaration_index: u64,
+        total_declarations: u64
+    ) -> bool
+        reaches none
+        requires declaration_index <= total_declarations && total_declarations <= MAX_CATALOG_DECLARATIONS
+        terminates by total_declarations - declaration_index
+    {
+        match declaration_index < total_declarations {
+            false -> true,
+            true -> {
+                let row: MachineEffectDeclaration = source_catalog.declarations[declaration_index];
+                match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
+                    false -> check_declarations(source_catalog, declaration_index + 1u64, total_declarations),
+                    true -> {
+                        let valid_row: bool = row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL && row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1
+                            && row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
+                            && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1 && |harness|::register_view_lists_equal(
+                            row.encoded.implicit_unit_clobbers,
+                            row.expected_clobbers
+                        );
+                        match valid_row {
+                            false -> false,
+                            true -> check_declarations(source_catalog, declaration_index + 1u64, total_declarations)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `system_call::effects_conformance`: checks all syscall effect
+// declarations, verifies all 4 catalog corruptions are rejected, and checks
+// that the non-Linux catalog contains zero SystemCall normalized foreign keys.
+public machine run_system_call_effects_conformance(
+    catalog: @MachineEffectCatalog,
+    key_variants: @[u16],
+    stack_pointer: u16,
+    other_catalog: @MachineEffectCatalog
+) -> |harness|::ConformanceVerdict
+    reaches none
+{
+    let keys_verdict: |harness|::ConformanceVerdict = check_keys(catalog, key_variants, stack_pointer, 0u64, 0u64, 0u64);
+    match keys_verdict.passed {
+        false -> keys_verdict,
+        true -> {
+            let other_count: u64 = other_catalog.normalized_foreign_count;
+            match other_count <= MAX_CATALOG_DECLARATIONS && check_other_has_no_syscall(other_catalog, 0u64, other_count) {
+                false ->
+                    |harness|::verdict_fail(SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL, 0u64, 0u64, 0u8, keys_verdict.checked_cases, keys_verdict.checked_mutations),
+                true -> keys_verdict
+            }
+        }
+    }
+
+    machine find_declaration_slot(
+        source_catalog: @MachineEffectCatalog,
+        variant: u16,
+        declaration_index: u64,
+        total_declarations: u64
+    ) -> u64
+        reaches none
+        requires declaration_index <= total_declarations && total_declarations <= MAX_CATALOG_DECLARATIONS
+        terminates by total_declarations - declaration_index
+    {
+        match declaration_index < total_declarations {
+            false -> MAX_CATALOG_DECLARATIONS,
+            true -> {
+                let row: MachineEffectDeclaration = source_catalog.declarations[declaration_index];
+                match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL && row.constraint_variant == variant {
+                    true -> declaration_index,
+                    false -> find_declaration_slot(source_catalog, variant, declaration_index + 1u64, total_declarations)
+                }
+            }
+        }
+    }
+
+    machine copy_catalog(
+        source_catalog: @MachineEffectCatalog,
+        destination: @mutable MachineEffectCatalog
+    )
+        reaches none
+    {
+        let count: u64 = source_catalog.declaration_count;
+        destination.declaration_count = count;
+        destination.normalized_foreign_count = source_catalog.normalized_foreign_count;
+        match count <= MAX_CATALOG_DECLARATIONS {
+            true -> copy_decls(source_catalog, destination, 0u64, count),
+            false -> {}
+        };
+
+        machine copy_decls(
+            from_catalog: @MachineEffectCatalog,
+            to_catalog: @mutable MachineEffectCatalog,
+            declaration_index: u64,
+            total_declarations: u64
+        )
+            reaches none
+            requires declaration_index <= total_declarations && total_declarations <= MAX_CATALOG_DECLARATIONS
+            terminates by total_declarations - declaration_index
+        {
+            match declaration_index < total_declarations {
+                false -> {},
+                true -> {
+                    to_catalog.declarations[declaration_index] = from_catalog.declarations[declaration_index];
+                    copy_decls(from_catalog, to_catalog, declaration_index + 1u64, total_declarations)
+                }
+            }
+        }
+    }
+
+    machine check_four_corruptions(
+        source_catalog: @MachineEffectCatalog,
+        slot: u64,
+        sp_view: u16,
+        key_index: u64,
+        corruption_kind: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires slot < MAX_CATALOG_DECLARATIONS
+        requires corruption_kind <= 4u64
+        terminates by 4u64 - corruption_kind
+    {
+        match corruption_kind < 4u64 {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                mutable forged: MachineEffectCatalog;
+                copy_catalog(source_catalog, @mutable forged);
+                match corruption_kind == 0u64 {
+                    true -> {
+                        forged.declarations[slot].call_effect_kind = |harness|::CALL_EFFECT_EXTERNAL_NORMAL_RETURN_V1;
+                        forged.declarations[slot].pre_call_stack_alignment = 16u16;
+                    },
+                    false ->
+                        match corruption_kind == 1u64 {
+                            true -> {
+                                forged.declarations[slot].encoded.control = |harness|::CONTROL_EFFECT_DIRECT_RELATIVE_CALL_V1;
+                            },
+                            false ->
+                                match corruption_kind == 2u64 {
+                                    true -> {
+                                        forged.declarations[slot].encoded.stack = |harness|::stack_effect_call_return(sp_view, 8u16);
+                                    },
+                                    false -> {
+                                        forged.declarations[slot].encoded.implicit_unit_clobbers = |harness|::register_view_list_empty();
+                                    }
+                                }
+                        }
+                };
+                match validate_machine_effect_catalog(@forged) {
+                    true -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_CORRUPTION_ACCEPTED, key_index, corruption_kind, 0u8, checked_cases, checked_mutations),
+                    false ->
+                        check_four_corruptions(
+                            source_catalog,
+                            slot,
+                            sp_view,
+                            key_index,
+                            corruption_kind + 1u64,
+                            checked_cases,
+                            |harness|::saturating_add_u64(checked_mutations, 1u64)
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_keys(
+        source_catalog: @MachineEffectCatalog,
+        variants: @[u16],
+        sp_view: u16,
+        key_index: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires key_index <= variants.length
+        terminates by variants.length - key_index
+    {
+        match key_index < variants.length {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let count: u64 = source_catalog.declaration_count;
+                match count <= MAX_CATALOG_DECLARATIONS {
+                    false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, key_index, 0u64, 0u8, checked_cases, checked_mutations),
+                    true -> {
+                        let slot: u64 = find_declaration_slot(source_catalog, variants[key_index], 0u64, count);
+                        match slot < MAX_CATALOG_DECLARATIONS {
+                            false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, key_index, 0u64, 0u8, checked_cases, checked_mutations),
+                            true -> {
+                                let row: MachineEffectDeclaration = source_catalog.declarations[slot];
+                                match row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL {
+                                    false ->
+                                        |harness|::verdict_fail(SYSCALL_ERR_CATALOG_SEMANTIC_MISMATCH, key_index, 0u64, 0u8, checked_cases, checked_mutations),
+                                    true ->
+                                        match row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1 {
+                                            false ->
+                                                |harness|::verdict_fail(
+                                                    SYSCALL_ERR_CATALOG_CALL_MISMATCH,
+                                                    key_index,
+                                                    0u64,
+                                                    0u8,
+                                                    checked_cases,
+                                                    checked_mutations
+                                                ),
+                                            true -> {
+                                                let encoded_ok: bool = row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
+                                                    && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1;
+                                                match encoded_ok {
+                                                    false ->
+                                                        |harness|::verdict_fail(
+                                                            SYSCALL_ERR_CATALOG_ENCODED_MISMATCH,
+                                                            key_index,
+                                                            0u64,
+                                                            0u8,
+                                                            checked_cases,
+                                                            checked_mutations
+                                                        ),
+                                                    true -> {
+                                                        let corr_verdict: |harness|::ConformanceVerdict = check_four_corruptions(
+                                                            source_catalog,
+                                                            slot,
+                                                            sp_view,
+                                                            key_index,
+                                                            0u64,
+                                                            checked_cases,
+                                                            checked_mutations
+                                                        );
+                                                        match corr_verdict.passed {
+                                                            false -> corr_verdict,
+                                                            true ->
+                                                                check_keys(
+                                                                    source_catalog,
+                                                                    variants,
+                                                                    sp_view,
+                                                                    key_index + 1u64,
+                                                                    |harness|::saturating_add_u64(corr_verdict.checked_cases, 1u64),
+                                                                    corr_verdict.checked_mutations
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_other_has_no_syscall(
+        alt_catalog: @MachineEffectCatalog,
+        key_index: u64,
+        total_keys: u64
+    ) -> bool
+        reaches none
+        requires key_index <= total_keys && total_keys <= MAX_CATALOG_DECLARATIONS
+        terminates by total_keys - key_index
+    {
+        match key_index < total_keys {
+            false -> true,
+            true ->
+                match alt_catalog.normalized_foreign_families[key_index] == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
+                    true -> false,
+                    false -> check_other_has_no_syscall(alt_catalog, key_index + 1u64, total_keys)
+                }
+        }
+    }
+}

@@ -193,7 +193,7 @@ and the CLI header checks changed. The diagnostic run above took 2,968.83
 seconds. It retained the same ten optimization choices, admitted the
 service files and counted all 1,172,072 expressions. The first directory
 failure moved to byte 19,065,566 at the start of unit 320,
-`psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/wasm/codec.omg`.
+`psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/wasm/codec.omg`.
 
 To check the cutoff, sort the 416 selected unit IDs in source order and
 sum their streaming state counts. The first 211 files held 16,309 states.
@@ -268,17 +268,17 @@ lists these individual files. Nested packages keep their own Build scopes.
 ### Native image package in the hosted graph
 
 When the native compiler started using the PE unwind encoder, its
-[Build](../../../source/subsystems/compiler/psi-to-native/build.omg)
+[Build](../../../source/subsystems/compiler/psi-to-code/build.omg)
 registered `image_pe`. The frozen graph omitted the package. The Epsilon
 probe at `edafc666a4d0` reached byte 33,395,188 in the deployment from
 `b8cb0da05a5a`, the start of the application Build. The reference planner
 reported the missing directory at dependency row 6 of
-`compiler_psi_to_native`. Supplying just the package directory in a copy
+`compiler_psi_to_code`. Supplying just the package directory in a copy
 of the frozen tree reproduced all 763 reference plan rows.
 
 The [capture](../../../tests/bootstrap/independent/construct.py) now
 includes the package, its nine Product files and its own
-[Build](../../../source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/build.omg).
+[Build](../../../source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/build.omg).
 That Build requests `backend_target` and `wire`. Both have independent
 package entries. At `c0e6af55cfb0ceac4a657dee622d30f623a54ea5`, the complete
 packet contained 988 Product and 43 Build files, 42 packages and 85 edges.

@@ -1,0 +1,640 @@
+// Lower an x86-64 CPU feature observation without assuming the build host's CPU or OS state.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-x86_64/src/selected_form_encoding/system/register_access/cpu_features.rs` 1:1.
+
+use {wire}/codec_bytes.omg as codec;
+use {backend_target}/x86_features.omg;
+use selected_form_encoding.omg as selected_form;
+
+public const CPUID_REG_EAX: u8 = 0u8;
+public const CPUID_REG_ECX: u8 = 1u8;
+public const CPUID_REG_EDX: u8 = 2u8;
+public const CPUID_REG_EBX: u8 = 3u8;
+
+public const X86_CPU_PROBE_MAX_BYTES: u64 = 128u64;
+
+data CpuFeatureProbeSpec [copy] {
+    valid: bool;
+    leaf: u32;
+    register_code: u8;
+    bit_index: u8;
+}
+
+data RequireMaskResult [copy] {
+    ok: bool;
+    next_len: u64;
+    failure_count: u64;
+}
+
+machine feature_probe_spec(
+    feature: u8
+) -> CpuFeatureProbeSpec {
+    match feature {
+        3u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_EDX,
+                bit_index: 26u8
+            }, // Sse2
+        4u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 0u8
+            }, // Sse3
+        9u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 1u8
+            }, // Pclmulqdq
+        5u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 9u8
+            }, // Ssse3
+        2u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 12u8
+            }, // Fma3
+        18u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 13u8
+            }, // CompareExchange16Bytes
+        6u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 19u8
+            }, // Sse4_1
+        7u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 20u8
+            }, // Sse4_2
+        16u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 25u8
+            }, // AesNi
+        1u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 28u8
+            }, // Avx
+        14u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 1u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 29u8
+            }, // F16c
+        8u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_EBX,
+                bit_index: 5u8
+            }, // Avx2
+        10u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_EBX,
+                bit_index: 16u8
+            }, // Avx512f
+        12u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_EBX,
+                bit_index: 17u8
+            }, // Avx512dq
+        17u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_EBX,
+                bit_index: 29u8
+            }, // ShaNi
+        11u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_EBX,
+                bit_index: 30u8
+            }, // Avx512bw
+        13u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_EBX,
+                bit_index: 31u8
+            }, // Avx512vl
+        19u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_ECX,
+                bit_index: 11u8
+            }, // Avx512Vnni
+        15u8 -> CpuFeatureProbeSpec {
+                valid: true,
+                leaf: 7u32,
+                register_code: CPUID_REG_EAX,
+                bit_index: 4u8
+            }, // AvxVnni
+        _ -> CpuFeatureProbeSpec { valid: false, leaf: 0u32, register_code: 0u8, bit_index: 0u8 }
+    }
+}
+
+machine append_byte(
+    output: @mutable [u8],
+    position: u64,
+    value: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match position < output.length {
+        true -> {
+            output[position] = value;
+            |selected_form|::AppendResult { ok: true, next_len: position + 1u64 }
+        },
+        _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+machine append_two_bytes(
+    output: @mutable [u8],
+    position: u64,
+    first_byte: u8,
+    second_byte: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match output.length >= 2u64 && position <= output.length - 2u64 {
+        true -> {
+            output[position] = first_byte;
+            output[position + 1u64] = second_byte;
+            |selected_form|::AppendResult { ok: true, next_len: position + 2u64 }
+        },
+        _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+machine append_three_bytes(
+    output: @mutable [u8],
+    position: u64,
+    first_byte: u8,
+    second_byte: u8,
+    third_byte: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match output.length >= 3u64 && position <= output.length - 3u64 {
+        true -> {
+            output[position] = first_byte;
+            output[position + 1u64] = second_byte;
+            output[position + 2u64] = third_byte;
+            |selected_form|::AppendResult { ok: true, next_len: position + 3u64 }
+        },
+        _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+machine append_u32_le(
+    output: @mutable [u8],
+    position: u64,
+    value: u32
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match output.length >= 4u64 && position <= output.length - 4u64 {
+        true -> {
+            let encoded: [u8; 4] = |codec|::u32_to_le_bytes(value);
+            output[position] = encoded[0u64];
+            output[position + 1u64] = encoded[1u64];
+            output[position + 2u64] = encoded[2u64];
+            output[position + 3u64] = encoded[3u64];
+            |selected_form|::AppendResult { ok: true, next_len: position + 4u64 }
+        },
+        _ -> |selected_form|::AppendResult { ok: false, next_len: position }
+    }
+}
+
+machine append_mov_reg(
+    output: @mutable [u8],
+    position: u64,
+    source_register: u8,
+    destination_register: u8,
+    is_wide: bool
+) -> |selected_form|::AppendResult
+    requires position <= output.length && source_register < 16u8 && destination_register < 16u8
+    ensures result.next_len <= output.length
+{
+    append_three_bytes(
+        output,
+        position,
+        |selected_form|::rex(is_wide, source_register, 0u8, destination_register),
+        0x89u8,
+        |selected_form|::modrm(3u8, source_register, destination_register)
+    )
+}
+
+machine append_cpuid(
+    output: @mutable [u8],
+    position: u64,
+    leaf: u32,
+    subleaf: u32
+) -> |selected_form|::AppendResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    let step_eax_op: |selected_form|::AppendResult = append_byte(output, position, 0xb8u8);
+    transition !step_eax_op.ok {
+        true -> step_eax_op,
+        _ -> {
+            let step_leaf: |selected_form|::AppendResult = append_u32_le(output, step_eax_op.next_len, leaf);
+            transition !step_leaf.ok {
+                true -> step_leaf,
+                _ -> {
+                    let step_ecx_op: |selected_form|::AppendResult = append_byte(output, step_leaf.next_len, 0xb9u8);
+                    transition !step_ecx_op.ok {
+                        true -> step_ecx_op,
+                        _ -> {
+                            let step_subleaf: |selected_form|::AppendResult = append_u32_le(output, step_ecx_op.next_len, subleaf);
+                            transition !step_subleaf.ok {
+                                true -> step_subleaf,
+                                _ -> append_two_bytes(output, step_subleaf.next_len, 0x0fu8, 0xa2u8)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_require_mask(
+    output: @mutable [u8],
+    position: u64,
+    failures: @mutable [u64; 4],
+    failure_count: u64,
+    register_code: u8,
+    mask: u32
+) -> RequireMaskResult
+    requires position <= output.length && failure_count < 4u64 && register_code < 4u8
+    ensures result.next_len <= output.length && result.failure_count <= 4u64
+{
+    // AND and CMP the requested bits, then jump to the common false result.
+    let step_and_op: |selected_form|::AppendResult = append_two_bytes(output, position, 0x81u8, 0xe0u8 | register_code);
+    transition !step_and_op.ok {
+        true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
+        _ -> {
+            let step_and_mask: |selected_form|::AppendResult = append_u32_le(output, step_and_op.next_len, mask);
+            transition !step_and_mask.ok {
+                true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
+                _ -> {
+                    let step_cmp_op: |selected_form|::AppendResult = append_two_bytes(output, step_and_mask.next_len, 0x81u8, 0xf8u8 | register_code);
+                    transition !step_cmp_op.ok {
+                        true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
+                        _ -> {
+                            let step_cmp_mask: |selected_form|::AppendResult = append_u32_le(output, step_cmp_op.next_len, mask);
+                            transition !step_cmp_mask.ok {
+                                true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
+                                _ -> {
+                                    let step_jne: |selected_form|::AppendResult = append_two_bytes(output, step_cmp_mask.next_len, 0x75u8, 0u8);
+                                    transition !step_jne.ok || step_jne.next_len == 0u64 {
+                                        true -> RequireMaskResult { ok: false, next_len: position, failure_count: failure_count },
+                                        _ -> {
+                                            failures[failure_count] = step_jne.next_len - 1u64;
+                                            RequireMaskResult {
+                                                ok: true,
+                                                next_len: step_jne.next_len,
+                                                failure_count: failure_count + 1u64
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine patch_failure_displacements(
+    output: @mutable [u8],
+    target_position: u64,
+    failures: @[u64; 4],
+    failure_count: u64,
+    failure_index: u64
+) -> bool
+    requires target_position <= output.length && failure_count <= 4u64 && failure_index <= failure_count
+    terminates by failure_count - failure_index
+{
+    transition failure_index < failure_count {
+        true -> {
+            let displacement_offset: u64 = failures[failure_index];
+            transition displacement_offset >= target_position || displacement_offset >= output.length {
+                true -> false,
+                _ -> {
+                    let span: u64 = target_position - displacement_offset;
+                    transition span < 1u64 {
+                        true -> false,
+                        _ -> {
+                            let delta: u64 = span - 1u64;
+                            transition delta > 127u64 {
+                                true -> false,
+                                _ -> {
+                                    output[displacement_offset] = delta as u8;
+                                    patch_failure_displacements(output, target_position, failures, failure_count, failure_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> true
+    }
+}
+
+machine emit_leaf7_guard(
+    output: @mutable [u8],
+    position: u64,
+    failures: @mutable [u64; 4]
+) -> RequireMaskResult
+    requires position <= output.length
+    ensures result.next_len <= output.length && result.failure_count <= 1u64
+{
+    let step_cpuid0: |selected_form|::AppendResult = append_cpuid(output, position, 0u32, 0u32);
+    transition !step_cpuid0.ok {
+        true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+        _ -> {
+            // cmp eax, 7; jb false
+            let step_cmp: |selected_form|::AppendResult = append_three_bytes(output, step_cpuid0.next_len, 0x83u8, 0xf8u8, 7u8);
+            transition !step_cmp.ok {
+                true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+                _ -> {
+                    let step_jb: |selected_form|::AppendResult = append_two_bytes(output, step_cmp.next_len, 0x72u8, 0u8);
+                    transition !step_jb.ok || step_jb.next_len == 0u64 {
+                        true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+                        _ -> {
+                            failures[0u64] = step_jb.next_len - 1u64;
+                            RequireMaskResult { ok: true, next_len: step_jb.next_len, failure_count: 1u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_avx_state_guard(
+    output: @mutable [u8],
+    position: u64,
+    failures: @mutable [u64; 4],
+    failure_count: u64,
+    needs_avx512_state: bool
+) -> RequireMaskResult
+    requires position <= output.length && failure_count <= 1u64
+    ensures result.next_len <= output.length && result.failure_count <= 3u64
+{
+    let step_cpuid1: |selected_form|::AppendResult = append_cpuid(output, position, 1u32, 0u32);
+    transition !step_cpuid1.ok {
+        true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+        _ -> {
+            // Require XSAVE, OSXSAVE, and AVX before executing XGETBV.
+            let step_xsave: RequireMaskResult = append_require_mask(output, step_cpuid1.next_len, failures, failure_count, CPUID_REG_ECX, 7u32 << 26u32);
+            transition !step_xsave.ok || step_xsave.failure_count > 2u64 {
+                true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+                _ -> {
+                    // xor ecx, ecx; xgetbv
+                    let step_xor: |selected_form|::AppendResult = append_two_bytes(output, step_xsave.next_len, 0x31u8, 0xc9u8);
+                    transition !step_xor.ok {
+                        true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+                        _ -> {
+                            let step_xgetbv: |selected_form|::AppendResult = append_three_bytes(output, step_xor.next_len, 0x0fu8, 0x01u8, 0xd0u8);
+                            transition !step_xgetbv.ok {
+                                true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+                                _ -> {
+                                    let state_mask: u32 = match needs_avx512_state {
+                                        true -> 0xe6u32,
+                                        _ -> 6u32
+                                    };
+                                    let step_state: RequireMaskResult = append_require_mask(
+                                        output,
+                                        step_xgetbv.next_len,
+                                        failures,
+                                        step_xsave.failure_count,
+                                        CPUID_REG_EAX,
+                                        state_mask
+                                    );
+                                    transition !step_state.ok || step_state.failure_count > 3u64 {
+                                        true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+                                        _ -> step_state
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_vnni_subleaf_guard(
+    output: @mutable [u8],
+    position: u64,
+    failures: @mutable [u64; 4],
+    failure_count: u64
+) -> RequireMaskResult
+    requires position <= output.length && failure_count <= 3u64
+    ensures result.next_len <= output.length && result.failure_count <= 4u64
+{
+    // Subleaf one must exist: test eax, eax; jz false; cpuid(7, 1).
+    let step_test: |selected_form|::AppendResult = append_two_bytes(output, position, 0x85u8, 0xc0u8);
+    transition !step_test.ok {
+        true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+        _ -> {
+            let step_jz: |selected_form|::AppendResult = append_two_bytes(output, step_test.next_len, 0x74u8, 0u8);
+            transition !step_jz.ok || step_jz.next_len == 0u64 {
+                true -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 },
+                _ -> {
+                    failures[failure_count] = step_jz.next_len - 1u64;
+                    let step_subleaf1: |selected_form|::AppendResult = append_cpuid(output, step_jz.next_len, 7u32, 1u32);
+                    match step_subleaf1.ok {
+                        true -> RequireMaskResult {
+                                ok: true,
+                                next_len: step_subleaf1.next_len,
+                                failure_count: failure_count + 1u64
+                            },
+                        _ -> RequireMaskResult { ok: false, next_len: 0u64, failure_count: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_bt_setc_movzx(
+    output: @mutable [u8],
+    position: u64,
+    register_code: u8,
+    bit_index: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && register_code < 4u8
+    ensures result.next_len <= output.length
+{
+    // BT, SETC, and MOVZX materialize a canonical bool even for bit 31.
+    let step_bt_head: |selected_form|::AppendResult = append_two_bytes(output, position, 0x0fu8, 0xbau8);
+    transition !step_bt_head.ok {
+        true -> step_bt_head,
+        _ -> {
+            let step_bt_tail: |selected_form|::AppendResult = append_two_bytes(output, step_bt_head.next_len, 0xe0u8 | register_code, bit_index);
+            transition !step_bt_tail.ok {
+                true -> step_bt_tail,
+                _ -> {
+                    let step_setc: |selected_form|::AppendResult = append_three_bytes(output, step_bt_tail.next_len, 0x0fu8, 0x92u8, 0xc0u8);
+                    transition !step_setc.ok {
+                        true -> step_setc,
+                        _ -> append_three_bytes(output, step_setc.next_len, 0x0fu8, 0xb6u8, 0xc0u8)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_failure_tail_and_epilogue(
+    output: @mutable [u8],
+    position: u64,
+    failures: @[u64; 4],
+    failure_count: u64,
+    destination: u8
+) -> |selected_form|::AppendResult
+    requires position <= output.length && failure_count <= 4u64 && destination < 16u8
+    ensures result.next_len <= output.length
+{
+    let after_failures: |selected_form|::AppendResult = match failure_count > 0u64 {
+        true -> {
+            let step_skip_false: |selected_form|::AppendResult = append_two_bytes(output, position, 0xebu8, 2u8);
+            match !step_skip_false.ok {
+                true -> step_skip_false,
+                _ -> {
+                    let patched: bool = patch_failure_displacements(output, step_skip_false.next_len, failures, failure_count, 0u64);
+                    match !patched {
+                        true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                        _ -> append_two_bytes(output, step_skip_false.next_len, 0x31u8, 0xc0u8)
+                    }
+                }
+            }
+        },
+        _ -> |selected_form|::AppendResult { ok: true, next_len: position }
+    };
+    transition !after_failures.ok {
+        true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+        _ -> {
+            let step_restore_rbx: |selected_form|::AppendResult = append_mov_reg(output, after_failures.next_len, 11u8, 3u8, true);
+            transition !step_restore_rbx.ok {
+                true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                _ -> append_mov_reg(output, step_restore_rbx.next_len, 0u8, destination, false)
+            }
+        }
+    }
+}
+
+// Encode a self-contained x86-64 CPU feature probe sequence into `output`,
+// preserving RBX in R11 without touching the stack and writing a canonical
+// 0/1 boolean to `destination` (0..=15 except RSP=4).
+public machine encode_x86_64_cpu_feature_probe(
+    feature: u8,
+    destination: u8,
+    output: @mutable [u8]
+) -> |selected_form|::AppendResult
+    ensures result.next_len <= output.length
+{
+    let spec: CpuFeatureProbeSpec = feature_probe_spec(feature);
+    transition destination > 15u8 || destination == 4u8 || !spec.valid || spec.register_code >= 4u8 {
+        true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+        _ -> {
+            let required_set: |x86_features|::X86FeatureSet = |x86_features|::x86_set_with_implied(|x86_features|::x86_set_from_feature(feature));
+            let needs_avx_state: bool = |x86_features|::x86_set_contains(required_set, |x86_features|::X86_FEAT_AVX);
+            let needs_avx512_state: bool = |x86_features|::x86_set_contains(required_set, |x86_features|::X86_FEAT_AVX512F);
+            mutable failures: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+            // CPUID overwrites nonvolatile RBX. Preserve it in R11 without touching the stack.
+            let step_save_rbx: |selected_form|::AppendResult = append_mov_reg(output, 0u64, 3u8, 11u8, true);
+            transition !step_save_rbx.ok {
+                true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                _ -> {
+                    let after_leaf7: RequireMaskResult = match spec.leaf == 7u32 {
+                        true -> emit_leaf7_guard(output, step_save_rbx.next_len, @mutable failures),
+                        _ -> RequireMaskResult {
+                                ok: true,
+                                next_len: step_save_rbx.next_len,
+                                failure_count: 0u64
+                            }
+                    };
+                    transition !after_leaf7.ok || after_leaf7.failure_count > 1u64 {
+                        true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                        _ -> {
+                            let after_avx: RequireMaskResult = match needs_avx_state {
+                                true -> emit_avx_state_guard(output, after_leaf7.next_len, @mutable failures, after_leaf7.failure_count, needs_avx512_state),
+                                _ -> after_leaf7
+                            };
+                            transition !after_avx.ok || after_avx.failure_count > 3u64 {
+                                true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                                _ -> {
+                                    let step_query: |selected_form|::AppendResult = append_cpuid(output, after_avx.next_len, spec.leaf, 0u32);
+                                    transition !step_query.ok {
+                                        true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                                        _ -> {
+                                            let after_vnni: RequireMaskResult = match feature == |x86_features|::X86_FEAT_AVX_VNNI {
+                                                true -> emit_vnni_subleaf_guard(output, step_query.next_len, @mutable failures, after_avx.failure_count),
+                                                _ -> RequireMaskResult {
+                                                        ok: true,
+                                                        next_len: step_query.next_len,
+                                                        failure_count: after_avx.failure_count
+                                                    }
+                                            };
+                                            transition !after_vnni.ok || after_vnni.failure_count > 4u64 {
+                                                true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                                                _ -> {
+                                                    let step_bool: |selected_form|::AppendResult = emit_bt_setc_movzx(
+                                                        output,
+                                                        after_vnni.next_len,
+                                                        spec.register_code,
+                                                        spec.bit_index
+                                                    );
+                                                    transition !step_bool.ok {
+                                                        true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
+                                                        _ ->
+                                                            emit_failure_tail_and_epilogue(
+                                                                output,
+                                                                step_bool.next_len,
+                                                                @failures,
+                                                                after_vnni.failure_count,
+                                                                destination
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

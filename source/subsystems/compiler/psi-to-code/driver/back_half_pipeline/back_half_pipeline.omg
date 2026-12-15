@@ -1,0 +1,299 @@
+// Canonical `psi-to-code` back-half driver composing Stage 03 (`02_allocate`)
+// and Stage 04 (`03_emit`) across their linear `bound-framed-machine` handoff.
+//
+// Stage 03 consumes selected-instruction allocation inputs and produces a
+// sealed `BoundFunctionBody` + `PlannedFrameSlot`s + solved physical homes.
+// Stage 04 consumes ONLY the sealed bound handoff and emits a complete
+// ELF64, PE32+, or Mach-O executable image.
+
+use {bound_framed_machine}/entries.omg as bound_entries;
+use {selected_instructions_to_bound_framed_machine}/allocate_bound_frame.omg as stage03_alloc;
+use {selected_instructions_to_bound_framed_machine}/invariants.omg as stage03_invariants;
+use {home_assignment}/exact_home_solver.omg as home_solver;
+use {native03_call_plans}/descriptor_input.omg as call_plan_guard;
+use {native03_call_plans}/internal_calls.omg;
+use {native_stage03_frame_layout}/callee_save_storage.omg;
+use {native_stage03_frame_layout}/frame_layout.omg;
+use {native_stage03_frame_protocol}/frame_protocol.omg;
+use {preservation_compute}/preservation_compute.omg as preservation;
+use {bound_framed_machine_to_image}/emit_image.omg as stage04_emit;
+use {image_emission_structural_validation}/structural_validation.omg;
+
+public const BACK_HALF_OK: u32 = 0u32;
+public const BACK_HALF_ERR_STAGE03: u32 = 1u32;
+public const BACK_HALF_ERR_STAGE04: u32 = 2u32;
+public const BACK_HALF_ERR_HANDOFF_CAPACITY: u32 = 3u32;
+
+public data BackHalfCompileOptions [copy] {
+    model_identity: [u8; 32];
+    canonical_model_identity: [u8; 32];
+    bss_size: u64;
+    bss_alignment: u64;
+    evidence_scope_tag: u8;
+    pe_subsystem: u16;
+    pe_stack_reserve: u64;
+}
+
+public data BackHalfPipelineWorkspace {
+    stage03: |stage03_alloc|::Stage03AllocationWorkspace;
+    handoff_slots: [|stage04_emit|::BoundFrameSlotSpec; 32];
+    handoff_instructions: [|stage04_emit|::BoundBodyInstruction; 16];
+    stage04: |stage04_emit|::Stage04EmitWorkspace;
+}
+
+public data SelectedBodyTemplateInstruction [copy] {
+    opcode: u8;
+    destination_virtual_register: u32;
+    immediate_value: u64;
+}
+
+public data BackHalfCompileResult [copy] {
+    status: u32;
+    stage_error_code: u32;
+    stage_detail_code: u32;
+    allocation: |stage03_alloc|::Stage03AllocatedBoundFunction;
+    emission: |stage04_emit|::Stage04EmittedImageResult;
+}
+
+machine translate_planned_slots_loop(
+    slot_count: u64,
+    slot_index: u64,
+    workspace: @mutable BackHalfPipelineWorkspace
+) -> bool
+    requires slot_count <= 32u64 && slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index < slot_count {
+        false -> true,
+        true -> {
+            let planned: |frame_protocol|::PlannedFrameSlot = workspace.stage03.planned_frame_slots[slot_index];
+            match planned.view_id > 65535u32 {
+                true -> false,
+                false -> {
+                    workspace.handoff_slots[slot_index] = |stage04_emit|::BoundFrameSlotSpec {
+                        view_id: planned.view_id as u16,
+                        offset_bytes: planned.offset_bytes,
+                        size_bytes: planned.size_bytes
+                    };
+                    translate_planned_slots_loop(slot_count, slot_index + 1u64, workspace)
+                }
+            }
+        }
+    }
+}
+
+// Rewrites virtual register operands in selected body instructions to the
+// physical register views solved by Stage 03 before handing them to Stage 04.
+machine bind_body_instructions_loop(
+    templates: @[SelectedBodyTemplateInstruction],
+    instruction_index: u64,
+    assigned_home_count: u64,
+    workspace: @mutable BackHalfPipelineWorkspace
+) -> bool
+    requires templates.length <= 16u64 && instruction_index <= templates.length
+    requires assigned_home_count <= 32u64
+    terminates by templates.length - instruction_index
+{
+    transition instruction_index < templates.length {
+        false -> true,
+        true -> {
+            let template: SelectedBodyTemplateInstruction = templates[instruction_index];
+            match template.opcode == |stage04_emit|::BODY_OP_RETURN {
+                true -> {
+                    workspace.handoff_instructions[instruction_index] = |stage04_emit|::BoundBodyInstruction {
+                        opcode: |stage04_emit|::BODY_OP_RETURN,
+                        destination_view_id: 0u16,
+                        immediate_value: 0u64
+                    };
+                    bind_body_instructions_loop(templates, instruction_index + 1u64, assigned_home_count, workspace)
+                },
+                false -> {
+                    let vreg_index: u64 = template.destination_virtual_register as u64;
+                    match vreg_index >= assigned_home_count {
+                        true -> false,
+                        false -> {
+                            let solved_view: u16 = workspace.stage03.assigned_physical_views[vreg_index];
+                            workspace.handoff_instructions[instruction_index] = |stage04_emit|::BoundBodyInstruction {
+                                opcode: template.opcode,
+                                destination_view_id: solved_view,
+                                immediate_value: template.immediate_value
+                            };
+                            bind_body_instructions_loop(templates, instruction_index + 1u64, assigned_home_count, workspace)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_emission_result(
+    target_architecture: u8,
+    object_format: u8
+) -> |stage04_emit|::Stage04EmittedImageResult {
+    |stage04_emit|::Stage04EmittedImageResult {
+        status: |stage04_emit|::EMIT_ERR_UNSEALED_BOUND_FORM,
+        detail_code: 0u32,
+        target_architecture: target_architecture,
+        object_format: object_format,
+        prologue_byte_count: 0u64,
+        body_byte_count: 0u64,
+        epilogue_byte_count: 0u64,
+        unpadded_text_bytes: 0u64,
+        padded_text_bytes: 0u64,
+        prologue_step_count: 0u64,
+        epilogue_step_count: 0u64,
+        applied_epilogue_offset: 0u64,
+        image_byte_count: 0u64,
+        entry_virtual_address: 0u64,
+        text_file_offset: 0u64
+    }
+}
+
+// End-to-end canonical `02_allocate` -> `03_emit` execution:
+// solves register homes, computes callee-saved preservation, lays out the ABI
+// stack frame & protocol, seals `BoundFunctionBody`, binds selected body
+// operands to solved physical views, encodes real x86-64 / AArch64 machine
+// code, and emits a complete ELF64 / PE32+ / Mach-O executable image.
+public machine compile_selected_function_to_image(
+    allocation_request: |stage03_alloc|::Stage03AllocationRequest,
+    compile_options: BackHalfCompileOptions,
+    solver_problem: @|home_solver|::SolverProblem,
+    solver_view_to_physical_view: @[u16],
+    domain_register_classes: @[u16],
+    view_footprint_masks: @[u64],
+    live_ranges: @[|stage03_invariants|::LiveRangeRow],
+    interferences: @[|stage03_invariants|::InterferenceEdge],
+    instructions: @[|preservation|::InstructionRow],
+    operands: @[|preservation|::OperandRow],
+    implicit_units: @[u16],
+    physical_views: @[|preservation|::PhysicalViewRow],
+    view_write_units: @[u16],
+    callee_saved_units: @[u16],
+    storage_groups: @[|callee_save_storage|::StorageGroupSpec],
+    storage_group_units: @[u16],
+    protocol_views: @[|frame_protocol|::RegisterViewInfo],
+    machine_index_rows: @[|internal_calls|::MachineIndexRow],
+    descriptor_scalar_args: @[u64],
+    descriptor_block_instructions: @[|call_plan_guard|::DescriptorBlockInst],
+    descriptor_vregs: @[|call_plan_guard|::DescriptorVreg],
+    outgoing_args: @[|frame_layout|::OutgoingArgSlotIn],
+    local_slots: @[|frame_layout|::LocalSlotIn],
+    stable_loans: @[u64],
+    transformations: @[u8],
+    fixed_activations: @[|bound_entries|::BoundFixedActivationCall],
+    body_templates: @[SelectedBodyTemplateInstruction],
+    incoming_homes: @[|structural_validation|::IncomingHomeRow],
+    data_section_bytes: @[u8],
+    workspace: @mutable BackHalfPipelineWorkspace,
+    output_image: @mutable [u8]
+) -> BackHalfCompileResult {
+    let allocated: |stage03_alloc|::Stage03AllocatedBoundFunction = |stage03_alloc|::allocate_and_bind_function(
+        allocation_request,
+        solver_problem,
+        solver_view_to_physical_view,
+        domain_register_classes,
+        view_footprint_masks,
+        live_ranges,
+        interferences,
+        instructions,
+        operands,
+        implicit_units,
+        physical_views,
+        view_write_units,
+        callee_saved_units,
+        storage_groups,
+        storage_group_units,
+        protocol_views,
+        machine_index_rows,
+        descriptor_scalar_args,
+        descriptor_block_instructions,
+        descriptor_vregs,
+        outgoing_args,
+        local_slots,
+        stable_loans,
+        transformations,
+        fixed_activations,
+        @mutable workspace.stage03
+    );
+    match allocated.status != |stage03_alloc|::ALLOC_OK {
+        true ->
+            BackHalfCompileResult {
+                status: BACK_HALF_ERR_STAGE03,
+                stage_error_code: allocated.status,
+                stage_detail_code: allocated.detail_code,
+                allocation: allocated,
+                emission: empty_emission_result(allocation_request.target_architecture, allocation_request.object_format)
+            },
+        false ->
+            match allocated.saved_slot_count > 32u64 || allocated.assigned_home_count > 32u64 || body_templates.length > 16u64 {
+                true ->
+                    BackHalfCompileResult {
+                        status: BACK_HALF_ERR_HANDOFF_CAPACITY,
+                        stage_error_code: 1u32,
+                        stage_detail_code: 0u32,
+                        allocation: allocated,
+                        emission: empty_emission_result(allocated.target_architecture, allocated.object_format)
+                    },
+                false -> {
+                    let slots_ok: bool = translate_planned_slots_loop(allocated.saved_slot_count, 0u64, workspace);
+                    let body_ok: bool = bind_body_instructions_loop(body_templates, 0u64, allocated.assigned_home_count, workspace);
+                    match !slots_ok || !body_ok {
+                        true ->
+                            BackHalfCompileResult {
+                                status: BACK_HALF_ERR_HANDOFF_CAPACITY,
+                                stage_error_code: 2u32,
+                                stage_detail_code: 0u32,
+                                allocation: allocated,
+                                emission: empty_emission_result(allocated.target_architecture, allocated.object_format)
+                            },
+                        false -> {
+                            let emit_request: |stage04_emit|::Stage04EmitRequest = |stage04_emit|::Stage04EmitRequest {
+                                target_architecture: allocated.target_architecture,
+                                object_format: allocated.object_format,
+                                bound_body: allocated.bound_body,
+                                model_identity: compile_options.model_identity,
+                                canonical_model_identity: compile_options.canonical_model_identity,
+                                committed_frame_bytes: allocated.committed_bytes,
+                                probe_interval_bytes: allocated.probe_interval_bytes,
+                                probe_touches: allocated.probe_touches,
+                                bss_size: compile_options.bss_size,
+                                bss_alignment: compile_options.bss_alignment,
+                                evidence_scope_tag: compile_options.evidence_scope_tag,
+                                pe_subsystem: compile_options.pe_subsystem,
+                                pe_stack_reserve: compile_options.pe_stack_reserve
+                            };
+                            let emitted: |stage04_emit|::Stage04EmittedImageResult = |stage04_emit|::emit_bound_framed_image(
+                                emit_request,
+                                fixed_activations,
+                                @workspace.handoff_slots[0u64..allocated.saved_slot_count],
+                                @workspace.handoff_instructions[0u64..body_templates.length],
+                                incoming_homes,
+                                data_section_bytes,
+                                @mutable workspace.stage04,
+                                output_image
+                            );
+                            match emitted.status != |stage04_emit|::EMIT_OK {
+                                true ->
+                                    BackHalfCompileResult {
+                                        status: BACK_HALF_ERR_STAGE04,
+                                        stage_error_code: emitted.status,
+                                        stage_detail_code: emitted.detail_code,
+                                        allocation: allocated,
+                                        emission: emitted
+                                    },
+                                false ->
+                                    BackHalfCompileResult {
+                                        status: BACK_HALF_OK,
+                                        stage_error_code: 0u32,
+                                        stage_detail_code: 0u32,
+                                        allocation: allocated,
+                                        emission: emitted
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

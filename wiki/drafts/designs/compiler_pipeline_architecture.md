@@ -28,7 +28,7 @@ inter-stage marshalling overhead.
 ## 1. Naming and Sub-Stage Discipline
 
 The pipeline uses a **uniform two-level directory layout** across both
-`source-to-psi/pipeline/` and `psi-to-native/pipeline/`:
+`source-to-psi/pipeline/` and `psi-to-code/pipeline/`:
 
 - **Outer folders (`NN_<phase>/`):** Short numbered grouping buckets
   (`00_ingest/`, `01_analyze/`, `02_lower/`, `03_check/` in the frontend;
@@ -150,7 +150,7 @@ flowchart TD
 
 ---
 
-## 3. Backend Pipeline (`psi-to-native`)
+## 3. Backend Pipeline (`psi-to-code`)
 
 The backend uses the exact same uniform two-level layout (`00_admit`,
 `01_select`, `02_allocate`, `03_emit` with inner `NN_x-to-y` / `NN_x-to-x`
@@ -161,7 +161,7 @@ in, verified native image out), the independent ABI/correspondence validators
 whole-call-closure interrupt stack measurement (`X86StaticInterruptScope`):
 
 ```text
-psi-to-native/pipeline/
+psi-to-code/pipeline/
   00_admit/                                               # Provider admission, target ABI/calling plan, layout binding
     00_admitted-native-inputs-to-abstract-operations/     # Admit & target-bind
   01_select/                                              # Instruction selection + optional target opt
@@ -341,7 +341,7 @@ architecture rather than evolving as separate designs:
    four nested numbered stage packages above while keeping self-hosting green on
    every PR.
 4. **Migrate backend stages (`00`..`03` and their sub-stages) and backport
-   winners:** Bring `source/subsystems/compiler/psi-to-native/` to full
+   winners:** Bring `source/subsystems/compiler/psi-to-code/` to full
    six-target parity under the four numbered backend stages (with nested
    `x-to-x` optimization sub-stages), benchmark against `source-rust/`, and
    backport measured wins that pay back into `source-rust/` (escalating any
@@ -364,7 +364,7 @@ splitting **four monolith files** and closing the remaining code gaps:
 | `source-to-psi/lower.omg` | 18,895 | Split fused body parse / lookup / typing / lowering into `00_ingest/01..02`, `01_analyze/03..04`, and `02_lower/05` over per-machine `BodyAst` + additive tables |
 | `source-to-psi/check.omg` | 16,636 | `03_check/06_lowered-program-to-checked-program` (alongside `bounded_proof.omg`, `private_progress.omg`, `math-kernel/`) |
 | `source-to-psi/index.omg` | 10,614 | `00_ingest/01_tokens-to-syntax-trees` (headers) + `00_ingest/02_syntax-trees-to-symbol-resolved-trees` |
-| `psi-to-native/emit.omg` (+ `emit_arm64.omg`) | 6,798 (+ 2,902) | Separate `01_select/01`, `02_allocate/03` (with `regalloc.omg`), and `03_emit/04` (with `elf64`/`macho64`/`pe64`/`obj_verify`) |
+| `psi-to-code/emit.omg` (+ `emit_arm64.omg`) | 6,798 (+ 2,902) | Separate `01_select/01`, `02_allocate/03` (with `regalloc.omg`), and `03_emit/04` (with `elf64`/`macho64`/`pe64`/`obj_verify`) |
 
 The hosted native driver routes ARM64 targets (`2`, `3`, `5`) and x86-64
 targets (`1`, `4`, `6`) through the same `01_select` → `02_allocate` →

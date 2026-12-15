@@ -46,7 +46,7 @@ fn checked_provider_fixture_matches_the_published_plan() {
     assert_eq!(
         bytes.as_slice(),
         include_bytes!(
-            "../../../psi-to-native/verification/component-description/tests/checked-provider.v8"
+            "../../../psi-to-code/verification/component-description/tests/checked-provider.v8"
         ),
     );
 }

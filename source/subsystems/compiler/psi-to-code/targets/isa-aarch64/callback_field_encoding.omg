@@ -1,0 +1,340 @@
+// Place a private callback address into one field of an outgoing foreign call on AArch64.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-aarch64/src/selected_form_encoding/calls/normalized_foreign_call/callback_field.rs` 1:1.
+
+use {wire}/codec_bytes.omg as codec;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg;
+use immediate_offset.omg;
+
+data OptInstructionWord [copy] {
+    some: bool;
+    word: u32;
+}
+
+machine append_instruction_word(
+    output: @mutable [u8],
+    position: u64,
+    instruction_word: u32
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    match output.length >= 4u64 && position <= output.length - 4u64 {
+        true -> {
+            let encoded: [u8; 4] = |codec|::u32_to_le_bytes(instruction_word);
+            output[position] = encoded[0u64];
+            output[position + 1u64] = encoded[1u64];
+            output[position + 2u64] = encoded[2u64];
+            output[position + 3u64] = encoded[3u64];
+            |immediate_offset|::AppendBytesResult { ok: true, next_len: position + 4u64 }
+        },
+        _ -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
+    }
+}
+
+machine encode_memory_word(
+    register: u8,
+    base_register: u8,
+    byte_offset: u64,
+    access_size: u64,
+    is_load: bool
+) -> OptInstructionWord
+    requires register <= 30u8 && base_register <= 30u8
+{
+    let registers_field: u32 = ((base_register as u32) << 5u32) | (register as u32);
+    let valid_power_size: bool = access_size == 1u64 || access_size == 2u64 || access_size == 4u64 || access_size == 8u64;
+    transition valid_power_size {
+        true -> {
+            transition (byte_offset % access_size) == 0u64 && (byte_offset / access_size) <= 4095u64 {
+                true -> {
+                    let store_opcode: u32 = match access_size {
+                        1u64 -> 0x39000000u32,
+                        2u64 -> 0x79000000u32,
+                        4u64 -> 0xb9000000u32,
+                        _ -> 0xf9000000u32
+                    };
+                    let load_bit: u32 = match is_load {
+                        true -> 1u32 << 22u32,
+                        _ -> 0u32
+                    };
+                    let scaled_immediate: u32 = ((byte_offset / access_size) & 4095u64) as u32;
+                    OptInstructionWord {
+                        some: true,
+                        word: store_opcode | load_bit | ((scaled_immediate & 4095u32) << 10u32) | registers_field
+                    }
+                },
+                _ -> {
+                    // The 64-bit load also admits an unscaled positive displacement.
+                    match is_load && access_size == 8u64 && byte_offset <= 255u64 {
+                        true -> OptInstructionWord {
+                                some: true,
+                                word: 0xf8400000u32 | ((byte_offset as u32) << 12u32) | registers_field
+                            },
+                        _ -> OptInstructionWord { some: false, word: 0u32 }
+                    }
+                }
+            }
+        },
+        _ -> OptInstructionWord { some: false, word: 0u32 }
+    }
+}
+
+machine load_container_bytes_loop(
+    output: @mutable [u8],
+    position: u64,
+    result_register: u8,
+    temporary_register: u8,
+    root_register: u8,
+    base_offset: u64,
+    byte_count: u64,
+    byte_index: u64
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output.length && result_register <= 30u8 && temporary_register <= 30u8 && root_register <= 30u8
+    requires byte_count <= 8u64 && byte_index <= byte_count
+    ensures result.next_len <= output.length
+    terminates by byte_count - byte_index
+{
+    transition byte_index < byte_count {
+        true -> {
+            transition base_offset > 18446744073709551615u64 - byte_index {
+                true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
+                _ -> {
+                    let load_word: OptInstructionWord = encode_memory_word(temporary_register, root_register, base_offset + byte_index, 1u64, true);
+                    transition !load_word.some {
+                        true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
+                        _ -> {
+                            let step_load: |immediate_offset|::AppendBytesResult = append_instruction_word(output, position, load_word.word);
+                            transition !step_load.ok {
+                                true -> step_load,
+                                _ -> {
+                                    let bit_shift: u32 = (byte_index as u32) * 8u32;
+                                    let merge_word: u32 = 0xaa000000u32 | ((temporary_register as u32) << 16u32) | (bit_shift << 10u32) | ((result_register as u32) << 5u32) | (result_register as u32);
+                                    let step_merge: |immediate_offset|::AppendBytesResult = append_instruction_word(output, step_load.next_len, merge_word);
+                                    transition !step_merge.ok {
+                                        true -> step_merge,
+                                        _ ->
+                                            load_container_bytes_loop(
+                                                output,
+                                                step_merge.next_len,
+                                                result_register,
+                                                temporary_register,
+                                                root_register,
+                                                base_offset,
+                                                byte_count,
+                                                byte_index + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position }
+    }
+}
+
+machine load_container(
+    output: @mutable [u8],
+    position: u64,
+    result_register: u8,
+    temporary_register: u8,
+    root_register: u8,
+    base_offset: u64,
+    byte_count: u64
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output.length && result_register <= 30u8 && temporary_register <= 30u8 && root_register <= 30u8
+    requires byte_count >= 1u64 && byte_count <= 8u64
+    ensures result.next_len <= output.length
+{
+    let is_power_size: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
+    transition is_power_size {
+        true -> {
+            let load_word: OptInstructionWord = encode_memory_word(result_register, root_register, base_offset, byte_count, true);
+            transition load_word.some {
+                true -> append_instruction_word(output, position, load_word.word),
+                _ -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
+            }
+        },
+        _ -> {
+            let step_clear: |immediate_offset|::AppendBytesResult = append_instruction_word(output, position, 0xd2800000u32 | (result_register as u32));
+            transition !step_clear.ok {
+                true -> step_clear,
+                _ -> load_container_bytes_loop(output, step_clear.next_len, result_register, temporary_register, root_register, base_offset, byte_count, 0u64)
+            }
+        }
+    }
+}
+
+machine store_container_bytes_loop(
+    output: @mutable [u8],
+    position: u64,
+    source_register: u8,
+    root_register: u8,
+    base_offset: u64,
+    byte_count: u64,
+    byte_index: u64
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output.length && source_register <= 30u8 && root_register <= 30u8
+    requires byte_count <= 8u64 && byte_index <= byte_count
+    ensures result.next_len <= output.length
+    terminates by byte_count - byte_index
+{
+    transition byte_index < byte_count {
+        true -> {
+            transition base_offset > 18446744073709551615u64 - byte_index {
+                true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
+                _ -> {
+                    let store_word: OptInstructionWord = encode_memory_word(source_register, root_register, base_offset + byte_index, 1u64, false);
+                    transition !store_word.some {
+                        true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
+                        _ -> {
+                            let step_store: |immediate_offset|::AppendBytesResult = append_instruction_word(output, position, store_word.word);
+                            transition !step_store.ok {
+                                true -> step_store,
+                                _ -> {
+                                    let next_position_result: |immediate_offset|::AppendBytesResult = match byte_index + 1u64 < byte_count {
+                                        true -> {
+                                            let shift_word: u32 = 0xd340fc00u32 | (8u32 << 16u32) | ((source_register as u32) << 5u32) | (source_register as u32);
+                                            append_instruction_word(output, step_store.next_len, shift_word)
+                                        },
+                                        _ -> step_store
+                                    };
+                                    transition !next_position_result.ok {
+                                        true -> next_position_result,
+                                        _ ->
+                                            store_container_bytes_loop(
+                                                output,
+                                                next_position_result.next_len,
+                                                source_register,
+                                                root_register,
+                                                base_offset,
+                                                byte_count,
+                                                byte_index + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position }
+    }
+}
+
+machine store_container(
+    output: @mutable [u8],
+    position: u64,
+    source_register: u8,
+    root_register: u8,
+    base_offset: u64,
+    byte_count: u64
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output.length && source_register <= 30u8 && root_register <= 30u8
+    requires byte_count >= 1u64 && byte_count <= 8u64
+    ensures result.next_len <= output.length
+{
+    let is_power_size: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
+    transition is_power_size {
+        true -> {
+            let store_word: OptInstructionWord = encode_memory_word(source_register, root_register, base_offset, byte_count, false);
+            transition store_word.some {
+                true -> append_instruction_word(output, position, store_word.word),
+                _ -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position }
+            }
+        },
+        _ -> store_container_bytes_loop(output, position, source_register, root_register, base_offset, byte_count, 0u64)
+    }
+}
+
+public machine append_aarch64_callback_field_fragment(
+    output: @mutable [u8],
+    position: u64,
+    source_register: u8,
+    root_register: u8,
+    fragment_register: u8,
+    container_register: u8,
+    placement: |scalar_fragments|::LayoutPlacementReport
+) -> |immediate_offset|::AppendBytesResult
+    requires position <= output.length
+    ensures result.next_len <= output.length
+{
+    let invalid_registers: bool = source_register > 30u8 || root_register > 30u8 || fragment_register > 30u8 || container_register > 30u8 || source_register == root_register
+        || source_register == fragment_register || source_register == container_register || root_register == fragment_register || root_register == container_register
+        || fragment_register == container_register;
+    transition invalid_registers {
+        true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
+        _ -> {
+            let resolved: |scalar_fragments|::PrivateAddressResult = |scalar_fragments|::private_address_fragment(placement, 18446744073709551615u64);
+            transition !resolved.ok {
+                true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
+                _ -> {
+                    let fragment: |scalar_fragments|::ScalarFragment = resolved.fragment;
+                    let byte_offset: u64 = fragment.container_byte_offset;
+                    let container_width: u16 = fragment.container_width_bits;
+                    let destination_lsb: u16 = fragment.destination_lsb;
+                    let source_lsb: u16 = fragment.source_lsb;
+                    let bit_width: u16 = fragment.width;
+                    let valid_geometry: bool = container_width >= 8u16 && container_width <= 64u16 && (container_width % 8u16) == 0u16 && bit_width >= 1u16
+                        && bit_width <= container_width && source_lsb <= 64u16 - bit_width && destination_lsb <= container_width - bit_width;
+                    transition !valid_geometry {
+                        true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
+                        _ -> {
+                            let byte_count: u64 = (container_width / 8u16) as u64;
+                            let is_whole: bool = destination_lsb == 0u16 && bit_width == container_width;
+                            let after_load: |immediate_offset|::AppendBytesResult = match !is_whole {
+                                true -> load_container(output, position, container_register, fragment_register, root_register, byte_offset, byte_count),
+                                _ -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position }
+                            };
+                            transition !after_load.ok {
+                                true -> after_load,
+                                _ -> {
+                                    // UBFX Xfragment, Xsource, #source_lsb, #bit_width
+                                    let extract_word: u32 = 0xd3400000u32 | ((source_lsb as u32) << 16u32) | (((source_lsb + bit_width - 1u16) as u32) << 10u32) | ((source_register as u32) << 5u32) | (fragment_register as u32);
+                                    let after_extract: |immediate_offset|::AppendBytesResult = append_instruction_word(
+                                        output,
+                                        after_load.next_len,
+                                        extract_word
+                                    );
+                                    transition !after_extract.ok {
+                                        true -> after_extract,
+                                        _ -> {
+                                            transition is_whole {
+                                                true ->
+                                                    store_container(output, after_extract.next_len, fragment_register, root_register, byte_offset, byte_count),
+                                                _ -> {
+                                                    // BFI Xcontainer, Xfragment, #destination_lsb, #bit_width
+                                                    let rotate_amount: u32 = ((64u16 - destination_lsb) % 64u16) as u32;
+                                                    let insert_word: u32 = 0xb3400000u32 | (rotate_amount << 16u32) | (((bit_width - 1u16) as u32) << 10u32) | ((fragment_register as u32) << 5u32) | (container_register as u32);
+                                                    let after_insert: |immediate_offset|::AppendBytesResult = append_instruction_word(
+                                                        output,
+                                                        after_extract.next_len,
+                                                        insert_word
+                                                    );
+                                                    transition !after_insert.ok {
+                                                        true -> after_insert,
+                                                        _ ->
+                                                            store_container(
+                                                                output,
+                                                                after_insert.next_len,
+                                                                container_register,
+                                                                root_register,
+                                                                byte_offset,
+                                                                byte_count
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

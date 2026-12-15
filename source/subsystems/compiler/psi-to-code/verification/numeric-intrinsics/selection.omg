@@ -1,0 +1,364 @@
+// Demand-driven validation of external provider declaring owners for selected
+// intrinsic rows.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/selection.rs` 1:1.
+
+public const SEL_OK: u8 = 0u8;
+public const SEL_ERR_INCOMPLETE_ROW_CUSTODY: u8 = 1u8;
+public const SEL_ERR_NON_INTRINSIC_EXTERNAL_REALIZATION: u8 = 2u8;
+public const SEL_ERR_EMPTY_REALIZATION_IDENTITY: u8 = 3u8;
+public const SEL_ERR_SEALED_WRONG_PUBLIC_REQUIREMENT: u8 = 4u8;
+public const SEL_ERR_WRONG_DECLARING_OWNER: u8 = 5u8;
+public const SEL_ERR_MISSING_RETAINED_IMPLEMENTATION: u8 = 6u8;
+
+public data SelectedRowOwnerView [copy] {
+    plan_index: u64;
+    is_compiler_intrinsic: bool;
+    requirement_id: u64;
+    has_realization: bool;
+    realization_empty: bool;
+    realization_id: u64;
+    has_sealed_supply: bool;
+    sealed_requirement_id: u64;
+    sealed_package_id: u64;
+    sealed_owner_id: u64;
+}
+
+public data PlanOwnerView [copy] {
+    rows_count: u64;
+    realizations_count: u64;
+    trait_package_id: u64;
+    provider_declaration_id: u64;
+}
+
+public data ExternalProviderRow [copy] {
+    matches_plan_index: u64;
+    matches_requirement_id: u64;
+    realization_id: u64;
+    owner_id: u64;
+}
+
+public machine validate_retained_provider_owners(
+    plans: @[PlanOwnerView],
+    rows: @[SelectedRowOwnerView],
+    external_providers: @[ExternalProviderRow],
+    retained_requirements: @[u64]
+) -> u8 {
+    let plan_err: u8 = check_plan_lengths(plans, 0u64);
+    transition plan_err != SEL_OK {
+        true -> plan_err,
+        _ -> {
+            let retained_sorted: bool = retained_requirements.length > 4u64 && is_sorted_u64(retained_requirements, 1u64);
+            let external_sorted: bool = external_providers.length > 4u64 && rows.length > 1u64 && external_providers_sorted(external_providers, 1u64);
+            check_rows(plans, rows, external_providers, external_sorted, retained_requirements, retained_sorted, 0u64)
+        }
+    }
+
+    machine check_plan_lengths(
+        plans: @[PlanOwnerView],
+        plan_index: u64
+    ) -> u8
+        requires plan_index <= plans.length
+        terminates by plans.length - plan_index
+    {
+        transition plan_index < plans.length {
+            true -> {
+                transition plans[plan_index].realizations_count != plans[plan_index].rows_count {
+                    true -> SEL_ERR_INCOMPLETE_ROW_CUSTODY,
+                    _ -> check_plan_lengths(plans, plan_index + 1u64)
+                }
+            },
+            _ -> SEL_OK
+        }
+    }
+
+    machine is_sorted_u64(
+        values: @[u64],
+        entry_index: u64
+    ) -> bool
+        requires 1u64 <= entry_index && entry_index <= values.length
+        terminates by values.length - entry_index
+    {
+        transition entry_index < values.length {
+            true ->
+                match values[entry_index] < values[entry_index - 1u64] {
+                    true -> false,
+                    _ -> is_sorted_u64(values, entry_index + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine external_key_lt(
+        left_plan: u64,
+        left_req: u64,
+        right_plan: u64,
+        right_req: u64
+    ) -> bool {
+        match left_plan != right_plan {
+            true -> left_plan < right_plan,
+            _ -> left_req < right_req
+        }
+    }
+
+    machine external_providers_sorted(
+        providers: @[ExternalProviderRow],
+        provider_index: u64
+    ) -> bool
+        requires 1u64 <= provider_index && provider_index <= providers.length
+        terminates by providers.length - provider_index
+    {
+        transition provider_index < providers.length {
+            true -> {
+                let prev: ExternalProviderRow = providers[provider_index - 1u64];
+                let curr: ExternalProviderRow = providers[provider_index];
+                match external_key_lt(curr.matches_plan_index, curr.matches_requirement_id, prev.matches_plan_index, prev.matches_requirement_id) {
+                    true -> false,
+                    _ -> external_providers_sorted(providers, provider_index + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine is_retained_linear(
+        retained: @[u64],
+        req_id: u64,
+        retained_index: u64
+    ) -> bool
+        requires retained_index <= retained.length
+        terminates by retained.length - retained_index
+    {
+        transition retained_index < retained.length {
+            true -> {
+                transition retained[retained_index] == req_id {
+                    true -> true,
+                    _ -> is_retained_linear(retained, req_id, retained_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine is_retained_sorted(
+        retained: @[u64],
+        req_id: u64,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> bool
+        requires lo <= hi && hi <= retained.length
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let cur: u64 = retained[mid];
+                match cur == req_id {
+                    true -> true,
+                    _ ->
+                        match cur < req_id {
+                            true -> is_retained_sorted(retained, req_id, mid + 1u64, hi, remaining - 1u64),
+                            _ -> is_retained_sorted(retained, req_id, lo, mid, remaining - 1u64)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine check_external_matches_linear(
+        external_providers: @[ExternalProviderRow],
+        row: SelectedRowOwnerView,
+        expected_owner: u64,
+        provider_index: u64,
+        found: bool
+    ) -> u8
+        requires provider_index <= external_providers.length
+        terminates by external_providers.length - provider_index
+    {
+        // Returns 0 = ok & not found, 1 = ok & found, or SEL_ERR_WRONG_DECLARING_OWNER.
+        transition provider_index < external_providers.length {
+            true -> {
+                let ext: ExternalProviderRow = external_providers[provider_index];
+                let matches_sel: bool = ext.matches_plan_index == row.plan_index && ext.matches_requirement_id == row.requirement_id && (!row.has_realization
+                    || ext.realization_id == row.realization_id);
+                transition matches_sel {
+                    true -> {
+                        transition ext.owner_id != expected_owner {
+                            true -> SEL_ERR_WRONG_DECLARING_OWNER,
+                            _ -> check_external_matches_linear(external_providers, row, expected_owner, provider_index + 1u64, true)
+                        }
+                    },
+                    _ -> check_external_matches_linear(external_providers, row, expected_owner, provider_index + 1u64, found)
+                }
+            },
+            _ ->
+                match found {
+                    true -> 1u8,
+                    _ -> 0u8
+                }
+        }
+    }
+
+    machine check_external_matches_sorted(
+        external_providers: @[ExternalProviderRow],
+        row: SelectedRowOwnerView,
+        expected_owner: u64
+    ) -> u8 {
+        let start: u64 = lower_bound(external_providers, row.plan_index, row.requirement_id, 0u64, external_providers.length, external_providers.length);
+        scan_bucket(external_providers, row, expected_owner, start, false)
+
+        machine lower_bound(
+            providers: @[ExternalProviderRow],
+            target_plan: u64,
+            target_req: u64,
+            lo: u64,
+            hi: u64,
+            remaining: u64
+        ) -> u64
+            requires lo <= hi && hi <= providers.length
+            ensures result <= providers.length
+            terminates by remaining
+        {
+            transition lo < hi && remaining > 0u64 {
+                true -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    let ext: ExternalProviderRow = providers[mid];
+                    match external_key_lt(ext.matches_plan_index, ext.matches_requirement_id, target_plan, target_req) {
+                        true -> lower_bound(providers, target_plan, target_req, mid + 1u64, hi, remaining - 1u64),
+                        _ -> lower_bound(providers, target_plan, target_req, lo, mid, remaining - 1u64)
+                    }
+                },
+                _ -> lo
+            }
+        }
+
+        machine scan_bucket(
+            providers: @[ExternalProviderRow],
+            row: SelectedRowOwnerView,
+            expected_owner: u64,
+            provider_index: u64,
+            found: bool
+        ) -> u8
+            requires provider_index <= providers.length
+            terminates by providers.length - provider_index
+        {
+            transition provider_index < providers.length {
+                true -> {
+                    let ext: ExternalProviderRow = providers[provider_index];
+                    match ext.matches_plan_index != row.plan_index || ext.matches_requirement_id != row.requirement_id {
+                        true ->
+                            match found {
+                                true -> 1u8,
+                                _ -> 0u8
+                            },
+                        _ ->
+                            match !row.has_realization || ext.realization_id == row.realization_id {
+                                true ->
+                                    match ext.owner_id != expected_owner {
+                                        true -> SEL_ERR_WRONG_DECLARING_OWNER,
+                                        _ -> scan_bucket(providers, row, expected_owner, provider_index + 1u64, true)
+                                    },
+                                _ -> scan_bucket(providers, row, expected_owner, provider_index + 1u64, found)
+                            }
+                    }
+                },
+                _ ->
+                    match found {
+                        true -> 1u8,
+                        _ -> 0u8
+                    }
+            }
+        }
+    }
+
+    machine check_rows(
+        plans: @[PlanOwnerView],
+        rows: @[SelectedRowOwnerView],
+        external_providers: @[ExternalProviderRow],
+        external_sorted: bool,
+        retained: @[u64],
+        retained_sorted: bool,
+        row_index: u64
+    ) -> u8
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true -> {
+                let row: SelectedRowOwnerView = rows[row_index];
+                let plan_index: u64 = row.plan_index;
+                transition plan_index >= plans.length {
+                    true -> SEL_ERR_INCOMPLETE_ROW_CUSTODY,
+                    _ -> {
+                        let plan: PlanOwnerView = plans[plan_index];
+                        transition !row.is_compiler_intrinsic {
+                            true -> {
+                                transition row.has_realization {
+                                    true -> SEL_ERR_NON_INTRINSIC_EXTERNAL_REALIZATION,
+                                    _ -> check_rows(plans, rows, external_providers, external_sorted, retained, retained_sorted, row_index + 1u64)
+                                }
+                            },
+                            _ -> {
+                                transition row.has_realization && row.realization_empty {
+                                    true -> SEL_ERR_EMPTY_REALIZATION_IDENTITY,
+                                    _ -> {
+                                        transition row.has_sealed_supply && (row.sealed_requirement_id != row.requirement_id || row.sealed_package_id != plan.trait_package_id) {
+                                            true -> SEL_ERR_SEALED_WRONG_PUBLIC_REQUIREMENT,
+                                            _ -> {
+                                                let ext_res: u8 = match external_sorted {
+                                                    true -> check_external_matches_sorted(external_providers, row, plan.provider_declaration_id),
+                                                    _ -> check_external_matches_linear(external_providers, row, plan.provider_declaration_id, 0u64, false)
+                                                };
+                                                transition ext_res == SEL_ERR_WRONG_DECLARING_OWNER {
+                                                    true -> SEL_ERR_WRONG_DECLARING_OWNER,
+                                                    _ -> {
+                                                        transition row.has_sealed_supply && row.sealed_owner_id != plan.provider_declaration_id {
+                                                            true -> SEL_ERR_WRONG_DECLARING_OWNER,
+                                                            _ -> {
+                                                                let found: bool = ext_res == 1u8 || row.has_sealed_supply;
+                                                                let req_is_retained: bool = match row.has_realization && !found && retained.length > 0u64 {
+                                                                    true ->
+                                                                        match retained_sorted {
+                                                                            true ->
+                                                                                is_retained_sorted(
+                                                                                    retained,
+                                                                                    row.requirement_id,
+                                                                                    0u64,
+                                                                                    retained.length,
+                                                                                    retained.length
+                                                                                ),
+                                                                            _ -> is_retained_linear(retained, row.requirement_id, 0u64)
+                                                                        },
+                                                                    _ -> false
+                                                                };
+                                                                transition req_is_retained {
+                                                                    true -> SEL_ERR_MISSING_RETAINED_IMPLEMENTATION,
+                                                                    _ ->
+                                                                        check_rows(
+                                                                            plans,
+                                                                            rows,
+                                                                            external_providers,
+                                                                            external_sorted,
+                                                                            retained,
+                                                                            retained_sorted,
+                                                                            row_index + 1u64
+                                                                        )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> SEL_OK
+        }
+    }
+}

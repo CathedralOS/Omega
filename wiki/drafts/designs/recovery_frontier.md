@@ -44,7 +44,7 @@ Linux cut 2 gives a different warning. Values 110 and 4 both fail, yet there is 
 
 ## 3. Bounded implementation
 
-The [research comparison](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/assignment/runtime_spill/recovery/frontier.rs) uses the existing multi-failure local pass. It recomputes refined caller legality from incoming facts and checks ordinary edges directly. The failure list suggests seeds. It never proves that the failed values form a clique.
+The [research comparison](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/assignment/runtime_spill/recovery/frontier.rs) uses the existing multi-failure local pass. It recomputes refined caller legality from incoming facts and checks ordinary edges directly. The failure list suggests seeds. It never proves that the failed values form a clique.
 
 1. Take the first failed value's legal palette and keep nonempty lists contained in it. Build one 64-bit adjacency mask per peer. Greedily extend the seeds in descending degree order with stable index ties. If the joint attempt fails, try each seed alone and prefer a larger witness, then more failed members.
 2. **Ordinary** runs unchanged. **Obstruction** prioritizes eligible witness members, failures first, up to the deficit. **Rematerialize** prioritizes eligible cheap frame addresses in the witness and fills remaining places from the obstruction plan. Only candidates the live selector offers can be prioritized. Splitting, batching, further rematerialization and all safety checks still operate.

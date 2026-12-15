@@ -161,7 +161,7 @@ the parent revision with the fixture copied unchanged. Keep the host, target,
 compiler profile and Build options fixed.
 
 ```sh
-fixture=source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/guarded_mask
+fixture=source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/guarded_mask
 timeout 600 mbx test -p target-operations-to-selected-instructions --lib </dev/null
 timeout 600 mbx test -p selected-instructions-to-selected-instructions --lib if_convert </dev/null
 timeout 1800 mbx build -p omega --bin omega </dev/null

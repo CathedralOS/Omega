@@ -8,9 +8,9 @@ version.workspace = true
 platform-custody = { path = "../../../../foundation/filesystem" }
 wire = { path = "../../../../foundation/wire" }
 bounded-process = { path = "../../../../foundation/bounded-process" }
-target = { path = "../../../compiler/psi-to-native/targets/target" }
-calling-conventions = { path = "../../../compiler/psi-to-native/targets/calling-conventions" }
-runtime-abi = { path = "../../../compiler/psi-to-native/targets/runtime-abi" }
+target = { path = "../../../compiler/psi-to-code/targets/target" }
+calling-conventions = { path = "../../../compiler/psi-to-code/targets/calling-conventions" }
+runtime-abi = { path = "../../../compiler/psi-to-code/targets/runtime-abi" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix-linux-procfs = "0.1.1"
@@ -28,5 +28,5 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 native-provider-sponsor = { path = "../native-sponsor", features = ["test-support"] }
-native-compiler = { path = "../../../compiler/psi-to-native", features = ["test-support"] }
-image-emission = { path = "../../../compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }
+native-compiler = { path = "../../../compiler/psi-to-code", features = ["test-support"] }
+image-emission = { path = "../../../compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }

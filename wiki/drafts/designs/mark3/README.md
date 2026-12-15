@@ -121,7 +121,7 @@ tester separate warm L1/L2 throughput from cold first-touch page faults.
 ## Plan Chapters (Built Incrementally)
 
 0. [00_mark2_audit.md](00_mark2_audit.md) — Audit of all 8 `source-to-psi` and
-   14 `psi-to-native` stages in MARK II (`source-rust/`), naming what survives
+   14 `psi-to-code` stages in MARK II (`source-rust/`), naming what survives
    and the 4 mechanisms MARK III must add.
 1. [01_program_arena_and_decls.md](01_program_arena_and_decls.md) — Program
    Arena, Declaration Table, Type Table, imports, and layout freeze.

@@ -2,7 +2,7 @@
 //   Omega source text
 //     -> `source-to-psi` Stages 00..07 (lex -> parse -> resolve -> typecheck
 //        -> prepare -> lower -> check -> publish sealed `PSIART` v4)
-//     -> `psi-to-native` Stages 00..04 (admit -> select -> rewrite -> allocate
+//     -> `psi-to-code` Stages 00..04 (admit -> select -> rewrite -> allocate
 //        -> emit ELF64 / PE64 / ad-hoc signed Mach-O executable image).
 
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as source_to_psi;

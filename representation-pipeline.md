@@ -1,6 +1,6 @@
 # Psi and Omega representation pipeline
 
-**Psi compiles source files into a portable Psi program. Omega compiles that program for one target into a binary.** In an ordinary build, the driver passes **Published Psi** to Omega in memory; saving a `.psi` file is optional. Each numbered directory names the form it reads and the form it produces. Reuse the existing Rust crates. The Windows migration sequence recorded below used stages 01 through 18; the active Rust compiler uses source stages 00–07 and native stages 00–16. [Current source map](source-rust/subsystems/compiler/source-to-psi/README.md) · [Current native map](source-rust/subsystems/compiler/psi-to-native/README.md) When a stage refuses a program, it reports a diagnostic and stops that route.
+**Psi compiles source files into a portable Psi program. Omega compiles that program for one target into a binary.** In an ordinary build, the driver passes **Published Psi** to Omega in memory; saving a `.psi` file is optional. Each numbered directory names the form it reads and the form it produces. Reuse the existing Rust crates. The Windows migration sequence recorded below used stages 01 through 18; the active Rust compiler uses source stages 00–07 and native stages 00–16. [Current source map](source-rust/subsystems/compiler/source-to-psi/README.md) · [Current native map](source-rust/subsystems/compiler/psi-to-code/README.md) When a stage refuses a program, it reports a diagnostic and stops that route.
 
 ## The rule for every compiler change
 
@@ -615,9 +615,9 @@ These tests span different pipeline slices: CLI admission runs the full CLI, pub
 | --- | --- | --- |
 | 01 · compilation request → admitted inputs | Tie host trust to the exact artifact requested by the publisher [Test](omega-rust/omega/compilation/pipeline/01_compilation-request-to-admitted-inputs/src/lib.rs#L275) | `mbx test --locked -p compilation-inputs --lib provider_admission_binds_host_trust` |
 | 02 · provider demand → selected execution | Use the default calling policy only when no exact application exists [Test](omega-rust/omega/compilation/pipeline/02_provider-demand-to-selected-execution/src/provider_execution_inputs.rs#L502) | `mbx test --locked -p provider-demand-to-selected-execution --lib native_default` |
-| 02 · target-bound program → abstract operations | Require full-module scalar work when no execution scope is selected [Test](source-rust/subsystems/compiler/psi-to-native/pipeline/02_target-bound-program-to-abstract-operations/src/selected_input.rs) | `mbx test --locked -p target-bound-program-to-abstract-operations --lib raw_native` |
+| 02 · target-bound program → abstract operations | Require full-module scalar work when no execution scope is selected [Test](source-rust/subsystems/compiler/psi-to-code/pipeline/02_target-bound-program-to-abstract-operations/src/selected_input.rs) | `mbx test --locked -p target-bound-program-to-abstract-operations --lib raw_native` |
 | 04 · abstract operations → abstract operations | Keep block ownership when optimization drops a node [Test](omega-rust/omega/compilation/pipeline/04_abstract-operations-to-abstract-operations/src/abstract_optimization/control_flow_analyses_tests.rs#L283) | `mbx test --locked -p abstract-operations-to-abstract-operations --lib optimized_publication` |
-| 05 · abstract operations → target operations | Keep scalar operands and require the exact accepted fact [Test](source-rust/subsystems/compiler/psi-to-native/pipeline/04_abstract-operations-to-target-operations/src/preparation/legalization/instruction.rs#L1128) | `mbx test --locked -p abstract-operations-to-target-operations --lib retained_scalar_execution` |
+| 05 · abstract operations → target operations | Keep scalar operands and require the exact accepted fact [Test](source-rust/subsystems/compiler/psi-to-code/pipeline/04_abstract-operations-to-target-operations/src/preparation/legalization/instruction.rs#L1128) | `mbx test --locked -p abstract-operations-to-target-operations --lib retained_scalar_execution` |
 
 #### Omega instructions, register allocation, frames and encoding
 
@@ -648,7 +648,7 @@ Stages 07–10 accept only the immediately preceding stage's output; their compi
 
 | Contract | What the test checks | Run one test |
 | --- | --- | --- |
-| Native execution scope | Keep callback body, registration, and boundary requirement only for the entry reaching them [Test](source-rust/subsystems/compiler/psi-to-native/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/tests.rs) | `mbx test --locked -p native-execution-scope --lib emission_records` |
+| Native execution scope | Keep callback body, registration, and boundary requirement only for the entry reaching them [Test](source-rust/subsystems/compiler/psi-to-code/pipeline/01_admitted-native-inputs-to-target-bound-program/execution-scope/src/tests.rs) | `mbx test --locked -p native-execution-scope --lib emission_records` |
 | Framed instruction origins | Reject substituted boundary sources or scratch slots [Test](omega-rust/omega/compilation/pipeline/10_post-allocation-machine-to-framed-machine/src/boundary_settlements.rs#L308) | `mbx test --locked -p post-allocation-machine-to-framed-machine --lib boundary_sources` |
 
 The Windows CLI admission test saves and reopens the program with the host's pinned package lock: `mbx test --locked -p omega --test named_psi_inspection reopened_program_uses`. [CLI test](source-rust/application/tests/commands/psi/named_psi_inspection.rs)
@@ -657,7 +657,7 @@ The Windows CLI admission test saves and reopens the program with the host's pin
 
 **Evidence still needed.** Native planning's two-entry test checks callback selection and boundary demand, but still needs an emitted image when the unsupported callback is dormant and the exact refusal when reached. Instruction rewriting's test covers one scalar rewrite and still needs threshold and register-preservation tests. Placement's test covers one call field; integrated review must also carry program and producer identity through object and image construction.
 
-The CLI supports two validators. `TargetOperationCorrespondence` compares target operations to optimized input. `FixedFrameCorrespondence` checks fixed-frame output against allocation, encoding, and layout inputs. Pass `--validator <name>` for one or `--every-validator` for both. The report separates passing checks from inapplicable ones and explains why a check could not run. [Registry](source-rust/subsystems/compiler/psi-to-native/verification/stage_validators.rs)
+The CLI supports two validators. `TargetOperationCorrespondence` compares target operations to optimized input. `FixedFrameCorrespondence` checks fixed-frame output against allocation, encoding, and layout inputs. Pass `--validator <name>` for one or `--every-validator` for both. The report separates passing checks from inapplicable ones and explains why a check could not run. [Registry](source-rust/subsystems/compiler/psi-to-code/verification/stage_validators.rs)
 
 ### Account for each proposed transformation
 

@@ -1,6 +1,6 @@
 # What the allocation oracle proves
 
-A failed home assignment can send a function through expensive recovery even when the same program admits a register for every value. The [reference search](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/research/solver.rs) asks whether a legal assignment exists before changing any live range. When it finishes, it also gives a minimum for two specific costs. This separates mistakes in choosing a register from pressure that would require a change to the frozen problem.
+A failed home assignment can send a function through expensive recovery even when the same program admits a register for every value. The [reference search](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/src/allocation/home_assignment/compute/research/solver.rs) asks whether a legal assignment exists before changing any live range. When it finishes, it also gives a minimum for two specific costs. This separates mistakes in choosing a register from pressure that would require a change to the frozen problem.
 
 ## A failure at width two
 

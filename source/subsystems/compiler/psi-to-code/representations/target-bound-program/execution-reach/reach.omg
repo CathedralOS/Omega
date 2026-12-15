@@ -1,0 +1,297 @@
+// Machines, boundary calls, and callback occurrences reached from one selected native entry.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/execution-reach/reach.rs` 1:1.
+
+public const REACH_MAX_MACHINES: u64 = 128u64;
+public const REACH_MAX_BOUNDARIES: u64 = 128u64;
+public const REACH_MAX_CALLBACKS: u64 = 64u64;
+
+public data ReachedCallback [copy] {
+    application_index: u32;
+    terminal_operation: u64;
+}
+
+public data ExecutionReach {
+    machine_count: u64;
+    machines: [u64; 128];
+    boundary_count: u64;
+    boundaries: [u64; 128];
+    callback_count: u64;
+    callbacks: [ReachedCallback; 64];
+}
+
+public machine reach_init(
+    r: @mutable ExecutionReach
+) {
+    r.machine_count = 0u64;
+    r.boundary_count = 0u64;
+    r.callback_count = 0u64;
+}
+
+machine sort_u64(
+    arr: @mutable [u64; 128],
+    n: u64
+)
+    requires n <= 128u64
+{
+    match n <= 1u64 {
+        true -> {},
+        false -> {
+            build_heap(arr, n / 2u64, n);
+            drain_heap(arr, n)
+        }
+    }
+
+    machine sift_down(
+        values: @mutable [u64; 128],
+        root_index: u64,
+        heap_count: u64,
+        steps_remaining: u64
+    )
+        requires heap_count <= 128u64 && root_index < heap_count
+        terminates by steps_remaining
+    {
+        match steps_remaining > 0u64 && root_index < 1073741824u64 {
+            false -> {},
+            true -> {
+                let left_child: u64 = root_index * 2u64 + 1u64;
+                match left_child < heap_count && left_child < 128u64 {
+                    false -> {},
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let best_child: u64 = match right_child < heap_count && right_child < 128u64 {
+                            true ->
+                                match values[left_child] < values[right_child] {
+                                    true -> right_child,
+                                    false -> left_child
+                                },
+                            false -> left_child
+                        };
+                        match values[root_index] < values[best_child] {
+                            false -> {},
+                            true -> {
+                                let saved_root: u64 = values[root_index];
+                                values[root_index] = values[best_child];
+                                values[best_child] = saved_root;
+                                sift_down(values, best_child, heap_count, steps_remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_heap(
+        values: @mutable [u64; 128],
+        remaining_roots: u64,
+        value_count: u64
+    )
+        requires value_count <= 128u64 && remaining_roots <= value_count
+        terminates by remaining_roots
+    {
+        match remaining_roots == 0u64 {
+            true -> {},
+            false -> {
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down(values, root_index, value_count, 64u64);
+                build_heap(values, root_index, value_count)
+            }
+        }
+    }
+
+    machine drain_heap(
+        values: @mutable [u64; 128],
+        heap_count: u64
+    )
+        requires heap_count <= 128u64
+        terminates by heap_count
+    {
+        match heap_count <= 1u64 {
+            true -> {},
+            false -> {
+                let last_index: u64 = heap_count - 1u64;
+                let top_value: u64 = values[0u64];
+                values[0u64] = values[last_index];
+                values[last_index] = top_value;
+                sift_down(values, 0u64, last_index, 64u64);
+                drain_heap(values, last_index)
+            }
+        }
+    }
+}
+
+machine binary_search_u64(
+    arr: @[u64; 128],
+    n: u64,
+    target: u64
+) -> bool
+    requires n <= 128u64
+{
+    search(arr, 0u64, n, target, n)
+
+    machine search(
+        arr: @[u64; 128],
+        lo: u64,
+        hi: u64,
+        target: u64,
+        remaining: u64
+    ) -> bool
+        requires lo <= hi && hi <= 128u64
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0u64 {
+            true -> {
+                let mid: u64 = lo + ((hi - lo) / 2u64);
+                let v: u64 = arr[mid];
+                match v == target {
+                    true -> true,
+                    _ ->
+                        match v < target {
+                            true -> search(arr, mid + 1u64, hi, target, remaining - 1u64),
+                            _ -> search(arr, lo, mid, target, remaining - 1u64)
+                        }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine reach_build(
+    r: @mutable ExecutionReach,
+    machines: @[u64],
+    boundaries: @[u64],
+    callbacks: @[ReachedCallback]
+) -> bool {
+    match machines.length <= REACH_MAX_MACHINES && boundaries.length <= REACH_MAX_BOUNDARIES && callbacks.length <= REACH_MAX_CALLBACKS {
+        true -> {
+            reach_init(r);
+            copy_u64(@mutable r.machines, machines, 0u64);
+            r.machine_count = machines.length;
+            sort_u64(@mutable r.machines, machines.length);
+            copy_u64(@mutable r.boundaries, boundaries, 0u64);
+            r.boundary_count = boundaries.length;
+            sort_u64(@mutable r.boundaries, boundaries.length);
+            copy_cbs(@mutable r.callbacks, callbacks, 0u64);
+            r.callback_count = callbacks.length;
+            true
+        },
+        _ -> false
+    }
+
+    machine copy_u64(
+        dst: @mutable [u64; 128],
+        src: @[u64],
+        i: u64
+    )
+        requires i <= src.length && src.length <= 128u64
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_u64(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine copy_cbs(
+        dst: @mutable [ReachedCallback; 64],
+        src: @[ReachedCallback],
+        i: u64
+    )
+        requires i <= src.length && src.length <= 64u64
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[i] = src[i];
+                copy_cbs(dst, src, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine is_non_decreasing_u64_arr(
+    arr: @[u64; 128],
+    n: u64
+) -> bool
+    requires n <= 128u64
+{
+    match n <= 1u64 {
+        true -> true,
+        _ -> step(arr, n, 1u64)
+    }
+
+    machine step(
+        arr: @[u64; 128],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= 128u64 && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> true,
+            true ->
+                match arr[idx] < arr[idx - 1u64] {
+                    true -> false,
+                    _ -> step(arr, n, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine linear_contains_u64_arr(
+    arr: @[u64; 128],
+    n: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires n <= 128u64 && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        false -> false,
+        true ->
+            match arr[idx] == target {
+                true -> true,
+                _ -> linear_contains_u64_arr(arr, n, target, idx + 1u64)
+            }
+    }
+}
+
+machine contains_u64_checked(
+    arr: @[u64; 128],
+    n: u64,
+    target: u64
+) -> bool
+    requires n <= 128u64
+{
+    match is_non_decreasing_u64_arr(arr, n) {
+        true -> binary_search_u64(arr, n, target),
+        _ -> linear_contains_u64_arr(arr, n, target, 0u64)
+    }
+}
+
+public machine reach_contains_machine(
+    r: @ExecutionReach,
+    machine_id: u64
+) -> bool {
+    match r.machine_count <= REACH_MAX_MACHINES {
+        true -> contains_u64_checked(@r.machines, r.machine_count, machine_id),
+        _ -> false
+    }
+}
+
+public machine reach_contains_boundary(
+    r: @ExecutionReach,
+    boundary_id: u64
+) -> bool {
+    match r.boundary_count <= REACH_MAX_BOUNDARIES {
+        true -> contains_u64_checked(@r.boundaries, r.boundary_count, boundary_id),
+        _ -> false
+    }
+}

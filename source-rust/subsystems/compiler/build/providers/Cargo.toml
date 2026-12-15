@@ -13,9 +13,9 @@ language-core = { path = "../../foundation/language-core" }
 record-storage = { path = "../../../../foundation/record-storage" }
 semantic-vocabulary = { path = "../../foundation/semantic-records" }
 service-surface = { path = "../../psi/interfaces/service-surface" }
-target = { path = "../../psi-to-native/targets/target" }
+target = { path = "../../psi-to-code/targets/target" }
 terminal-psi = { path = "../../psi" }
 wire = { path = "../../../../foundation/wire" }
 
 [dev-dependencies]
-component-description = { path = "../../psi-to-native/verification/component-description" }
+component-description = { path = "../../psi-to-code/verification/component-description" }

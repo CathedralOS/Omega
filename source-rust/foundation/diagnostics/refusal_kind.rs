@@ -1228,7 +1228,7 @@ impl DriverRefusalKind {
     }
 }
 
-/// Structured reasons the native compiler (`psi-to-native`) refused a program.
+/// Structured reasons the native compiler (`psi-to-code`) refused a program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum NativeRefusalKind {
     /// A program admitted for contained interpretation tried to call components or emit native code.

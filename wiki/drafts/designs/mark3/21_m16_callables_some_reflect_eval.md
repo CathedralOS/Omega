@@ -17,7 +17,7 @@
 - **`ProgramArena` (`source/subsystems/compiler/foundation/program.omg`):** Add `TYK_CALLABLE`, `TYK_WITNESS`, `TYK_REFLECT_DESC`, `GPARAM_SOME`, `GPARAM_RUNTIME_VAL`, 20 `CHK_*` codes, and 4 `dirty`-gated SoA tables (`CallableTable`, `SomeTable`, `ConstEvalTable`, `WriteFrameTable`, ~17 KiB).
 - **`FlatIR` (`source/subsystems/compiler/foundation/flat_ir.omg`):** Add `TY_FIELD_INFO..TY_CODE_LAYOUT`, `TY_CALLABLE_BASE`, `TY_WITNESS_BASE`, and 11 opcodes (`OP_SELECT_MACHINE..OP_FIXED_ARR_LEN`) with 0 array bloat (`has_m16_ops: u8`).
 - **Pass 1 / 1.5 / 2 / 3 (`source/subsystems/compiler/source-to-psi/`):** Check uniform layout and open-contract bans, evaluate hermetic constants in leaf frames, elaborate reflection visitors in Pass 2, and verify refinement, witness versions/escape, dependent loans, lender-domain restoration, write frames, and address bounds in Pass 3 (0 bytes in `CfgStates`).
-- **Pass 4 (`source/subsystems/compiler/psi-to-native/{emit,emit_arm64}.omg`):** Emit 8-byte callable descriptors (`lea rax, [rip+disp32]` + `call r10` x86-64; `adr x9, #imm21` + `blr x9` ARM64), `OP_STORAGE_ADDR`, `OP_CODE_LAYOUT`, and demanded entries.
+- **Pass 4 (`source/subsystems/compiler/psi-to-code/{emit,emit_arm64}.omg`):** Emit 8-byte callable descriptors (`lea rax, [rip+disp32]` + `call r10` x86-64; `adr x9, #imm21` + `blr x9` ARM64), `OP_STORAGE_ADDR`, `OP_CODE_LAYOUT`, and demanded entries.
 - **Interpreter (`source/subsystems/interpreter/psi_wire.omg`):** Support `encoding.md` tags `122, 123, 138, 139, 141, 147` with disjoint `0x4000...` / `0x8000...` address spaces and fail-closed checks.
 
 ## 3. Test Plan (`source/application/omega/m16_test.omg`, Layer 9 — 10 Groups)

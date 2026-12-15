@@ -11,7 +11,7 @@ evaluated-boundary = ["dep:package-manager", "dep:package-compilation", "dep:tar
 [dependencies]
 package-manager = { path = "../../source-rust/subsystems/package-manager", optional = true }
 package-compilation = { path = "../../source-rust/subsystems/compiler/build/inputs", optional = true }
-target = { path = "../../source-rust/subsystems/compiler/psi-to-native/targets/target", optional = true }
+target = { path = "../../source-rust/subsystems/compiler/psi-to-code/targets/target", optional = true }
 bounded-process = { path = "../../source-rust/foundation/bounded-process" }
 omega-source = { path = "../../source-rust/subsystems/source" }
 optimization-selections = { path = "../../source-rust/subsystems/compiler/foundation/optimization-selections" }

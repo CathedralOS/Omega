@@ -1,6 +1,6 @@
 # M22 Engineering Blueprint — Shipping Toolchain Polish (Target-Neutral Unwind & Debug Info, Diagnostics Renderer, Parallel Package Waves & Differential Sweep)
 
-## 1. Target-Neutral Unwind & Debug Info (`source/subsystems/compiler/psi-to-native/unwind_debug.omg`)
+## 1. Target-Neutral Unwind & Debug Info (`source/subsystems/compiler/psi-to-code/unwind_debug.omg`)
 - Store unwind and line data in flat `dirty: u8`-gated SoA tables: `UnwindTable` (~12.8 KiB, 512 entries), `LineMapTable` (~24.5 KiB, 2048 sorted entries), and `LineCursor` (O(N) incremental byte->line:col).
 - Record entries once in `emit_x64_append_debug` (`emit.omg`) and `emit_arm64_append_debug` (`emit_arm64.omg`), keeping existing APIs intact for Layers 1–12.
 - **Per-container lowering (no duplicated frame math):**

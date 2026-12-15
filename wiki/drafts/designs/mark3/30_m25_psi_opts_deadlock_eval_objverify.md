@@ -14,7 +14,7 @@ Diagnostic codes: `CHK_OPT_UNSUPPORTED..CHK_OBJ_ENTRY_OR_RELOC` (`182..=195`, co
 ## 3. Full Interpreted `build.omg` Execution (`cli.omg` + `psi_wire.omg`)
 - Compile `build.omg` (Pass 1–3) into `PsiModule` and run it on `psi_wire.omg` with ticket-checked `BuildPlan` callbacks (`HOST_BUILD_* = 1001..=1009`: `product`, `dependency`, `dep_add`, `bind`, `bind_native`, `select_provider`, `service`, `test_group`, `opt_enable`) for helper machines and conditionals.
 
-## 4. Lightweight Published-Object Verification (`source/subsystems/compiler/psi-to-native/obj_verify.omg`)
+## 4. Lightweight Published-Object Verification (`source/subsystems/compiler/psi-to-code/obj_verify.omg`)
 - Verify emitted images without allocation via `verify_pe64_image` (`0x8664`/`0xAA64`), `verify_elf64_image` (`62`/`183`), and `verify_macho64_image` (`arm64` + `LC_CODE_SIGNATURE` magic): check headers, non-overlapping sections/segments, W^X, entry offsets, and stub/reloc targets.
 
 ## 5. Test Suite (`source/application/m25_test.omg`, 12 Positive/Negative Twin Groups)

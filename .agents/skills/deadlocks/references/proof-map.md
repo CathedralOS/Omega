@@ -35,10 +35,10 @@ Start with the current matrix in `PSISYNC-MANDATORY.md` and the source pins in `
 | --- | --- |
 | Restricted source compiler and loader | Trace the checked source entry in omega-proofs and compare it with ordinary compilation. |
 | Ordinary Rust Psi | `source-rust/subsystems/compiler/psi/artifact/codec/synchronization.rs`, `source-rust/subsystems/interpreter/host/src/execution/` and `source-rust/subsystems/interpreter/instructions/vm/`. Check source, saved, embedded, test, retained and raw paths. |
-| Rust native including Wasm | `source-rust/subsystems/compiler/psi-to-native/`. Trace each retained root, component, builtin provider, reuse path and final output. |
+| Rust native including Wasm | `source-rust/subsystems/compiler/psi-to-code/`. Trace each retained root, component, builtin provider, reuse path and final output. |
 | Self-host Psi | Follow `publish_for_entry` in Stage 07 to `admit_local_publication`. Then inspect `source/subsystems/interpreter/engine.omg` and `storage.omg`. Follow `execute_compilation` and `execute_artifact` through the shared gate. Compare with `source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg` and `source/subsystems/compiler/psi/artifact/wire/machine_body_catalog.omg`. |
-| Self-host native | `source/subsystems/compiler/psi-to-native/driver/`. Follow source and saved inputs through the direct, canonical and full drivers. |
-| Self-host Wasm | `source/subsystems/compiler/psi-to-native/targets/wasm/`. Check freestanding, core and component outputs separately. |
+| Self-host native | `source/subsystems/compiler/psi-to-code/driver/`. Follow source and saved inputs through the direct, canonical and full drivers. |
+| Self-host Wasm | `source/subsystems/compiler/psi-to-code/targets/wasm/`. Check freestanding, core and component outputs separately. |
 
 ## Separate package calls from installed code
 

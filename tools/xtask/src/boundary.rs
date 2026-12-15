@@ -22,24 +22,24 @@ use std::process::Command;
 
 pub const NATIVE_ROOT: &str = native_stages::DRIVER;
 pub const PROVIDER_SELECTION_ROOT: &str =
-    "source-rust/subsystems/compiler/psi-to-native/verification/provider-correspondence";
+    "source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence";
 pub const RUNTIME_ROOT: &str = "source-rust/subsystems/interpreter/host";
 pub const NATIVE_PROVIDER_RUNTIME_ROOT: &str =
     "source-rust/subsystems/interpreter/host/native-worker";
 
 const PROVIDER_ADMISSION: &str =
-    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission";
+    "source-rust/subsystems/compiler/psi-to-code/verification/provider-admission";
 const PROVIDER_COHORTS: &str =
-    "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission/cohorts";
+    "source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/cohorts";
 const PROGRAM_ENTRY_CONTRACTS: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts";
+    "source-rust/subsystems/compiler/psi-to-code/representations/program-entry-contracts";
 const TARGET_BOUND_PROGRAM: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program";
-const VERIFIED_OPTIMIZATION_INPUT: &str = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input";
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program";
+const VERIFIED_OPTIMIZATION_INPUT: &str = "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input";
 const PUBLISHED_RUNTIME_INPUT: &str =
-    "source-rust/subsystems/compiler/psi-to-native/verification/runtime-publication";
+    "source-rust/subsystems/compiler/psi-to-code/verification/runtime-publication";
 // Stage 09 binds each framed body after the driver measures every retained handler.
-const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning";
+const INSTALLATION_BINDING: &str = "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning";
 
 const PSI_RECORDS: &str = "source-rust/subsystems/compiler/psi";
 const PSI_ARTIFACT: &str = "source-rust/subsystems/compiler/psi/artifact";
@@ -60,10 +60,10 @@ const PSI_CONSUMERS: &[&str] = &[
 // may read the declared native contracts without gaining the driver entrance.
 pub const PERMITTED_OWNERS: &[&str] = &[
     NATIVE_ROOT,
-    "source-rust/subsystems/compiler/psi-to-native/pipeline",
-    "source-rust/subsystems/compiler/psi-to-native/verification",
-    "source-rust/subsystems/compiler/psi-to-native/targets",
-    "source-rust/subsystems/compiler/psi-to-native/representations",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline",
+    "source-rust/subsystems/compiler/psi-to-code/verification",
+    "source-rust/subsystems/compiler/psi-to-code/targets",
+    "source-rust/subsystems/compiler/psi-to-code/representations",
     PSI_RECORDS,
     "source-rust/subsystems/compiler/foundation",
     "source-rust/foundation",
@@ -86,7 +86,7 @@ const REVIEW_EVIDENCE: &str = "source-rust/subsystems/package-manager/review/evi
 const PSI_FACADE: &str = linear_pipeline::SOURCE_DRIVER;
 const SOURCE_PROVIDER_PUBLICATION: &str =
     "source-rust/subsystems/compiler/source-to-psi/representations/published-target-providers";
-const NATIVE_PROVIDER_DEMAND: &str = "source-rust/subsystems/compiler/psi-to-native/representations/admitted-native-inputs/provider-demand";
+const NATIVE_PROVIDER_DEMAND: &str = "source-rust/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/provider-demand";
 const FRONTEND_OPERATIONS: &[&str] = &[linear_pipeline::FRONTEND[0], linear_pipeline::FRONTEND[1]];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -396,37 +396,37 @@ pub fn stale_allowance_violations(
 /// Earlier executable program forms: the abstract program, the optimization
 /// unit, and the unit's independent semantic checker (all under this path).
 const EARLIER_PROGRAM_FORMS: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations";
+    "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations";
 
 /// Stage 02's working program: `TargetOperationPlan` and its control graph.
 /// The records it shares with later forms live in `target-vocabulary`, nested
 /// in this directory as a separate package.
 const STAGE_02_WORKING_FORM: &str =
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations";
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations";
 
 /// Instruction selection, the installation record it is handed, and the forms
 /// from the prepared plan onward. None of them is handed stage 02's working
 /// program, so none may be able to name it.
 const AFTER_PREPARATION: &[&str] = &[
     PROVIDER_COHORTS,
-    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
-    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/bound-installations",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/body-plan",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
-    "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
-    "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
-    "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
+    "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission",
+    "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/body-plan",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published",
+    "source-rust/subsystems/compiler/psi-to-code/representations/register-homes",
+    "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts",
+    "source-rust/subsystems/compiler/psi-to-code/representations/machine-code",
+    "source-rust/subsystems/compiler/psi-to-code/representations/object-file/published",
+    "source-rust/subsystems/compiler/psi-to-code/targets/register-environment",
     native_stages::INSTRUCTION_SELECTION,
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
     native_stages::ENCODING_AND_LAYOUT,
 ];
 
@@ -440,19 +440,19 @@ const SEALED_TERMINAL_MODULE: &str = "source-rust/subsystems/compiler/psi/artifa
 /// instruction graph. Follow indirect production edges as well as direct ones.
 const AFTER_SELECTION: &[&str] = &[
     PROVIDER_COHORTS,
-    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
-    "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
-    "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published",
+    "source-rust/subsystems/compiler/psi-to-code/representations/register-homes",
+    "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts",
+    "source-rust/subsystems/compiler/psi-to-code/representations/machine-code",
+    "source-rust/subsystems/compiler/psi-to-code/representations/object-file/published",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
     INSTALLATION_BINDING,
     PROGRAM_ENTRY_CONTRACTS,
     native_stages::ENCODING_AND_LAYOUT,
@@ -468,7 +468,7 @@ const ENTRY_AND_IMAGE_CONSUMERS: &[&str] = &[
     native_stages::IMAGE_EMISSION,
 ];
 
-const PREPARED_EXECUTION_PLAN: &str = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
+const PREPARED_EXECUTION_PLAN: &str = "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations";
 
 /// Instruction selection, the forms from the prepared plan onward, the stages
 /// that turn one into the next, the target setup and installation record they
@@ -478,29 +478,29 @@ const PREPARED_EXECUTION_PLAN: &str = "source-rust/subsystems/compiler/psi-to-na
 /// production edge, so a new path through a helper crate is caught too.
 const SELECTION_REPRESENTATIONS: &[&str] = &[
     PROVIDER_COHORTS,
-    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission",
-    "source-rust/subsystems/compiler/psi-to-native/verification/installation-admission/bound-installations",
-    "source-rust/subsystems/compiler/psi-to-native/representations/operation-operands",
-    "source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence",
-    "source-rust/subsystems/compiler/psi-to-native/representations/structural-storage",
-    "source-rust/subsystems/compiler/psi-to-native/representations/structural-storage/queries",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations",
-    "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/body-plan",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/analyses",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/selection",
-    "source-rust/subsystems/compiler/psi-to-native/representations/selected-instructions/published",
-    "source-rust/subsystems/compiler/psi-to-native/representations/register-homes",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine",
-    "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts",
-    "source-rust/subsystems/compiler/psi-to-native/representations/machine-code",
-    "source-rust/subsystems/compiler/psi-to-native/representations/object-file/published",
-    "source-rust/subsystems/compiler/psi-to-native/targets/register-environment",
+    "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission",
+    "source-rust/subsystems/compiler/psi-to-code/verification/installation-admission/bound-installations",
+    "source-rust/subsystems/compiler/psi-to-code/representations/operation-operands",
+    "source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence",
+    "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage",
+    "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage/queries",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations",
+    "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/body-plan",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/selection",
+    "source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/published",
+    "source-rust/subsystems/compiler/psi-to-code/representations/register-homes",
+    "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine",
+    "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts",
+    "source-rust/subsystems/compiler/psi-to-code/representations/machine-code",
+    "source-rust/subsystems/compiler/psi-to-code/representations/object-file/published",
+    "source-rust/subsystems/compiler/psi-to-code/targets/register-environment",
     native_stages::INSTRUCTION_SELECTION,
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions",
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine",
     native_stages::ENCODING_AND_LAYOUT,
 ];
 
@@ -878,13 +878,13 @@ const PLAN_VALIDATOR_ENTRIES: &[&str] = &[
 /// The crate that defines the validator, and the one production caller: the
 /// explicit stage-validator request (`omega --validator ...`).
 const PLAN_VALIDATOR_CALLERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/",
-    "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/",
+    "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs",
 ];
 
 /// The target-operation accessor for its working program.
 const WORKING_PROGRAM_ACCESSORS: &[&str] = &["working_program_for_validation"];
-const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_replay.rs";
+const TARGET_REPLAY_RECORD: &str = "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_replay.rs";
 /// Binding belongs to the driver after preparation, not to setters on the
 /// prepared stage output. Neither the old definitions nor callers may return.
 const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
@@ -893,8 +893,8 @@ const RETIRED_INSTALLATION_SETTERS: &[&str] = &[
 ];
 /// Stage 04 and the published-object validator.
 const WORKING_PROGRAM_READERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/",
-    "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/",
+    "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs",
 ];
 
 /// Both replay gateways were deleted. Naming either, including declaring its
@@ -902,7 +902,7 @@ const WORKING_PROGRAM_READERS: &[&str] = &[
 /// target-operation working program under another name.
 const IMAGE_REPLAY_GATEWAYS: &[&str] = &["retained_working_program", "retained_source_validation"];
 const IMAGE_REPLAY_READERS: &[&str] = &[
-    "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/validation/validation.rs",
+    "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src/function_fragments/validation/validation.rs",
 ];
 
 fn is_test_source(relative: &str) -> bool {
@@ -985,32 +985,32 @@ fn call_violations_in(
 /// parameters past the first are configuration.
 const SINGLE_FORM_ENTRIES: &[(&str, &str, usize)] = &[
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
         "select_instructions",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/encoding/encode.rs",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/encoding/encode.rs",
         "encode",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/validate_encoding.rs",
+        "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/validate_encoding.rs",
         "validate_optimized_layout_independent_selected_form_encoding",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs",
         "publish",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/layout.rs",
+        "source-rust/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/src/layout/layout.rs",
         "validate_optimized_resolved_selected_form_layout",
         1,
     ),
     (
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/src/resolve_layout.rs",
         "publish_function_body",
         2,
     ),
@@ -1128,12 +1128,12 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         &[],
         "only the accepted source judgment can issue target provider demand for its published artifact",
     ));
-    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
-    errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
+    errors.extend(call_violations(root, &["retain_selected_body_facts"], &["source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs"], &[("source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn retain_selected_body_facts(")], "only instruction selection may issue the joined body facts"));
+    errors.extend(call_violations(root, &["into_framed_body_facts"], &["source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/imports.rs"], &[("source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts/src/lib.rs", "pub fn into_framed_body_facts(")], "only frame publication may open the carried body facts"));
     errors.extend(call_violations(
         root,
         &["retain_target_operations"],
-        &["source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/target_lowering.rs"],
+        &["source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/target_lowering.rs"],
         &[(TARGET_REPLAY_RECORD, "pub(crate) fn retain_target_operations(")],
         "only native program planning can issue the archived target with its emitted facts",
     ));
@@ -1142,7 +1142,7 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
         &["issue_target_audit"],
         &[TARGET_REPLAY_RECORD],
         &[(
-            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/publication/admission.rs",
+            "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/admission.rs",
             "pub fn issue_target_audit(&mut self) -> Result<(), &'static str> {",
         )],
         "only the target replay issuer can mint a target audit token",
@@ -1155,8 +1155,8 @@ fn retained_publication_violations(root: &Path) -> Vec<String> {
             "::retained_target_operations",
         ],
         &[
-            "source-rust/subsystems/compiler/psi-to-native/tests/physical_publication/mod.rs",
-            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+            "source-rust/subsystems/compiler/psi-to-code/tests/physical_publication/mod.rs",
+            "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs",
         ],
         &[
             (TARGET_REPLAY_RECORD, "pub fn target_for_correspondence(&self) -> &TargetOperationsForReplay {"),
@@ -1184,10 +1184,10 @@ pub fn image_replay_read_violations(root: &Path) -> Vec<String> {
 pub fn backend_execution_plan_read_violations(root: &Path) -> Vec<String> {
     call_violations_in(
         root,
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
         &["execution_plan"],
         &[
-            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+            "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs",
         ],
         &[],
         "backend production reads an earlier execution plan; read current execution contracts",
@@ -1238,10 +1238,10 @@ const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
         scope: "source-rust",
         entries: &["bind_target_reach"],
         allowed: &[
-            "source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs",
+            "source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope/src/execution_scope.rs",
         ],
         declarations: &[(
-            "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/native_execution_scope.rs",
+            "source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/native_execution_scope.rs",
             "pub fn bind_target_reach(",
         )],
         reason: "stage 01 issues reachability before a native body can be lowered",
@@ -1289,10 +1289,10 @@ const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
         scope: "source-rust",
         entries: &["retain_selected_body_facts"],
         allowed: &[
-            "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
+            "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/select_instructions.rs",
         ],
         declarations: &[(
-            "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs",
+            "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts/src/lib.rs",
             "pub fn retain_selected_body_facts(",
         )],
         reason: "only instruction selection may issue the joined body facts",
@@ -1301,10 +1301,10 @@ const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
         scope: "source-rust",
         entries: &["into_framed_body_facts"],
         allowed: &[
-            "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/imports.rs",
+            "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/src/imports.rs",
         ],
         declarations: &[(
-            "source-rust/subsystems/compiler/psi-to-native/representations/post-allocation-machine/body-facts/src/lib.rs",
+            "source-rust/subsystems/compiler/psi-to-code/representations/post-allocation-machine/body-facts/src/lib.rs",
             "pub fn into_framed_body_facts(",
         )],
         reason: "only frame publication may open the carried body facts",
@@ -1313,7 +1313,7 @@ const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
         scope: "source-rust",
         entries: &["retain_target_operations"],
         allowed: &[
-            "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/target_lowering.rs",
+            "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/target_lowering.rs",
         ],
         declarations: &[(
             TARGET_REPLAY_RECORD,
@@ -1326,7 +1326,7 @@ const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
         entries: &["issue_target_audit"],
         allowed: &[TARGET_REPLAY_RECORD],
         declarations: &[(
-            "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary/src/publication/admission.rs",
+            "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/admission.rs",
             "pub fn issue_target_audit(&mut self) -> Result<(), &'static str> {",
         )],
         reason: "only the target replay issuer can mint a target audit token",
@@ -1339,8 +1339,8 @@ const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
             "::retained_target_operations",
         ],
         allowed: &[
-            "source-rust/subsystems/compiler/psi-to-native/tests/physical_publication/mod.rs",
-            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+            "source-rust/subsystems/compiler/psi-to-code/tests/physical_publication/mod.rs",
+            "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs",
         ],
         declarations: &[(
             TARGET_REPLAY_RECORD,
@@ -1356,10 +1356,10 @@ const SOURCE_RUST_CALL_RULES: &[SourceCallRule] = &[
         reason: "image production names a retained-program replay gateway; read the prepared execution plan",
     },
     SourceCallRule {
-        scope: "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image",
+        scope: "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
         entries: &["execution_plan"],
         allowed: &[
-            "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs",
+            "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs",
         ],
         declarations: &[],
         reason: "backend production reads an earlier execution plan; read current execution contracts",
@@ -1384,7 +1384,7 @@ fn source_rust_audit_violations(root: &Path) -> Vec<String> {
     for scope in [
         "source-rust/subsystems/compiler",
         "source-rust/subsystems/interpreter",
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image",
     ] {
         if !root.join(scope).is_dir() {
             violations.push(format!("{scope}: implementation directory is missing"));
@@ -1522,7 +1522,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     (
         "source/subsystems/compiler/foundation",
         &["omega", "wire"],
-        "compiler_foundation must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
+        "compiler_foundation must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
     ),
     (
         "source/subsystems/compiler/math-kernel",
@@ -1624,7 +1624,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "psi_default_integer_layouts",
             "psi_semantics_module_analyses",
         ],
-        "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-native, or interpreter",
+        "portable Psi packages must not depend on omega_source, source-to-psi, psi-to-code, or interpreter",
     ),
     // The parse driver also encodes the keys of its captured source inputs.
     (
@@ -1671,10 +1671,10 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "psi_tokens",
             "syntax_trees_text",
         ],
-        "compiler_source_to_psi must not depend on psi-to-native or interpreter",
+        "compiler_source_to_psi must not depend on psi-to-code or interpreter",
     ),
     (
-        "source/subsystems/compiler/psi-to-native",
+        "source/subsystems/compiler/psi-to-code",
         &[
             "omega",
             "wire",
@@ -1709,7 +1709,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "native_image_elf",
             "backend_wasm",
         ],
-        "compiler_psi_to_native must not depend on omega_source, compiler_source_to_psi, or interpreter",
+        "compiler_psi_to_code must not depend on omega_source, compiler_source_to_psi, or interpreter",
     ),
     (
         "source/subsystems/interpreter",
@@ -1726,7 +1726,7 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
             "interpreter_numeric_imports",
             "interpreter_atomics_and_call_args",
         ],
-        "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_native",
+        "omega_interpreter must not depend on omega_source, compiler_source_to_psi, or compiler_psi_to_code",
     ),
     (
         "source/subsystems/package-manager",
@@ -1916,99 +1916,99 @@ const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
         "published_target_program",
     ),
     (
-        "source/subsystems/compiler/psi-to-native",
-        "compiler_psi_to_native",
+        "source/subsystems/compiler/psi-to-code",
+        "compiler_psi_to_code",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/representations/operation-evidence",
+        "source/subsystems/compiler/psi-to-code/representations/operation-evidence",
         "operation_evidence",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/representations/optimization-records",
+        "source/subsystems/compiler/psi-to-code/representations/optimization-records",
         "optimization_core",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/representations/register-homes",
+        "source/subsystems/compiler/psi-to-code/representations/register-homes",
         "register_homes",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission",
+        "source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission",
         "native_encoding_admission",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/representations/machine-code/frame-admission",
+        "source/subsystems/compiler/psi-to-code/representations/machine-code/frame-admission",
         "frame_admission",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/target",
+        "source/subsystems/compiler/psi-to-code/targets/target",
         "backend_target",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/intrinsics",
+        "source/subsystems/compiler/psi-to-code/targets/intrinsics",
         "native_intrinsics",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/register-model",
+        "source/subsystems/compiler/psi-to-code/targets/register-model",
         "backend_register_model",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/calling-conventions",
+        "source/subsystems/compiler/psi-to-code/targets/calling-conventions",
         "backend_calling_conventions",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/target-x86_64",
+        "source/subsystems/compiler/psi-to-code/targets/target-x86_64",
         "backend_target_x86_64",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/target-aarch64",
+        "source/subsystems/compiler/psi-to-code/targets/target-aarch64",
         "backend_target_aarch64",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/x86_64-encoding",
+        "source/subsystems/compiler/psi-to-code/targets/x86_64-encoding",
         "backend_x86_64_encoding",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/isa-x86_64",
+        "source/subsystems/compiler/psi-to-code/targets/isa-x86_64",
         "backend_isa_x86_64",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/isa-aarch64",
+        "source/subsystems/compiler/psi-to-code/targets/isa-aarch64",
         "backend_isa_aarch64",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/layout",
+        "source/subsystems/compiler/psi-to-code/targets/layout",
         "backend_target_layout",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra",
+        "source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/ipra",
         "allocate_ipra",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image",
+        "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image",
         "native_image",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf",
+        "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf",
         "native_image_elf",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho",
+        "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho",
         "image_macho",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe",
+        "source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe",
         "image_pe",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/targets/wasm",
+        "source/subsystems/compiler/psi-to-code/targets/wasm",
         "backend_wasm",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/verification/installation-admission/conditions",
+        "source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions",
         "installation_conditions",
     ),
     (
-        "source/subsystems/compiler/psi-to-native/verification/provider-admission/authority",
+        "source/subsystems/compiler/psi-to-code/verification/provider-admission/authority",
         "terminal_authority_receipts",
     ),
     ("source/subsystems/interpreter", "omega_interpreter"),
@@ -2289,12 +2289,12 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(single_form_entry_violations(&root));
         violations.extend(source_rust_audit_violations(&root));
         for dependency in [
-            "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/verified-optimization-input",
-            "source-rust/subsystems/compiler/psi-to-native/verification/provider-admission",
+            "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input",
+            "source-rust/subsystems/compiler/psi-to-code/verification/provider-admission",
         ] {
             violations.extend(transitive_exact_violations(
                 &metadata,
-                &["source-rust/subsystems/compiler/psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope"],
+                &["source-rust/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/execution-scope"],
                 dependency,
                 "entry reachability uses the checked program entry and selected providers",
             )?);
@@ -2303,7 +2303,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             &metadata,
             &[
                 TARGET_BOUND_PROGRAM,
-                "source-rust/subsystems/compiler/psi-to-native/representations/target-bound-program/proposal",
+                "source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/proposal",
                 PUBLISHED_RUNTIME_INPUT,
                 native_stages::NATIVE_ARTIFACT,
                 native_stages::PRODUCT_PUBLICATION,
@@ -2362,11 +2362,11 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         violations.extend(transitive_exact_violations(
             &metadata,
             &[
-                "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations",
-                "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit",
-                "source-rust/subsystems/compiler/psi-to-native/representations/structural-storage",
+                "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations",
+                "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit",
+                "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage",
             ],
-            "source-rust/subsystems/compiler/psi-to-native/representations/structural-storage/queries",
+            "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage/queries",
             "a native record depends on storage queries that belong to the stages that call them",
         )?);
         let declaration_encoding =
@@ -2381,8 +2381,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             &metadata,
             &[
                 declaration_encoding,
-                "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit",
-                "source-rust/subsystems/compiler/psi-to-native/representations/structural-storage",
+                "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit",
+                "source-rust/subsystems/compiler/psi-to-code/representations/structural-storage",
             ],
             "source-rust/subsystems/compiler/psi/artifact/wire",
             "native declaration identities must use psi-declaration-encoding to keep the full artifact reader out of these crates",
@@ -2688,7 +2688,7 @@ mod tests {
                 false,
             ),
             (
-                "source-rust/subsystems/compiler/psi-to-native/other-driver",
+                "source-rust/subsystems/compiler/psi-to-code/other-driver",
                 stages[0],
                 None,
                 false,
@@ -2748,9 +2748,9 @@ mod tests {
 
     #[test]
     fn selection_representations_cannot_reach_earlier_forms_through_any_crate() {
-        let plan = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
+        let plan = "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations";
         let helper = "omega-rust/omega/compilation/backend/helper";
-        let unit = "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit";
+        let unit = "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit";
         let reaches = |kind: Option<&str>| Metadata {
             workspace_root: "/repo".to_owned(),
             packages: vec![
@@ -2811,9 +2811,9 @@ mod tests {
 
     #[test]
     fn a_nested_package_is_not_the_crate_it_sits_in() {
-        let form = "source-rust/subsystems/compiler/psi-to-native/representations/machine-code";
+        let form = "source-rust/subsystems/compiler/psi-to-code/representations/machine-code";
         let working = STAGE_02_WORKING_FORM;
-        let vocabulary = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/target-vocabulary";
+        let vocabulary = "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary";
         let metadata = |dependency: &str| Metadata {
             workspace_root: "/repo".to_owned(),
             packages: vec![
@@ -2894,7 +2894,7 @@ mod tests {
 
     #[test]
     fn native_forms_reach_vocabulary_encoders_but_not_the_sealed_module() {
-        let plan = "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations";
+        let plan = "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations";
         let helper = "omega-rust/omega/compilation/backend/helper";
         let wire = "source-rust/subsystems/compiler/psi/artifact/wire";
         assert!(native_forms().contains(&plan));
@@ -2953,7 +2953,7 @@ mod tests {
             PLAN_VALIDATOR_ENTRIES
         ));
         assert!(is_test_source(
-            "source-rust/subsystems/compiler/psi-to-native/tests/physical_publication/mod.rs"
+            "source-rust/subsystems/compiler/psi-to-code/tests/physical_publication/mod.rs"
         ));
         assert!(line_calls_any(
             "        .working_program_for_validation()",
@@ -2967,7 +2967,7 @@ mod tests {
             "source-rust/subsystems/compiler/tests/executed_fixture_discovery.rs"
         ));
         assert!(!is_test_source(
-            "source-rust/subsystems/compiler/psi-to-native/driver/driver.rs"
+            "source-rust/subsystems/compiler/psi-to-code/driver/driver.rs"
         ));
     }
 
@@ -2999,11 +2999,11 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        let image = "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src";
+        let image = "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/src";
         assert_eq!(
             backend_execution_plan_read_violations(&root),
             [
-                "source-rust/subsystems/compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image: implementation directory is missing"
+                "source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image: implementation directory is missing"
             ]
         );
         let files = [
@@ -3019,11 +3019,11 @@ mod tests {
                  let retained = ObjectArtifact::retained_target_operations;\n",
             ),
             (
-                "source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/verify_published_objects.rs".to_owned(),
+                "source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/verify_published_objects.rs".to_owned(),
                 "current.working_program_for_validation();\ncurrent.execution_plan();\n",
             ),
             (
-                "source-rust/subsystems/compiler/psi-to-native/driver/driver.rs".to_owned(),
+                "source-rust/subsystems/compiler/psi-to-code/driver/driver.rs".to_owned(),
                 "let pair = SemanticEmissionFacts::retain_target_operations;\n\
                  use source_provider_publication::issue_target_provider_demand as forge;\n",
             ),
@@ -3092,7 +3092,7 @@ mod tests {
             "{publication_violations:?}"
         );
         assert!(publication_violations.iter().any(|row| {
-            row.contains("psi-to-native/driver/driver.rs:2:")
+            row.contains("psi-to-code/driver/driver.rs:2:")
                 && row.contains("target provider demand")
         }));
         assert_eq!(
@@ -3138,16 +3138,16 @@ mod tests {
     #[test]
     fn selection_cannot_reach_the_forms_its_plan_was_prepared_from() {
         const ABSTRACT: &str =
-            "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations";
+            "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations";
         for (dependency, kind, permitted) in [
             (ABSTRACT, None, false),
             (
-                "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit",
+                "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit",
                 None,
                 false,
             ),
             (
-                "source-rust/subsystems/compiler/psi-to-native/representations/abstract-operations/optimization-unit-semantics",
+                "source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit-semantics",
                 None,
                 false,
             ),
@@ -3159,12 +3159,12 @@ mod tests {
             // Tests may build a plan the way stage 02 does.
             (ABSTRACT, Some("dev"), true),
             (
-                "source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations",
+                "source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations",
                 None,
                 true,
             ),
             (
-                "source-rust/subsystems/compiler/psi-to-native/representations/operation-operands",
+                "source-rust/subsystems/compiler/psi-to-code/representations/operation-operands",
                 None,
                 true,
             ),
@@ -3247,13 +3247,13 @@ mod tests {
                     NATIVE_ROOT,
                     &[(
                         "effects",
-                        "source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence",
+                        "source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence",
                         None,
                     )],
                 ),
                 pkg(
                     "effects",
-                    "source-rust/subsystems/compiler/psi-to-native/representations/operation-evidence",
+                    "source-rust/subsystems/compiler/psi-to-code/representations/operation-evidence",
                     &[(
                         "typed-trees",
                         "source-rust/subsystems/compiler/source-to-psi/representations/typed-trees",
@@ -3711,8 +3711,8 @@ mod tests {
             );
             check(
                 owner,
-                "compiler_psi_to_native",
-                "../../../psi-to-native",
+                "compiler_psi_to_code",
+                "../../../psi-to-code",
                 false,
             );
         }
@@ -3816,7 +3816,7 @@ mod tests {
             std::env::temp_dir().join(format!("omega-source-boundary-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
 
-        let psi_to_native = dir.join("source/subsystems/compiler/psi-to-native");
+        let psi_to_native = dir.join("source/subsystems/compiler/psi-to-code");
         let interpreter = dir.join("source/subsystems/interpreter");
         fs::create_dir_all(&psi_to_native).unwrap();
         fs::create_dir_all(&interpreter).unwrap();
@@ -3901,14 +3901,14 @@ mod tests {
             "expected clean imports to pass: {clean:?}"
         );
 
-        // Forbidden cross-layer import inside psi-to-native is rejected.
+        // Forbidden cross-layer import inside psi-to-code is rejected.
         fs::write(
             psi_to_native.join("bad_emit.omg"),
             "use {compiler_source_to_psi}/check.omg as chk;\n\
              use {omega_source}/lexer.omg as lex;\n",
         )
         .unwrap();
-        // Forbidden build.omg dependency inside psi-to-native is rejected.
+        // Forbidden build.omg dependency inside psi-to-code is rejected.
         fs::write(
             psi_to_native.join("build.omg"),
             build_fixture("consumer", &["../source-to-psi"]),
@@ -3992,19 +3992,19 @@ mod tests {
             violations
                 .iter()
                 .any(|v| v.contains("bad_emit.omg:1") && v.contains("{compiler_source_to_psi}")),
-            "expected psi-to-native -> source-to-psi violation: {violations:?}"
+            "expected psi-to-code -> source-to-psi violation: {violations:?}"
         );
         assert!(
             violations
                 .iter()
                 .any(|v| v.contains("bad_emit.omg:2") && v.contains("{omega_source}")),
-            "expected psi-to-native -> omega_source violation: {violations:?}"
+            "expected psi-to-code -> omega_source violation: {violations:?}"
         );
         assert!(
             violations
                 .iter()
                 .any(|v| v.contains("build.omg:1") && v.contains("compiler_source_to_psi")),
-            "expected psi-to-native build.omg violation: {violations:?}"
+            "expected psi-to-code build.omg violation: {violations:?}"
         );
         assert!(
             violations
@@ -4185,9 +4185,9 @@ mod tests {
         let facade_dir = dir.join("source/subsystems/compiler/facade");
         let planner_dir = dir.join("source/subsystems/compiler/build/manifest-planner");
         let codec_dir = dir.join("source/subsystems/compiler/psi/artifact/codec");
-        let target_dir = dir.join("source/subsystems/compiler/psi-to-native/targets/target");
+        let target_dir = dir.join("source/subsystems/compiler/psi-to-code/targets/target");
         let saved_native_dir =
-            dir.join("source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native");
+            dir.join("source/subsystems/compiler/psi-to-code/driver/saved_psi_to_native");
         for directory in [
             &facade_dir,
             &planner_dir,
@@ -4229,8 +4229,8 @@ mod tests {
                 &[
                     "../build/manifest-planner",
                     "../psi/artifact/codec",
-                    "../psi-to-native/targets/target",
-                    "../psi-to-native/driver/saved_psi_to_native",
+                    "../psi-to-code/targets/target",
+                    "../psi-to-code/driver/saved_psi_to_native",
                 ],
             ),
         )
@@ -4332,7 +4332,7 @@ mod tests {
         fs::write(
             facade_dir.join("bad_facade.omg"),
             "use {omega_source}/lexer.omg;\n\
-             use {compiler_psi_to_native}/psi_to_native_envelope.omg;\n",
+             use {compiler_psi_to_code}/psi_to_code_envelope.omg;\n",
         )
         .unwrap();
         let violations = source_subsystem_violations(&dir);
@@ -4346,8 +4346,8 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .any(|v| v.contains("bad_facade.omg:2") && v.contains("{compiler_psi_to_native}")),
-            "expected interpreter/facade -> compiler_psi_to_native violation: {violations:?}"
+                .any(|v| v.contains("bad_facade.omg:2") && v.contains("{compiler_psi_to_code}")),
+            "expected interpreter/facade -> compiler_psi_to_code violation: {violations:?}"
         );
     }
 
@@ -4497,7 +4497,7 @@ mod tests {
 
         fs::write(
             verifier_dir.join("bad_verifier.omg"),
-            "use {compiler_psi_to_native}/psi_to_native_envelope.omg;\n\
+            "use {compiler_psi_to_code}/psi_to_code_envelope.omg;\n\
              use {omega_interpreter}/interpreter.omg;\n",
         )
         .unwrap();
@@ -4506,8 +4506,8 @@ mod tests {
         assert!(
             violations
                 .iter()
-                .any(|v| v.contains("bad_verifier.omg:1") && v.contains("{compiler_psi_to_native}")),
-            "expected psi verifier -> compiler_psi_to_native violation: {violations:?}"
+                .any(|v| v.contains("bad_verifier.omg:1") && v.contains("{compiler_psi_to_code}")),
+            "expected psi verifier -> compiler_psi_to_code violation: {violations:?}"
         );
         assert!(
             violations

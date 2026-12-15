@@ -15,7 +15,7 @@ and typing loop for deferred bodies.
 | [Prepare typed source](04_typed-trees-to-prepared-typed-trees/src/preparation.rs) | After [compile-time evaluation](../compile_time_invocations/compile_time_invocations.rs), ordered passes produce prepared trees for stage 05. |
 | [Lower to Terminal](05_prepared-typed-trees-to-lowered-program/src/compilation/compilation.rs) | Typed source becomes the [complete checker input](../representations/lowered-program/lowered_program.rs), including demanded generic bodies and proof records. |
 | [Check the program](06_lowered-program-to-checked-program/src/verdict/verdict.rs) | The checker verifies the lowered input and produces its verdict and proof records. The [accepted-source factory](07_checked-program-to-psi/src/production/accepted.rs) binds that verdict to its source. |
-| [Close logical provider demand](07_checked-program-to-psi/src/provider_supply/provider_supply.rs) | Records reached requirements and selected checked bodies for requested roots. [The source compiler](../source_to_psi.rs) binds those choices to the published artifact and deployment for [native admission](../../psi-to-native/driver/inputs/published_application.rs). |
+| [Close logical provider demand](07_checked-program-to-psi/src/provider_supply/provider_supply.rs) | Records reached requirements and selected checked bodies for requested roots. [The source compiler](../source_to_psi.rs) binds those choices to the published artifact and deployment for [native admission](../../psi-to-code/driver/inputs/published_application.rs). |
 
 The [Product driver](../driver/compile_product/compile_product.rs) drives the
 numbered stages. Its [constant evaluation](../compile_time_invocations/constants/constants.rs)

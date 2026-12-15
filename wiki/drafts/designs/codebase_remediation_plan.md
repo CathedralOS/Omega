@@ -122,18 +122,18 @@ flowchart LR
 - **Squalr codegen cliff (2.0%–12.2% of Rust on `windows_x86_64`):**
   Vector `u32` scan runs at 2.3% of Rust (264.5 vs 11,360.2 MiB/s), linear
   pointer scan at 2.0%, binary pointer scan at 3.8%, Boyer-Moore at 6.6%.
-- **Backend churn:** `psi-to-native/pipeline` leads git churn (1,834 file
+- **Backend churn:** `psi-to-code/pipeline` leads git churn (1,834 file
   touches in 500 commits).
 
 ### Plan
 1. Profile `scale_joins_16x` in
-   [03_selected-instructions-to-bound-framed-machine](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine)
+   [03_selected-instructions-to-bound-framed-machine](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine)
    and eliminate quadratic spill-recovery / reanalysis loops.
 2. Profile emitted x86-64/ARM64 assembly on Squalr's hottest loops and fix the
    limiting bottlenecks (SIMD vector lowering, bounds-check elimination from
    proved facts, loop-invariant hoisting, inner-helper inlining) inside the
    `X -> X` optimization stage
-   [02_selected-instructions-to-selected-instructions](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions).
+   [02_selected-instructions-to-selected-instructions](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions).
 
 ### Exit Criteria
 - `scale_joins` (`1x -> 4x -> 16x`) shows 0 superlinear flags (<= 4.5x per 4x

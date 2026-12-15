@@ -1,6 +1,6 @@
 // End-to-end pure-Omega compiler pipeline:
 // Omega source text -> Stage 00-07 `source-to-psi` canonical sealed `PSIART` v4
-// (`PSITERM\0`) -> `psi-to-native/driver/canonical_native_pipeline` (Stages 00-04)
+// (`PSITERM\0`) -> `psi-to-code/driver/canonical_native_pipeline` (Stages 00-04)
 // native executable image (ELF64 Linux x86-64/ARM64, PE64 Windows x86-64/ARM64,
 // Mach-O macOS x86-64/ARM64).
 

@@ -9,8 +9,8 @@ publish = false
 path = "source.rs"
 
 [dependencies]
-calling-conventions = { path = "../compiler/psi-to-native/targets/calling-conventions", optional = true }
-target = { path = "../compiler/psi-to-native/targets/target", optional = true }
+calling-conventions = { path = "../compiler/psi-to-code/targets/calling-conventions", optional = true }
+target = { path = "../compiler/psi-to-code/targets/target", optional = true }
 wire = { path = "../../foundation/wire", optional = true }
 application-identity = { path = "../compiler/psi/identities/applications", optional = true }
 terminal-semantics = { path = "../compiler/psi/semantics", optional = true }
