@@ -4086,7 +4086,9 @@ public machine resolve_const_body(
     _ = resolve_expression(source, tables, signatures, parameters, declaration.initializer, module_scope, resolved);
 }
 
-machine resolve_single_machine_body(
+// A direct caller needs the selected machine's header before its body is
+// visited. Use the same parameter binding and satisfies-clause checks.
+public machine resolve_machine_header(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
@@ -4125,7 +4127,22 @@ machine resolve_single_machine_body(
     enqueue_signature(source, tables, parameters, declaration, machine_sym, @mutable stack, resolved);
     let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
     enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, machine_sym, @mutable stack, resolved);
-    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved)
+}
+
+machine resolve_single_machine_body(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    mutable stack: WorkStack;
+    stack.len = 0u64;
+    resolve_machine_header(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
     // names/bodies/statements.rs resolves ranking expressions in entry
     // scope. The range is a single expression with two child bounds.
     |declarations|::resolve_ranking_view(source, tables, declaration.ranking_view, machine_sym, resolved);

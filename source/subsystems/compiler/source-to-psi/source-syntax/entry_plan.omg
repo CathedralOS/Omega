@@ -1,0 +1,387 @@
+// signatures.rs::prepared_policy_machine selects the inline machine,
+// not the free machine with a satisfies clause. Resolve the selected
+// forwarding body and type its call against the real helper declaration.
+// Its callee's own body closure still belongs to ordinary demand.
+use source-syntax/entry_realization.omg as realized;
+use source-syntax/entry_candidates.omg as candidates;
+use source-syntax/entry_calling.omg as calling;
+use source-syntax/entry_vocabulary.omg as vocabulary;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/relocation.omg as rel;
+use {psi_tokens}/keywords.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as types;
+use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+
+public data Plan [copy] {
+    scope: u32;
+    helper: u32;
+    call: |rel|::PageHandle;
+    machine_type: u32;
+    helper_type: u32;
+}
+
+public machine check(
+    input: @[u8],
+    file: |driver|::EntryContractSourceFile,
+    imported: |driver|::EntryContractSourceFile,
+    vocabulary: @|parser|::ParsedRootItems,
+    binding: |vocabulary|::Binding,
+    row: |realized|::Realization,
+    workspace: @mutable |candidates|::Workspace,
+    types: @mutable |typed|::TypedSyntaxSideTable
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let a: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    let b: u64 = imported.source.offset;
+    let width: u64 = imported.source.length;
+    transition {
+        row.machine == 0 || row.generation == 0 || !file.is_selected || !imported.is_selected || file.source_id == imported.source_id -> missing,
+        a > input.length || size > input.length - a || b > input.length || width > input.length - b || file.package_root_id != imported.package_root_id ->
+            missing,
+        _ ->
+            match binding {
+                |vocabulary|::Binding::Bound { source_id, generation, provider, policy_index,.. } ->
+                    match source_id == imported.source_id && generation == row.generation {
+                        false -> missing,
+                        true ->
+                            match provider {
+                                |calling|::Policy::Named { import_index, conformance_index,.. } ->
+                                    bind(
+                                        @input[a..a + size],
+                                        file.source_id,
+                                        @input[b..b + width],
+                                        vocabulary,
+                                        policy_index,
+                                        import_index,
+                                        conformance_index,
+                                        row,
+                                        @workspace.page.roots,
+                                        @mutable workspace.symbols,
+                                        types
+                                    ),
+                                _ -> missing
+                            }
+                    },
+                _ -> missing
+            }
+    }
+}
+
+// The calling file and the alias have already passed installed contract
+// selection. Keep the imported declarations in their own module scope.
+machine bind(
+    source: @[u8],
+    source_id: u64,
+    imported: @[u8],
+    page: @|parser|::ParsedRootItems,
+    policy_index: u64,
+    import_index: u64,
+    conformance_index: u64,
+    row: |realized|::Realization,
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let first: u64 = table.symbol_count as u64;
+    transition {
+        table.file_alias_count != 0 || !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> missing,
+        import_index >= roots.import_count || import_index >= roots.imports.length || conformance_index >= roots.count || conformance_index >= roots.items.length ->
+            missing,
+        _ -> {
+            let alias: @[u8] = |calling|::text(source, roots.imports[import_index].alias);
+            let name: u32 = |symbols|::intern_name(@mutable table.names, alias);
+            let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+            let owner: u32 = table.active_module;
+            table.active_module = scope;
+            let indexed: bool = index_imports(imported, page, policy_index, table, 0);
+            table.active_module = owner;
+            transition {
+                name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
+                _ -> {
+                    table.file_aliases[0] = |symbols|::FileAlias {
+                        importer: source_id,
+                        name: name,
+                        scope: scope,
+                        same_instance: true
+                    };
+                    table.file_alias_count = 1;
+                    table.has_file_selection = true;
+                    let item: |parser|::Root = roots.items[conformance_index];
+                    match item {
+                        |parser|::Root::Conformance { declaration } ->
+                            |resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, row.provider, table),
+                        _ -> {}
+                    };
+                    transition |symbols|::is_ok(table) && index_helpers(source, roots, row.root_index, table, 0) {
+                        false -> missing,
+                        true -> forwarding_body(source, roots, row, first, scope, table, typed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_imports(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    policy: u64,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> |symbols|::is_ok(table),
+        index >= roots.items.length || !|symbols|::is_ok(table) -> false,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            match root {
+                |parser|::Root::Trait { declaration } ->
+                    match index == policy {
+                        true -> {
+                            _ = |resolve|::index_trait_declaration(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.members[..],
+                                declaration,
+                                index as u32,
+                                table
+                            );
+                        },
+                        false -> {}
+                    },
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            let name: @[u8] = |calling|::text(source, definition.name);
+                            match |keywords|::lexeme_equals(name, "BoundarySignature") || |keywords|::lexeme_equals(name, "BoundaryPlanResult") {
+                                true -> {
+                                    _ = |resolve|::index_data_definition(source, @roots.tables, definition, index as u32, table);
+                                },
+                                false -> {}
+                            }
+                        },
+                        _ -> {}
+                    },
+                _ -> {}
+            };
+            index_imports(source, roots, policy, table, index + 1)
+        }
+    }
+}
+
+machine index_helpers(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    realization: u64,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> |symbols|::is_ok(table),
+        index >= roots.items.length || !|symbols|::is_ok(table) -> false,
+        _ -> {
+            let item: |parser|::Root = roots.items[index];
+            let owner: u32 = table.active_module;
+            match item {
+                |parser|::Root::Machine { declaration } ->
+                    match index != realization && declaration.path.count == 1 {
+                        true -> {
+                            _ = |resolve|::index_machine_declaration(source, @roots.tables, @roots.members[..], owner, declaration, index as u32, false, table);
+                        },
+                        false -> {}
+                    },
+                _ -> {}
+            };
+            index_helpers(source, roots, realization, table, index + 1)
+        }
+    }
+}
+
+// Every installed named policy is a one-call forwarding machine.
+// Follow the resolved call, never a name inferred from the target.
+machine forwarding_body(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    row: |realized|::Realization,
+    first: u64,
+    scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable
+) -> Plan {
+    let missing: Plan = Plan { .. };
+    let declaration: |machines|::Machine = machine_at(roots, row.root_index);
+    let call: |rel|::PageHandle = single_call(roots, declaration);
+    let pos: u64 = call.arena_index as u64;
+    transition {
+        call.generation != row.generation || pos == 0 || pos > table.expr_syms.length || pos > typed.expr_types.length -> missing,
+        _ -> {
+            |resolve|::resolve_machine_body(
+                source,
+                @roots.tables,
+                @roots.signatures,
+                @roots.parameters,
+                @roots.clauses,
+                @roots.members[..],
+                declaration,
+                row.machine,
+                table
+            );
+            let target: u32 = callee(roots, table, call);
+            let id: u64 = target as u64;
+            transition {
+                !|symbols|::is_ok(table) || target == row.machine || id == 0 || id > table.symbol_count as u64 || id > table.symbol_kind.length || id > table.symbol_decl_index.length ->
+                    missing,
+                table.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> missing,
+                _ -> {
+                    let helper: |machines|::Machine = machine_at(roots, table.symbol_decl_index[id - 1] as u64);
+                    transition helper.path.count == 1 && !helper.bodyless && helper.path.start.generation == row.generation {
+                        false -> missing,
+                        true -> {
+                            |resolve|::resolve_machine_header(
+                                source,
+                                @roots.tables,
+                                @roots.signatures,
+                                @roots.parameters,
+                                @roots.clauses,
+                                helper,
+                                target,
+                                table
+                            );
+                            transition |symbols|::is_ok(table) {
+                                false -> missing,
+                                true -> {
+                                    |types|::extend_typed_side_table(table, typed, first);
+                                    |types|::type_machine_header(@roots.tables, table, @roots.parameters, helper, target, typed);
+                                    |types|::type_machine_signature(@roots.tables, table, @roots.parameters, declaration, row.machine, typed);
+                                    |typing|::type_machine_body(
+                                        source,
+                                        @roots.tables,
+                                        table,
+                                        @roots.parameters,
+                                        @roots.clauses,
+                                        declaration,
+                                        row.machine,
+                                        typed
+                                    );
+                                    let ty: u32 = |types|::get_sym_type(typed, row.machine);
+                                    let other: u32 = |types|::get_sym_type(typed, target);
+                                    let result: u32 = typed.expr_types[pos - 1];
+                                    transition |typed|::is_ok(typed) && result != |typed|::TYPE_NONE && |typed|::type_data_c(@typed.pool, ty) == result
+                                            && |typed|::type_data_c(@typed.pool, other) == result {
+                                        true -> Plan {
+                                                scope: scope,
+                                                helper: target,
+                                                call: call,
+                                                machine_type: ty,
+                                                helper_type: other
+                                            },
+                                        false -> missing
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine machine_at(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> |machines|::Machine {
+    transition index < roots.count && index < roots.items.length {
+        true -> {
+            let item: |parser|::Root = roots.items[index];
+            match item {
+                |parser|::Root::Machine { declaration } -> declaration,
+                _ -> |machines|::Machine { .. }
+            }
+        },
+        false -> |machines|::Machine { .. }
+    }
+}
+
+machine single_call(
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machines|::Machine
+) -> |rel|::PageHandle {
+    let first: u64 = declaration.statements.start.arena_index as u64;
+    let missing: |rel|::PageHandle = |rel|::PageHandle { .. };
+    let statements: @|flow|::StatementTable = @roots.tables.statements;
+    transition declaration.statements.count == 1 && first > 0 && first <= statements.handle_count as u64 && first <= statements.handles.length {
+        false -> missing,
+        true -> {
+            let slot: u64 = statements.handles[first - 1].arena_index as u64;
+            transition slot > 0 && slot <= statements.count as u64 && slot <= statements.statements.length {
+                false -> missing,
+                true -> {
+                    let item: |flow|::StatementNode = statements.statements[slot - 1];
+                    match item {
+                        // A bare result becomes a transition to a value. A
+                        // semicolon-terminated call cannot supply the result.
+                        |flow|::StatementNode::Transition { value } -> {
+                            let id: u64 = value.target.arena_index as u64;
+                            transition value.target.generation == declaration.statements.start.generation && id > 0 && id <= statements.target_count as u64
+                                    && id <= statements.targets.length {
+                                false -> missing,
+                                true -> {
+                                    let target: |flow|::TransitionTargetNode = statements.targets[id - 1];
+                                    match target {
+                                        |flow|::TransitionTargetNode::Value { expression } -> expression,
+                                        _ -> missing
+                                    }
+                                }
+                            }
+                        },
+                        _ -> missing
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine callee(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    call: |rel|::PageHandle
+) -> u32 {
+    let index: u64 = call.arena_index as u64;
+    transition index > 0 && index <= roots.tables.expressions.count && index <= roots.tables.expressions.nodes.length && index <= table.expr_syms.length {
+        false -> 0,
+        true -> {
+            let item: |values|::ExpressionNode = roots.tables.expressions.nodes[index - 1];
+            let selected: u32 = table.expr_syms[index - 1];
+            transition item {
+                |values|::ExpressionNode::Call { value } -> {
+                    let name: u64 = value.callee.arena_index as u64;
+                    transition {
+                        selected != 0 -> selected,
+                        name > 0 && name <= table.expr_syms.length -> table.expr_syms[name - 1],
+                        _ -> 0
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+}
