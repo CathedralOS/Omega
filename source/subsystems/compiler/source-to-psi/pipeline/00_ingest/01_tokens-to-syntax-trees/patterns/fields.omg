@@ -13,8 +13,8 @@ public machine location(
     }
 }
 
-// patterns/fields.rs::check_pattern_binding. Only bindings written since
-// this pattern's opening brace introduce names. A waiver has no binding.
+// patterns/fields.rs::check_pattern_binding. Only bindings in this
+// pattern introduce names. A waiver has no binding.
 public machine has_duplicate_binding(
     source: @[u8],
     earlier: @[|values|::TableMatchField],
