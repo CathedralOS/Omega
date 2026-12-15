@@ -6,9 +6,9 @@
 
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
-// Symbol IDs are the same one-based coordinates through resolution, typing and preparation.
+// Keep symbol and expression IDs aligned through resolution, typing and preparation.
 public const MAX_PREPARED_SYMS: u64 = |symbols|::MAX_SYMBOLS;
-public const MAX_PREPARED_EXPRS: u64 = 2048u64;
+public const MAX_PREPARED_EXPRS: u64 = |symbols|::MAX_EXPR_SYMS;
 public const MAX_SPECS: u64 = 256u64;
 public const MAX_SPEC_ARGS: u64 = 512u64;
 
