@@ -2731,7 +2731,7 @@ machine select_direct_call(
             mutable candidates: [|call_select|::OverloadCandidateRow; |rside|::MAX_SYMBOLS];
             mutable formals: [|call_select|::FormalParamRow; |tside|::MAX_TYPE_ARGS];
             mutable actuals: [|call_select|::CallArgumentRow; |tside|::MAX_TYPE_ARGS];
-            let members: u64 = collect(resolved, typed, group, resolved.call_routes[slot] == |rside|::CALL_PUBLIC_ONLY, @mutable candidates, 0, 0, symbols);
+            let members: u64 = collect(resolved, typed, group, resolved.call_routes[slot].kind == |rside|::CALL_PUBLIC_ONLY, @mutable candidates, 0, 0, symbols);
             fill_formals(@typed.pool, @mutable formals, 0, used);
             arguments(tables, typed, base, @mutable actuals, 0, count);
             let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(
@@ -3819,7 +3819,7 @@ machine type_root_binding(
     requires slot < resolved.call_routes.length && slot < typed.call_targets.length
 {
     let at: u64 = args.start.arena_index as u64;
-    let description: bool = resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION;
+    let description: bool = resolved.call_routes[slot].kind == |rside|::CALL_ROOT_DESCRIPTION;
     let operation: u8 = match description {
         true -> |build_ops|::SEL_PROTO_BIND_DESCRIPTION,
         false -> |build_ops|::SEL_PROTO_BIND
@@ -4197,7 +4197,7 @@ machine finish_expression_type(
                             }
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
-                            match resolved.call_routes[slot] == |rside|::CALL_ROOT_PATH || resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION {
+                            match |rside|::is_selection(resolved.call_routes[slot]) {
                                 true -> type_root_binding(@tables.expressions, resolved, value.arguments, slot, span_start, span_end, typed),
                                 false -> {
                                     let group: u32 = resolved.expr_syms[slot];
@@ -4453,14 +4453,16 @@ machine drain_expr_worklist(
                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                     push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
                                                 |exprs|::ExpressionNode::Call { value } -> {
-                                                    match resolved.call_routes[slot] == |rside|::CALL_ROOT_PATH || resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION {
-                                                        true -> {
+                                                    match {
+                                                        resolved.call_routes[slot].kind == |rside|::CALL_PRODUCT ->
+                                                            push_expr_handle_span(tables, value.arguments, stack, typed),
+                                                        |rside|::is_selection(resolved.call_routes[slot]) -> {
                                                             let at: u64 = value.arguments.start.arena_index as u64;
                                                             match at > 0 && value.arguments.count == 3 && at + 2 <= (tables.expressions.handle_count as u64)
                                                                     && at + 2 <= tables.expressions.expression_handles.length {
                                                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                                                                 true -> {
-                                                                    match resolved.call_routes[slot] == |rside|::CALL_ROOT_DESCRIPTION {
+                                                                    match resolved.call_routes[slot].kind == |rside|::CALL_ROOT_DESCRIPTION {
                                                                         true ->
                                                                             push_expr_work(
                                                                                 stack,
@@ -4483,7 +4485,7 @@ machine drain_expr_worklist(
                                                                 }
                                                             }
                                                         },
-                                                        false -> {
+                                                        _ -> {
                                                             push_expr_handle_span(tables, value.arguments, stack, typed);
                                                             match |rside|::overloaded(resolved, resolved.expr_syms[slot]) {
                                                                 true -> {},

@@ -101,6 +101,9 @@ machine index_roots(
                         resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && name == |rside|::lookup_name_id(@resolved.names, "build_selection_receiver") -> {
                             resolved.selection_receiver = sym;
                         },
+                        resolved.symbol_kind[slot] == |rside|::KIND_MACHINE && name == |rside|::lookup_name_id(@resolved.names, "build_selection_target") -> {
+                            resolved.selection_target = sym;
+                        },
                         _ -> {}
                     };
                 }
@@ -238,7 +241,7 @@ public data ResolvedPage {
     expr_syms: [u32; |rside|::MAX_EXPR_SYMS];
     // The callee group includes private declarations. Restrict the
     // candidates on calls crossing a package instance boundary.
-    call_routes: [u8; |rside|::MAX_EXPR_SYMS];
+    call_routes: [|rside|::CallRoute; |rside|::MAX_EXPR_SYMS];
     fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
 }
 
@@ -359,6 +362,7 @@ data PageOrigin [copy] {
     case User;
     case Toolchain;
     case BuildPrelude;
+    case BuildNamespace;
 }
 
 // Only the installed declaration page can own the Build selection protocol.
@@ -369,10 +373,12 @@ machine page_origin(
 ) -> PageOrigin {
     let start: u64 = file.path.start;
     let len: u64 = file.path.len;
+    let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
+        |custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: module_path.length }, module_path) -> PageOrigin::BuildNamespace,
         len != |custody|::BUILD_PRELUDE_ROOT.length || start > bytes.length || len > bytes.length - start -> PageOrigin::Toolchain,
         |custody|::is_build_prelude_path(@bytes[start..start + len]) -> PageOrigin::BuildPrelude,
         _ -> PageOrigin::Toolchain
@@ -555,6 +561,12 @@ public machine resolve_imported_with_entry(
                                     row.name_start,
                                     row.name_end
                                 );
+                                match page_origin(bytes, pages[at].file) in PageOrigin::BuildNamespace && |rside|::name_equals(@resolved.names, name, "Build") {
+                                    true -> {
+                                        resolved.selection_module = bindings[at].module_scope;
+                                    },
+                                    false -> {}
+                                };
                                 bind_namespaces(bytes, pages, selection, bindings, resolved, index + 1)
                             }
                         }
