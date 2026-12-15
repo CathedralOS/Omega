@@ -4346,4 +4346,86 @@ mod tests {
             "expected interpreter/facade -> compiler_psi_to_native violation: {violations:?}"
         );
     }
+
+    #[test]
+    fn psi_dataflow_and_cells_verifier_allows_canonical_semantics_and_forbids_external() {
+        let dir = std::env::temp_dir().join(format!(
+            "omega-boundary-psi-dataflow-cells-verifier-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let verifier_dir =
+            dir.join("source/subsystems/compiler/psi/semantics/dataflow_and_cells_verifier");
+        let dataflow_dir =
+            dir.join("source/subsystems/compiler/psi/semantics/descriptor-dataflow-engine");
+        let cells_dir = dir.join("source/subsystems/compiler/psi/semantics/private-cells-engine");
+        let spin_dir = dir.join("source/subsystems/compiler/psi/semantics/spin-conditions");
+        for directory in [&verifier_dir, &dataflow_dir, &cells_dir, &spin_dir] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        fs::write(
+            dataflow_dir.join("build.omg"),
+            build_fixture("psi_descriptor_dataflow_engine", &[]),
+        )
+        .unwrap();
+        fs::write(dataflow_dir.join("engine_dispatch.omg"), "").unwrap();
+        fs::write(
+            cells_dir.join("build.omg"),
+            build_fixture("private_cells_engine", &[]),
+        )
+        .unwrap();
+        fs::write(cells_dir.join("private_cells_engine.omg"), "").unwrap();
+        fs::write(
+            spin_dir.join("build.omg"),
+            build_fixture("spin_conditions", &[]),
+        )
+        .unwrap();
+        fs::write(spin_dir.join("spin_conditions.omg"), "").unwrap();
+
+        fs::write(
+            verifier_dir.join("build.omg"),
+            build_fixture(
+                "psi_dataflow_and_cells_verifier",
+                &[
+                    "../descriptor-dataflow-engine",
+                    "../private-cells-engine",
+                    "../spin-conditions",
+                ],
+            ),
+        )
+        .unwrap();
+        fs::write(
+            verifier_dir.join("dataflow_and_cells_verifier.omg"),
+            "use {psi_descriptor_dataflow_engine}/engine_dispatch.omg;\n\
+             use {private_cells_engine}/private_cells_engine.omg;\n\
+             use {spin_conditions}/spin_conditions.omg;\n",
+        )
+        .unwrap();
+        let clean = source_subsystem_violations(&dir);
+        assert!(
+            clean.is_empty(),
+            "expected clean psi/semantics/dataflow_and_cells_verifier canonical imports to pass: {clean:?}"
+        );
+
+        fs::write(
+            verifier_dir.join("bad_verifier.omg"),
+            "use {omega_source}/lexer.omg;\n\
+             use {omega_interpreter}/interpreter.omg;\n",
+        )
+        .unwrap();
+        let violations = source_subsystem_violations(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_verifier.omg:1") && v.contains("{omega_source}")),
+            "expected dataflow_and_cells_verifier -> omega_source violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_verifier.omg:2") && v.contains("{omega_interpreter}")),
+            "expected dataflow_and_cells_verifier -> omega_interpreter violation: {violations:?}"
+        );
+    }
 }
