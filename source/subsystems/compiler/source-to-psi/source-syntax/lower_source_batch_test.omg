@@ -180,7 +180,7 @@ public machine test_wide_integer_literals_retain_both_words()
         let literal: |ir|::LoweredInst = work.lowered.insts[0];
         check(literal.op == |ir|::OP_CONST_INTEGER128 && literal.imm_u64 == low);
         check((literal.arg_a as u64) == high % 4294967296u64 && (literal.arg_b as u64) == high / 4294967296u64);
-        check(!work.verdict.value_has_bounds[0]);
+        check(!work.verdict.ranges[0].known);
     }
 }
 
