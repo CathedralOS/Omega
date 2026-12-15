@@ -21,7 +21,7 @@ machine bottom(
     transition depth {
         |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
         |nat|::Nat::Succ { prev } ->
-            (|nat|::mul(|nat|::add(|nat|::add(|nat|::add(factor, factor), factor), offset), bottom(prev, factor, divisor, |nat|::add(offset, divisor))))
+            (|nat|::mul(|nat|::add(offset, |nat|::add(|nat|::add(factor, factor), factor)), bottom(prev, factor, divisor, |nat|::add(offset, divisor))))
     }
 }
 
@@ -74,6 +74,49 @@ machine bound(
     transition depth {
         |nat|::Nat::Zero -> base(),
         |nat|::Nat::Succ { prev } -> bound(prev, factor, divisor, |nat|::add(offset, divisor))
+    }
+    machine base() {
+    }
+}
+
+// Write offset as 1 + spare. Each factorial multiplier is then
+// 1 + 3 * factor + spare, so the product stays positive at every depth.
+machine predecessor(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    spare: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } -> advance(prev, factor, divisor, spare)
+    }
+    machine advance(
+        prev: |nat|::Nat,
+        factor: |nat|::Nat,
+        divisor: |nat|::Nat,
+        spare: |nat|::Nat
+    ) -> |nat|::Nat {
+        let rest: |nat|::Nat = predecessor(prev, factor, divisor, |nat|::add(spare, divisor));
+        let multiplier: |nat|::Nat = |nat|::add(spare, |nat|::add(|nat|::add(factor, factor), factor));
+        |nat|::add(rest, |nat|::mul(multiplier, |nat|::Nat::Succ { prev: rest }))
+    }
+}
+
+public machine positive_bottom(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    spare: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, |nat|::Nat::Succ { prev: spare }), |nat|::Nat::Succ { prev: predecessor(depth, factor, divisor, spare) })
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> positive_bottom(prev, factor, divisor, |nat|::add(spare, divisor))
     }
     machine base() {
     }
@@ -148,6 +191,18 @@ machine extended_with_slack(
     |nat|::add(|nat|::add(prefix, extension), |nat|::mul(cube, slack(depth, factor, divisor, offset)))
 }
 
+// Split makes the initial multiplier (divisor + 3 * gap) + 3 * factor
+// equal to 4 * divisor. Later multipliers grow by divisor.
+machine first_ratio(
+    divisor: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat
+)
+    requires Split(divisor, factor, gap)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap)), |nat|::add(|nat|::add(factor, factor), factor)), |nat|::add(|nat|::add(divisor, divisor), |nat|::add(divisor, divisor)))
+{
+}
+
 // On denominator 3 * bottom * bounds.denominator, the cubic term
 // and all later terms add 2 * factor^3 * (bottom + tail).
 public machine enclosure_law(
@@ -160,49 +215,23 @@ public machine enclosure_law(
     requires Split(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap)), Scale(|projection|::from_u128(divisor), |projection|::from_u128(bounds.denominator)), Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(bounds.denominator), |projection|::from_u128(bounds.lower)), Width(|projection|::from_u128(factor), |projection|::from_u128(bounds.lower), |projection|::from_u128(bounds.upper))
     ensures |proof|::Identity::<|nat|::Nat>(scaled_upper(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.upper), depth), extended_with_slack(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.lower), depth))
 {
-    bound(
-        depth,
-        |projection|::from_u128(factor),
-        |projection|::from_u128(divisor),
-        |nat|::add(
-            |projection|::from_u128(divisor),
-            |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
-        )
-    );
+    let numerator: |nat|::Nat = |projection|::from_u128(factor);
+    let base: |nat|::Nat = |projection|::from_u128(divisor);
+    let difference: |nat|::Nat = |projection|::from_u128(gap);
+    let offset: |nat|::Nat = |nat|::add(base, |nat|::add(|nat|::add(difference, difference), difference));
+    first_ratio(base, numerator, difference);
+    bound(depth, numerator, base, offset);
     combine(
         |projection|::from_u128(bounds.lower),
         |projection|::from_u128(bounds.upper),
-        |nat|::mul(|nat|::mul(|projection|::from_u128(factor), |projection|::from_u128(factor)), |projection|::from_u128(factor)),
-        bottom(
-            depth,
-            |projection|::from_u128(factor),
-            |projection|::from_u128(divisor),
-            |nat|::add(
-                |projection|::from_u128(divisor),
-                |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
-            )
-        ),
-        tail(
-            depth,
-            |projection|::from_u128(factor),
-            |projection|::from_u128(divisor),
-            |nat|::add(
-                |projection|::from_u128(divisor),
-                |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
-            )
-        ),
-        slack(
-            depth,
-            |projection|::from_u128(factor),
-            |projection|::from_u128(divisor),
-            |nat|::add(
-                |projection|::from_u128(divisor),
-                |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
-            )
-        )
+        |nat|::mul(|nat|::mul(numerator, numerator), numerator),
+        bottom(depth, numerator, base, offset),
+        tail(depth, numerator, base, offset),
+        slack(depth, numerator, base, offset)
     );
 }
 
+// Cite the general law at the cubic sum. Its premises do not depend on depth.
 machine discharge(
     bounds: Enclosure,
     factor: u128,
@@ -215,6 +244,8 @@ machine discharge(
     enclosure_law(bounds, factor, divisor, gap, |nat|::Nat::Zero);
 }
 
+// For x = factor / divisor, return the exact quadratic sum and that
+// sum plus x^3 / 4 on a shared denominator. No division or rounding.
 public machine enclose(
     factor: u32,
     divisor: u32
