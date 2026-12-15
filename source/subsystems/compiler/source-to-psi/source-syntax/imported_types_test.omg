@@ -351,6 +351,28 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
     );
 }
 
+public machine test_imported_constructor_width_matching()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"a\\nb\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
+        94,
+        ConstructorResult::Width
+    );
+}
+
+public machine test_imported_constructor_width_mismatch()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"abcd\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
+        94,
+        ConstructorResult::Mismatch
+    );
+}
+
 public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments()
     satisfies ImportedTypesTests::run
     crashes? Trap
@@ -604,6 +626,7 @@ data ConstructorResult [copy] {
     case Missing;
     case InvalidApplication;
     case Arrays;
+    case Width;
     case Records;
     case CaseValue(argument: u32);
     case Payload;
@@ -678,6 +701,17 @@ machine constructor_fixture(
                 ConstructorResult::Lifetime { slot } -> {
                     check(result in |type_batch|::ModuleResult::Complete);
                     check_lifetime_instance(@typed.pool, @output[0], bindings[0].root_syms[0], slot);
+                },
+                ConstructorResult::Width -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let id: u32 = output[0].expr_types[1];
+                    check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_ARRAY);
+                    match |types|::array_length(@typed.pool, id) {
+                        |types|::FixedArrayLength::Literal { value } -> check(value == 3),
+                        _ -> {
+                            crash Trap;
+                        }
+                    };
                 },
                 ConstructorResult::Arrays -> {
                     check(result in |type_batch|::ModuleResult::Complete);

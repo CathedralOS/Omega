@@ -2712,8 +2712,36 @@ machine record_destination(
         |tside|::type_kind(@typed.pool, expected) != |tside|::TY_KIND_GENERIC_INSTANCE -> declared,
         owner == 0 || owner > |rside|::MAX_SYMBOLS || resolved.symbol_kind[owner - 1] != |rside|::KIND_DATA -> declared,
         owner != (symbol as u64) && !|tside|::case_matches_subject(typed, symbol, expected) -> declared,
-        arity == 0 || arity != resolved.type_parameters[owner - 1].count || !resolved.generic_binders[owner - 1].plain_types -> declared,
+        arity == 0 || arity != resolved.type_parameters[owner - 1].count -> declared,
+        !resolved.generic_binders[owner - 1].plain_types && !widths(resolved, typed, owner as u32, resolved.type_parameters[owner - 1], |tside|::type_data_b(@typed.pool, expected), 0) ->
+            declared,
         _ -> expected
+    }
+
+    machine widths(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u32,
+        formals: |rel|::PageHandleSpan,
+        start: u32,
+        offset: u32
+    ) -> bool
+        requires offset <= formals.count
+        terminates by formals.count - offset
+    {
+        let param: u64 = (formals.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = (start as u64) + (offset as u64);
+        transition {
+            offset == formals.count -> true,
+            param == 0 || param > 4294967295u64 || slot >= typed.pool.args.length || slot >= (typed.pool.args_count as u64) -> false,
+            _ -> {
+                let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (param - 1) as u32, |rside|::KIND_GENERIC_PARAM);
+                transition |type_declarations|::get_sym_type(typed, symbol) == |tside|::TYPE_U64 && |tside|::argument_extent(@typed.pool, typed.pool.args[slot]) in |tside|::FixedArrayLength::Literal {
+                    true -> widths(resolved, typed, owner, formals, start, offset + 1),
+                    false -> false
+                }
+            }
+        }
     }
 }
 

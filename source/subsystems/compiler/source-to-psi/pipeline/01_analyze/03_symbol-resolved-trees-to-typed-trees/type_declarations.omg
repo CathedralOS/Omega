@@ -403,6 +403,33 @@ machine lifetime_instance(
     }
 }
 
+// Constant arguments are syntax expressions. Materialize their literal
+// value before the application is interned so separate uses of the same
+// declaration retain distinct widths. Keep forwarded binders symbolic.
+machine value_argument(
+    tables: @|trees|::SyntaxTreeTables,
+    expression: |rel|::PageHandle,
+    generation: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let id: u64 = expression.arena_index as u64;
+    transition {
+        generation != expression.generation || id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ ->
+            match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Integer { value,.. } ->
+                    match !value.negative && !value.is_large && !value.has_landing {
+                        true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
+                        false -> |tside|::TYPE_UNIT
+                    },
+                _ -> |tside|::TYPE_UNIT
+            }
+    }
+}
+
 machine instance_type(
     tables: @|trees|::SyntaxTreeTables,
     symbol: u32,
@@ -755,6 +782,8 @@ public machine lower_type_or_application(
                                             _ -> {
                                                 let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
                                                 let lowered: u32 = match node {
+                                                    |types|::TypeReferenceNode::ConstExpression { expression } ->
+                                                        value_argument(tables, expression, work.handle.generation, typed),
                                                     |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
                                                     |types|::TypeReferenceNode::Callable { .. } -> {
                                                         let ty: u32 = get_sym_type(typed, resolved.type_syms[slot]);
@@ -826,7 +855,18 @@ public machine lower_type_or_application(
                                                                                     stack,
                                                                                     typed
                                                                                 ),
-                                                                            false -> sym_ty
+                                                                            false ->
+                                                                                match sym_kind == |rside|::KIND_GENERIC_PARAM && sym_ty == |tside|::TYPE_U64 {
+                                                                                    true ->
+                                                                                        |tside|::intern_type(
+                                                                                            @mutable typed.pool,
+                                                                                            |tside|::TY_KIND_GENERIC_PARAM,
+                                                                                            sym,
+                                                                                            0,
+                                                                                            0
+                                                                                        ),
+                                                                                    false -> sym_ty
+                                                                                }
                                                                         }
                                                                 }
                                                         }

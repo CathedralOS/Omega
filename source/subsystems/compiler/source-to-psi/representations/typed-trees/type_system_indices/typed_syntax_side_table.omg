@@ -68,6 +68,9 @@ public const TY_KIND_MATHEMATICAL_SORT: u8 = 17u8;
 public const TY_KIND_MATHEMATICAL_INTEGER: u8 = 18u8;
 // data_a is the fixed integer carrier. data_b is the selected domain symbol.
 public const TY_KIND_POLICY_INTEGER: u8 = 19u8;
+// Value arguments share the ordered application span with type arguments.
+// Keep the entire integer distinct from both its carrier and a type ID.
+public const TY_KIND_CONST_INTEGER: u8 = 20u8;
 
 // Reference access tags stored in `data_b` for `TY_KIND_REFERENCE`.
 public const REF_ACCESS_SHARED: u32 = 0u32;
@@ -789,6 +792,25 @@ machine closed_argument(
                 }
             }
         }
+    }
+}
+
+public machine intern_u64_argument(
+    pool: @mutable TypePool,
+    value: u64
+) -> u32 {
+    intern_type(pool, TY_KIND_CONST_INTEGER, TYPE_U64, (value & 4294967295u64) as u32, (value >> 32u64) as u32)
+}
+
+public machine argument_extent(
+    pool: @TypePool,
+    id: u32
+) -> FixedArrayLength {
+    transition type_kind(pool, id) == TY_KIND_CONST_INTEGER && type_data_a(pool, id) == TYPE_U64 {
+        true -> FixedArrayLength::Literal {
+                value: (type_data_b(pool, id) as u64) | ((type_data_c(pool, id) as u64) << 32u64)
+            },
+        false -> FixedArrayLength::Missing
     }
 }
 
