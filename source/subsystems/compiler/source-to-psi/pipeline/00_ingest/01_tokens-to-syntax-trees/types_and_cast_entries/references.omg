@@ -73,8 +73,7 @@ data Probe [copy] {
     request: Embedded;
     constraints: u64;
     cursor: |input|::ParserCursor;
-    types_before: |types|::TypeCheckpoint;
-    values_before: |values|::ExpressionCheckpoint;
+    checkpoint: |trees|::OperandCheckpoint;
     base: u64;
     goal: |expressions|::Goal;
     fields: |expressions|::ExpressionLists;
@@ -644,14 +643,13 @@ machine enter_named(
                         }
                     },
                 |dispatch|::requires_named_post_check(next) -> {
-                    mutable types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
-                    types_before.used = names_before;
+                    mutable checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
+                    checkpoint.types.used = names_before;
                     let post_check: |args|::NamedPostCheck = |args|::NamedPostCheck {
                         authored: cursor,
                         trait_application: position in TypePosition::TraitApplication,
                         domain_target: position in TypePosition::DomainTarget,
-                        types_before: types_before,
-                        values_before: |values|::checkpoint(@tables.expressions)
+                        checkpoint: checkpoint
                     };
                     let first: u64 = tables.type_references.lifetime_count;
                     begin_generic(
@@ -1134,8 +1132,7 @@ machine parse(
                 || (position in TypePosition::TraitApplication),
         _ -> false
     };
-    let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@tables.type_references);
-    let values_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@tables.expressions);
+    let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
     let first: Step = match start {
         Start::Symbol -> begin_symbol(source, stream, cursor, generation, @mutable tables.expressions, @mutable stack.expressions.static_lists),
         Start::Type { position } ->
@@ -1159,8 +1156,7 @@ machine parse(
     match result {
         TypeResult::Parsed { .. } -> {},
         _ -> {
-            |values|::rewind(@mutable tables.expressions, values_before);
-            |types|::rewind(@mutable tables.type_references, types_before);
+            |trees|::rewind_operand(tables, checkpoint);
         }
     };
     result
@@ -1177,8 +1173,7 @@ machine begin_probe(
         request: request,
         constraints: stack.pending.constraint_count,
         cursor: cursor,
-        types_before: |types|::checkpoint(@tables.type_references),
-        values_before: |values|::checkpoint(@tables.expressions),
+        checkpoint: |trees|::operand_checkpoint(tables),
         base: stack.expressions.base,
         goal: stack.expressions.goal,
         fields: stack.expressions.field_lists,
@@ -1198,8 +1193,7 @@ machine rewind_probe(
 ) {
     stack.expressions.base = probe.base;
     stack.expressions.goal = probe.goal;
-    |values|::rewind(@mutable tables.expressions, probe.values_before);
-    |types|::rewind(@mutable tables.type_references, probe.types_before);
+    |trees|::rewind_operand(tables, probe.checkpoint);
     stack.pending.handles.argument_count = probe.first;
     stack.pending.constraint_count = probe.constraints;
     stack.expressions.field_lists = probe.fields;
@@ -1479,6 +1473,10 @@ machine advance_type(
                         }
                     }
                 },
+                |expressions|::Step::ProofSelectors { start, depth as level, first } ->
+                    Step::Expression {
+                        next: |expressions|::resume_proof_selectors(source, stream, generation, tables, @mutable stack.expressions, start, level, first)
+                    },
                 |expressions|::Step::Block { opening, depth as level } -> {
                     transition depth == 0 {
                         true -> Step::Block { opening: opening, depth: level },
@@ -1585,8 +1583,7 @@ machine advance_type(
                                                 authored: rest,
                                                 trait_application: false,
                                                 domain_target: false,
-                                                types_before: |types|::checkpoint(@tables.type_references),
-                                                values_before: |values|::checkpoint(@tables.expressions)
+                                                checkpoint: |trees|::operand_checkpoint(tables)
                                             }
                                         },
                                         rest: head
@@ -1613,8 +1610,7 @@ machine advance_type(
         Step::Selection { post_check, position } -> {
             // The provisional generic validated the head. Keep only the
             // selection and its arguments, including the original qualifier.
-            |types|::rewind(@mutable tables.type_references, post_check.types_before);
-            |values|::rewind(@mutable tables.expressions, post_check.values_before);
+            |trees|::rewind_operand(tables, post_check.checkpoint);
             stack.expressions.field_lists.page_used = tables.expressions.field_count;
             transition |generic|::parse_static_name_selection(source, stream, post_check.authored, generation, @mutable tables.expressions, position) {
                 |generic|::StaticSelectionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },

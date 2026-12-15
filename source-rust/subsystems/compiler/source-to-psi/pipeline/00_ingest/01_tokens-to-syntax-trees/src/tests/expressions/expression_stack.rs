@@ -146,6 +146,25 @@ fn string_expressions_retain_decoded_bytes_and_quoted_spans() {
 }
 
 #[test]
+fn nested_static_arguments_keep_their_own_list() {
+    let (trees, root) = parse_expression("encode::<Header,Buffer<Entry>,Footer>()");
+    let ExpressionNode::Call(call) = trees.expressions.expression(root) else {
+        panic!("expected an applied call");
+    };
+    let [header, buffer, footer] = call.machine_arguments.as_ref() else {
+        panic!("expected three outer arguments");
+    };
+    assert_eq!(header.path[0].as_str(&trees), "Header");
+    assert_eq!(buffer.path[0].as_str(&trees), "Buffer");
+    assert_eq!(footer.path[0].as_str(&trees), "Footer");
+    let application = buffer.application.as_ref().expect("buffer application");
+    let [entry] = application.arguments.as_ref() else {
+        panic!("expected one nested argument");
+    };
+    assert_eq!(entry.path[0].as_str(&trees), "Entry");
+}
+
+#[test]
 fn nested_calls_and_arrays_publish_only_their_own_values() {
     let source =
         "outer(before, [head, inner(left, right; proof), [], tail /* gap */], empty(), after,)";

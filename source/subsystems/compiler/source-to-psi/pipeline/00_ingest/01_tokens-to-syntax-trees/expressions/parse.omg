@@ -5,6 +5,8 @@ use membership.omg;
 use unary.omg;
 use match_arms.omg as arms;
 use match_fields.omg as named_fields;
+use outcome_proof_selectors.omg as selectors;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_patterns_and_membership}/pattern_row_and_bindings.omg as heads;
 use calls.omg;
 use static_calls.omg as generic;
@@ -199,6 +201,7 @@ public data StaticTypeCall [copy] {
 
 public data Step [copy] {
     case Membership(action: |membership|::Action);
+    case ProofSelectors(start: |input|::ParserCursor, depth: u64, first: u64);
     case Block(opening: |input|::ParserCursor, depth: u64);
     case StaticType(call: StaticTypeCall);
     case ZeroValue(cursor: |input|::ParserCursor, depth: u64);
@@ -272,6 +275,7 @@ public machine advance(
             }
         },
         Step::Cast { .. } -> step,
+        Step::ProofSelectors { .. } -> step,
         Step::Block { .. } -> step,
         Step::Operand { cursor, depth } -> {
             match depth < stack.starts.length {
@@ -1802,8 +1806,58 @@ machine named_pattern(
                 result: ExpressionResult::Expected { code: code, site: site }
             },
         |named_fields|::Result::RetiredCase { site } -> refuse(ExpressionError::RetiredCaseSelector, site),
-        |named_fields|::Result::ProofSelectors { .. } -> Step::Stop { result: ExpressionResult::Incomplete },
+        |named_fields|::Result::ProofSelectors { start } -> {
+            // The enclosing driver owns the statement page. Keep the arm
+            // in its current slot while it reads the selector suffix.
+            transition depth < stack.frames.length {
+                true -> {
+                    stack.frames[depth] = Frame::Match { state: next };
+                    Step::ProofSelectors { start: start, depth: depth, first: first }
+                },
+                false -> Step::Stop { result: ExpressionResult::Incomplete }
+            }
+        },
         |named_fields|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
+    }
+}
+
+public machine resume_proof_selectors(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable ExpressionStack,
+    start: |input|::ParserCursor,
+    depth: u64,
+    first: u64
+) -> Step {
+    transition depth < stack.frames.length {
+        false -> Step::Stop { result: ExpressionResult::Incomplete },
+        true -> {
+            transition stack.frames[depth] {
+                Frame::Match { state } -> {
+                    mutable frame: |arms|::Frame = state;
+                    let result: ExpressionResult = |selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, @mutable frame);
+                    transition result {
+                        ExpressionResult::Parsed { rest,.. } -> {
+                            transition |named_fields|::publish(
+                                    source,
+                                    @mutable tables.expressions,
+                                    @mutable stack.matches,
+                                    @mutable frame,
+                                    @mutable stack.match_fields,
+                                    first
+                                ) && |selectors|::bind(source, @tables.statements.dispatches, @mutable stack.matches, @mutable frame) {
+                                true -> match_after_pattern(stream, stack, depth, frame, rest),
+                                false -> Step::Stop { result: ExpressionResult::Incomplete }
+                            }
+                        },
+                        _ -> Step::Stop { result: result }
+                    }
+                },
+                _ -> Step::Stop { result: ExpressionResult::Incomplete }
+            }
+        }
     }
 }
 

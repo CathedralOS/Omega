@@ -3,7 +3,7 @@
 // completed range is contiguous in the syntax tables.
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/types.omg;
-use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_token_input}/token_input.omg as input;
 use casts.omg;
 use {source_parser_expressions}/membership.omg;
@@ -15,8 +15,7 @@ public data NamedPostCheck [copy] {
     authored: |input|::ParserCursor;
     trait_application: bool;
     domain_target: bool;
-    types_before: |types|::TypeCheckpoint;
-    values_before: |values|::ExpressionCheckpoint;
+    checkpoint: |trees|::OperandCheckpoint;
 }
 
 public data Target [copy] {

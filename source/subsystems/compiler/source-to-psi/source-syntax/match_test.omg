@@ -1,5 +1,7 @@
 use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {source_parser_token_input}/token_input.omg as input;
+use {stage01_types_and_cast_entries}/references.omg;
+use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_statements_and_transitions}/sequence.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -348,6 +350,75 @@ machine projection(
             crash Trap;
         }
     }
+}
+
+public machine test_match_outcome_proof_selectors()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine inspect() { match result { Outcome::Success { payload; selected: local, shorthand, } if local -> payload, Outcome::Failure { ; selected } -> selected, Outcome::Empty { ; } -> 0 } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let page: @|flow|::DispatchPage = @file.roots.tables.statements.dispatches;
+    check(page.used.outcome_proof_selectors == 3 && page.used.arms == 0);
+    check(page.outcome_proof_selectors[0].output_field.source_span.span.start == 63);
+    check(page.outcome_proof_selectors[0].binding.source_span.span.start == 73);
+    check(page.outcome_proof_selectors[1].binding.source_span.span.start == 80);
+    check(page.outcome_proof_selectors[2].binding.source_span.span.start == 135);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.arm_count == 3 && table.pattern_count == 3);
+    check_selectors(table.patterns[0], 1u32, 2u32);
+    check_selectors(table.patterns[1], 3u32, 1u32);
+    check_selectors(table.patterns[2], 0u32, 0u32);
+    check(table.nodes[3] in |values|::ExpressionNode::Name);
+    projection(table.nodes[4], 3, 54);
+
+    machine check_selectors(
+        component: |values|::MatchPattern,
+        first: u32,
+        count: u32
+    )
+        crashes? Trap
+    {
+        match component {
+            |values|::MatchPattern::Destructure { pattern } -> {
+                check(pattern.proof_selectors.start.arena_index == first && pattern.proof_selectors.count == count);
+            },
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+}
+
+public machine test_rejected_match_operand_preserves_prior_selectors()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine inspect() { match result { Success { ; selected } -> selected } }", @mutable file) in |syntax|::ParseResult::Complete);
+    let before: u64 = file.roots.tables.expressions.count;
+    check(file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 1);
+    let source: @[u8] = "match value { Record { first as same; selected: same } -> same, _ -> 0 }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    let result: |expressions|::ExpressionResult = |references|::parse_expression_handle(
+        source,
+        @file.tokens,
+        start,
+        1u32,
+        |expressions|::Goal::Expression,
+        @mutable file.roots.tables
+    );
+    match result {
+        |expressions|::ExpressionResult::Refused { error,.. } -> check(error in |expressions|::ExpressionError::DuplicateArmBinding),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 1);
+    check(file.roots.tables.expressions.count == before && file.roots.tables.expressions.pattern_count == 1);
 }
 
 public machine test_named_arm_projects_renamed_fields_from_one_capture()
