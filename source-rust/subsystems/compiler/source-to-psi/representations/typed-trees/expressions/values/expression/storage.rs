@@ -365,6 +365,52 @@ impl ExpressionTable {
             })
     }
 
+    /// The selected member and the retained operands share one arena. Read
+    /// through the handle after reserving so growing the arena cannot move a
+    /// borrowed source. The authored member stays available to other readers.
+    pub fn retain_named_machine_application(
+        &mut self,
+        member: Handle<StaticMachineArgument>,
+        lexical_owner: SymbolHandle,
+        declaration: SymbolHandle,
+        target: Identifier,
+        lifetime_bindings: impl ExactSizeIterator<Item = StaticMachineLifetimeBinding>,
+    ) -> StaticMachineApplicationHandle {
+        let mut application = StaticMachineApplication {
+            registration_operation: declaration,
+            lexical_owner,
+            target,
+            binding_declaration: declaration,
+            ..Default::default()
+        };
+        if member.is_valid()
+            && let Some(authored) = &self.static_machine_arguments.get(member).application
+            && !authored.arguments.is_empty()
+        {
+            let count = authored.arguments.len();
+            self.static_machine_arguments.reserve(count);
+            for index in 0..count {
+                let authored = self
+                    .static_machine_arguments
+                    .get(member)
+                    .application
+                    .as_ref()
+                    .expect("selected member has arguments");
+                let argument = authored.arguments[index].clone();
+                application
+                    .arguments
+                    .push_contiguous(self.static_machine_arguments.append(argument));
+            }
+        }
+        if lifetime_bindings.len() != 0 {
+            application.lifetime_binding_declaration = declaration;
+            application.lifetime_bindings = self
+                .static_machine_lifetime_bindings
+                .insert_many(lifetime_bindings);
+        }
+        self.static_machine_applications.insert(application)
+    }
+
     /// An expression owns its boxed operands. Copy them straight into the
     /// application arena while the original call remains available to readers.
     pub fn retain_call_expression_application(
@@ -748,6 +794,50 @@ mod tests {
     use super::*;
     use crate::source_symbols::SymbolTableBuilder;
     use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn named_callable_keeps_the_authored_selection_across_shared_page_appends() {
+        let mut symbols = SymbolTableBuilder::default();
+        let declaration = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("read"));
+        let mut table = ExpressionTable::default();
+        let arguments = ["Storage", "Element"].map(|name| StaticMachineArgument {
+            path: Box::new([Identifier::from(name)]),
+            ..Default::default()
+        });
+        let selection = StaticMachineArgument {
+            application: Some(Box::new(StaticSymbolApplication {
+                member: Handle::invalid(),
+                lifetime_arguments: Box::new([Identifier::from("input")]),
+                arguments: Box::new(arguments.clone()),
+            })),
+            ..Default::default()
+        };
+        let member = table.insert_static_member(selection.clone());
+        let snapshot = table.clone();
+        let binding = StaticMachineLifetimeBinding {
+            parameter: Identifier::from("storage"),
+            argument: Identifier::from("input"),
+        };
+        let retained = table.retain_named_machine_application(
+            member,
+            SymbolHandle::invalid(),
+            declaration,
+            Identifier::from("read"),
+            std::iter::once(binding.clone()),
+        );
+        assert_eq!(
+            table.static_machine_application_arguments(retained),
+            arguments
+        );
+        assert_eq!(
+            table.static_machine_application_lifetimes(retained),
+            [binding]
+        );
+        table.static_machine_application_arguments_mut(retained)[0].path = Box::default();
+        assert_eq!(table.static_member(member), Some(&selection));
+        assert_eq!(snapshot.static_member(member), Some(&selection));
+        assert_eq!(snapshot.static_machine_applications().count(), 0);
+    }
 
     #[test]
     fn pinned_call_lifetimes_leave_matching_pages_shared_and_reuse_changed_spans() {

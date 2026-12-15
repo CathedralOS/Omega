@@ -149,48 +149,46 @@ public machine classify_runtime_boundary_slot_view(
 // restriction against runtime-capable families, and carrier identity match.
 public machine check_finite_callable_family_parameters(
     static_argument_count: u64,
-    machine_params: @[MachineFamilyParamRow],
-    family_params: @[FamilySignatureParamRow]
-) -> u32
-    requires static_argument_count <= 1048576u64
-    requires family_params.length <= 1048576u64
-{
-    match machine_params.length != static_argument_count + family_params.length {
+    machine_parameters: @[MachineFamilyParamRow],
+    family_parameters: @[FamilySignatureParamRow]
+) -> u32 {
+    transition static_argument_count > machine_parameters.length {
         true -> FAMILY_CHECK_ARITY_MISMATCH,
-        false -> scan_family_params(static_argument_count, machine_params, family_params, 0u64)
+        false ->
+            match machine_parameters.length - static_argument_count != family_parameters.length {
+                true -> FAMILY_CHECK_ARITY_MISMATCH,
+                false -> scan_family_parameters(machine_parameters, family_parameters, static_argument_count, 0u64)
+            }
     }
 
-    machine scan_family_params(
-        static_count: u64,
-        machine_params: @[MachineFamilyParamRow],
-        family_params: @[FamilySignatureParamRow],
-        cursor: u64
+    machine scan_family_parameters(
+        machine_parameters: @[MachineFamilyParamRow],
+        family_parameters: @[FamilySignatureParamRow],
+        machine_index: u64,
+        family_index: u64
     ) -> u32
-        requires static_count <= 1048576u64
-        requires family_params.length <= 1048576u64
-        requires cursor <= family_params.length
-        terminates by family_params.length - cursor
+        requires machine_index <= machine_parameters.length
+        requires family_index <= family_parameters.length
+        terminates by family_parameters.length - family_index
     {
-        transition cursor >= family_params.length {
+        transition family_index >= family_parameters.length {
             true -> FAMILY_CHECK_OK,
             false -> {
-                let machine_index: u64 = static_count + cursor;
-                transition machine_index >= machine_params.length {
+                transition machine_index >= machine_parameters.length {
                     true -> FAMILY_CHECK_ARITY_MISMATCH,
                     false -> {
-                        let m_param: MachineFamilyParamRow = machine_params[machine_index];
-                        let f_param: FamilySignatureParamRow = family_params[cursor];
-                        let is_const: bool = m_param.param_kind == TRAIT_PARAM_CONST;
-                        let is_value: bool = m_param.param_kind == TRAIT_PARAM_VALUE;
-                        match !is_const && !is_value {
+                        let machine_parameter: MachineFamilyParamRow = machine_parameters[machine_index];
+                        let family_parameter: FamilySignatureParamRow = family_parameters[family_index];
+                        let is_const: bool = machine_parameter.param_kind == TRAIT_PARAM_CONST;
+                        match !is_const && machine_parameter.param_kind != TRAIT_PARAM_VALUE {
                             true -> FAMILY_CHECK_NON_VALUE_PARAM,
                             false ->
-                                match is_const && !f_param.is_const {
+                                match is_const && !family_parameter.is_const {
                                     true -> FAMILY_CHECK_CONST_ONLY_VIOLATION,
                                     false ->
-                                        match m_param.carrier_id != f_param.carrier_id {
+                                        match machine_parameter.carrier_id != family_parameter.carrier_id {
                                             true -> FAMILY_CHECK_CARRIER_MISMATCH,
-                                            false -> scan_family_params(static_count, machine_params, family_params, cursor + 1u64)
+                                            false -> scan_family_parameters(machine_parameters, family_parameters, machine_index + 1u64, family_index + 1u64)
                                         }
                                 }
                         }

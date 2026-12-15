@@ -260,7 +260,7 @@ public machine test_finite_callable_family_parameter_validation()
     satisfies Stage03ContractsAndSignaturesTests::run
     crashes? Trap
 {
-    let machine_params: [|runtime_callables|::MachineFamilyParamRow; 3] = [
+    let machine_parameters: [|runtime_callables|::MachineFamilyParamRow; 3] = [
         |runtime_callables|::MachineFamilyParamRow {
             param_kind: |runtime_callables|::TRAIT_PARAM_TYPE,
             carrier_id: 0u32
@@ -279,17 +279,30 @@ public machine test_finite_callable_family_parameter_validation()
         |runtime_callables|::FamilySignatureParamRow { is_const: true, carrier_id: 1u32 }
     ];
     assert_equal_u32(
-        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_params[..], @matching_family[..]),
+        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_parameters[..], @matching_family[..]),
         |runtime_callables|::FAMILY_CHECK_OK
     );
 
-    // Const-only machine param cannot satisfy runtime-capable (`!is_const`) family slot.
+    assert_equal_u32(
+        |runtime_callables|::check_finite_callable_family_parameters(0u64, @machine_parameters[..], @matching_family[..]),
+        |runtime_callables|::FAMILY_CHECK_ARITY_MISMATCH
+    );
+    assert_equal_u32(
+        |runtime_callables|::check_finite_callable_family_parameters(18446744073709551615u64, @machine_parameters[..], @matching_family[..]),
+        |runtime_callables|::FAMILY_CHECK_ARITY_MISMATCH
+    );
+    assert_equal_u32(
+        |runtime_callables|::check_finite_callable_family_parameters(0u64, @machine_parameters[0u64..2u64], @matching_family[..]),
+        |runtime_callables|::FAMILY_CHECK_NON_VALUE_PARAM
+    );
+
+    // Const-only machine parameter cannot satisfy runtime-capable (`!is_const`) family slot.
     let runtime_family: [|runtime_callables|::FamilySignatureParamRow; 2] = [
         |runtime_callables|::FamilySignatureParamRow { is_const: false, carrier_id: 8u32 },
         |runtime_callables|::FamilySignatureParamRow { is_const: false, carrier_id: 1u32 }
     ];
     assert_equal_u32(
-        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_params[..], @runtime_family[..]),
+        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_parameters[..], @runtime_family[..]),
         |runtime_callables|::FAMILY_CHECK_CONST_ONLY_VIOLATION
     );
 
@@ -298,7 +311,7 @@ public machine test_finite_callable_family_parameter_validation()
         |runtime_callables|::FamilySignatureParamRow { is_const: true, carrier_id: 1u32 }
     ];
     assert_equal_u32(
-        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_params[..], @wrong_carrier[..]),
+        |runtime_callables|::check_finite_callable_family_parameters(1u64, @machine_parameters[..], @wrong_carrier[..]),
         |runtime_callables|::FAMILY_CHECK_CARRIER_MISMATCH
     );
 }

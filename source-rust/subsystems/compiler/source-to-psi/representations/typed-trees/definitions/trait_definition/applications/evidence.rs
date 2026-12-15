@@ -1,5 +1,10 @@
 use super::AppliedTraitScope;
-use crate::source_state::{TypedTrees, machine::Machine, signature::StateSignature};
+use crate::source_state::{
+    TypedTrees,
+    data::{TypeParameter, TypeParameterKind},
+    machine::{GenericConformanceBound, Machine},
+    signature::StateSignature,
+};
 use symbols::SymbolHandle;
 
 #[derive(Clone)]
@@ -455,27 +460,45 @@ impl TypedTrees {
         Ok(Some(requirements[ordinal]))
     }
 
-    pub fn machine_callable_parameters(
-        &self,
-        machine: &Machine,
-    ) -> Vec<crate::source_state::data::TypeParameter> {
-        let mut parameters = self.machine_type_parameters(machine).to_vec();
-        if !machine.conformance_bounds.is_empty() {
-            parameters.reserve(machine.conformance_bounds.len());
-            for bound in &machine.conformance_bounds {
-                if !parameters
+    // Only the first occurrence of each undeclared evidence binder adds a slot.
+    fn additional_machine_bounds<'program>(
+        declared: arena::RootRows<'program, TypeParameter>,
+        bounds: &'program [GenericConformanceBound],
+    ) -> impl Iterator<Item = &'program GenericConformanceBound> {
+        bounds.iter().enumerate().filter_map(move |(index, bound)| {
+            if declared
+                .iter()
+                .any(|parameter| parameter.symbol == bound.binder)
+                || bounds[..index]
                     .iter()
-                    .any(|parameter| parameter.symbol == bound.binder)
-                {
-                    parameters.push(crate::source_state::data::TypeParameter {
-                        symbol: bound.binder,
-                        name: bound.binder_name.clone(),
-                        kind: crate::source_state::data::TypeParameterKind::Implementation,
-                        ..Default::default()
-                    });
-                }
+                    .any(|earlier| earlier.binder == bound.binder)
+            {
+                return None;
             }
+            Some(bound)
+        })
+    }
+
+    pub fn machine_callable_parameter_count(&self, machine: &Machine) -> usize {
+        let declared = self.machine_type_parameters(machine);
+        declared.len()
+            + Self::additional_machine_bounds(declared, &machine.conformance_bounds).count()
+    }
+
+    pub fn machine_callable_parameters(&self, machine: &Machine) -> Vec<TypeParameter> {
+        let declared = self.machine_type_parameters(machine);
+        if machine.conformance_bounds.is_empty() {
+            return declared.to_vec();
         }
+        let mut parameters = Vec::with_capacity(declared.len() + machine.conformance_bounds.len());
+        parameters.extend(declared.iter().cloned());
+        let additional = Self::additional_machine_bounds(declared, &machine.conformance_bounds);
+        parameters.extend(additional.map(|bound| TypeParameter {
+            symbol: bound.binder,
+            name: bound.binder_name.clone(),
+            kind: TypeParameterKind::Implementation,
+            ..Default::default()
+        }));
         parameters
     }
 
