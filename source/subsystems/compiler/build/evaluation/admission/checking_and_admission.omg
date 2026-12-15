@@ -641,8 +641,8 @@ public machine validate_prepare_admitted_build_scope(
 // Mirrors `admission.rs::admit_build_program` entry, selection, and artifact_only checks.
 public machine validate_admit_build_program_guards(
     has_entry_span: bool,
-    entry_span_source_id: u32,
-    selected_source_id: u32,
+    entry_span_source_id: u64,
+    selected_source_id: u64,
     has_source_selections: bool,
     selections_admitted: bool,
     artifact_only: bool,

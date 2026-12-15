@@ -4,6 +4,7 @@
 // evaluation & capability/budget guards, project-build & test-group planning,
 // and output-directory preparation & product publication staging.
 
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution_inputs;
 use driver.omg as drv;
 use {backend_target}/target_profile.omg;
@@ -238,6 +239,11 @@ machine make_valid_provider_request(
     }
 }
 
+machine selected_entry(
+) -> |build_source|::BuildSourceSelection {
+    |build_source|::build_source_authored(4294967305u64, 25u64, 30u64)
+}
+
 machine build_candidate(
     symbol_id: u64
 ) -> |execution_inputs|::TypedMachineCandidate {
@@ -245,17 +251,18 @@ machine build_candidate(
         symbol_id: symbol_id,
         source_is_selected: true,
         has_source_span: true,
-        source_id: 9u64,
+        source_id: 4294967305u64,
         span_start: 25u64,
-        span_end: 62u64
+        span_end: 30u64
     }
 }
 
 machine check_entry(
+    entry: |build_source|::BuildSourceSelection,
     request: @|drv|::EvaluationPhaseRequest,
     candidates: @[|execution_inputs|::TypedMachineCandidate]
 ) -> |drv|::EvaluationPhaseResult {
-    |drv|::admit_build_time_evaluation("/workspace/staging", "/workspace/staging/pkg/out.psi", "tools/codegen", candidates, request)
+    |drv|::admit_build_time_evaluation("/workspace/staging", "/workspace/staging/pkg/out.psi", "tools/codegen", entry, candidates, request)
 }
 
 public machine test_build_entry_requires_one_selected_typed_machine()
@@ -263,27 +270,28 @@ public machine test_build_entry_requires_one_selected_typed_machine()
     crashes? Trap
 {
     mutable request: |drv|::EvaluationPhaseRequest = make_valid_evaluation_request();
+    mutable entry: |build_source|::BuildSourceSelection = selected_entry();
     mutable candidates: [|execution_inputs|::TypedMachineCandidate; 2] = [build_candidate(11u64), build_candidate(87u64)];
-    let duplicate: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    let duplicate: |drv|::EvaluationPhaseResult = check_entry(entry, @request, @candidates[..]);
     require_true(duplicate.status == |drv|::DRIVER_ERR_BUILD_MACHINE && duplicate.detail_code == |execution_inputs|::ADMIT_ERR_AMBIGUOUS);
     require_true(duplicate.executed_entries == 0u64 && duplicate.charged_work_units == 0u64 && duplicate.build_machine_symbol_id == 0u64);
     candidates[0].source_is_selected = false;
-    let unique: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    let unique: |drv|::EvaluationPhaseResult = check_entry(entry, @request, @candidates[..]);
     require_true(unique.status == |drv|::DRIVER_OK && unique.build_machine_symbol_id == 87u64);
     candidates[1].span_end = 63u64;
-    let missing: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    let missing: |drv|::EvaluationPhaseResult = check_entry(entry, @request, @candidates[..]);
     require_true(missing.status == |drv|::DRIVER_ERR_BUILD_MACHINE && missing.detail_code == |execution_inputs|::ADMIT_ERR_NO_MATCH);
-    candidates[1].span_end = 62u64;
-    request.has_entry_span = false;
-    let absent_span: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    candidates[1].span_end = 30u64;
+    entry.span_end = entry.span_start;
+    let absent_span: |drv|::EvaluationPhaseResult = check_entry(entry, @request, @candidates[..]);
     require_true(absent_span.status == |drv|::DRIVER_ERR_BUILD_PROGRAM_GUARDS);
-    request.has_entry_span = true;
+    entry = selected_entry();
     request.has_source_selections = false;
-    let absent_selection: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    let absent_selection: |drv|::EvaluationPhaseResult = check_entry(entry, @request, @candidates[..]);
     require_true(absent_selection.status == |drv|::DRIVER_ERR_BUILD_PROGRAM_GUARDS);
     request.has_source_selections = true;
-    request.selected_source_id = 8u32;
-    let mismatch: |drv|::EvaluationPhaseResult = check_entry(@request, @candidates[..]);
+    request.selected_source_id = 9u64;
+    let mismatch: |drv|::EvaluationPhaseResult = check_entry(entry, @request, @candidates[..]);
     require_true(mismatch.status == |drv|::DRIVER_ERR_BUILD_PROGRAM_GUARDS);
 }
 
@@ -350,12 +358,8 @@ machine make_valid_evaluation_request(
         has_packages_custody: true,
         packages_root_id: 42u64,
         has_anonymous_source: false,
-        has_entry_span: true,
-        entry_span_start: 25u64,
-        entry_span_end: 62u64,
         has_source_selections: true,
-        entry_span_source_id: 9u32,
-        selected_source_id: 9u32,
+        selected_source_id: 4294967305u64,
         selections_admitted: true,
         artifact_only: false,
         required_output_count: 1u64,
@@ -596,6 +600,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        selected_entry(),
         @candidates[..],
         @evaluation_req,
         "unit_suite",
@@ -705,6 +710,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        selected_entry(),
         @candidates[..],
         @over_budget_req
     );
@@ -720,6 +726,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        selected_entry(),
         @candidates[..],
         @cyclic_req
     );
@@ -735,6 +742,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        selected_entry(),
         @candidates[..],
         @net_req
     );
@@ -748,6 +756,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        selected_entry(),
         @candidates[..],
         @conflict_binding_req
     );
@@ -759,6 +768,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/../../etc/passwd",
         "tools/codegen",
+        selected_entry(),
         @candidates[..],
         @base_eval_req
     );
@@ -769,6 +779,7 @@ public machine test_negative_evaluation_capability_budget_and_cycle_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "../outside/tool",
+        selected_entry(),
         @candidates[..],
         @base_eval_req
     );
@@ -859,6 +870,7 @@ public machine test_negative_project_build_and_publication_twins()
         "/workspace/staging",
         "/workspace/staging/pkg/out.psi",
         "tools/codegen",
+        selected_entry(),
         @candidates[..],
         @evaluation_req,
         "unit_suite",

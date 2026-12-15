@@ -291,10 +291,10 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
     );
     require_true(scope_ok.status == |checking_and_admission|::CHECK_OK && scope_ok.has_owner && scope_ok.owner_id == 77u64 && scope_ok.has_subject);
 
-    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, true, true, true, 1u64, false) == |checking_and_admission|::CHECK_OK);
-    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 4u32, 5u32, true, true, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_ENTRY_SOURCE_MISMATCH);
-    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, false, false, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_MISSING_SELECTIONS);
-    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u32, 5u32, true, true, true, 0u64, false) == |checking_and_admission|::CHECK_ERR_ARTIFACT_ONLY_CONTRACT);
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u64, 5u64, true, true, true, 1u64, false) == |checking_and_admission|::CHECK_OK);
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 4u64, 5u64, true, true, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_ENTRY_SOURCE_MISMATCH);
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u64, 5u64, false, false, false, 0u64, false) == |checking_and_admission|::CHECK_ERR_MISSING_SELECTIONS);
+    require_true(|checking_and_admission|::validate_admit_build_program_guards(true, 5u64, 5u64, true, true, true, 0u64, false) == |checking_and_admission|::CHECK_ERR_ARTIFACT_ONLY_CONTRACT);
 
     // 5. Canonical BuildSubjectValidation numbering (EntryOnly=0, NeedsOwnerCheck=1, Checked=2) & invalid tag rejection.
     require_true(|checking_and_admission|::SUBJECT_VAL_ENTRY_ONLY == 0u8 && |checking_and_admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK == 1u8 && |checking_and_admission|::SUBJECT_VAL_CHECKED == 2u8);

@@ -87,6 +87,7 @@ public machine test_ast_extraction_positive_package_and_application_twins()
     |trees|::clear(@mutable tables);
     mutable root_members: [|ids|::Identifier; 4];
     root_members[0u64] = make_source_ident(0u64, 5u64);
+    root_members[0].source_span.source_id = 4294967305u64;
     mutable parameters: |machine_decls|::ParameterPage;
     parameters.used = 1u32;
     parameters.items[0u64] = |machine_decls|::StateParameterNode { name: make_source_ident(6u64, 13u64), .. };
@@ -264,6 +265,7 @@ public machine test_ast_extraction_positive_package_and_application_twins()
     |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK);
     require_true(plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE);
+    require_true(plan.authored_entry.source_id == 4294967305u64 && plan.authored_entry.span_start == 0 && plan.authored_entry.span_end == 5);
     require_true(plan.selected_target_profile == |target_prof|::PROFILE_LINUX_X64);
     require_true(plan.dependency_count == 2u64 && plan.path_dependency_count == 1u64 && plan.bundled_dependency_count == 1u64);
     require_true(plan.has_package_root);
@@ -271,6 +273,7 @@ public machine test_ast_extraction_positive_package_and_application_twins()
     // Negative twin on same extracted manifest: invalid target fails closed.
     |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "unknown_arch", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
+    require_true(plan.authored_entry.span_end == 0);
 
     // Negative twin: path escape above workspace root (`pkg/build.omg` with `../foundation`? Depth 1 allows `..`, so test `build.omg` at depth 0!).
     |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
@@ -297,6 +300,7 @@ public machine test_default_entry_requires_one_free_main()
     |extract|::extract_root_machine_into_manifest(source, "", @tables, @members[..], @parameters, declaration, @mutable context, @mutable manifest);
     |planner|::plan_build_manifest(@manifest, "main.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists);
+    require_true(plan.authored_entry.span_end == 0);
     |extract|::extract_root_machine_into_manifest(source, "", @tables, @members[..], @parameters, declaration, @mutable context, @mutable manifest);
     |planner|::plan_build_manifest(@manifest, "main.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_MAIN && !plan.default_main_slot.exists);
@@ -313,6 +317,7 @@ public machine test_ast_extraction_negative_missing_product_and_duplicate_build_
     |trees|::clear(@mutable tables);
     mutable root_members: [|ids|::Identifier; 4];
     root_members[0u64] = make_source_ident(0u64, 5u64);
+    root_members[0].source_span.source_id = 4294967305u64;
     mutable parameters: |machine_decls|::ParameterPage;
     parameters.used = 1u32;
     parameters.items[0u64] = |machine_decls|::StateParameterNode { name: make_source_ident(6u64, 13u64), .. };
@@ -358,6 +363,7 @@ public machine test_ast_extraction_negative_missing_product_and_duplicate_build_
     );
     |planner|::plan_build_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
+    require_true(plan.authored_entry.span_end == 0);
 }
 
 public machine test_binding_operands_before_target_planning()
