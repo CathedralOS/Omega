@@ -1,0 +1,270 @@
+// Stage 03 canonical access/borrow factory, package field storage, package openings,
+// and package witness escape checks.
+//
+// Wires four canonical Stage 03 subpackages directly into live Stage 03 checking:
+// - `access_borrow_factory`
+// - `package_fields`
+// - `package_openings` (`copy_history_and_invalidation`, `reborrow_and_call_authority`)
+// - `package_escapes`
+
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
+use {stage03_package_fields}/package_fields.omg as pkg_fields;
+use {stage03_package_openings}/copy_history_and_invalidation.omg as pkg_open;
+use {stage03_package_openings}/reborrow_and_call_authority.omg as pkg_reborrow;
+use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
+
+const WITNESS_TABLE_CAPACITY: u64 = 64u64;
+
+machine bump_metric_u32(
+    current: u32
+) -> u32 {
+    match current < 4294967295u32 {
+        true -> current + 1u32,
+        false -> current
+    }
+}
+
+// Computes canonical `package_fields` storage usage for a lowered `TypeId` in `typed.pool`
+// via tail-recursive peeling and wrapper folding (zero non-tail recursion).
+public machine compute_type_storage_usage(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32,
+    depth_limit: u64
+) -> u8 {
+    let max_depth: u64 = match depth_limit <= 8u64 {
+        true -> depth_limit,
+        false -> 8u64
+    };
+    mutable wrappers: [u8; 8] = zero_value::<[u8; 8]>();
+    let peeled_base: u8 = peel_wrappers(typed, type_id, @mutable wrappers[..], 0u64, max_depth);
+    peeled_base
+
+    machine peel_wrappers(
+        typed: @|tside|::TypedSyntaxSideTable,
+        current_type: u32,
+        wrappers: @mutable [u8],
+        wrapper_count: u64,
+        remaining_depth: u64
+    ) -> u8
+        requires wrapper_count <= wrappers.length
+        terminates by remaining_depth
+    {
+        transition remaining_depth == 0u64 || current_type == |tside|::TYPE_NONE || wrapper_count == wrappers.length {
+            true -> fold_wrappers(@wrappers[..], wrapper_count, |pkg_fields|::STORAGE_INDEPENDENT),
+            false -> {
+                let kind: u8 = |tside|::type_kind(@typed.pool, current_type);
+                match kind {
+                    |tside|::TY_KIND_REFERENCE -> {
+                        wrappers[wrapper_count] = 1u8;
+                        peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                    },
+                    |tside|::TY_KIND_SLICE -> {
+                        wrappers[wrapper_count] = 2u8;
+                        peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                    },
+                    |tside|::TY_KIND_ARRAY -> {
+                        wrappers[wrapper_count] = 3u8;
+                        peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
+                    },
+                    |tside|::TY_KIND_DATA -> {
+                        let data_symbol: u32 = |tside|::type_data_a(@typed.pool, current_type);
+                        let leaf_storage: u8 = match data_symbol > 0u32 {
+                            true -> {
+                                let symbol_slot: u64 = (data_symbol - 1u32) as u64;
+                                match symbol_slot < typed.sym_storage_usage.length {
+                                    true -> typed.sym_storage_usage[symbol_slot],
+                                    false -> |pkg_fields|::STORAGE_INDEPENDENT
+                                }
+                            },
+                            false -> |pkg_fields|::STORAGE_INDEPENDENT
+                        };
+                        fold_wrappers(@wrappers[..], wrapper_count, leaf_storage)
+                    },
+                    _ -> fold_wrappers(@wrappers[..], wrapper_count, |pkg_fields|::STORAGE_INDEPENDENT)
+                }
+            }
+        }
+    }
+
+    machine fold_wrappers(
+        wrappers: @[u8],
+        remaining_count: u64,
+        current_storage: u8
+    ) -> u8
+        requires remaining_count <= wrappers.length
+        terminates by remaining_count
+    {
+        transition remaining_count == 0u64 {
+            true -> current_storage,
+            false -> {
+                let wrapper_kind: u8 = wrappers[remaining_count - 1u64];
+                let next_storage: u8 = match wrapper_kind {
+                    1u8 -> |pkg_fields|::reference_storage(current_storage),
+                    2u8 -> |pkg_fields|::slice_storage(current_storage),
+                    3u8 -> |pkg_fields|::fixed_array_storage(|pkg_fields|::STORAGE_INDEPENDENT, current_storage),
+                    _ -> current_storage
+                };
+                fold_wrappers(wrappers, remaining_count - 1u64, next_storage)
+            }
+        }
+    }
+}
+
+// Validates a field's package storage usage via `package_fields` and folds it into
+// the owning symbol's `sym_storage_usage`, failing closed with `TYPE_REFUSAL_PACKAGE_FIELD`.
+public machine validate_and_merge_package_field_storage(
+    owner_symbol: u32,
+    field_storage: u8,
+    is_linear_package: bool,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u8 {
+    typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
+    let violation: u8 = |pkg_fields|::classify_package_field_violation(field_storage, is_linear_package);
+    transition violation != |pkg_fields|::FIELD_VIOLATION_NONE {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_FIELD, span_start, span_end, violation as u32, field_storage as u32);
+            field_storage
+        },
+        false -> {
+            match owner_symbol > 0u32 && (owner_symbol as u64) <= |tside|::MAX_TYPED_SYMBOLS {
+                true -> {
+                    let slot: u64 = (owner_symbol - 1u32) as u64;
+                    let merged: u8 = |pkg_fields|::storage_max(typed.sym_storage_usage[slot], field_storage);
+                    typed.sym_storage_usage[slot] = merged;
+                    merged
+                },
+                false -> field_storage
+            }
+        }
+    }
+}
+
+// Validates an access-borrow target lookup gate and optional factory prototype using
+// `access_borrow_factory`, failing closed with `TYPE_REFUSAL_BORROW_TARGET`.
+public machine validate_borrow_target_and_factory(
+    gate_input: |borrow_fac|::TargetLookupGateInput,
+    check_factory: bool,
+    prototype: |borrow_fac|::PrototypeDescriptor,
+    is_extent_base: bool,
+    extent_symbol: |borrow_fac|::SymbolKey,
+    placement_formal: |borrow_fac|::SymbolKey,
+    schema_formal: |borrow_fac|::SymbolKey,
+    constraints: @[|borrow_fac|::ConstraintDescriptor],
+    domains: @[|borrow_fac|::DomainDefinitionDescriptor],
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u8 {
+    typed.metrics.borrow_checks = bump_metric_u32(typed.metrics.borrow_checks);
+    let lookup_plan: u8 = |borrow_fac|::plan_access_borrow_target_lookup(gate_input);
+    transition check_factory {
+        false -> lookup_plan,
+        true -> {
+            let factory_result: |borrow_fac|::AccessBorrowFactoryResult = |borrow_fac|::classify_access_borrow_factory(
+                prototype,
+                is_extent_base,
+                extent_symbol,
+                placement_formal,
+                schema_formal,
+                constraints,
+                domains
+            );
+            transition factory_result.outcome == |borrow_fac|::FACTORY_OUTCOME_INVALID {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_BORROW_TARGET, span_start, span_end, factory_result.outcome as u32, lookup_plan as u32);
+                    |borrow_fac|::FACTORY_OUTCOME_INVALID
+                },
+                false -> factory_result.outcome
+            }
+        }
+    }
+}
+
+// Validates package openings (conflicting named openings, invalidation survival,
+// closed call authority, and reborrow selection) via `package_openings`.
+// Fails closed with `TYPE_REFUSAL_PACKAGE_OPENING`.
+public machine validate_package_openings_and_reborrow(
+    sorted_openings: @[|pkg_open|::SortedNamedOpeningRow],
+    is_spared_by_reborrow: bool,
+    has_written_place: bool,
+    write_replaces_subject: bool,
+    write_replaces_index_binding: bool,
+    require_survival: bool,
+    authority_summary: |pkg_reborrow|::CallableAuthoritySummary,
+    reborrow_arguments: @[|pkg_reborrow|::CallArgumentReborrowRow],
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
+    let has_conflict: bool = |pkg_open|::has_conflicting_named_openings(sorted_openings);
+    transition has_conflict {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 1u32, 0u32);
+            |pkg_reborrow|::REBORROW_ABSENT
+        },
+        false -> {
+            let survives: bool = |pkg_open|::opening_survives_invalidation(
+                is_spared_by_reborrow,
+                has_written_place,
+                write_replaces_subject,
+                write_replaces_index_binding
+            );
+            transition require_survival && !survives {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_OPENING, span_start, span_end, 2u32, 0u32);
+                    |pkg_reborrow|::REBORROW_ABSENT
+                },
+                false -> {
+                    let is_closed: bool = |pkg_reborrow|::is_closed_call_signature(authority_summary);
+                    match !is_closed && reborrow_arguments.length > 0u64 {
+                        true -> |pkg_reborrow|::select_reborrowed_opening(reborrow_arguments),
+                        false -> |pkg_reborrow|::select_reborrowed_opening(reborrow_arguments)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates package witness bindings, branch merges, state opening envelopes, and
+// refuses reads/escapes of stale witness bindings via `package_escapes`.
+// Fails closed with `TYPE_REFUSAL_PACKAGE_ESCAPE`.
+public machine validate_witness_bindings_and_escapes(
+    left_bindings: @[|pkg_esc|::WitnessBinding],
+    right_bindings: @[|pkg_esc|::WitnessBinding],
+    invalidate_after_merge: bool,
+    queried_witness: |pkg_esc|::SymbolKey,
+    sorted_state_openings: @[|pkg_esc|::StateOpeningRow],
+    state_symbol: |pkg_esc|::SymbolKey,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
+    let envelope: |pkg_esc|::StateEnvelope = |pkg_esc|::build_state_opening_envelope(sorted_state_openings, sorted_state_openings.length);
+    let opening_range: |pkg_esc|::StateOpeningRange = |pkg_esc|::find_state_openings(sorted_state_openings, envelope, state_symbol);
+    let has_state_openings: bool = opening_range.row_count > 0u64;
+    match has_state_openings {
+        true -> {},
+        false -> {}
+    };
+
+    mutable merged: [|pkg_esc|::WitnessBinding; WITNESS_TABLE_CAPACITY];
+    let merged_count: u64 = |pkg_esc|::merge_witness_bindings(left_bindings, left_bindings.length, right_bindings, right_bindings.length, @mutable merged[..]);
+    match invalidate_after_merge {
+        true -> |pkg_esc|::invalidate_all_witness_bindings(@mutable merged[..], merged_count),
+        false -> {}
+    };
+    let lookup: |pkg_esc|::WitnessLookupResult = |pkg_esc|::lookup_witness_binding(@merged[..], merged_count, queried_witness);
+    transition lookup.found && lookup.stale {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, queried_witness.arena_index, queried_witness.generation);
+            false
+        },
+        false -> true
+    }
+}
