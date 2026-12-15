@@ -196,7 +196,7 @@ machine open_project(
                 true -> {
                     let entry: @[u8] = @argument[..length];
                     mutable directory: [u8; 4096];
-                    let destination: u64 = match request.psi.path_index != 0 {
+                    let destination: u64 = match request.mode in |compile|::ProjectBuildModeKind::EmitPsi {
                         true -> request.psi.path_index,
                         false -> request.directory_arg_index
                     };
@@ -252,7 +252,7 @@ machine execute_targets(
             false
         },
         true -> {
-            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.psi.path_index != 0, windows, @mutable dirs);
+            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable dirs);
             transition dirs.count > 0 && dirs.count <= dirs.rows.length {
                 false -> {
                     unavailable();
@@ -367,7 +367,7 @@ machine compile_in_slots(
             };
             transition {
                 count > 0 -> false,
-                request.psi.path_index != 0 -> blocks? |build|::save_portable(@slots[0], rows, request.psi),
+                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(@slots[0], rows, request.psi),
                 _ -> true
             }
         }
