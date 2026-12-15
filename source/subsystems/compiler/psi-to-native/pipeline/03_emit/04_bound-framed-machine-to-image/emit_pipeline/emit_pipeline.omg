@@ -1,0 +1,913 @@
+// Canonical Stage 04 (`04_bound-framed-machine-to-image`) executable pipeline:
+// consumes a Stage 03 `BoundFramedMachineProgram` and target profile, encodes
+// real x86-64 or AArch64 machine code from bound physical registers via
+// `{backend_isa_x86_64}` / `{backend_isa_aarch64}`, and emits a complete
+// ELF64 (`{native_image_elf}`), PE64 (`{image_pe}`), or ad-hoc signed Mach-O
+// (`{image_macho}`) executable image with zero heap allocations.
+
+use {omega}/language/core/cryptography/sha256.omg;
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {backend_isa_x86_64}/scalar_and_float_forms.omg as x86_scalar;
+use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected;
+use {backend_isa_aarch64}/immediate_offset.omg as arm64_offset;
+use {backend_isa_aarch64}/scalar_float_and_system_forms.omg as arm64_scalar;
+use {native_image_elf}/static_executable.omg as elf_static;
+use {image_pe}/emit_pe.omg as pe_emit;
+use {image_pe}/headers.omg as pe_headers;
+use {image_macho}/emit_macho.omg as macho_emit;
+use {image_macho}/imports.omg as macho_imports;
+use {image_macho}/isa.omg as macho_isa;
+
+public const EMIT_OK: u32 = 0u32;
+public const EMIT_REFUSAL_NOT_ADMITTED: u32 = 400u32;
+public const EMIT_REFUSAL_UNSUPPORTED_TARGET: u32 = 401u32;
+public const EMIT_REFUSAL_ARCH_MISMATCH: u32 = 402u32;
+public const EMIT_REFUSAL_EMPTY_PROGRAM: u32 = 403u32;
+public const EMIT_REFUSAL_INVALID_SPAN: u32 = 404u32;
+public const EMIT_REFUSAL_UNSUPPORTED_OP: u32 = 405u32;
+public const EMIT_REFUSAL_INVALID_PREG: u32 = 406u32;
+public const EMIT_REFUSAL_CODE_ENCODING: u32 = 407u32;
+public const EMIT_REFUSAL_IMAGE_EMISSION: u32 = 408u32;
+public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
+
+const MAX_TEXT_BYTES: u64 = 4096u64;
+
+// AArch64 64-bit register-register-register instruction base opcodes.
+const ARM64_OPC_ADD_X: u32 = 2332033024u32; // 0x8B00_0000
+const ARM64_OPC_SUB_X: u32 = 3405774848u32; // 0xCB00_0000
+const ARM64_OPC_MUL_X: u32 = 2600500224u32; // 0x9B00_7C00
+const ARM64_OPC_AND_X: u32 = 2315255808u32; // 0x8A00_0000
+const ARM64_OPC_ORR_X: u32 = 2852126720u32; // 0xAA00_0000
+const ARM64_OPC_EOR_X: u32 = 3388997632u32; // 0xCA00_0000
+const ARM64_OPC_MOVZ_X: u32 = 3531603968u32; // 0xD280_0000
+const ARM64_OPC_MOVK_X: u32 = 4068474880u32; // 0xF280_0000
+const ARM64_OPC_NOP: u32 = 3573751839u32; // 0xD503_201F
+const ARM64_OPC_RET: u32 = 3596551104u32; // 0xD65F_03C0
+
+public data EmitPipelineWorkspace {
+    text_bytes: [u8; 4096];
+    instruction_scratch: [u8; 64];
+    sha_state: |sha256|::Sha256;
+    signature_scratch: [u8; 1024];
+}
+
+public data EmittedNativeImage [copy] {
+    admitted: bool;
+    status: u32;
+    refusal_site: u64;
+    target_profile: u8;
+    object_format: u8;
+    architecture: u8;
+    encoded_instruction_count: u64;
+    text_byte_length: u64;
+    text_file_offset: u64;
+    entry_address: u64;
+    image_byte_length: u64;
+}
+
+data EncodeCursor [copy] {
+    status: u32;
+    site: u64;
+    text_len: u64;
+    encoded_count: u64;
+}
+
+machine failed_emit(
+    status: u32,
+    site: u64,
+    selected_profile: u8
+) -> EmittedNativeImage {
+    EmittedNativeImage {
+        admitted: false,
+        status: status,
+        refusal_site: site,
+        target_profile: selected_profile,
+        object_format: 0u8,
+        architecture: 0u8,
+        encoded_instruction_count: 0u64,
+        text_byte_length: 0u64,
+        text_file_offset: 0u64,
+        entry_address: 0u64,
+        image_byte_length: 0u64
+    }
+}
+
+machine append_text_slice(
+    src: @[u8],
+    count: u64,
+    text_len: u64,
+    dst: @mutable [u8; 4096]
+) -> u64
+    requires count <= src.length
+{
+    transition text_len > MAX_TEXT_BYTES || count > MAX_TEXT_BYTES - text_len {
+        true -> MAX_TEXT_BYTES + 1u64,
+        false -> {
+            copy_loop(src, 0u64, count, text_len, dst);
+            text_len + count
+        }
+    }
+
+    machine copy_loop(
+        from: @[u8],
+        offset: u64,
+        limit: u64,
+        base: u64,
+        to: @mutable [u8; 4096]
+    )
+        requires offset <= limit && limit <= from.length && base <= MAX_TEXT_BYTES && limit <= MAX_TEXT_BYTES - base
+        terminates by limit - offset
+    {
+        transition offset < limit {
+            true -> {
+                to[base + offset] = from[offset];
+                copy_loop(from, offset + 1u64, limit, base, to)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine append_u32_le_text(
+    word: u32,
+    text_len: u64,
+    dst: @mutable [u8; 4096]
+) -> u64 {
+    transition text_len > MAX_TEXT_BYTES - 4u64 {
+        true -> MAX_TEXT_BYTES + 1u64,
+        false -> {
+            dst[text_len] = (word & 255u32) as u8;
+            dst[text_len + 1u64] = ((word >> 8u32) & 255u32) as u8;
+            dst[text_len + 2u64] = ((word >> 16u32) & 255u32) as u8;
+            dst[text_len + 3u64] = ((word >> 24u32) & 255u32) as u8;
+            text_len + 4u64
+        }
+    }
+}
+
+machine select_x86_sub_variant(
+    left: u8,
+    right: u8,
+    dest: u8
+) -> u8 {
+    transition {
+        left == right -> 0u8,
+        dest == left -> 1u8,
+        dest == right -> 2u8,
+        _ -> 3u8
+    }
+}
+
+machine select_x86_mul_variant(
+    left: u8,
+    right: u8,
+    dest: u8
+) -> u8 {
+    transition {
+        dest == left && dest == right -> 0u8,
+        dest == left -> 1u8,
+        dest == right -> 2u8,
+        _ -> 3u8
+    }
+}
+
+machine encode_x86_64_instruction(
+    inst: |bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: EncodeCursor,
+    workspace: @mutable EmitPipelineWorkspace
+) -> EncodeCursor {
+    let op: u8 = inst.opcode;
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let rhs: u8 = inst.source_right_preg;
+    match {
+        op == |selected_ir|::SEL_OP_NOP -> {
+            let next_len: u64 = match cursor.text_len < MAX_TEXT_BYTES {
+                true -> {
+                    workspace.text_bytes[cursor.text_len] = 144u8; // 0x90 nop
+                    cursor.text_len + 1u64
+                },
+                false -> MAX_TEXT_BYTES + 1u64
+            };
+            match next_len > MAX_TEXT_BYTES {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> EncodeCursor {
+                        status: EMIT_OK,
+                        site: 0u64,
+                        text_len: next_len,
+                        encoded_count: cursor.encoded_count +% 1u64
+                    }
+            }
+        },
+        op == |selected_ir|::SEL_OP_MOV_IMM64 -> {
+            transition dst >= 16u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
+                        dst,
+                        inst.immediate_value,
+                        inst.immediate_value == 0u64,
+                        @mutable workspace.instruction_scratch[..]
+                    );
+                    transition !enc.ok || enc.next_len > 64u64 {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            let next_len: u64 = append_text_slice(
+                                @workspace.instruction_scratch[..],
+                                enc.next_len,
+                                cursor.text_len,
+                                @mutable workspace.text_bytes
+                            );
+                            match next_len > MAX_TEXT_BYTES {
+                                true -> EncodeCursor {
+                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false -> EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: next_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_COPY_I64 -> {
+            transition dst >= 16u8 || lhs >= 16u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(lhs, dst, @mutable workspace.instruction_scratch[..]);
+                    transition !enc.ok || enc.next_len > 64u64 {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            let next_len: u64 = append_text_slice(
+                                @workspace.instruction_scratch[..],
+                                enc.next_len,
+                                cursor.text_len,
+                                @mutable workspace.text_bytes
+                            );
+                            match next_len > MAX_TEXT_BYTES {
+                                true -> EncodeCursor {
+                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false -> EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: next_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_MUL_RR || op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR -> {
+            transition dst >= 16u8 || lhs >= 16u8 || rhs >= 16u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let enc: |x86_selected|::AppendResult = match op {
+                        |selected_ir|::SEL_OP_ADD_RR -> |x86_scalar|::encode_lea_reg(lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                        |selected_ir|::SEL_OP_SUB_RR ->
+                            |x86_scalar|::encode_subtract_i64(select_x86_sub_variant(lhs, rhs, dst), lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                        |selected_ir|::SEL_OP_MUL_RR ->
+                            |x86_scalar|::encode_multiply_i64(select_x86_mul_variant(lhs, rhs, dst), lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                        |selected_ir|::SEL_OP_AND_RR ->
+                            |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_AND, lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                        |selected_ir|::SEL_OP_OR_RR ->
+                            |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_OR, lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                        _ -> |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_XOR, lhs, rhs, dst, @mutable workspace.instruction_scratch[..])
+                    };
+                    transition !enc.ok || enc.next_len > 64u64 {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            let next_len: u64 = append_text_slice(
+                                @workspace.instruction_scratch[..],
+                                enc.next_len,
+                                cursor.text_len,
+                                @mutable workspace.text_bytes
+                            );
+                            match next_len > MAX_TEXT_BYTES {
+                                true -> EncodeCursor {
+                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false -> EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: next_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> EncodeCursor {
+                status: EMIT_REFUSAL_UNSUPPORTED_OP,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            }
+    }
+}
+
+machine encode_aarch64_mov_imm64(
+    dst: u8,
+    imm: u64,
+    text_len: u64,
+    text: @mutable [u8; 4096]
+) -> u64
+    requires dst <= 30u8
+{
+    let rd: u32 = dst as u32;
+    let hw0: u32 = (imm & 65535u64) as u32;
+    let hw1: u32 = ((imm >> 16u64) & 65535u64) as u32;
+    let hw2: u32 = ((imm >> 32u64) & 65535u64) as u32;
+    let hw3: u32 = ((imm >> 48u64) & 65535u64) as u32;
+    let w0: u32 = ARM64_OPC_MOVZ_X | (hw0 << 5u32) | rd;
+    let len1: u64 = append_u32_le_text(w0, text_len, text);
+    let len2: u64 = match hw1 != 0u32 && len1 <= MAX_TEXT_BYTES {
+        true -> append_u32_le_text(ARM64_OPC_MOVK_X | (1u32 << 21u32) | (hw1 << 5u32) | rd, len1, text),
+        false -> len1
+    };
+    let len3: u64 = match hw2 != 0u32 && len2 <= MAX_TEXT_BYTES {
+        true -> append_u32_le_text(ARM64_OPC_MOVK_X | (2u32 << 21u32) | (hw2 << 5u32) | rd, len2, text),
+        false -> len2
+    };
+    match hw3 != 0u32 && len3 <= MAX_TEXT_BYTES {
+        true -> append_u32_le_text(ARM64_OPC_MOVK_X | (3u32 << 21u32) | (hw3 << 5u32) | rd, len3, text),
+        false -> len3
+    }
+}
+
+machine encode_aarch64_instruction(
+    inst: |bound_ir|::BoundInstructionEntry,
+    site: u64,
+    cursor: EncodeCursor,
+    workspace: @mutable EmitPipelineWorkspace
+) -> EncodeCursor {
+    let op: u8 = inst.opcode;
+    let dst: u8 = inst.destination_preg;
+    let lhs: u8 = inst.source_left_preg;
+    let rhs: u8 = inst.source_right_preg;
+    match {
+        op == |selected_ir|::SEL_OP_NOP -> {
+            let next_len: u64 = append_u32_le_text(ARM64_OPC_NOP, cursor.text_len, @mutable workspace.text_bytes);
+            match next_len > MAX_TEXT_BYTES {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> EncodeCursor {
+                        status: EMIT_OK,
+                        site: 0u64,
+                        text_len: next_len,
+                        encoded_count: cursor.encoded_count +% 1u64
+                    }
+            }
+        },
+        op == |selected_ir|::SEL_OP_MOV_IMM64 -> {
+            transition dst > 30u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let next_len: u64 = encode_aarch64_mov_imm64(dst, inst.immediate_value, cursor.text_len, @mutable workspace.text_bytes);
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_COPY_I64 -> {
+            transition dst > 30u8 || lhs > 30u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    // ORR Xd, XZR(31), Xm
+                    let word: u32 = ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32);
+                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
+        op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_MUL_RR || op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR -> {
+            transition dst > 30u8 || lhs > 30u8 || rhs > 30u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    let base_opc: u32 = match op {
+                        |selected_ir|::SEL_OP_ADD_RR -> ARM64_OPC_ADD_X,
+                        |selected_ir|::SEL_OP_SUB_RR -> ARM64_OPC_SUB_X,
+                        |selected_ir|::SEL_OP_MUL_RR -> ARM64_OPC_MUL_X,
+                        |selected_ir|::SEL_OP_AND_RR -> ARM64_OPC_AND_X,
+                        |selected_ir|::SEL_OP_OR_RR -> ARM64_OPC_ORR_X,
+                        _ -> ARM64_OPC_EOR_X
+                    };
+                    let word: u32 = base_opc | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
+        _ -> EncodeCursor {
+                status: EMIT_REFUSAL_UNSUPPORTED_OP,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            }
+    }
+}
+
+machine encode_terminator(
+    target_arch: u8,
+    selected_profile: u8,
+    term: |bound_ir|::BoundTerminatorEntry,
+    site: u64,
+    cursor: EncodeCursor,
+    workspace: @mutable EmitPipelineWorkspace
+) -> EncodeCursor {
+    let kind: u8 = term.terminator_kind;
+    transition kind != |selected_ir|::SEL_TERM_RETURN_VALUE && kind != |selected_ir|::SEL_TERM_RETURN_UNIT {
+        true -> EncodeCursor {
+                status: EMIT_REFUSAL_UNSUPPORTED_OP,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        false -> {
+            transition target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                true -> {
+                    let after_move: u64 = match kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.condition_preg != 0u8 {
+                        true ->
+                            match term.condition_preg < 16u8 {
+                                true -> {
+                                    let mv: |x86_selected|::AppendResult = |x86_scalar|::encode_copy_i64(
+                                        term.condition_preg,
+                                        0u8,
+                                        @mutable workspace.instruction_scratch[..]
+                                    );
+                                    match mv.ok && mv.next_len <= 64u64 {
+                                        true ->
+                                            append_text_slice(@workspace.instruction_scratch[..], mv.next_len, cursor.text_len, @mutable workspace.text_bytes),
+                                        false -> MAX_TEXT_BYTES + 1u64
+                                    }
+                                },
+                                false -> MAX_TEXT_BYTES + 1u64
+                            },
+                        false -> cursor.text_len
+                    };
+                    transition after_move > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            // Emit `ret` (0xC3) for Windows/macOS, or Linux x86-64 `exit_group(eax)` syscall sequence.
+                            let final_len: u64 = match selected_profile == |target_profile_mod|::PROFILE_LINUX_X64 {
+                                true -> {
+                                    // mov edi, eax (89 c7); mov eax, 231 (b8 e7 00 00 00); syscall (0f 05); ud2 (0f 0b)
+                                    let seq: [u8; 11] = [
+                                        137u8,
+                                        199u8,
+                                        184u8,
+                                        231u8,
+                                        0u8,
+                                        0u8,
+                                        0u8,
+                                        15u8,
+                                        5u8,
+                                        15u8,
+                                        11u8
+                                    ];
+                                    append_text_slice(@seq[..], 11u64, after_move, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let ret_byte: [u8; 1] = [195u8];
+                                    append_text_slice(@ret_byte[..], 1u64, after_move, @mutable workspace.text_bytes)
+                                }
+                            };
+                            match final_len > MAX_TEXT_BYTES {
+                                true -> EncodeCursor {
+                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false -> EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: final_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let after_move: u64 = match kind == |selected_ir|::SEL_TERM_RETURN_VALUE && term.condition_preg != 0u8 {
+                        true ->
+                            match term.condition_preg <= 30u8 {
+                                true -> {
+                                    let mv_word: u32 = ARM64_OPC_ORR_X | ((term.condition_preg as u32) << 16u32) | (31u32 << 5u32);
+                                    append_u32_le_text(mv_word, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> MAX_TEXT_BYTES + 1u64
+                            },
+                        false -> cursor.text_len
+                    };
+                    transition after_move > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> {
+                            let final_len: u64 = match selected_profile == |target_profile_mod|::PROFILE_LINUX_ARM64 {
+                                true -> {
+                                    let hosted_exit: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_hosted_exit_process_form(
+                                        false,
+                                        0u8,
+                                        @mutable workspace.instruction_scratch[..]
+                                    );
+                                    match hosted_exit.ok && hosted_exit.next_len <= 64u64 {
+                                        true ->
+                                            append_text_slice(
+                                                @workspace.instruction_scratch[..],
+                                                hosted_exit.next_len,
+                                                after_move,
+                                                @mutable workspace.text_bytes
+                                            ),
+                                        false -> MAX_TEXT_BYTES + 1u64
+                                    }
+                                },
+                                false -> append_u32_le_text(ARM64_OPC_RET, after_move, @mutable workspace.text_bytes)
+                            };
+                            match final_len > MAX_TEXT_BYTES {
+                                true -> EncodeCursor {
+                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                        site: site,
+                                        text_len: 0u64,
+                                        encoded_count: cursor.encoded_count
+                                    },
+                                false -> EncodeCursor {
+                                        status: EMIT_OK,
+                                        site: 0u64,
+                                        text_len: final_len,
+                                        encoded_count: cursor.encoded_count +% 1u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_container(
+    selected_profile: u8,
+    native_target: |target_profile_mod|::NativeTarget,
+    encoded_count: u64,
+    text_length: u64,
+    workspace: @mutable EmitPipelineWorkspace,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage
+    requires text_length > 0u64 && text_length <= MAX_TEXT_BYTES
+{
+    let empty_buffer: [u8; 1] = [0u8];
+    let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
+    let text_slice: @[u8] = @workspace.text_bytes[0u64..text_length];
+    transition {
+        native_target.object_format == |target_profile_mod|::FMT_ELF -> {
+            let emitted: |elf_static|::StaticEmitResult = |elf_static|::emit_static_elf_executable(
+                image_output,
+                native_target.architecture,
+                text_slice,
+                empty_slice,
+                0u64,
+                0u64,
+                16u64
+            );
+            transition emitted.status {
+                |elf_static|::ELF_OK ->
+                    EmittedNativeImage {
+                        admitted: true,
+                        status: EMIT_OK,
+                        refusal_site: 0u64,
+                        target_profile: selected_profile,
+                        object_format: native_target.object_format,
+                        architecture: native_target.architecture,
+                        encoded_instruction_count: encoded_count,
+                        text_byte_length: text_length,
+                        text_file_offset: emitted.sections.text_offset,
+                        entry_address: emitted.entry_address,
+                        image_byte_length: emitted.total_bytes
+                    },
+                |elf_static|::ELF_ERR_BUFFER_TOO_SMALL -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                _ -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
+            }
+        },
+        native_target.object_format == |target_profile_mod|::FMT_COFF -> {
+            let standalone_meta: |target_profile_mod|::StandaloneAppMeta = |target_profile_mod|::profile_standalone_app_meta(selected_profile);
+            let pe_isa: u8 = match native_target.architecture == |target_profile_mod|::ARCH_X86_64 {
+                true -> |pe_headers|::PE_ISA_X86_64,
+                false -> |pe_headers|::PE_ISA_AARCH64
+            };
+            let pe_spec: |pe_emit|::PeContainerSpec = |pe_emit|::PeContainerSpec {
+                isa: pe_isa,
+                kind: |pe_emit|::PE_KIND_EXECUTABLE,
+                subsystem: standalone_meta.subsystem,
+                stack_reserve: |pe_emit|::WINDOWS_LOADER_STACK_RESERVE,
+                entry_text_offset: 0u64,
+                bss_size: 0u64,
+                import_directory_rva: 0u32,
+                import_directory_size: 0u32,
+                iat_rva: 0u32,
+                iat_size: 0u32,
+                export_directory_rva: 0u32,
+                export_directory_size: 0u32,
+                exception_directory_rva: 0u32,
+                exception_directory_size: 0u32
+            };
+            let emitted: |pe_emit|::PeEmitResult = |pe_emit|::emit_pe_container(pe_spec, text_slice, empty_slice, empty_slice, empty_slice, image_output);
+            transition emitted.ok {
+                false -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile),
+                true ->
+                    EmittedNativeImage {
+                        admitted: true,
+                        status: EMIT_OK,
+                        refusal_site: 0u64,
+                        target_profile: selected_profile,
+                        object_format: native_target.object_format,
+                        architecture: native_target.architecture,
+                        encoded_instruction_count: encoded_count,
+                        text_byte_length: text_length,
+                        text_file_offset: emitted.plan.text_raw,
+                        entry_address: emitted.entry_rva as u64,
+                        image_byte_length: emitted.bytes_written
+                    }
+            }
+        },
+        native_target.object_format == |target_profile_mod|::FMT_MACHO -> {
+            let macho_arch: u8 = |macho_isa|::macho_isa_from_format(native_target.object_format, native_target.architecture);
+            let libsystem_path: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+            let dylib_list: [|macho_imports|::TextSpan; 1] = [|macho_imports|::TextSpan { start: 0u64, len: 26u64 }];
+            let signature_identifier: [u8; 17] = "omega.stage04.img";
+            let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
+                @mutable workspace.sha_state,
+                @mutable workspace.signature_scratch[..],
+                text_slice,
+                empty_slice,
+                0u64,
+                16u64,
+                0u64,
+                empty_slice,
+                empty_slice,
+                0u64,
+                @libsystem_path[..],
+                @dylib_list[..],
+                empty_slice,
+                empty_slice,
+                0u64,
+                @signature_identifier[..],
+                macho_arch,
+                image_output
+            );
+            transition emitted.status {
+                |macho_emit|::EMIT_OK ->
+                    EmittedNativeImage {
+                        admitted: true,
+                        status: EMIT_OK,
+                        refusal_site: 0u64,
+                        target_profile: selected_profile,
+                        object_format: native_target.object_format,
+                        architecture: native_target.architecture,
+                        encoded_instruction_count: encoded_count,
+                        text_byte_length: text_length,
+                        text_file_offset: emitted.plan.text_offset,
+                        entry_address: emitted.plan.text_offset,
+                        image_byte_length: emitted.bytes_written
+                    },
+                |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
+                _ -> failed_emit(EMIT_REFUSAL_IMAGE_EMISSION, 0u64, selected_profile)
+            }
+        },
+        _ -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile)
+    }
+}
+
+// End-to-end Stage 04 emission pass: `BoundFramedMachineProgram` -> native executable image.
+public machine emit_bound_program_to_image(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    selected_profile: u8,
+    workspace: @mutable EmitPipelineWorkspace,
+    image_output: @mutable [u8]
+) -> EmittedNativeImage {
+    transition !bound.admitted {
+        true -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
+        false -> {
+            let profile_ok: bool = |target_profile_mod|::profile_is_valid(selected_profile) && |target_profile_mod|::profile_has_native_realization(selected_profile);
+            transition !profile_ok {
+                true -> failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
+                false -> {
+                    let native_target: |target_profile_mod|::NativeTarget = |target_profile_mod|::profile_native_target(
+                        selected_profile,
+                        |target_profile_mod|::target_linux_x64()
+                    );
+                    let arch_ok: bool = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                        true -> native_target.architecture == |target_profile_mod|::ARCH_X86_64,
+                        false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
+                    };
+                    transition !arch_ok {
+                        true -> failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
+                        false -> {
+                            transition bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS
+                                    || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+                                true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
+                                false -> {
+                                    let entry_fn: |bound_ir|::BoundFunctionEntry = bound.functions[0u64];
+                                    transition entry_fn.blocks_len == 0u64 || entry_fn.blocks_start >= bound.block_count {
+                                        true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, 0u64, selected_profile),
+                                        false -> {
+                                            let bslot: u64 = entry_fn.blocks_start;
+                                            let entry_blk: |bound_ir|::BoundBlockEntry = bound.blocks[bslot];
+                                            let istart: u64 = entry_blk.instructions_start;
+                                            let ilen: u64 = entry_blk.instructions_len;
+                                            transition istart > |bound_ir|::MAX_BOUND_INSTRUCTIONS || ilen > |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+                                                    || istart > bound.instruction_count || ilen > bound.instruction_count - istart {
+                                                true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, bslot, selected_profile),
+                                                false -> {
+                                                    let init_cursor: EncodeCursor = EncodeCursor {
+                                                        status: EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: 0u64,
+                                                        encoded_count: 0u64
+                                                    };
+                                                    let after_insts: EncodeCursor = encode_block_insts(bound, istart, 0u64, ilen, init_cursor, workspace);
+                                                    transition after_insts.status != EMIT_OK {
+                                                        true -> failed_emit(after_insts.status, after_insts.site, selected_profile),
+                                                        false -> {
+                                                            let after_term: EncodeCursor = encode_terminator(
+                                                                bound.target_arch,
+                                                                selected_profile,
+                                                                bound.terminators[bslot],
+                                                                bslot,
+                                                                after_insts,
+                                                                workspace
+                                                            );
+                                                            transition after_term.status != EMIT_OK || after_term.text_len == 0u64 || after_term.text_len > MAX_TEXT_BYTES {
+                                                                true -> failed_emit(after_term.status, after_term.site, selected_profile),
+                                                                false ->
+                                                                    emit_container(
+                                                                        selected_profile,
+                                                                        native_target,
+                                                                        after_term.encoded_count,
+                                                                        after_term.text_len,
+                                                                        workspace,
+                                                                        image_output
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_block_insts(
+        prog: @|bound_ir|::BoundFramedMachineProgram,
+        istart: u64,
+        ioffset: u64,
+        ilen: u64,
+        cursor: EncodeCursor,
+        ws: @mutable EmitPipelineWorkspace
+    ) -> EncodeCursor
+        requires ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+        terminates by ilen - ioffset
+    {
+        transition ioffset >= ilen || cursor.status != EMIT_OK {
+            true -> cursor,
+            false -> {
+                let islot: u64 = istart + ioffset;
+                let inst: |bound_ir|::BoundInstructionEntry = prog.instructions[islot];
+                let next_cursor: EncodeCursor = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                    true -> encode_x86_64_instruction(inst, islot, cursor, ws),
+                    false -> encode_aarch64_instruction(inst, islot, cursor, ws)
+                };
+                encode_block_insts(prog, istart, ioffset + 1u64, ilen, next_cursor, ws)
+            }
+        }
+    }
+}
