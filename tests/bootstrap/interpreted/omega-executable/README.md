@@ -69,8 +69,8 @@ covers proved unsigned ops, checked Trapping `u32` add/sub/mul and `u64`
 add/sub, and Wrapping `u64` add/sub/mul. See the compiler README for exact
 storage and borrow rules.
 
-The compiled peer also provides `--omega-control`. It pulls the exact identifier
-and digit declarations from the real lexer source and appends
+The compiled peer also provides `--omega-control`. It combines identifier
+and digit [fixtures](../../independent/fixtures/prototype/README.md) with
 [lexer_controls.omg](../../conformance/omega/lexing/lexer_controls.omg) to test ASCII
 boundary values, high `u32` inputs, all bytes across four numeric bases, and
 digit values at both ends of decimal, uppercase, and lowercase ranges.
@@ -79,12 +79,12 @@ compiles that program plus parallel-transfer, comparison, short-circuit, and
 refusal/reset tests, and runs every emitted tape on the Alpha seed. The compiler
 has no special cases for this test.
 
-The peer's `--omega-storage` test extracts the exact SourceId, SourceUnit,
-ModulePath, and clear/append/read declarations from the source package and
+The peer's `--omega-storage` test takes SourceId, SourceUnit, ModulePath
+and their helpers from the same fixtures and
 appends [storage_controls.omg](../../conformance/omega/storage/storage_controls.omg).
 [controls_storage.epsilon](../../conformance/omega/storage/controls_storage.epsilon)
 tests that program along with 11 generic storage programs, 36 rejections, and a
-reset test, then runs all 13 emitted tapes. The real helpers keep their zero and
+reset test, then runs all 13 emitted tapes. The helpers keep their zero and
 full behavior and byte values while stating their guarded bounds explicitly.
 Companion tests check captured index evaluation, pure guarded entry checks,
 reference forwarding, and disjoint mutation. Negative tests cover overlapping
@@ -207,8 +207,8 @@ path from source and saves the packed compiler, input, request, and output
 (historical timings stay tied to their original sources). This test is separate
 from public OCREQ validation.
 
-The peer's `--omega-utf8` test copies `DecodedScalar` and `decode_scalar`
-verbatim from the real lexer along with SourceUnit's append/read declarations.
+The peer's `--omega-utf8` test combines the [decoder fixture](../../independent/fixtures/prototype/characters.omg)
+with SourceUnit's append and read operations.
 [utf8_controls.omg](../../conformance/omega/lexing/utf8_controls.omg) tests 28 valid
 and invalid UTF-8 cases plus an out-of-range index.
 [controls_arithmetic.epsilon](../../conformance/omega/lexing/controls_arithmetic.epsilon)

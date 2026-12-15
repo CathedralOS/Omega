@@ -478,7 +478,7 @@ def omega_utf8_customer(work, timeout, batch=None):
     (work / "utf8-program.omg").write_bytes(program)
     # Fresh evaluator processes bound cumulative immutable allocation without
     # changing compiler inputs or the lifetime of any refusal/reset sequence.
-    # Batch 13 exercises the hex conversion used by the product lexer.
+    # Batch 13 exercises the hex digit conversion fixture.
     digits = (OMEGA_RECORDS / "digits.omg").read_bytes()
     start = digits.index(b"machine hex_digit_value(")
     end = digits.index(b"\n}", start) + 2
