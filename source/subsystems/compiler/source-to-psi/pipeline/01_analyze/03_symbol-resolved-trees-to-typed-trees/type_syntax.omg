@@ -1179,6 +1179,49 @@ machine lends_shared_argument(
     )
 }
 
+// Apply written type arguments at this occurrence only. Other calls
+// continue to read the original generic signature from the declaration.
+machine direct_signature(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    call: |exprs|::TableCallExpression,
+    symbol: u32,
+    slot: u64,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let raw: u32 = get_expr_type(typed, call.callee);
+    let owner: u64 = symbol as u64;
+    let head: u64 = call.callee.arena_index as u64;
+    let args: |rel|::PageHandleSpan = call.machine_arguments;
+    transition {
+        args.count == 0 || owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
+        resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || !resolved.generic_binders[owner - 1].plain_types || |rside|::overloaded(resolved, symbol) ->
+            raw,
+        resolved.type_parameters[owner - 1].count != args.count -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);
+            |tside|::TYPE_NONE
+        },
+        head == 0 || head > typed.expr_types.length || head > resolved.expr_syms.length || resolved.expr_syms[head - 1] != symbol || slot >= typed.call_targets.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let receiver: u32 = |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, symbol, args, typed);
+            let signature: u32 = |field_types|::instantiate(resolved, receiver, raw, @mutable typed.pool);
+            match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
+                true -> {
+                    typed.expr_types[head - 1] = signature;
+                    typed.call_targets[slot] = symbol;
+                },
+                false -> {}
+            };
+            signature
+        }
+    }
+}
+
 machine check_call_arguments(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2640,7 +2683,7 @@ machine finish_expression_type(
                                         map_symbol_kind_to_call_probe_kind(callee_sym_kind)
                                     );
                                     let callee_ty: u32 = match value.callee.arena_index != 0u32 {
-                                        true -> get_expr_type(typed, value.callee),
+                                        true -> direct_signature(tables, resolved, value, callee_sym, slot, span_start, span_end, typed),
                                         false -> {
                                             let signature: u32 = |type_declarations|::get_sym_type(typed, callee_sym);
                                             match value.target_is_static && callee_sym_kind == |rside|::KIND_STATE {
