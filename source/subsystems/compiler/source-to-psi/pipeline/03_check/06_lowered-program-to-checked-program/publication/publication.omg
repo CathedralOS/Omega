@@ -95,9 +95,10 @@ machine classify_judgment_loop(
                 true -> signature_count + 1u64,
                 _ -> signature_count
             };
+            let unknown_kind_defect: bool = row.kind > VERDICT_DEFECT;
             let empty_failure_defect: bool = (row.kind == VERDICT_REJECTED || row.kind == VERDICT_INCOMPLETE || row.kind == VERDICT_UNPROVED_LAWS)
                 && row.emitted_diagnostics == 0u64;
-            let added_defect: bool = duplicate_sig || empty_failure_defect;
+            let added_defect: bool = duplicate_sig || empty_failure_defect || unknown_kind_defect;
             let next_defects: u64 = match added_defect && defect_count < limit {
                 true -> defect_count + 1u64,
                 _ -> defect_count
@@ -184,15 +185,21 @@ public machine classify_compilation_judgment(
     witness_count: u64,
     failing_witnesses: @mutable [u64]
 ) -> JudgmentOutcome {
-    let limit: u64 = match verdict_count <= verdicts.length {
-        true -> verdict_count,
-        _ -> verdicts.length
-    };
-    let witness_end: u64 = match witness_start <= 18446744073709551615u64 - witness_count {
-        true -> witness_start + witness_count,
-        _ -> 18446744073709551615u64
-    };
-    classify_judgment_loop(verdicts, limit, witness_start, witness_end, failing_witnesses, 0u64, false, 0u64, 0u64, false, 0u64, 0u64, false)
+    transition verdict_count <= verdicts.length && witness_start <= verdict_count && witness_count <= verdict_count - witness_start {
+        false ->
+            JudgmentOutcome {
+                accepted: false,
+                additional_count: 0u64,
+                signature_count: 0u64,
+                non_witness_failed: true,
+                failing_witness_count: 0u64,
+                defect_count: 1u64
+            },
+        true -> {
+            let witness_end: u64 = witness_start + witness_count;
+            classify_judgment_loop(verdicts, verdict_count, witness_start, witness_end, failing_witnesses, 0u64, false, 0u64, 0u64, false, 0u64, 0u64, false)
+        }
+    }
 }
 
 public data SpanDiagnostic [copy] {
@@ -682,16 +689,13 @@ public machine publish_mathematical_carriers(
     incoming: @[MathCarrierRow],
     incoming_count: u64
 ) -> MathPublishResult {
-    let in_limit: u64 = match incoming_count <= incoming.length {
-        true -> incoming_count,
-        _ -> incoming.length
-    };
-    let count: u64 = match existing_count <= rows.length {
-        true -> existing_count,
-        _ -> rows.length
-    };
-    transition in_limit == 0u64 {
-        true -> MathPublishResult { ok: true, row_count: count, sorted_needed: false },
-        _ -> publish_carriers_loop(rows, count, incoming, in_limit, 0u64, false)
+    transition incoming_count <= incoming.length && existing_count <= rows.length {
+        false -> MathPublishResult { ok: false, row_count: 0u64, sorted_needed: false },
+        true -> {
+            transition incoming_count == 0u64 {
+                true -> MathPublishResult { ok: true, row_count: existing_count, sorted_needed: false },
+                _ -> publish_carriers_loop(rows, existing_count, incoming, incoming_count, 0u64, false)
+            }
+        }
     }
 }

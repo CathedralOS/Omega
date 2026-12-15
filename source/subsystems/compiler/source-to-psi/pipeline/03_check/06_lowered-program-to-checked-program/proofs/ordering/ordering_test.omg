@@ -177,6 +177,16 @@ public machine test_shifted_chain_and_equality_reversal()
         @mutable cycle_scratch[..]
     );
     assert_true(r3.kind == |po|::SEARCH_UNREACHABLE);
+
+    // Unrecognized relation tag must return absent instead of falling through as <=.
+    let bad_rel: |po|::OrderEdge = |po|::OrderEdge {
+        left: |po|::Endpoint { subject: 1u64, offset: 0i64 },
+        right: |po|::Endpoint { subject: 3u64, offset: 0i64 },
+        relation: 99u64,
+        fact_index: 102u64
+    };
+    let bad_req: |po|::OptI64 = |po|::edge_required(bad_rel);
+    assert_true(!bad_req.present);
 }
 
 // 2. Meet-at-zero bidirectional search through constants and integer carrier bounds.

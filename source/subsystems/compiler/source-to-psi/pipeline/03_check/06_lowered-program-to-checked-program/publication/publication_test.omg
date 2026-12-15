@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -68,6 +67,19 @@ machine test_judgment_witness_retry_and_span_dedup()
     assert_true(clean.accepted);
     assert_true(clean.additional_count == 1u64);
     assert_true(clean.signature_count == 1u64);
+
+    // 3b. Unrecognized verdict kind and out-of-bounds verdict/witness counts fail closed.
+    verdicts[2u64] = |publication|::VerdictRow { kind: 99u8, emitted_diagnostics: 0u64 };
+    let unknown_kind: |publication|::JudgmentOutcome = |publication|::classify_compilation_judgment(@verdicts[..], 3u64, 3u64, 0u64, @mutable failing[..]);
+    assert_true(!unknown_kind.accepted && unknown_kind.non_witness_failed && unknown_kind.defect_count == 1u64);
+    verdicts[2u64] = |publication|::VerdictRow {
+        kind: |publication|::VERDICT_ACCEPTED,
+        emitted_diagnostics: 0u64
+    };
+    let oob_verdicts: |publication|::JudgmentOutcome = |publication|::classify_compilation_judgment(@verdicts[..], 6u64, 0u64, 0u64, @mutable failing[..]);
+    assert_true(!oob_verdicts.accepted && oob_verdicts.non_witness_failed && oob_verdicts.defect_count == 1u64);
+    let oob_witnesses: |publication|::JudgmentOutcome = |publication|::classify_compilation_judgment(@verdicts[..], 3u64, 2u64, 2u64, @mutable failing[..]);
+    assert_true(!oob_witnesses.accepted && oob_witnesses.non_witness_failed && oob_witnesses.defect_count == 1u64);
 
     // 4. First-occurrence span+message dedup retains spanless entries and distinct messages.
     mutable diags: [|publication|::SpanDiagnostic; 5];
@@ -182,4 +194,10 @@ machine test_mathematical_carrier_publication_and_sort_guard()
     incoming[0u64] = |publication|::MathCarrierRow { type_identity: 2u64, carrier_key: 99u64 };
     let r3: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], r2.row_count, @incoming[..], 1u64);
     assert_true(!r3.ok);
+
+    // 4. Out-of-bounds incoming_count or existing_count fails closed instead of clamping.
+    let r_oob_in: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], r2.row_count, @incoming[..], 4u64);
+    assert_true(!r_oob_in.ok);
+    let r_oob_rows: |publication|::MathPublishResult = |publication|::publish_mathematical_carriers(@mutable rows[..], 7u64, @incoming[..], 1u64);
+    assert_true(!r_oob_rows.ok);
 }
