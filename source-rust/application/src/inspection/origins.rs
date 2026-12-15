@@ -35,33 +35,29 @@ pub fn inspect_source_with_origins(
         RootBuildInputs::default(),
     )
     .map_err(InspectTerminalError::Diagnostics)?;
-    let product = products
-        .select(profile)
+    let (product, opening) = products
+        .into_single()
         .map_err(InspectTerminalError::Diagnostics)?;
     if timed {
-        print_phases("Open", products.open_timings());
+        print_phases("Open", &opening);
         print_phases("Build", product.timings());
         print_phases("Dependency Builds", product.dependency_timings());
         print_phases("Dependency Handoff", product.handoff_timings());
     }
     product
-        .product_stage(&[profile])
-        .and_then(|stage| {
+        .with_final_source(profile, |source| {
             product_ready();
             if !timed {
-                return compiler::inspect_with_origins(stage.source());
+                return compiler::inspect_with_origins(source);
             }
             let mut timings = CompileTimings::enabled();
-            let result = compiler::inspect_with_origins_and_timings(stage.source(), &mut timings);
+            let result = compiler::inspect_with_origins_and_timings(source, &mut timings);
             // Keep completed phases even if the product was refused.
             print_phases("Product", &timings);
             result
         })
         .map(SourceInspection)
-        .map_err(|mut rows| {
-            product.attribute_diagnostics(&mut rows);
-            InspectTerminalError::Diagnostics(rows)
-        })
+        .map_err(InspectTerminalError::Diagnostics)
 }
 
 fn location(site: compiler::InspectionLocation<'_>) -> Option<Location> {

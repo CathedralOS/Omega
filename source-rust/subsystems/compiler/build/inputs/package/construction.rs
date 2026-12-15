@@ -516,27 +516,34 @@ fn compatible_nested_capture(
     // A scoped parent can omit the child's directory entirely. Its inventory then
     // owns no part of the child's capture. A file or symlink on the way to the
     // mount still conflicts, even if the full child path is absent.
-    let mut has_child_directory = false;
-    for (ancestor, node) in parent
-        .entries()
-        .filter(|(path, _)| relative.starts_with(path))
+    // Every captured child has explicit parent directories. Probe each
+    // ancestor by component so a missing directory cannot hide a symlink.
+    let mut mounted = false;
+    for ancestor in relative
+        .ancestors()
+        .filter(|path| !path.as_os_str().is_empty())
     {
-        if !matches!(
-            node,
-            build_consent::source_acquisition::capture::CapturedSourceNode::Directory
-        ) {
-            return false;
+        if let Some((path, node)) = parent.entries_under(ancestor).next()
+            && path == ancestor
+        {
+            if !matches!(
+                node,
+                build_consent::source_acquisition::capture::CapturedSourceNode::Directory
+            ) {
+                return false;
+            }
+            mounted = ancestor == relative;
+            break;
         }
-        has_child_directory |= ancestor == relative;
     }
-    if !has_child_directory {
+    if !mounted {
         return true;
     }
     // The child's own capture leaves out its root control file and build
     // output; the parent still holds them as ordinary entries under the
     // mount, which belong to the parent and not to the child.
     let mut child_entries = child.entries();
-    for (path, node) in parent.entries().filter_map(|(path, node)| {
+    for (path, node) in parent.entries_under(relative).filter_map(|(path, node)| {
         let member = path.strip_prefix(relative).ok()?;
         let first = member.components().next()?;
         (!build_consent::source_acquisition::capture::local_package_root_excludes(
@@ -623,6 +630,13 @@ mod tests {
             ("members/other.omg", file.clone())
         ]));
         assert!(!permits(&[("members", link)]));
+        assert!(permits(&[
+            ("members", directory.clone()),
+            ("members/dep", directory.clone()),
+            ("members/dep/api.omg", file.clone()),
+            ("members/departure", file.clone()),
+            ("members/dep-old", file.clone()),
+        ]));
         assert!(!permits(&[
             ("members", directory.clone()),
             ("members/dep", file.clone())

@@ -26,6 +26,31 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use toolchain::{append_build_prelude, seed_core_vocabulary, sources_mention_floats};
 
+/// The bundled core belongs to one project walk. Keep only the independently
+/// captured library here. A package supplied by the caller can never seed it.
+#[derive(Default)]
+pub struct ProjectCore {
+    capture: Option<crate::CapturedLocalSource>,
+    pub(crate) snapshot_identity: CoreSnapshotIdentity,
+}
+
+pub(crate) type CoreSnapshotIdentity = Arc<std::sync::OnceLock<Result<[u8; 32], String>>>;
+
+impl ProjectCore {
+    pub(crate) fn capture(
+        &mut self,
+        root: &std::path::Path,
+    ) -> Result<&crate::CapturedLocalSource, Vec<Diagnostic>> {
+        if self.capture.is_none() {
+            self.capture = Some(crate::capture_anonymous_compilation_source(root)?);
+        }
+        Ok(self
+            .capture
+            .as_ref()
+            .expect("a successful core capture is retained"))
+    }
+}
+
 /// The root capture, selected Build libraries and source map used to check this Build.
 #[derive(Clone)]
 pub struct BuildStageAcquisition {

@@ -203,6 +203,7 @@ fn materialize_bundled_live_build(
         settled: Vec::new(),
         target_profiles: vec![context.profile],
         toolchain_identity_slot: None,
+        project_core: Default::default(),
         active_bundled_children: Vec::new(),
     };
     let purpose = restored.inputs().compilation_purpose();
@@ -279,6 +280,7 @@ pub fn resolve_build_sources(
         settled: Vec::new(),
         target_profiles: vec![profile],
         toolchain_identity_slot: None,
+        project_core: Default::default(),
         active_bundled_children: Vec::new(),
     };
     let result = host.resolve(&acquired.entry_path(), acquired, inputs.snapshot);
@@ -468,6 +470,7 @@ struct SourceHost<'session, 'policy> {
     active: Vec<AcquiredBuildSource>,
     settled: Vec<SettledSource>,
     target_profiles: Vec<TargetProfile>,
+    project_core: package_compilation::source_assembly::ProjectCore,
     toolchain_identity_slot: Option<(String, std::path::PathBuf)>,
     active_bundled_children: Vec<Vec<bundled_store::StoredBundledChild>>,
 }
@@ -754,6 +757,27 @@ impl ProjectProducts {
         };
         *owed = OwedRechecks::Settled(settled.as_ref().map(|_| ()).map_err(Clone::clone));
         settled
+    }
+
+    /// Consume a single-target opening so its syntax can move into the last
+    /// compilation. A shared multi-target opening must keep borrowing instead.
+    pub fn into_single(
+        mut self,
+    ) -> Result<(project_build::PlannedProduct, CompileTimings), Vec<Diagnostic>> {
+        let invalid = || {
+            vec![
+                Diagnostic::error("expected a single owned project deployment").with_refusal_kind(
+                    diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                ),
+            ]
+        };
+        if self.0.len() != 1 {
+            return Err(invalid());
+        }
+        let (target, result) = self.0.pop().ok_or_else(invalid)?;
+        self.settle_rechecks(target)?;
+        let product = Rc::try_unwrap(result?).map_err(|_| invalid())?;
+        Ok((product, self.2))
     }
 
     pub fn select(
@@ -1064,6 +1088,7 @@ fn open_products_with(
             settled: Vec::new(),
             target_profiles: canonical_targets,
             toolchain_identity_slot: None,
+            project_core: Default::default(),
             active_bundled_children: Vec::new(),
         };
         let entry = if matches!(purpose, OpenPurpose::Check(..))

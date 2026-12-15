@@ -126,7 +126,7 @@ impl SourceHost<'_, '_> {
             ) {
                 preparation.frontends = Default::default();
             }
-            let stage = project_build::prepare(
+            let stage = project_build::prepare_in_project(
                 PlanningRequest {
                     root: &path,
                     sources,
@@ -134,6 +134,7 @@ impl SourceHost<'_, '_> {
                     artifact_only: false,
                 },
                 preparation,
+                &mut self.project_core,
                 planning_timings(self.timings),
             )?;
             let mut requests = Default::default();

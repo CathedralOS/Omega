@@ -458,12 +458,33 @@ impl ImmutableSourceParseCheckpoint {
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Self, Vec<Diagnostic>> {
+        Self::prepare_in_project(
+            entry,
+            package_inputs,
+            source_capture,
+            &mut super::ProjectCore::default(),
+            timings,
+            catalogue,
+        )
+    }
+
+    /// All members use a single immutable core capture. Each member still
+    /// validates its own root and mounts the core in its captured filesystem.
+    pub fn prepare_in_project(
+        entry: CapturedBuildEntry<'_>,
+        package_inputs: Option<&PackageCompilationInputs>,
+        source_capture: Option<&crate::CapturedLocalSource>,
+        project_core: &mut super::ProjectCore,
+        timings: &mut CompileTimings,
+        catalogue: &mut source_compiler::CompilationSources,
+    ) -> Result<Self, Vec<Diagnostic>> {
         entry.check_capture(package_inputs, source_capture)?;
         let root_path = entry.path();
         let mut source_storage = SourceStorage::prepare(
             root_path,
             package_inputs,
             source_capture,
+            project_core,
             &mut catalogue.admission,
         )?;
         if let CapturedBuildEntry::Successor { source_owner, .. } = entry {

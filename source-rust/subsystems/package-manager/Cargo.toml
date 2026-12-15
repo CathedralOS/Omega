@@ -19,6 +19,7 @@ declaration-scope = { path = "../compiler/foundation/declaration-scope" }
 record-storage = { path = "../../foundation/record-storage" }
 source-text = { path = "../../foundation/source-text" }
 wire = { path = "../../foundation/wire" }
+worker-budget = { path = "../compiler/foundation/worker-budget" }
 terminal-work = { path = "../compiler/psi/semantics/work" }
 artifacts = { path = "../compiler/foundation/measurements" }
 compiler-identity = { path = "../compiler/foundation/compiler-identity" }
@@ -45,9 +46,6 @@ path = "tests/project_preparation.rs"
 [[test]]
 name = "diamond_builds"
 path = "tests/diamond_builds.rs"
-
-[dev-dependencies]
-worker-budget = { path = "../compiler/foundation/worker-budget" }
 
 [[example]]
 name = "bootstrap-hosted-build"

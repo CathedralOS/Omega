@@ -62,7 +62,7 @@ fn a_diamond_executes_four_builds_afresh_and_keeps_each_targets_handoffs() {
             4,
             "the two parents share the same common Build"
         );
-        targets.map(|target| {
+        let result = targets.map(|target| {
             let inputs = products.select(target).unwrap().package_inputs().unwrap();
             let mut packages = Vec::new();
             for row in inputs.dependency_build_handoffs() {
@@ -82,10 +82,13 @@ fn a_diamond_executes_four_builds_afresh_and_keeps_each_targets_handoffs() {
                 ["common", "left", "right"]
             );
             packages
-        })
+        });
+        assert!(products.into_single().is_err());
+        result
     };
     let first = compile();
-    let second = compile();
+    let budget = worker_budget::ExecutionBudget::with_workers(4).unwrap();
+    let second = budget.run(compile);
     assert_eq!(
         first, second,
         "fresh executions of the same graph produce identical handoffs"

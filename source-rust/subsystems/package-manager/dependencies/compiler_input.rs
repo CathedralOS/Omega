@@ -95,17 +95,14 @@ impl<'closure> PackageCompilationScope<'closure> {
                     *root_binding = Some(captured.clone());
                     captured
                 }
-            } else if let Some(tree) = custody.captured_source() {
-                binding
-                    .with_captured_source(std::sync::Arc::clone(tree))
-                    .and_then(|binding| binding.with_build_entries(custody.build_entries.clone()))
-                    .map_err(|reason| {
-                        vec![PackageCompilationInputError::InvalidSourceRoot {
-                            identity: custody.key().identity(),
-                            path: custody.snapshot_root().to_path_buf(),
-                            reason,
-                        }]
-                    })?
+            } else if custody.captured_source().is_some() {
+                custody.bind_captured_source(binding).map_err(|reason| {
+                    vec![PackageCompilationInputError::InvalidSourceRoot {
+                        identity: custody.key().identity(),
+                        path: custody.snapshot_root().to_path_buf(),
+                        reason,
+                    }]
+                })?
             } else {
                 binding
             };
@@ -224,11 +221,8 @@ fn binding_with_canonical_source_metadata(
         path: custody.snapshot_root().to_path_buf(),
         reason: format!("invalid canonical build-source metadata: {reason}"),
     };
-    if let Some(tree) = custody.captured_source() {
-        return binding
-            .with_captured_source(std::sync::Arc::clone(tree))
-            .and_then(|binding| binding.with_build_entries(custody.build_entries.clone()))
-            .map_err(invalid);
+    if custody.captured_source().is_some() {
+        return custody.bind_captured_source(binding).map_err(invalid);
     }
     binding.with_canonical_source_metadata().map_err(invalid)
 }

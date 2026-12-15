@@ -10,6 +10,41 @@ use std::path::Path;
 use std::sync::Arc;
 
 #[test]
+fn project_members_share_only_the_invocation_core_capture() {
+    let root = fixture_repository::root()
+        .join("tests/fixtures/calls/run/scalar_contract_route_exit/build.omg")
+        .canonicalize()
+        .unwrap();
+    let prepare = |project: &mut super::ProjectCore| {
+        let mut checkpoint = ImmutableSourceParseCheckpoint::prepare_in_project(
+            super::CapturedBuildEntry::Initial(&root),
+            None,
+            None,
+            project,
+            &mut CompileTimings::default(),
+            &mut source_compiler::CompilationSources::default(),
+        )
+        .unwrap();
+        let capture = Arc::make_mut(&mut checkpoint.source_storage)
+            .retain_anonymous_owner(&[])
+            .unwrap()
+            .unwrap();
+        let tree = checkpoint.source_storage.core_capture().unwrap().tree();
+        let identity = crate::source::anonymous_owner::core_snapshot_identity(tree).unwrap();
+        assert_eq!(capture.semantic_dependencies.first(), Some(&identity));
+        assert_eq!(project.snapshot_identity.get(), Some(&Ok(identity)));
+        Arc::clone(tree)
+    };
+    let mut project = super::ProjectCore::default();
+    let first = prepare(&mut project);
+    let second = prepare(&mut project);
+    assert!(Arc::ptr_eq(&first, &second));
+    let independent = prepare(&mut super::ProjectCore::default());
+    assert!(!Arc::ptr_eq(&first, &independent));
+    assert_eq!(first, independent);
+}
+
+#[test]
 fn collection_catalog_keeps_its_build_product_and_query_source_cohorts() {
     let root = fixture_repository::root()
         .join("tests/fixtures/calls/run/scalar_contract_route_exit/main.omg")

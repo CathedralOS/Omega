@@ -241,6 +241,90 @@ public TestImage satisfies |image|::ProgramImage {
     );
 }
 
+#[test]
+fn discarded_dependency_products_still_validate_every_test_group() {
+    configure();
+    let scratch = TemporaryDirectory::create("dependency-groups", false).unwrap();
+    let client = scratch.path().join("client");
+    write_package(
+        &client,
+        r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "client" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "library" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "sibling" }));
+}"#,
+        "public machine value() -> i32 { 7 }",
+    );
+    let registration = "_ = builder.tests.group::<|app|::Tests::run>();";
+    write_package(
+        &client.join("sibling"),
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "sibling" };
+    _ = builder.tests.group::<|app|::Tests::run>();
+}"#,
+        "public trait Tests { machine run(); }",
+    );
+    let target = TargetProfile::host_if_supported().unwrap();
+    for duplicate in [false, true] {
+        let second = if duplicate { registration } else { "" };
+        write_package(
+            &client.join("library"),
+            &format!(
+                r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Package {{ name: "library" }};
+    {registration}
+    {second}
+}}"#
+            ),
+            "public trait Tests { machine run(); }",
+        );
+        let open = |workers| {
+            let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+            budget.run(|| {
+                let diagnostics = |errors: Vec<diagnostics::Diagnostic>| {
+                    errors
+                        .into_iter()
+                        .map(|error| (error.message, error.refusal_kind, error.source_span))
+                        .collect::<Vec<_>>()
+                };
+                let products = open_products(
+                    ProjectInput::File(&client.join("build.omg")),
+                    &[target],
+                    false,
+                    false,
+                    &scratch.path().join("out"),
+                    Default::default(),
+                )
+                .map_err(diagnostics)?;
+                let planned = products.select(target).map_err(diagnostics)?;
+                Ok::<_, Vec<_>>(
+                    planned
+                        .package_inputs()
+                        .unwrap()
+                        .dependency_build_handoffs()
+                        .map(|handoff| (handoff.package(), handoff.source_consumption_commitment()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+        let sequential = open(1);
+        assert_eq!(open(2), sequential);
+        if duplicate {
+            let errors = sequential.unwrap_err();
+            assert!(
+                errors.iter().any(|(message, _, _)| message
+                    .contains("test group registration repeats the same requirement")),
+                "{errors:#?}"
+            );
+        } else {
+            assert_eq!(sequential.unwrap().len(), 2);
+        }
+    }
+}
+
 fn open_recheck_case(
     entry: &Path,
     target: TargetProfile,

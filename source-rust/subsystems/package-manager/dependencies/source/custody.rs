@@ -14,8 +14,9 @@ use crate::resolution::source::{
 };
 use build_consent::source_acquisition::ImmutableSourceResolution;
 use build_consent::source_acquisition::LocalSourceLimits;
+use package_compilation::PackageSourceBinding;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone)]
 pub(crate) struct PackageSourceCustody {
@@ -25,6 +26,9 @@ pub(crate) struct PackageSourceCustody {
     materialization: PackageSourceMaterialization,
     pub(crate) snapshot_root: PathBuf,
     captured_source: Option<Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>,
+    // Derived from the immutable capture. Clones used to re-root the same
+    // resolved graph share the canonical metadata, never a live path lookup.
+    captured_binding: Arc<OnceLock<PackageSourceBinding>>,
     preparing_source: Option<package_compilation::CapturedLocalSource>,
     pub(crate) build_entries: package_compilation::PackageBuildEntries,
     navigation: PackageSourceNavigation,
@@ -74,6 +78,7 @@ impl PackageSourceCustody {
             materialization,
             snapshot_root,
             captured_source: None,
+            captured_binding: Arc::default(),
             preparing_source: None,
             build_entries: Default::default(),
             navigation,
@@ -87,8 +92,30 @@ impl PackageSourceCustody {
         mut self,
         tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
     ) -> Self {
+        self.captured_binding = Arc::default();
         self.captured_source = Some(tree);
         self
+    }
+
+    pub(crate) fn bind_captured_source(
+        &self,
+        binding: PackageSourceBinding,
+    ) -> Result<PackageSourceBinding, String> {
+        let tree = self
+            .captured_source()
+            .ok_or("the package has no captured source")?;
+        if let Some(previous) = self.captured_binding.get()
+            && previous.can_reuse_for(&binding, &self.build_entries, Some(tree))
+        {
+            return Ok(previous.clone());
+        }
+        let prepared = binding
+            .with_captured_source(Arc::clone(tree))?
+            .with_build_entries(self.build_entries.clone())?;
+        // A different request may own the slot. Always return the binding
+        // validated for this request, including when another thread won.
+        let _ = self.captured_binding.set(prepared.clone());
+        Ok(prepared)
     }
 
     pub(super) fn with_preparing_source(

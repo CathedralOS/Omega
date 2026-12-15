@@ -174,5 +174,5 @@ pub(crate) mod tables {
 pub use lowerer::lower_symbol_resolved_trees;
 pub use lowerer::lower_symbol_resolved_trees_owned;
 pub use lowerer::seeded_continuation::{
-    SeededTypingBase, lower_symbol_resolved_trees_to_seeded_base,
+    ProjectedTypingBase, SeededTypingBase, lower_symbol_resolved_trees_to_seeded_base,
 };

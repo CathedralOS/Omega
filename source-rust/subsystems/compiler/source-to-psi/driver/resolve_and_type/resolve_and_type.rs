@@ -214,6 +214,7 @@ impl ResolveAndTypeRequest {
         let has_toolchain = core_store::has_toolchain_sources(&self.sources);
         let should_store_core = retain_frontend && !is_declaration_handoff && has_toolchain;
         let can_use_core_store = (retain_frontend || is_declaration_handoff) && has_toolchain;
+        let lookup = (can_use_core_store && timings.is_enabled()).then(std::time::Instant::now);
         let core_key_and_digest = can_use_core_store
             .then(|| {
                 let selection_digest = core_store::source_selection_digest(
@@ -276,6 +277,18 @@ impl ResolveAndTypeRequest {
                 }
             }
         }
+        // Only time the unsuccessful lookup that led to new frontend work.
+        // A finalized hit returns above without publishing any frontend phase.
+        if let Some(started) = lookup {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "prechecked core / missed lookup",
+                    "SourceMap",
+                    "CoreMiss",
+                ),
+                started.elapsed().as_micros(),
+            );
+        }
         let mut used_base = false;
         let activation = activation::select_retained_source(&self, &context, timings)?;
         let mut retained_requests = Ok(());
@@ -320,7 +333,8 @@ impl ResolveAndTypeRequest {
                 &self.sources,
                 &self.core_scope,
                 &context,
-                (should_store_core, will_retain),
+                (can_use_core_store, will_retain || is_declaration_handoff),
+                &body_demand,
                 &mut used_base,
                 timings,
             )?
@@ -501,7 +515,10 @@ impl ResolveAndTypeRequest {
             context,
             demand_completed,
         });
-        if !used_base && let Some((key, sources_digest)) = core_key_and_digest {
+        let started = timings.is_enabled().then(std::time::Instant::now);
+        if (!used_base || is_declaration_handoff)
+            && let Some((key, sources_digest)) = core_key_and_digest
+        {
             if is_declaration_handoff {
                 core_store::store_finalized_core_with_key(
                     key,
@@ -519,6 +536,16 @@ impl ResolveAndTypeRequest {
                     retain_full_core,
                 );
             }
+        }
+        if let Some(started) = started {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "prechecked core / store",
+                    "TypedTrees",
+                    "PrecheckedCore",
+                ),
+                started.elapsed().as_micros(),
+            );
         }
         if !will_retain && (has_no_pending || is_declaration_handoff) {
             let (typed, pending_pre_checks) = match Arc::try_unwrap(input) {
@@ -1220,7 +1247,8 @@ fn try_prepare_via_prechecked_base(
     sources: &Arc<crate::source_inputs::SourceMap>,
     core_scope: &PrecheckedCoreScope,
     context: &SourceContext,
-    (should_store_core, will_retain): (bool, bool),
+    (can_use_core_store, will_retain): (bool, bool),
+    body_demand: &BodyDemandRequest,
     used_base: &mut bool,
     timings: &mut CompileTimings,
 ) -> Result<
@@ -1231,9 +1259,25 @@ fn try_prepare_via_prechecked_base(
     )>,
     Vec<Diagnostic>,
 > {
-    if !should_store_core {
+    if !can_use_core_store {
         return Ok(None);
     }
+    // A declaration handoff completes precisely the authoring files. Its
+    // reusable toolchain prefix may contain no such file. Keep those bodies
+    // deferred, just as EntryFileResolution does for a fresh forest.
+    let declarations_only = match body_demand {
+        BodyDemandRequest::DeclarationEntryFiles(entries) => {
+            if entries.iter().any(|id| {
+                sources
+                    .get(*id)
+                    .is_none_or(|file| file.origin.is_toolchain())
+            }) {
+                return Ok(None);
+            }
+            true
+        }
+        _ => false,
+    };
     let mut root_packages = Vec::new();
     for &root_id in root_sources {
         if let Some(pkg) = sources.get(root_id).and_then(|file| file.package_identity)
@@ -1244,9 +1288,10 @@ fn try_prepare_via_prechecked_base(
     }
     let is_base_file = |file: &source_admission::SourceFile| -> bool {
         file.origin.is_toolchain()
-            || file
-                .package_identity
-                .is_some_and(|pkg| !root_packages.contains(&pkg))
+            || (!declarations_only
+                && file
+                    .package_identity
+                    .is_some_and(|pkg| !root_packages.contains(&pkg)))
     };
     let mut has_base = false;
     let mut has_user = false;
@@ -1263,6 +1308,7 @@ fn try_prepare_via_prechecked_base(
     if !has_base || !has_user {
         return Ok(None);
     }
+    let started = timings.is_enabled().then(std::time::Instant::now);
     let mut activation_sources = sources.as_ref().clone();
     activation_sources.retain_selected_sources(is_base_file);
     let activation_sources = Arc::new(activation_sources);
@@ -1282,6 +1328,14 @@ fn try_prepare_via_prechecked_base(
     else {
         return Ok(None);
     };
+    let base_selection_digest = if declarations_only {
+        super::core_store::hash_domain(
+            b"omega-handoff-toolchain-declarations-v1",
+            &[&base_selection_digest],
+        )
+    } else {
+        base_selection_digest
+    };
     let base_bindings: Vec<_> = context
         .bindings
         .iter()
@@ -1300,8 +1354,22 @@ fn try_prepare_via_prechecked_base(
         return Ok(None);
     };
 
+    if let Some(started) = started {
+        timings.add_completed(
+            artifacts::compile_timings::StageMeta::new(
+                "prechecked base / key",
+                "SourceMap",
+                "BaseKey",
+            ),
+            started.elapsed().as_micros(),
+        );
+    }
+    // Compare the exact base projection on both paths. The active catalogue can
+    // have a longer unselected tail. Rebind to it before extending the base.
+    let started = timings.is_enabled().then(std::time::Instant::now);
+    let base_sources_arc = Arc::new(base_sources);
     if let Some(loaded) =
-        core_store::load_prechecked_base_by_key(base_key, &activation_sources, will_retain)
+        core_store::load_prechecked_base_by_key(base_key, &base_sources_arc, will_retain)
     {
         let mut pre_checks = loaded.pending_pre_checks;
         let rejoined = pre_checks.iter_mut().all(|pending| {
@@ -1312,7 +1380,7 @@ fn try_prepare_via_prechecked_base(
         if rejoined {
             syntax.drop_deferred_matching(|id| activation_sources.source_is_selected(id));
             syntax.materialize_deferred(sources, source_items, timings)?;
-            let typing = loaded.typing.activate_sources(
+            let typing = loaded.typing.activate(
                 Arc::clone(&activation_sources),
                 Arc::clone(sources),
                 context.bindings.clone(),
@@ -1325,6 +1393,16 @@ fn try_prepare_via_prechecked_base(
                 source_items,
                 &activation_sources,
             );
+            if let Some(started) = started {
+                timings.add_completed(
+                    artifacts::compile_timings::StageMeta::new(
+                        "prechecked base / restore",
+                        "BaseKey",
+                        "SeededTypingBase",
+                    ),
+                    started.elapsed().as_micros(),
+                );
+            }
             *used_base = true;
             return Ok(Some((typing, pre_checks, remaining_syntax)));
         }
@@ -1336,8 +1414,12 @@ fn try_prepare_via_prechecked_base(
     let mut base_syntax = syntax.trees.as_ref().clone();
     activation::remove_syntax_for_sources(&mut base_syntax, source_items, &remaining_sources);
 
-    let base_sources_arc = Arc::new(base_sources);
     let base_pre_check = PreCheckEvaluation::new(context.declaration_scope.clone());
+    let base_demand = if declarations_only {
+        BodyDemandRequest::DeclarationEntryFiles(Vec::new())
+    } else {
+        BodyDemandRequest::Default
+    };
     let Ok(base_frontier) = resolve_eager_bodies(
         resolution::ResolutionRequest {
             syntax: base_syntax,
@@ -1346,7 +1428,7 @@ fn try_prepare_via_prechecked_base(
             retained_base: None,
         },
         resolution::DeferredBodyScope::All,
-        &BodyDemandRequest::Default,
+        &base_demand,
         timings,
     ) else {
         return Ok(None);
@@ -1356,13 +1438,18 @@ fn try_prepare_via_prechecked_base(
     else {
         return Ok(None);
     };
-    let Ok((mut base_typing, _)) = complete_pending_bodies(
-        base_typing,
-        base_frontier,
-        resolution::DeferredBodyScope::All,
-        timings,
-    ) else {
-        return Ok(None);
+    let mut base_typing = if declarations_only {
+        base_typing
+    } else {
+        let Ok((completed, _)) = complete_pending_bodies(
+            base_typing,
+            base_frontier,
+            resolution::DeferredBodyScope::All,
+            timings,
+        ) else {
+            return Ok(None);
+        };
+        completed
     };
     if PreCheckEvaluation::defer_declared_requests(base_typing.typed_mut()).is_err() {
         return Ok(None);
@@ -1373,9 +1460,9 @@ fn try_prepare_via_prechecked_base(
         &base_sources_arc,
         &base_typing,
         &pre_checks,
-        will_retain,
     );
 
+    let original_checks = pre_checks.clone();
     if pre_checks.iter_mut().any(|pending| {
         pending
             .rejoin_source_authority(&activation_sources, context.declaration_scope.clone())
@@ -1383,8 +1470,9 @@ fn try_prepare_via_prechecked_base(
     }) {
         return Ok(None);
     }
-    base_typing.replace_sources(Arc::clone(&activation_sources));
-    let typing = base_typing.activate_sources(
+    let projected = base_typing.into_prechecked_projection()?;
+    core_store::retain_prechecked_projection(base_key, &projected, &original_checks, will_retain);
+    let typing = projected.activate(
         Arc::clone(&activation_sources),
         Arc::clone(sources),
         context.bindings.clone(),

@@ -16,7 +16,7 @@ use source_provenance::DependencyScope;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use symbol_resolved_trees_to_typed_trees::SeededTypingBase;
+use symbol_resolved_trees_to_typed_trees::{ProjectedTypingBase, SeededTypingBase};
 use syntax_trees_to_symbol_resolved_trees as resolution;
 
 const CORE_MAGIC: &[u8; 8] = b"OMGCOR07";
@@ -36,8 +36,8 @@ const BASE_PAYLOAD_DOMAIN: &[u8] = b"omega-prechecked-core-base-payload-v2";
 const MAXIMUM_CORE_ENTRY_BYTES: usize = 128 * 1024 * 1024;
 const MAX_IN_PROCESS_CORES: usize = 8;
 
-pub(super) struct PrecheckedBaseEntry {
-    pub(super) typing: SeededTypingBase,
+pub(super) struct PrecheckedBaseEntry<T = ProjectedTypingBase> {
+    pub(super) typing: T,
     pub(super) pending_pre_checks: Vec<PreCheckEvaluation>,
 }
 
@@ -675,17 +675,10 @@ pub(super) fn load_prechecked_base_by_key(
 ) -> Option<PrecheckedBaseEntry> {
     if let Ok(guard) = retained_bases().lock()
         && let Some((_, entry)) = guard.iter().find(|(entry_key, _)| *entry_key == key)
-        && entry
-            .typing
-            .typed()
-            .symbols
-            .source_map()
-            .is_some_and(|stored| stored.equivalent_selected_for_base_reuse(activation_sources))
+        && entry.typing.matches(activation_sources)
     {
-        let mut typing = entry.typing.clone();
-        typing.replace_sources(Arc::clone(activation_sources));
         return Some(PrecheckedBaseEntry {
-            typing,
+            typing: entry.typing.clone(),
             pending_pre_checks: entry.pending_pre_checks.clone(),
         });
     }
@@ -693,7 +686,11 @@ pub(super) fn load_prechecked_base_by_key(
     wait_for_pending_write("base", key);
     let key_hex = core_store::format_hex_digest(&key);
     let bytes = backend.read_entry("base", &key_hex, MAXIMUM_CORE_ENTRY_BYTES)?;
-    let restored = decode_base_entry(&bytes, &key, activation_sources)?;
+    let decoded = decode_base_entry(&bytes, &key, activation_sources)?;
+    let restored = PrecheckedBaseEntry {
+        typing: decoded.typing.into_prechecked_projection().ok()?,
+        pending_pre_checks: decoded.pending_pre_checks,
+    };
     if retain_in_process {
         insert_in_process_table(
             retained_bases(),
@@ -707,10 +704,9 @@ pub(super) fn load_prechecked_base_by_key(
     Some(restored)
 }
 
-pub(super) fn store_prechecked_base_with_key(
+pub(super) fn retain_prechecked_projection(
     key: [u8; 32],
-    base_sources: &SourceMap,
-    typing: &SeededTypingBase,
+    typing: &ProjectedTypingBase,
     pending_pre_checks: &[PreCheckEvaluation],
     retain_in_process: bool,
 ) {
@@ -724,6 +720,14 @@ pub(super) fn store_prechecked_base_with_key(
             }),
         );
     }
+}
+
+pub(super) fn store_prechecked_base_with_key(
+    key: [u8; 32],
+    base_sources: &SourceMap,
+    typing: &SeededTypingBase,
+    pending_pre_checks: &[PreCheckEvaluation],
+) {
     let Some(backend) = core_store::backend() else {
         return;
     };
@@ -999,7 +1003,7 @@ fn decode_base_entry(
     bytes: &[u8],
     expected_key: &[u8; 32],
     activation_sources: &Arc<SourceMap>,
-) -> Option<PrecheckedBaseEntry> {
+) -> Option<PrecheckedBaseEntry<SeededTypingBase>> {
     use record_storage::Record;
     let header_len = BASE_MAGIC.len() + 32;
     if bytes.len() < header_len || &bytes[..BASE_MAGIC.len()] != BASE_MAGIC {
@@ -1007,7 +1011,7 @@ fn decode_base_entry(
     }
     let stored_digest = &bytes[BASE_MAGIC.len()..header_len];
     let payload = &bytes[header_len..];
-    let decode_payload = || -> Option<PrecheckedBaseEntry> {
+    let decode_payload = || -> Option<PrecheckedBaseEntry<SeededTypingBase>> {
         let mut reader =
             record_storage::RecordReader::<()>::new(payload, core_record_limits()).ok()?;
         let stored_sources = SourceMap::read(&mut reader).ok()?;

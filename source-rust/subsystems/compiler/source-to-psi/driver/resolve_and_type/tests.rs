@@ -34,6 +34,45 @@ fn deferred(
 }
 
 #[test]
+fn exact_projection_matches_direct_activation_and_refuses_changed_declarations() {
+    let (typing, _, sources) = deferred("machine first() -> u64 { 1 }");
+    let projected = typing.clone().into_prechecked_projection().unwrap();
+    assert!(projected.matches(&sources));
+    let mut catalogue = sources.as_ref().clone();
+    let extra = catalogue
+        .add("completion/next.omg".into(), "machine next() {}".into())
+        .source_id;
+    let current = Arc::new(catalogue.clone());
+    catalogue.retain_selected_sources(|file| file.source_id != extra);
+    let active = Arc::new(catalogue);
+    let mut direct = typing;
+    direct.replace_sources(Arc::clone(&active));
+    let expected = direct
+        .activate_sources(Arc::clone(&active), Arc::clone(&current), Vec::new())
+        .unwrap();
+    for _ in 0..2 {
+        let reused = projected
+            .clone()
+            .activate(Arc::clone(&active), Arc::clone(&current), Vec::new())
+            .unwrap();
+        assert_eq!(expected, reused);
+    }
+    let (_, _, changed) = deferred("machine first() -> u64 { 2 }");
+    assert!(!projected.matches(&changed));
+    assert!(
+        projected
+            .clone()
+            .activate(Arc::clone(&changed), changed, Vec::new())
+            .is_err()
+    );
+    assert!(
+        projected
+            .activate(Arc::clone(&current), current, Vec::new())
+            .is_err()
+    );
+}
+
+#[test]
 fn resolution_handoff_completes_each_batch_without_changing_its_predecessor() {
     let (mut typing, mut frontier, sources) = deferred(
         "machine first(value: u64) -> u64 { value } machine second(value: u64) -> u64 { value }",

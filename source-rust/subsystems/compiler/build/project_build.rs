@@ -77,7 +77,8 @@ pub use planning::registered_tests::{RegisteredTestPlan, TestExecution};
 pub use planning::source::build_recheck_test_support;
 pub use planning::source::{
     OwedBuildRecheck, PendingProduct, PlannedProduct, PlanningRequest, PlanningSources,
-    PreparedPlanningStage, prepare, rechecks_outlive_caller, with_build_rechecks,
+    PreparedPlanningStage, prepare, prepare_in_project, rechecks_outlive_caller,
+    with_build_rechecks,
 };
 pub use source_compiler::{AutomaticDischargeMode, RetainedProductTyping, SourcePreparation};
 
