@@ -3607,44 +3607,19 @@ machine build_active_loan_index_step(
         false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: entry_count },
         true -> {
             let loan_record: FormedLoanRecord = formed_records[loan_index];
-            let _stored_obligation: u64 = match loan_record.obligation < by_obligation.length {
+            match loan_record.obligation < by_obligation.length {
+                false -> ActiveIndexBuildResult { status: STATUS_BUFFER_TOO_SMALL, entry_count: entry_count },
                 true -> {
                     by_obligation[loan_record.obligation] = loan_index;
-                    loan_index
-                },
-                false -> loan_index
-            };
-            match loan_record.has_lifetime && loan_record.holder_start <= holders.length {
-                false -> build_active_loan_index_step(formed_records, formed_count, loan_index + 1u64, holders, by_obligation, active_entries, entry_count),
-                true ->
-                    match loan_record.holder_count <= holders.length - loan_record.holder_start {
-                        false ->
-                            build_active_loan_index_step(formed_records, formed_count, loan_index + 1u64, holders, by_obligation, active_entries, entry_count),
+                    match !loan_record.has_lifetime {
                         true ->
-                            match !loan_has_any_authorized_holder_step(holders, loan_record.holder_start, loan_record.holder_count, 0u64) {
+                            build_active_loan_index_step(formed_records, formed_count, loan_index + 1u64, holders, by_obligation, active_entries, entry_count),
+                        false ->
+                            match loan_record.holder_start <= holders.length && loan_record.holder_count <= holders.length - loan_record.holder_start {
+                                false -> ActiveIndexBuildResult { status: STATUS_FOREIGN_IDENTITY, entry_count: entry_count },
                                 true ->
-                                    build_active_loan_index_step(
-                                        formed_records,
-                                        formed_count,
-                                        loan_index + 1u64,
-                                        holders,
-                                        by_obligation,
-                                        active_entries,
-                                        entry_count
-                                    ),
-                                false -> {
-                                    let append_result: ActiveIndexBuildResult = append_active_loan_holders_step(
-                                        loan_index,
-                                        holders,
-                                        loan_record.holder_start,
-                                        loan_record.holder_count,
-                                        0u64,
-                                        active_entries,
-                                        entry_count
-                                    );
-                                    match append_result.status != STATUS_OK {
-                                        true -> append_result,
-                                        false ->
+                                    match !loan_has_any_authorized_holder_step(holders, loan_record.holder_start, loan_record.holder_count, 0u64) {
+                                        true ->
                                             build_active_loan_index_step(
                                                 formed_records,
                                                 formed_count,
@@ -3652,12 +3627,36 @@ machine build_active_loan_index_step(
                                                 holders,
                                                 by_obligation,
                                                 active_entries,
-                                                append_result.entry_count
-                                            )
+                                                entry_count
+                                            ),
+                                        false -> {
+                                            let append_result: ActiveIndexBuildResult = append_active_loan_holders_step(
+                                                loan_index,
+                                                holders,
+                                                loan_record.holder_start,
+                                                loan_record.holder_count,
+                                                0u64,
+                                                active_entries,
+                                                entry_count
+                                            );
+                                            match append_result.status != STATUS_OK {
+                                                true -> append_result,
+                                                false ->
+                                                    build_active_loan_index_step(
+                                                        formed_records,
+                                                        formed_count,
+                                                        loan_index + 1u64,
+                                                        holders,
+                                                        by_obligation,
+                                                        active_entries,
+                                                        append_result.entry_count
+                                                    )
+                                            }
+                                        }
                                     }
-                                }
                             }
                     }
+                }
             }
         }
     }
@@ -4259,7 +4258,10 @@ machine collect_post_retention_pairs_step(
                                                 scratch_holding_pairs,
                                                 holding_pair_count
                                             ),
-                                        false -> ActiveIndexBuildResult { status: STATUS_OK, entry_count: holding_pair_count }
+                                        false -> ActiveIndexBuildResult {
+                                                status: STATUS_FOREIGN_IDENTITY,
+                                                entry_count: holding_pair_count
+                                            }
                                     };
                                     match after_live.status != STATUS_OK {
                                         true ->
@@ -4281,7 +4283,10 @@ machine collect_post_retention_pairs_step(
                                                         scratch_holding_pairs,
                                                         after_live.entry_count
                                                     ),
-                                                false -> after_live
+                                                false -> ActiveIndexBuildResult {
+                                                        status: STATUS_FOREIGN_IDENTITY,
+                                                        entry_count: after_live.entry_count
+                                                    }
                                             };
                                             match after_surviving.status != STATUS_OK {
                                                 true ->
@@ -4440,6 +4445,11 @@ machine lower_bound_invocation_pairs(
     }
 }
 
+public data ConcurrentEarlierResult [copy] {
+    status: u64;
+    count: u64;
+}
+
 machine append_invocation_earlier_step(
     by_invocation: @[InvocationLoanPair],
     invocation_count: u64,
@@ -4448,22 +4458,22 @@ machine append_invocation_earlier_step(
     loan_index_limit: u64,
     out_earlier: @mutable [u64],
     output_count: u64
-) -> u64
+) -> ConcurrentEarlierResult
     requires invocation_count <= by_invocation.length
     requires scan_index <= invocation_count
     requires output_count <= out_earlier.length
-    ensures result <= out_earlier.length
+    ensures result.count <= out_earlier.length
     terminates by invocation_count - scan_index
 {
     match scan_index < invocation_count {
-        false -> output_count,
+        false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let pair_entry: InvocationLoanPair = by_invocation[scan_index];
             match pair_entry.invocation_identifier != target_invocation || pair_entry.loan_index >= loan_index_limit {
-                true -> output_count,
+                true -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
                 false ->
                     match output_count < out_earlier.length {
-                        false -> output_count,
+                        false -> ConcurrentEarlierResult { status: STATUS_BUFFER_TOO_SMALL, count: output_count },
                         true -> {
                             out_earlier[output_count] = pair_entry.loan_index;
                             append_invocation_earlier_step(
@@ -4489,22 +4499,22 @@ machine append_bucket_earlier_step(
     loan_index_limit: u64,
     out_earlier: @mutable [u64],
     output_count: u64
-) -> u64
+) -> ConcurrentEarlierResult
     requires range_end <= bucket_indices.length
     requires scan_index <= range_end
     requires output_count <= out_earlier.length
-    ensures result <= out_earlier.length
+    ensures result.count <= out_earlier.length
     terminates by range_end - scan_index
 {
     match scan_index < range_end {
-        false -> output_count,
+        false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let candidate_loan: u64 = bucket_indices[scan_index];
             match candidate_loan >= loan_index_limit {
-                true -> output_count,
+                true -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
                 false ->
                     match output_count < out_earlier.length {
-                        false -> output_count,
+                        false -> ConcurrentEarlierResult { status: STATUS_BUFFER_TOO_SMALL, count: output_count },
                         true -> {
                             out_earlier[output_count] = candidate_loan;
                             append_bucket_earlier_step(bucket_indices, range_end, scan_index + 1u64, loan_index_limit, out_earlier, output_count + 1u64)
@@ -4527,18 +4537,18 @@ machine append_formed_at_live_positions_step(
     loan_index_limit: u64,
     out_earlier: @mutable [u64],
     output_count: u64
-) -> u64
+) -> ConcurrentEarlierResult
     requires live_start <= live_positions.length
     requires live_count <= live_positions.length - live_start
     requires live_offset <= live_count
     requires formed_bucket_count <= formed_positions.length
     requires formed_bucket_count <= formed_ranges.length
     requires output_count <= out_earlier.length
-    ensures result <= out_earlier.length
+    ensures result.count <= out_earlier.length
     terminates by live_count - live_offset
 {
     match live_offset < live_count {
-        false -> output_count,
+        false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let live_pos: DescriptorPosition = live_positions[live_start + live_offset];
             let bucket: PositionBucketRange = lookup_position_bucket(
@@ -4548,23 +4558,36 @@ machine append_formed_at_live_positions_step(
                 live_pos.block_identifier,
                 live_pos.operation_position
             );
-            let next_count: u64 = match bucket.start_index <= bucket.end_index && bucket.end_index <= formed_indices.length {
-                true -> append_bucket_earlier_step(formed_indices, bucket.end_index, bucket.start_index, loan_index_limit, out_earlier, output_count),
-                false -> output_count
-            };
-            append_formed_at_live_positions_step(
-                live_positions,
-                live_start,
-                live_count,
-                live_offset + 1u64,
-                formed_positions,
-                formed_ranges,
-                formed_indices,
-                formed_bucket_count,
-                loan_index_limit,
-                out_earlier,
-                next_count
-            )
+            match bucket.start_index <= bucket.end_index && bucket.end_index <= formed_indices.length {
+                false -> ConcurrentEarlierResult { status: STATUS_FOREIGN_IDENTITY, count: output_count },
+                true -> {
+                    let appended: ConcurrentEarlierResult = append_bucket_earlier_step(
+                        formed_indices,
+                        bucket.end_index,
+                        bucket.start_index,
+                        loan_index_limit,
+                        out_earlier,
+                        output_count
+                    );
+                    match appended.status != STATUS_OK {
+                        true -> appended,
+                        false ->
+                            append_formed_at_live_positions_step(
+                                live_positions,
+                                live_start,
+                                live_count,
+                                live_offset + 1u64,
+                                formed_positions,
+                                formed_ranges,
+                                formed_indices,
+                                formed_bucket_count,
+                                loan_index_limit,
+                                out_earlier,
+                                appended.count
+                            )
+                    }
+                }
+            }
         }
     }
 }
@@ -4581,22 +4604,22 @@ machine append_formed_at_surviving_positions_step(
     loan_index_limit: u64,
     out_earlier: @mutable [u64],
     output_count: u64
-) -> u64
+) -> ConcurrentEarlierResult
     requires holder_start <= holders.length
     requires holder_count <= holders.length - holder_start
     requires holder_offset <= holder_count
     requires formed_bucket_count <= formed_positions.length
     requires formed_bucket_count <= formed_ranges.length
     requires output_count <= out_earlier.length
-    ensures result <= out_earlier.length
+    ensures result.count <= out_earlier.length
     terminates by holder_count - holder_offset
 {
     match holder_offset < holder_count {
-        false -> output_count,
+        false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
         true -> {
             let holder_entry: LifetimeHolderEntry = holders[holder_start + holder_offset];
-            let next_count: u64 = match holder_entry.is_surviving {
-                false -> output_count,
+            let appended: ConcurrentEarlierResult = match holder_entry.is_surviving {
+                false -> ConcurrentEarlierResult { status: STATUS_OK, count: output_count },
                 true -> {
                     let bucket: PositionBucketRange = lookup_position_bucket(
                         formed_positions,
@@ -4606,24 +4629,28 @@ machine append_formed_at_surviving_positions_step(
                         holder_entry.operation_position
                     );
                     match bucket.start_index <= bucket.end_index && bucket.end_index <= formed_indices.length {
-                        true -> append_bucket_earlier_step(formed_indices, bucket.end_index, bucket.start_index, loan_index_limit, out_earlier, output_count),
-                        false -> output_count
+                        false -> ConcurrentEarlierResult { status: STATUS_FOREIGN_IDENTITY, count: output_count },
+                        true -> append_bucket_earlier_step(formed_indices, bucket.end_index, bucket.start_index, loan_index_limit, out_earlier, output_count)
                     }
                 }
             };
-            append_formed_at_surviving_positions_step(
-                holders,
-                holder_start,
-                holder_count,
-                holder_offset + 1u64,
-                formed_positions,
-                formed_ranges,
-                formed_indices,
-                formed_bucket_count,
-                loan_index_limit,
-                out_earlier,
-                next_count
-            )
+            match appended.status != STATUS_OK {
+                true -> appended,
+                false ->
+                    append_formed_at_surviving_positions_step(
+                        holders,
+                        holder_start,
+                        holder_count,
+                        holder_offset + 1u64,
+                        formed_positions,
+                        formed_ranges,
+                        formed_indices,
+                        formed_bucket_count,
+                        loan_index_limit,
+                        out_earlier,
+                        appended.count
+                    )
+            }
         }
     }
 }
@@ -4725,71 +4752,111 @@ public machine collect_concurrent_earlier_loans(
     by_invocation: @[InvocationLoanPair],
     invocation_count: u64,
     out_earlier: @mutable [u64]
-) -> u64
+) -> ConcurrentEarlierResult
     requires holding_bucket_count <= holding_positions.length
     requires holding_bucket_count <= holding_ranges.length
     requires formed_bucket_count <= formed_positions.length
     requires formed_bucket_count <= formed_ranges.length
     requires invocation_count <= by_invocation.length
-    ensures result <= out_earlier.length
+    ensures result.count <= out_earlier.length
 {
-    let after_invocation: u64 = match loan_record.has_invocation {
-        false -> 0u64,
+    let after_invocation: ConcurrentEarlierResult = match loan_record.has_invocation {
+        false -> ConcurrentEarlierResult { status: STATUS_OK, count: 0u64 },
         true -> {
             let start_index: u64 = lower_bound_invocation_pairs(by_invocation, invocation_count, 0u64, invocation_count, loan_record.invocation_identifier);
             append_invocation_earlier_step(by_invocation, invocation_count, start_index, loan_record.invocation_identifier, loan_index, out_earlier, 0u64)
         }
     };
-    let holding_bucket: PositionBucketRange = lookup_position_bucket(
-        holding_positions,
-        holding_ranges,
-        holding_bucket_count,
-        loan_record.at_block,
-        loan_record.at_position
-    );
-    let after_holding: u64 = match holding_bucket.start_index <= holding_bucket.end_index && holding_bucket.end_index <= holding_indices.length {
-        true -> append_bucket_earlier_step(holding_indices, holding_bucket.end_index, holding_bucket.start_index, loan_index, out_earlier, after_invocation),
-        false -> after_invocation
-    };
-    let after_live: u64 = match loan_record.has_lifetime && loan_record.live_start <= live_positions.length && loan_record.live_count <= live_positions.length - loan_record.live_start {
-        true ->
-            append_formed_at_live_positions_step(
-                live_positions,
-                loan_record.live_start,
-                loan_record.live_count,
-                0u64,
-                formed_positions,
-                formed_ranges,
-                formed_indices,
-                formed_bucket_count,
-                loan_index,
-                out_earlier,
-                after_holding
-            ),
-        false -> after_holding
-    };
-    let after_surviving: u64 = match loan_record.has_lifetime && loan_record.holder_start <= holders.length && loan_record.holder_count <= holders.length - loan_record.holder_start {
-        true ->
-            append_formed_at_surviving_positions_step(
-                holders,
-                loan_record.holder_start,
-                loan_record.holder_count,
-                0u64,
-                formed_positions,
-                formed_ranges,
-                formed_indices,
-                formed_bucket_count,
-                loan_index,
-                out_earlier,
-                after_live
-            ),
-        false -> after_live
-    };
-    match after_surviving <= 1u64 {
-        true -> after_surviving,
+    match after_invocation.status != STATUS_OK {
+        true -> after_invocation,
         false -> {
-            let _sorted: u64 = sort_u64_step(out_earlier, after_surviving, 1u64);
-            dedup_u64_step(out_earlier, after_surviving, 0u64, 0u64)
+            let holding_bucket: PositionBucketRange = lookup_position_bucket(
+                holding_positions,
+                holding_ranges,
+                holding_bucket_count,
+                loan_record.at_block,
+                loan_record.at_position
+            );
+            match holding_bucket.start_index <= holding_bucket.end_index && holding_bucket.end_index <= holding_indices.length {
+                false -> ConcurrentEarlierResult {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        count: after_invocation.count
+                    },
+                true -> {
+                    let after_holding: ConcurrentEarlierResult = append_bucket_earlier_step(
+                        holding_indices,
+                        holding_bucket.end_index,
+                        holding_bucket.start_index,
+                        loan_index,
+                        out_earlier,
+                        after_invocation.count
+                    );
+                    match after_holding.status != STATUS_OK {
+                        true -> after_holding,
+                        false -> {
+                            let after_live: ConcurrentEarlierResult = match !loan_record.has_lifetime {
+                                true -> after_holding,
+                                false ->
+                                    match loan_record.live_start <= live_positions.length && loan_record.live_count <= live_positions.length - loan_record.live_start {
+                                        false -> ConcurrentEarlierResult { status: STATUS_FOREIGN_IDENTITY, count: after_holding.count },
+                                        true ->
+                                            append_formed_at_live_positions_step(
+                                                live_positions,
+                                                loan_record.live_start,
+                                                loan_record.live_count,
+                                                0u64,
+                                                formed_positions,
+                                                formed_ranges,
+                                                formed_indices,
+                                                formed_bucket_count,
+                                                loan_index,
+                                                out_earlier,
+                                                after_holding.count
+                                            )
+                                    }
+                            };
+                            match after_live.status != STATUS_OK {
+                                true -> after_live,
+                                false -> {
+                                    let after_surviving: ConcurrentEarlierResult = match !loan_record.has_lifetime {
+                                        true -> after_live,
+                                        false ->
+                                            match loan_record.holder_start <= holders.length && loan_record.holder_count <= holders.length - loan_record.holder_start {
+                                                false -> ConcurrentEarlierResult { status: STATUS_FOREIGN_IDENTITY, count: after_live.count },
+                                                true ->
+                                                    append_formed_at_surviving_positions_step(
+                                                        holders,
+                                                        loan_record.holder_start,
+                                                        loan_record.holder_count,
+                                                        0u64,
+                                                        formed_positions,
+                                                        formed_ranges,
+                                                        formed_indices,
+                                                        formed_bucket_count,
+                                                        loan_index,
+                                                        out_earlier,
+                                                        after_live.count
+                                                    )
+                                            }
+                                    };
+                                    match after_surviving.status != STATUS_OK {
+                                        true -> after_surviving,
+                                        false ->
+                                            match after_surviving.count <= 1u64 {
+                                                true -> after_surviving,
+                                                false -> {
+                                                    let _sorted: u64 = sort_u64_step(out_earlier, after_surviving.count, 1u64);
+                                                    let unique_count: u64 = dedup_u64_step(out_earlier, after_surviving.count, 0u64, 0u64);
+                                                    ConcurrentEarlierResult { status: STATUS_OK, count: unique_count }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
