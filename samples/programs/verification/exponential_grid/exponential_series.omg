@@ -996,8 +996,8 @@ public machine grid_coordinates(
     denominator_split(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit, |nat|::add(factor, gap));
 }
 
-// This is the same sequence as squared_cauchy_bound. The premises
-// are independent of more, so both strict gaps hold uniformly.
+// The validator increments its divisor by the stride. The series uses
+// twice the factor plus twice the gap for its second divisor.
 public machine grid_rounding(
     depth: |nat|::Nat,
     more: |nat|::Nat,
@@ -1441,6 +1441,16 @@ machine upper_surplus(
     }
 }
 
+// The validator increments its divisor by the stride. The series uses
+// twice the factor plus twice the gap for its second divisor.
+machine twice_stride(
+    factor: |nat|::Nat,
+    gap: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(factor, gap), |nat|::add(factor, gap)), |nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)))
+{
+}
+
 // This is the same sequence as squared_cauchy_bound. The premises
 // are independent of more, so both strict gaps hold uniformly.
 // The first pair of remainders establishes the initial state. The
@@ -1461,9 +1471,40 @@ public machine trace_rounding(
     left_margin: |nat|::Nat,
     right_margin: |nat|::Nat
 )
-    requires |equations|::LowerStep(fixed, factor, lower, |nat|::add(factor, gap), discarded), |equations|::UpperStep(fixed, factor, upper, |nat|::add(factor, gap), added), |proof|::Identity::<Products>(actual_products(steps, factor, |nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)), |nat|::add(factor, gap), lower, upper), expected_products(steps, factor, |nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)), |nat|::add(factor, gap), lower, upper)), |equations|::LowerMargin(audited(steps, factor, gap, fixed, lower, upper, discarded, added).lower_sum, half, center, |nat|::Nat::Succ { prev: left_margin }), |equations|::UpperMargin(|nat|::add(audited(steps, factor, gap, fixed, lower, upper, discarded, added).upper_sum, audited(steps, factor, gap, fixed, lower, upper, discarded, added).high), half, center, |nat|::Nat::Succ { prev: right_margin })
+    requires |proof|::Identity::<Products>(actual_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: steps }, factor, |nat|::add(factor, gap), |nat|::add(factor, gap), fixed, fixed), expected_products(Steps::Next { lower: lower, upper: upper, discarded: discarded, added: added, rest: steps }, factor, |nat|::add(factor, gap), |nat|::add(factor, gap), fixed, fixed)), |equations|::LowerMargin(audited(steps, factor, gap, fixed, lower, upper, discarded, added).lower_sum, half, center, |nat|::Nat::Succ { prev: left_margin }), |equations|::UpperMargin(|nat|::add(audited(steps, factor, gap, fixed, lower, upper, discarded, added).upper_sum, audited(steps, factor, gap, fixed, lower, upper, discarded, added).high), half, center, |nat|::Nat::Succ { prev: right_margin })
     ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::mul(half, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit)))), |nat|::add(|nat|::mul(center, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), lower_surplus(audited(steps, factor, gap, fixed, lower, upper, discarded, added), count(steps), more, factor, gap, fixed, unit)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(square(|nat|::mul(fixed, sample_top(|nat|::add(count(steps), more), factor, gap, unit))), |nat|::add(upper_surplus(audited(steps, factor, gap, fixed, lower, upper, discarded, added), count(steps), more, factor, gap, fixed, unit), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(sample_bottom(|nat|::add(count(steps), more), factor, gap, unit))))))
 {
+    entries(
+        actual_products(
+            Steps::Next {
+                lower: lower,
+                upper: upper,
+                discarded: discarded,
+                added: added,
+                rest: steps
+            },
+            factor,
+            |nat|::add(factor, gap),
+            |nat|::add(factor, gap),
+            fixed,
+            fixed
+        ),
+        expected_products(
+            Steps::Next {
+                lower: lower,
+                upper: upper,
+                discarded: discarded,
+                added: added,
+                rest: steps
+            },
+            factor,
+            |nat|::add(factor, gap),
+            |nat|::add(factor, gap),
+            fixed,
+            fixed
+        )
+    );
+    twice_stride(factor, gap);
     audit_prefix(steps, factor, gap, fixed, lower, upper, discarded, added);
     grid_rounding(
         count(steps),
