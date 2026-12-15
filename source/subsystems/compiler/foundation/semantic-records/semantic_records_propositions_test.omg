@@ -346,6 +346,46 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(op_count == 2u64 && bufs.operand_buf[0u64] == s_min.node_index && bufs.operand_buf[1u64] == s_neg1.node_index);
 }
 
+public machine test_exact_wide_sums_and_differences_compose(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
+    let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
+    let adjacent: [u64; 4] = [1u64, 0u64, 0u64, 256u64];
+    let positive: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @power[..]);
+    let larger: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @adjacent[..]);
+    let one: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable buffers.scalars_a, unsigned, |integer_types|::int_val_u(1u64));
+    require_true(one.status == |scalar_terms|::SCALAR_OK);
+    let sum: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, positive, one.node_index);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, sum, larger, true);
+    let difference: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, sum, positive);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, difference, one.node_index, true);
+    let restored: u16 = push_exact(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SUBTRACT, unsigned, sum, difference);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, restored, positive, true);
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 6u64);
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, sum, @buffers.scalars_a, larger, @mutable buffers.expr_scratch));
+    require_true(|expression_ops|::scalar_term_eq(@buffers.scalars_a, difference, @buffers.scalars_a, one.node_index, @mutable buffers.expr_scratch));
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
+}
+
+machine push_exact(
+    buffers: @mutable PropositionsTestBufs,
+    kind: u8,
+    carrier: |integer_types|::IntegerType,
+    left: u16,
+    right: u16
+) -> u16
+    crashes? Trap
+{
+    let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, carrier, carrier, left, right);
+    require_true(result.status == |scalar_terms|::SCALAR_OK);
+    result.node_index
+}
+
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )
