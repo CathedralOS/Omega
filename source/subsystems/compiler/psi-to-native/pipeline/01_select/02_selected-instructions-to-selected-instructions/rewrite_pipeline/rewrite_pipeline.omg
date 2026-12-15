@@ -129,12 +129,14 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 1u8, value: lhs_val % rhs_val, copy_src: 0u64 },
         // 2. Unary / RI constant folding when LHS is a known constant.
         lhs_known && op == |selected_ir|::SEL_OP_COPY_I64 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val, copy_src: 0u64 },
-        lhs_known && op == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> ConstantFoldOutcome {
+        lhs_known && op == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome {
                 kind: 1u8,
                 value: lhs_val +% inst.immediate_value,
                 copy_src: 0u64
             },
-        lhs_known && op == |selected_ir|::SEL_OP_SUB_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> ConstantFoldOutcome {
+        lhs_known && op == |selected_ir|::SEL_OP_SUB_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
+            ConstantFoldOutcome {
                 kind: 1u8,
                 value: lhs_val -% inst.immediate_value,
                 copy_src: 0u64
@@ -586,6 +588,116 @@ machine rewrite_block_instructions_loop(
                                         },
                                         false -> {}
                                     }
+                            };
+                        },
+                        false -> {}
+                    };
+                    // 2e. Fold RR ALU and CMP_RR with an encodable constant operand into RI / CMP_ZERO forms.
+                    let cur_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                    let is_x64_arch: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64;
+                    match !folded_in_step0 && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
+                        true ->
+                            match constants.known[cur_inst.source_right_vreg] {
+                                true -> {
+                                    let cmp_imm: u64 = constants.values[cur_inst.source_right_vreg];
+                                    match cmp_imm == 0u64 {
+                                        true -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                        },
+                                        false -> {
+                                            let cmp_fits: bool = match is_x64_arch {
+                                                true -> cmp_imm <= 2147483647u64,
+                                                false -> cmp_imm <= 4095u64
+                                            };
+                                            match cmp_fits {
+                                                true -> {
+                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_RI;
+                                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                                    program.instructions[cursor].immediate_value = cmp_imm;
+                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                },
+                                false -> {}
+                            },
+                        false -> {}
+                    };
+                    let is_wrap_add_sub: bool = (cur_inst.opcode == |selected_ir|::SEL_OP_ADD_RR || cur_inst.opcode == |selected_ir|::SEL_OP_SUB_RR)
+                        && cur_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+                    let is_bitwise_rr: bool = cur_inst.opcode == |selected_ir|::SEL_OP_AND_RR || cur_inst.opcode == |selected_ir|::SEL_OP_OR_RR
+                        || cur_inst.opcode == |selected_ir|::SEL_OP_XOR_RR;
+                    match !folded_in_step0 && (is_wrap_add_sub || is_bitwise_rr) {
+                        true -> {
+                            let rhs_const: bool = cur_inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[cur_inst.source_right_vreg];
+                            let lhs_const: bool = cur_inst.opcode != |selected_ir|::SEL_OP_SUB_RR && cur_inst.source_left_vreg < MAX_REWRITE_VREGS
+                                && constants.known[cur_inst.source_left_vreg];
+                            match rhs_const || lhs_const {
+                                true -> {
+                                    let reg_vreg: u64 = match rhs_const {
+                                        true -> cur_inst.source_left_vreg,
+                                        false -> cur_inst.source_right_vreg
+                                    };
+                                    let imm_val: u64 = match rhs_const && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
+                                        true -> constants.values[cur_inst.source_right_vreg],
+                                        false ->
+                                            match cur_inst.source_left_vreg < MAX_REWRITE_VREGS {
+                                                true -> constants.values[cur_inst.source_left_vreg],
+                                                false -> 0u64
+                                            }
+                                    };
+                                    match cur_inst.opcode == |selected_ir|::SEL_OP_AND_RR && (imm_val == 255u64 || imm_val == 65535u64 || imm_val == 4294967295u64) {
+                                        true -> {
+                                            let zext_opc: u8 = match imm_val {
+                                                255u64 -> |selected_ir|::SEL_OP_ZEXT_U8,
+                                                65535u64 -> |selected_ir|::SEL_OP_ZEXT_U16,
+                                                _ -> |selected_ir|::SEL_OP_ZEXT_U32
+                                            };
+                                            program.instructions[cursor].opcode = zext_opc;
+                                            program.instructions[cursor].source_left_vreg = reg_vreg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = imm_val;
+                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                        },
+                                        false -> {
+                                            let a64_log_present: bool = match !is_x64_arch && is_bitwise_rr {
+                                                true -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present,
+                                                false -> false
+                                            };
+                                            let imm_fits: bool = match is_x64_arch {
+                                                true -> imm_val <= 2147483647u64,
+                                                false ->
+                                                    match is_wrap_add_sub {
+                                                        true -> imm_val <= 4095u64,
+                                                        false -> a64_log_present
+                                                    }
+                                            };
+                                            match imm_fits {
+                                                true -> {
+                                                    let ri_opc: u8 = match cur_inst.opcode {
+                                                        |selected_ir|::SEL_OP_ADD_RR -> |selected_ir|::SEL_OP_ADD_RI,
+                                                        |selected_ir|::SEL_OP_SUB_RR -> |selected_ir|::SEL_OP_SUB_RI,
+                                                        |selected_ir|::SEL_OP_AND_RR -> |selected_ir|::SEL_OP_AND_RI,
+                                                        |selected_ir|::SEL_OP_OR_RR -> |selected_ir|::SEL_OP_OR_RI,
+                                                        _ -> |selected_ir|::SEL_OP_XOR_RI
+                                                    };
+                                                    program.instructions[cursor].opcode = ri_opc;
+                                                    program.instructions[cursor].source_left_vreg = reg_vreg;
+                                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                                    program.instructions[cursor].immediate_value = imm_val;
+                                                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                                                },
+                                                false -> {}
+                                            };
+                                        }
+                                    };
+                                },
+                                false -> {}
                             };
                         },
                         false -> {}
