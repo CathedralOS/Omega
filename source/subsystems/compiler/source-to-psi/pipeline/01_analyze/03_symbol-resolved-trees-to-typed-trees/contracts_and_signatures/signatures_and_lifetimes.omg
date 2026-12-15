@@ -1,8 +1,10 @@
 // Stage 03 callable signatures, invocation lifetime binding, lexical capture
 // chains, and static parameter contract validation.
 // Mirrors `declarations/contracts_and_signatures/signatures.rs`.
-
-public const SIG_ABSENT: u32 = 4294967295u32;
+// Symbol handles use zero for an invalid declaration. Ordinal zero is valid.
+public const SIG_ABSENT: u32 = 0;
+// Every zero-based ordinal must fit the u32 field on LifetimeIdentityRow.
+const LIFETIME_ORDINAL_COUNT: u64 = 4294967296;
 
 public const PIN_STATUS_OK: u32 = 0u32;
 public const PIN_STATUS_ERR_NO_TARGET: u32 = 1u32;
@@ -42,118 +44,114 @@ public data LexicalMachineNode [copy] {
     lexical_parent_index: u32;
 }
 
-machine find_lifetime_param_ordinal(
-    own_params: @[u32],
+machine find_lifetime_parameter_ordinal(
+    parameters: @[u32],
     tag: u32,
-    cursor: u64
+    position: u64
 ) -> u64
-    requires cursor <= own_params.length
-    ensures result <= own_params.length
-    terminates by own_params.length - cursor
+    requires position <= parameters.length
+    ensures result <= parameters.length
+    terminates by parameters.length - position
 {
-    transition cursor == own_params.length {
-        true -> own_params.length,
-        false -> {
-            transition own_params[cursor] == tag {
-                true -> cursor,
-                false -> find_lifetime_param_ordinal(own_params, tag, cursor + 1u64)
-            }
-        }
+    transition {
+        position == parameters.length -> parameters.length,
+        parameters[position] == tag -> position,
+        _ -> find_lifetime_parameter_ordinal(parameters, tag, position + 1)
     }
 }
 
-machine any_slot_binds_own_lifetime(
-    own_params: @[u32],
-    tags: @[u32],
+machine retained_identity(
     retained: @[LifetimeIdentityRow],
-    cursor: u64
-) -> bool
-    requires cursor <= tags.length
-    terminates by tags.length - cursor
-{
-    transition cursor == tags.length {
-        true -> false,
-        false -> {
-            let already_bound: bool = (cursor < retained.length) && (retained[cursor].declaration_symbol != SIG_ABSENT);
-            transition already_bound {
-                true -> any_slot_binds_own_lifetime(own_params, tags, retained, cursor + 1u64),
-                false -> {
-                    let ord: u64 = find_lifetime_param_ordinal(own_params, tags[cursor], 0u64);
-                    transition ord < own_params.length {
-                        true -> true,
-                        false -> any_slot_binds_own_lifetime(own_params, tags, retained, cursor + 1u64)
-                    }
-                }
-            }
-        }
+    slot: u64
+) -> LifetimeIdentityRow {
+    match slot < retained.length {
+        true -> retained[slot],
+        false -> LifetimeIdentityRow { .. }
     }
 }
 
-machine fill_bound_lifetimes(
-    signature_symbol: u32,
-    own_params: @[u32],
-    tags: @[u32],
+machine copy_retained_prefix(
     retained: @[LifetimeIdentityRow],
-    out_regions: @mutable [LifetimeIdentityRow],
-    cursor: u64
+    regions: @mutable [LifetimeIdentityRow],
+    remaining: u64
 )
-    requires own_params.length <= 1048576u64
-    requires tags.length <= out_regions.length
-    requires cursor <= tags.length
-    terminates by tags.length - cursor
+    requires remaining <= regions.length
+    terminates by remaining
 {
-    transition cursor == tags.length {
-        true -> {},
-        false -> {
-            let orig: LifetimeIdentityRow = match cursor < retained.length {
-                true -> retained[cursor],
-                false -> LifetimeIdentityRow { declaration_symbol: SIG_ABSENT, ordinal: 0u32 }
-            };
-            transition orig.declaration_symbol != SIG_ABSENT {
-                true -> {
-                    out_regions[cursor] = orig;
-                    fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
-                },
-                false -> {
-                    let ord: u64 = find_lifetime_param_ordinal(own_params, tags[cursor], 0u64);
-                    transition ord < own_params.length {
-                        true -> {
-                            out_regions[cursor] = LifetimeIdentityRow { declaration_symbol: signature_symbol, ordinal: ord as u32 };
-                            fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
-                        },
-                        false -> {
-                            out_regions[cursor] = orig;
-                            fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, cursor + 1u64)
-                        }
-                    }
-                }
-            }
-        }
+    transition remaining > 0 {
+        true -> {
+            let slot: u64 = remaining - 1;
+            regions[slot] = retained_identity(retained, slot);
+            copy_retained_prefix(retained, regions, slot)
+        },
+        false -> {}
     }
 }
 
-// Mirrors `callable_signature::bind_invocation_lifetimes`: pre-checks whether
-// any unbound slot matches an own invocation lifetime before populating output.
+// Mirror TypeReferenceTable::bind_operand_lifetimes_from. Start the output
+// only at the first new binding. All earlier slots keep their original identity.
 public machine bind_invocation_lifetime_slots(
     signature_symbol: u32,
-    own_params: @[u32],
+    parameters: @[u32],
     tags: @[u32],
     retained: @[LifetimeIdentityRow],
-    out_regions: @mutable [LifetimeIdentityRow]
+    regions: @mutable [LifetimeIdentityRow]
 ) -> LifetimeBindResult
-    requires own_params.length <= 1048576u64
-    requires tags.length <= out_regions.length
+    requires parameters.length <= LIFETIME_ORDINAL_COUNT
+    requires tags.length <= regions.length
 {
-    let empty_work: bool = (own_params.length == 0u64) || (tags.length == 0u64);
-    transition empty_work {
-        true -> LifetimeBindResult { changed: false, written_count: 0u64 },
-        false -> {
-            transition any_slot_binds_own_lifetime(own_params, tags, retained, 0u64) {
-                false -> LifetimeBindResult { changed: false, written_count: 0u64 },
-                true -> {
-                    fill_bound_lifetimes(signature_symbol, own_params, tags, retained, out_regions, 0u64);
-                    LifetimeBindResult { changed: true, written_count: tags.length }
-                }
+    transition {
+        signature_symbol == SIG_ABSENT || parameters.length == 0 -> LifetimeBindResult { .. },
+        _ -> bind_slots(signature_symbol, parameters, tags, retained, regions, 0, false)
+    }
+
+    machine bind_slots(
+        signature_symbol: u32,
+        parameters: @[u32],
+        tags: @[u32],
+        retained: @[LifetimeIdentityRow],
+        regions: @mutable [LifetimeIdentityRow],
+        slot: u64,
+        changed: bool
+    ) -> LifetimeBindResult
+        requires parameters.length <= LIFETIME_ORDINAL_COUNT
+        requires tags.length <= regions.length
+        requires slot <= tags.length
+        terminates by tags.length - slot
+    {
+        transition slot == tags.length {
+            true ->
+                LifetimeBindResult {
+                    changed: changed,
+                    written_count: match changed {
+                        true -> tags.length,
+                        false -> 0
+                    }
+                },
+            false -> {
+                let original: LifetimeIdentityRow = retained_identity(retained, slot);
+                let ordinal: u64 = match original.declaration_symbol == SIG_ABSENT {
+                    true -> find_lifetime_parameter_ordinal(parameters, tags[slot], 0),
+                    false -> parameters.length
+                };
+                let binds: bool = ordinal < parameters.length;
+                match binds && !changed {
+                    true -> copy_retained_prefix(retained, regions, slot),
+                    false -> {}
+                };
+                match changed || binds {
+                    true -> {
+                        regions[slot] = match binds {
+                            true -> LifetimeIdentityRow {
+                                    declaration_symbol: signature_symbol,
+                                    ordinal: ordinal as u32
+                                },
+                            false -> original
+                        };
+                    },
+                    false -> {}
+                };
+                bind_slots(signature_symbol, parameters, tags, retained, regions, slot + 1, changed || binds)
             }
         }
     }
@@ -177,21 +175,21 @@ public machine validate_pinned_call_lifetimes(
                 declaration_symbol: SIG_ABSENT
             },
         true -> {
-            let decl: u32 = match target_is_state {
+            let declaration: u32 = match target_is_state {
                 true -> target_parent_symbol,
                 false -> target_symbol
             };
             transition has_declared_lifetimes {
                 false -> PinLifetimeCheck {
                         status: PIN_STATUS_ERR_NO_LIFETIMES,
-                        declaration_symbol: decl
+                        declaration_symbol: declaration
                     },
                 true -> {
                     transition written_lifetime_count == declared_lifetime_count {
-                        true -> PinLifetimeCheck { status: PIN_STATUS_OK, declaration_symbol: decl },
+                        true -> PinLifetimeCheck { status: PIN_STATUS_OK, declaration_symbol: declaration },
                         false -> PinLifetimeCheck {
                                 status: PIN_STATUS_ERR_COUNT_MISMATCH,
-                                declaration_symbol: decl
+                                declaration_symbol: declaration
                             }
                     }
                 }
