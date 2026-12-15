@@ -1,4 +1,5 @@
 use arguments/cursor.omg;
+use {cli_options}/build_section.omg as section;
 use arguments/invocation.omg as request;
 use arguments/build_inputs.omg as capture;
 use project_build/staged_entry.omg as staged;
@@ -26,6 +27,47 @@ public machine parse_build(
     blocks? build_arguments(args, output, names, inputs, @mutable options)
 }
 
+machine finish_build(
+    verbose: bool,
+    output: @mutable [u8],
+    inputs: @|capture|::Inventory,
+    options: @mutable |compile|::BuildOptions
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    options.verbose = verbose;
+    let decision: |compile|::BuildDecision = |compile|::finish_build_arguments(options);
+    // Build source capture must be valid before querying the host for a root.
+    let issue: |capture|::Issue = |capture|::finish(inputs);
+    let selected: |compile|::BuildDecision = match decision in |compile|::BuildDecision::DiscoverRoot && issue in |capture|::Issue::None {
+        false -> decision,
+        true -> {
+            options.discovered_length = blocks? |staged|::discover_check_root(output);
+            |compile|::finish_build_arguments(options)
+        }
+    };
+    transition selected {
+        |compile|::BuildDecision::Help -> |request|::Invocation::Help,
+        |compile|::BuildDecision::Refused { reason } -> |request|::Invocation::BuildUsage { reason: reason },
+        |compile|::BuildDecision::Unavailable -> |request|::Invocation::Unavailable,
+        |compile|::BuildDecision::DiscoverRoot ->
+            match issue in |capture|::Issue::None {
+                true -> |request|::Invocation::DiscoveryFailed,
+                false -> |request|::Invocation::InputUsage { issue: issue }
+            },
+        |compile|::BuildDecision::Build { request } -> {
+            transition {
+                request.input.saved && (inputs.count > 0 || !(issue in |capture|::Issue::None)) ->
+                    |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::SavedFlags },
+                issue in |capture|::Issue::None -> |request|::Invocation::Build { request: request },
+                _ -> |request|::Invocation::InputUsage { issue: issue }
+            }
+        }
+    }
+}
+
 machine build_arguments(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
@@ -38,37 +80,7 @@ machine build_arguments(
     terminates?
 {
     transition |cursor|::next_argument(args, output, false) {
-        |argv|::ArgumentRead::End -> {
-            options.verbose = args.verbose;
-            let decision: |compile|::BuildDecision = |compile|::finish_build_arguments(options);
-            // Build source capture must be valid before querying the host for a root.
-            let issue: |capture|::Issue = |capture|::finish(inputs);
-            let selected: |compile|::BuildDecision = match decision in |compile|::BuildDecision::DiscoverRoot && issue in |capture|::Issue::None {
-                false -> decision,
-                true -> {
-                    options.discovered_length = blocks? |staged|::discover_check_root(output);
-                    |compile|::finish_build_arguments(options)
-                }
-            };
-            transition selected {
-                |compile|::BuildDecision::Help -> |request|::Invocation::Help,
-                |compile|::BuildDecision::Refused { reason } -> |request|::Invocation::BuildUsage { reason: reason },
-                |compile|::BuildDecision::Unavailable -> |request|::Invocation::Unavailable,
-                |compile|::BuildDecision::DiscoverRoot ->
-                    match issue in |capture|::Issue::None {
-                        true -> |request|::Invocation::DiscoveryFailed,
-                        false -> |request|::Invocation::InputUsage { issue: issue }
-                    },
-                |compile|::BuildDecision::Build { request } -> {
-                    transition {
-                        request.input.saved && (inputs.count > 0 || !(issue in |capture|::Issue::None)) ->
-                            |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::SavedFlags },
-                        issue in |capture|::Issue::None -> |request|::Invocation::Build { request: request },
-                        _ -> |request|::Invocation::InputUsage { issue: issue }
-                    }
-                }
-            }
-        },
+        |argv|::ArgumentRead::End -> blocks? finish_build(args.verbose, output, inputs, options),
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= output.length && args.index > 0 {
                 false -> |request|::Invocation::ReadError,
@@ -77,6 +89,20 @@ machine build_arguments(
                     transition step {
                         BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options),
                         BuildStep::Stop { command } -> command,
+                        BuildStep::Section { short } -> {
+                            transition {
+                                options.root_arg_index == 0 ->
+                                    |request|::Invocation::SectionUsage {
+                                        issue: |section|::Issue::BeforeRoot { short: short },
+                                        run: false
+                                    },
+                                _ ->
+                                    match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
+                                        |cursor|::SectionRead::Failed { command } -> command,
+                                        |cursor|::SectionRead::Complete -> blocks? finish_build(args.verbose, output, inputs, options)
+                                    }
+                            }
+                        },
                         BuildStep::Value { kind } -> {
                             let value_index: u64 = args.index;
                             transition |cursor|::next_value(args, output) {
@@ -234,6 +260,7 @@ machine accept_build_value(
 data BuildStep [copy] {
     case Next;
     case Value(kind: BuildValue);
+    case Section(short: bool);
     case Stop(command: |request|::Invocation);
 }
 
@@ -290,6 +317,8 @@ machine build_option(
         |tokens|::bytes_equal(token, "--trusted-artifact") -> build_value(BuildValue::Trust, options.input.trusted, token.length),
         |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> build_value(BuildValue::InputLimit, options.input.limited, token.length),
         |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
+        !options.bare && |tokens|::bytes_equal(token, "--build-args") -> BuildStep::Section { short: false },
+        !options.bare && |tokens|::bytes_equal(token, "--") -> BuildStep::Section { short: true },
         token.length > 0 && token[0] == 45u8 -> BuildStep::Stop { command: |request|::Invocation::Unavailable },
         options.root_arg_index != 0 ->
             BuildStep::Stop {

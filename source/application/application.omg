@@ -1,5 +1,6 @@
 use {cli_command_policies}/policy.omg as cmd_policies;
 use {cli_options}/compile.omg;
+use {cli_options}/build_section.omg as section;
 use arguments/build_inputs.omg as capture;
 use arguments/arguments.omg as parser;
 use arguments/invocation.omg as args;
@@ -161,6 +162,14 @@ public machine run()
         |args|::Invocation::InputUsage { issue } -> {
             |capture|::report(@inputs, issue);
             |usage|::help(true);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+        },
+        |args|::Invocation::SectionUsage { issue, run } -> {
+            |err|::ErrorConsole::write_line(|section|::diagnostic(issue));
+            match run {
+                true -> |usage|::run(true),
+                false -> |usage|::help(true)
+            };
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::BuildUsage { reason } -> {
