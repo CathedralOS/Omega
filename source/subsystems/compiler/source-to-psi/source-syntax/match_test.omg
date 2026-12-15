@@ -9,6 +9,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
 public trait MatchTests {
     machine run()
@@ -240,6 +241,89 @@ public machine test_tuple_record_fields_bind_after_sibling_tests()
     check(table.arms[1].value.arena_index == 13 && saved_capture(table.nodes[12]) == 1);
 }
 
+public machine test_positional_match_projections_keep_their_subject_and_position()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { match (left, right) { ((_, payload, ..), (ready,)) if ready -> payload, _ -> payload } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.subject_count == 2 && table.match_field_count == 4 && table.pattern_count == 2);
+    check(table.arms[0].patterns.count == 2 && table.arms[1].patterns.count == 0);
+    match file.roots.tables.expressions.patterns[0] {
+        |values|::MatchPattern::Destructure { pattern } -> check(pattern.has_rest && pattern.fields.count == 3 && pattern.fields.start.arena_index == 1),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.patterns[1] {
+        |values|::MatchPattern::Destructure { pattern } -> check(!pattern.has_rest && pattern.fields.count == 1 && pattern.fields.start.arena_index == 4),
+        _ -> check(false)
+    };
+    check(table.match_fields[2].selector.tag == |semantics|::PATTERN_SELECTOR_REST);
+    positional_projection(table, table.arms[0].guard.arena_index, 2u32, 0u32);
+    positional_projection(table, table.arms[0].value.arena_index, 1u32, 1u32);
+    check(expression_node(table, table.arms[1].value.arena_index) in |values|::ExpressionNode::Name);
+}
+
+machine expression_node(
+    table: @|values|::ExpressionTable,
+    arena_index: u32
+) -> |values|::ExpressionNode
+    crashes? Trap
+{
+    let index: u64 = arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        true -> table.nodes[index - 1],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine positional_projection(
+    table: @|values|::ExpressionTable,
+    read: u32,
+    capture: u32,
+    position: u32
+)
+    crashes? Trap
+{
+    match expression_node(table, read) {
+        |values|::ExpressionNode::Member { value } -> {
+            check(value.member.owned_len == 0 && value.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && value.selector.position == position);
+            match expression_node(table, value.receiver.arena_index) {
+                |values|::ExpressionNode::SavedSubject { value as saved } -> {
+                    check(saved.capture.arena_index == capture && saved.pattern_head.arena_index == 0);
+                },
+                _ -> check(false)
+            };
+        },
+        _ -> check(false)
+    };
+}
+
+public machine test_positional_single_subject_keeps_empty_and_grouped_patterns_distinct()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { match input { () -> 1, (item, _) -> item, (..) -> 2, (limit) -> 3, _ -> 4 } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.pattern_count == 4 && table.match_field_count == 3 && table.arm_count == 5);
+    check(table.arms[0].patterns.count == 1 && table.arms[4].patterns.count == 0);
+    match file.roots.tables.expressions.patterns[0] {
+        |values|::MatchPattern::Destructure { pattern } -> check(pattern.fields.count == 0 && pattern.head.arena_index == 0 && !pattern.has_rest),
+        _ -> check(false)
+    };
+    positional_projection(table, table.arms[1].value.arena_index, 1u32, 0u32);
+    match file.roots.tables.expressions.patterns[2] {
+        |values|::MatchPattern::Destructure { pattern } -> check(pattern.has_rest && pattern.fields.count == 1),
+        _ -> check(false)
+    };
+    check(table.patterns[3] in |values|::MatchPattern::Value);
+}
+
 public machine test_tuple_components_diagnose_arity_and_duplicates()
     satisfies MatchTests::run
     crashes? Trap
@@ -247,6 +331,26 @@ public machine test_tuple_components_diagnose_arity_and_duplicates()
     mutable file: |syntax|::ParsedText;
     rejected(@mutable file, "machine choose() { match (left, right) { (1) -> 0 } }", "pattern arity 1 does not match subject arity 2");
     rejected(@mutable file, "machine choose() { match (left, right) { (1, _, 2) -> 0 } }", "pattern has more than the 2 components its subjects require");
+    rejected(
+        @mutable file,
+        "machine choose() { match (left, right) { ((item, item), _) -> 0 } }",
+        "pattern binding `item` is introduced more than once in this pattern"
+    );
+    rejected(
+        @mutable file,
+        "machine choose() { match (left, right) { ((item,), (item,)) -> 0 } }",
+        "tuple destructure binding `item` is introduced by more than one subject; rename one binding with `as`"
+    );
+    rejected(
+        @mutable file,
+        "machine choose() { match (left, right) { ((.., item), _) -> 0 } }",
+        "`..` waives the remaining components, so it is the last thing in a positional pattern"
+    );
+    rejected(
+        @mutable file,
+        "machine choose() { match (left, right) { ((1,), _) -> 0 } }",
+        "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value"
+    );
     rejected(
         @mutable file,
         "machine choose() { match (left, right) { (item, item) -> 0 } }",

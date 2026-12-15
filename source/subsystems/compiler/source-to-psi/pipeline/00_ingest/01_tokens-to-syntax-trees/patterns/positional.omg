@@ -109,6 +109,43 @@ public machine starts_positional_arm(
     }
 }
 
+// Local bindings and match arms share the field page. Advance its frontier
+// only for a complete pattern, including the optional rest row.
+public machine append_positional_pattern(
+    stream: @|cm|::CompactTokenStream,
+    source: @[u8],
+    start: u64,
+    end: u64,
+    source_id: u32,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> PositionalPatternResult {
+    let first: u64 = table.match_field_count as u64;
+    let incomplete: PositionalPatternResult = PositionalPatternResult { status: POS_ERR_TOO_MANY_COMPONENTS, next_pos: start, .. };
+    transition first <= table.match_fields.length && stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+        false -> incomplete,
+        true -> {
+            let parsed: PositionalPatternResult = parse_positional_pattern(
+                stream,
+                source,
+                start,
+                end,
+                source_id,
+                generation,
+                @mutable table.match_fields[first..]
+            );
+            transition {
+                parsed.status != POS_OK -> parsed,
+                parsed.row_len > table.match_fields.length - first || parsed.row_len > 4294967295u64 - first -> incomplete,
+                _ -> {
+                    table.match_field_count = (first + parsed.row_len) as u32;
+                    parsed
+                }
+            }
+        }
+    }
+}
+
 // Write the pattern directly into the caller's free row span. Only the
 // returned prefix belongs to this pattern. Refusals publish no rows.
 public machine parse_positional_pattern(

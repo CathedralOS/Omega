@@ -261,7 +261,7 @@ machine bind_field(
     }
 }
 
-machine bind_tuple_fields(
+machine bind_row_fields(
     source: @[u8],
     bindings: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
@@ -276,13 +276,13 @@ machine bind_tuple_fields(
         count == 0 -> true,
         first == 0 || first > fields.length || first > 4294967295 -> false,
         !bind_field(source, bindings, frame, saved, first as u32, fields[first - 1].action) -> false,
-        _ -> bind_tuple_fields(source, bindings, frame, saved, fields, first + 1, count - 1)
+        _ -> bind_row_fields(source, bindings, frame, saved, fields, first + 1, count - 1)
     }
 }
 
 // Component tests see the enclosing scope. Introduce the row's bindings
 // only after all its patterns are complete, before reading the guard.
-public machine bind_tuple(
+public machine bind_row(
     source: @[u8],
     table: @mutable |values|::ExpressionTable,
     pending: @mutable |arms|::Pending,
@@ -292,7 +292,7 @@ public machine bind_tuple(
     requires offset <= |values|::MATCH_ARM_CAPACITY
     terminates by |values|::MATCH_ARM_CAPACITY - offset
 {
-    let first: u64 = frame.tuple_start as u64;
+    let first: u64 = frame.row_start as u64;
     let subject: u64 = frame.subjects.start.arena_index as u64;
     transition {
         offset == (frame.subjects.count as u64) -> true,
@@ -307,7 +307,7 @@ public machine bind_tuple(
             };
             transition bound {
                 false -> false,
-                true -> bind_tuple(source, table, pending, frame, offset + 1)
+                true -> bind_row(source, table, pending, frame, offset + 1)
             }
         }
     }
@@ -333,7 +333,7 @@ machine bind_component(
             transition {
                 saved.arena_index == 0 -> false,
                 binding == 0 ->
-                    bind_tuple_fields(
+                    bind_row_fields(
                         source,
                         pending,
                         frame,
