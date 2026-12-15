@@ -22,7 +22,7 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
         }
     }
     machine borrowed(place: i32) {
-        transition self.place_offsets[place] >= 0 {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
             true -> base(self.place_roots[place], self.place_offsets[place] + bound.right_offset)
             _ -> return 0
         }
@@ -47,7 +47,7 @@ machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source
         }
     }
     machine left_borrow(place: i32) {
-        transition self.place_offsets[place] >= 0 {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
             true -> right_side(self.place_roots[place], self.place_offsets[place] + bound.offset)
             _ -> return 0
         }
@@ -67,7 +67,7 @@ machine OmegaScalarCompiler::prove_record_field_pair_order(@mutable self, source
         }
     }
     machine right_borrow(lroot: i32, loff: i32, place: i32) {
-        transition self.place_offsets[place] >= 0 {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
             true -> check(lroot, loff, self.place_roots[place], self.place_offsets[place] + bound.right_offset)
             _ -> return 0
         }

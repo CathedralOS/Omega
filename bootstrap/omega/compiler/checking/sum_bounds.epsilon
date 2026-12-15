@@ -533,7 +533,7 @@ machine OmegaScalarCompiler::extent_operand(@mutable self, expression: i32, offs
         }
     }
     machine place(value: i32) {
-        transition self.place_offsets[value] >= 0 {
+        transition (self.place_offsets[value] >= 0) && (self.index_plans[value].schema == 0) {
             true -> return OmegaExtentOperand::Place(self.place_roots[value], self.place_offsets[value] + offset, field)
             _ -> return OmegaExtentOperand::Absent
         }
@@ -1358,7 +1358,10 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine left_record_borrow(place: i32) {
-        transition true { true -> resolve_right(self.place_roots[place], self.place_offsets[place] + left_off, left_field, before) }
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
+            true -> resolve_right(self.place_roots[place], self.place_offsets[place] + left_off, left_field, before)
+            _ -> return 0
+        }
     }
     machine left_non_field() {
         transition left_off == 8 {
@@ -1426,7 +1429,10 @@ machine OmegaScalarCompiler::preserved_sum_ceiling_at(@mutable self, source: @[u
         }
     }
     machine right_record_borrow(a: i32, a_off: i32, a_fld: i32, a_before: i32, place: i32) {
-        transition true { true -> places(a, a_off, a_fld, a_before, self.place_roots[place], self.place_offsets[place] + right_off, right_field, before) }
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
+            true -> places(a, a_off, a_fld, a_before, self.place_roots[place], self.place_offsets[place] + right_off, right_field, before)
+            _ -> return 0
+        }
     }
     machine right_non_field(a: i32, a_off: i32, a_fld: i32, a_before: i32) {
         transition right_off == 8 {
@@ -1629,8 +1635,9 @@ machine OmegaScalarCompiler::prove_sum_ceiling_at(@mutable self, source: @[u8], 
         }
     }
     machine other_field_borrow(place: i32, other_off: i32, other_fld: i32, ceil_low: i32, ceil_high: i32) {
-        transition true {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
             true -> other_field_check(self.place_roots[place], self.place_offsets[place] + other_off, other_fld, ceil_low, ceil_high)
+            _ -> return 0
         }
     }
     machine other_field_check(root: i32, off: i32, other_fld: i32, ceil_low: i32, ceil_high: i32) {

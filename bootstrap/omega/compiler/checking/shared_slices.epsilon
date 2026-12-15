@@ -3922,12 +3922,12 @@ machine OmegaScalarCompiler::retain_fixed_slice(@mutable self, source: @[u8],
     }
 }
 
-// An exclusive incoming descriptor owns one backing loan for this invocation.
-// Keep that backing separate from the width of the specific element being stored.
+// An incoming descriptor owns one backing loan for this invocation.
+// Keep that backing separate from the width of the specific element being accessed.
 machine OmegaScalarCompiler::check_slice_index_place(@mutable self, source: @[u8], state: i32,
-    before: i32, expression: i32, row: OmegaIndexedExpressionSyntax, slot: i32) -> i32 {
+    before: i32, expression: i32, row: OmegaIndexedExpressionSyntax, slot: i32, access: i32) -> i32 {
     let kind: i32 = self.view_cell_type(slot);
-    transition kind / 100000 == 5 {
+    transition (kind / 100000 == 5) || ((access == 0) && (kind / 100000 == 4)) {
         true -> element(omega_slice_element(kind))
         _ -> reject()
     }
@@ -3945,23 +3945,24 @@ machine OmegaScalarCompiler::check_slice_index_place(@mutable self, source: @[u8
         }
     }
     machine available(elem: i32) {
-        transition self.backing_available(slot, 0, 16, 1) { 1 -> retain(elem) _ -> return 0 }
+        transition self.backing_available(slot, 0, 16, access) { 1 -> retain(elem) _ -> return 0 }
     }
     machine retain(elem: i32) {
+        let slice_kind: i32 = self.view_cell_type(slot);
         self.place_roots[expression] = slot;
         self.place_offsets[expression] = 0;
         self.place_extent[expression] = 16;
         self.place_types[expression] = elem;
-        self.place_writable[expression] = 1;
+        self.place_writable[expression] = slice_kind / 100000 - 4;
         self.place_indirect[expression] = 1;
         self.place_fields[expression] = -1;
         self.index_plans[expression].parent_root = slot;
         self.index_plans[expression].parent_offset = 0;
         self.index_plans[expression].parent_extent = 16;
         self.index_plans[expression].element_type = elem;
-        self.index_plans[expression].stride = self.slice_element_stride(self.view_cell_type(slot));
+        self.index_plans[expression].stride = self.slice_element_stride(slice_kind);
         self.index_plans[expression].bound_kind = OmegaIndexBoundKind::SliceLength;
-        self.index_plans[expression].schema = 2;
+        self.index_plans[expression].schema = access + 1;
         return 1;
     }
     machine reject() { self.record_reject(-1, 4, row.start); return 0; }

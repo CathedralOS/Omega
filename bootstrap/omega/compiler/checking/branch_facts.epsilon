@@ -565,14 +565,15 @@ machine OmegaScalarCompiler::preserve_statement_arm_place(
     return self.preserve_statement_arm_range(state, first_statement, test, test_offset, truth, before, root, offset, 8);
 }
 
-// Retain an enclosing statement-match guard over a checked fixed-array element
-// when its selector is immutable and no intervening write or call overlaps its
-// backing array range.
+// Retain an enclosing statement-match guard over a checked fixed-array or slice
+// element when its selector is immutable and no intervening write or call overlaps
+// its backing range.
 machine OmegaScalarCompiler::statement_arm_indexed_goal(
     @mutable self, state: i32, before: i32, expression: i32, goal: OmegaGuardGoal
 ) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::IndexedRead -> plan_check(self.index_plans[expression])
+        OmegaCheckedValueKind::SliceRead -> slice_check(self.value_payloads[expression], self.parser.expressions[expression])
         _ -> return 0
     }
     machine plan_check(plan: OmegaIndexPlan) {
@@ -581,24 +582,43 @@ machine OmegaScalarCompiler::statement_arm_indexed_goal(
             (plan.parent_root >= 0) && (plan.parent_offset >= 0) && (plan.parent_extent > 0) &&
             (before >= 0) && (before < body.statement_count) &&
             (self.stable_predicate(state, plan.selector) == 1) {
-            true -> next(body.first_statement, plan, self.enclosing_match_edges[body.first_statement + before])
+            true -> next(body.first_statement, plan.parent_root, plan.parent_offset, plan.parent_extent,
+                self.enclosing_match_edges[body.first_statement + before])
             _ -> return 0
         }
     }
-    machine next(first_statement: i32, plan: OmegaIndexPlan, edge: i32) {
-        transition edge > 0 { true -> inspect(first_statement, plan, edge - 1, 1) _ -> fallback(first_statement, plan, edge) }
+    machine slice_check(slot: i32, syntax: OmegaExpressionSyntax) {
+        transition syntax.kind {
+            OmegaExpressionKind::Indexed -> slice_indexed(slot, self.parser.indexed_expressions[syntax.payload0])
+            _ -> return 0
+        }
     }
-    machine fallback(first_statement: i32, plan: OmegaIndexPlan, edge: i32) {
-        transition edge < 0 { true -> inspect(first_statement, plan, -1 - edge, 0) _ -> return 0 }
+    machine slice_indexed(slot: i32, row: OmegaIndexedExpressionSyntax) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) &&
+            (omega_slice_element(self.parameter_types[slot]) > 0) &&
+            (before >= 0) && (before < body.statement_count) &&
+            (self.stable_predicate(state, row.index) == 1) {
+            true -> next(body.first_statement, slot, 0, 16,
+                self.enclosing_match_edges[body.first_statement + before])
+            _ -> return 0
+        }
     }
-    machine inspect(first_statement: i32, plan: OmegaIndexPlan, test: i32, truth: i32) {
+    machine next(first_statement: i32, root: i32, offset: i32, extent: i32, edge: i32) {
+        transition edge > 0 { true -> inspect(first_statement, root, offset, extent, edge - 1, 1) _ -> fallback(first_statement, root, offset, extent, edge) }
+    }
+    machine fallback(first_statement: i32, root: i32, offset: i32, extent: i32, edge: i32) {
+        transition edge < 0 { true -> inspect(first_statement, root, offset, extent, -1 - edge, 0) _ -> return 0 }
+    }
+    machine inspect(first_statement: i32, root: i32, offset: i32, extent: i32, test: i32, truth: i32) {
         let condition: i32 = self.parser.statements[test].item_index;
         transition (self.pure_value(condition) == 1) &&
             (self.preserve_statement_arm_range(state, first_statement, test, test - first_statement, truth,
-                before, plan.parent_root, plan.parent_offset, plan.parent_extent) == 1) &&
+                before, root, offset, extent) == 1) &&
             (self.predicate_implies(goal, condition, truth) == 1) {
             true -> return 1
-            _ -> next(first_statement, plan, self.enclosing_match_edges[test])
+            _ -> next(first_statement, root, offset, extent, self.enclosing_match_edges[test])
         }
     }
 }

@@ -1626,7 +1626,8 @@ machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expecte
         }
     }
     machine field_borrow(place: i32) {
-        return self.guard_place(expr, self.place_roots[place], self.place_offsets[place] + offset);
+        return (self.index_plans[place].schema == 0) &&
+            (self.guard_place(expr, self.place_roots[place], self.place_offsets[place] + offset) == 1);
     }
     machine non_field() {
         transition offset {
@@ -2135,16 +2136,51 @@ machine OmegaScalarCompiler::same_scalar_place(@mutable self, left: i32, right: 
     }
 }
 
-// Checked fixed-array reads can recur at distinct source positions on a pure
-// edge. Retain both the backing field and the selected element's identity.
+// Checked fixed-array or slice reads can recur at distinct source positions on
+// a pure edge. Retain both the backing descriptor and the selected element's identity.
 machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, other: i32) -> i32 {
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::IndexedRead -> check_other()
+        OmegaCheckedValueKind::SliceRead -> check_other_slice(self.value_payloads[expression])
         _ -> return 0
     }
     machine check_other() {
         transition self.value_kinds[other] {
             OmegaCheckedValueKind::IndexedRead -> plans(self.index_plans[expression], self.index_plans[other])
+            _ -> return 0
+        }
+    }
+    machine check_other_slice(slot: i32) {
+        let state: i32 = self.value_states[expression];
+        transition (state >= 0) && (self.value_states[other] == state) && (self.value_payloads[other] == slot) {
+            true -> check_other_slice_kind(slot, state)
+            _ -> return 0
+        }
+    }
+    machine check_other_slice_kind(slot: i32, state: i32) {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::SliceRead -> slice_match(slot, state)
+            _ -> return 0
+        }
+    }
+    machine slice_match(slot: i32, state: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slot >= first) && (slot - first < self.state_parameter_count(state)) &&
+            (omega_slice_element(self.parameter_types[slot]) > 0) &&
+            (self.cell_types[98304 + expression] == self.cell_types[98304 + other]) {
+            true -> slice_syntax(self.parser.expressions[expression], self.parser.expressions[other])
+            _ -> return 0
+        }
+    }
+    machine slice_syntax(a: OmegaExpressionSyntax, b: OmegaExpressionSyntax) {
+        transition a.kind {
+            OmegaExpressionKind::Indexed -> slice_syntax_b(self.parser.indexed_expressions[a.payload0].index, b)
+            _ -> return 0
+        }
+    }
+    machine slice_syntax_b(a_idx: i32, b: OmegaExpressionSyntax) {
+        transition b.kind {
+            OmegaExpressionKind::Indexed -> selector(a_idx, self.parser.indexed_expressions[b.payload0].index)
             _ -> return 0
         }
     }
@@ -2161,6 +2197,7 @@ machine OmegaScalarCompiler::same_index_read(@mutable self, expression: i32, oth
         transition self.value_kinds[a] {
             OmegaCheckedValueKind::Place -> return self.same_scalar_place(a, b)
             OmegaCheckedValueKind::IndexedRead -> return self.same_index_read(a, b)
+            OmegaCheckedValueKind::SliceRead -> return self.same_index_read(a, b)
             OmegaCheckedValueKind::Literal -> literal(a, b)
             _ -> return 0
         }

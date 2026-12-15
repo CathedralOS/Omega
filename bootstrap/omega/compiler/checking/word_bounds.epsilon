@@ -338,7 +338,8 @@ machine OmegaScalarCompiler::prove_word_place(
                 (self.guard_implies(OmegaGuardGoal::PlaceNotEqualWord(root, offset, nlow, nhigh), guard, truth) == 1)) ||
             (self.statement_arm_goal(state_index, before, root, offset, field, kind,
                 OmegaGuardGoal::PlaceNotEqualWord(root, offset, nlow, nhigh)) == 1)) &&
-            (((guard >= 0) &&
+            ((omega_carrier_fits_ceiling(omega_unsigned_width(kind), nlow, nhigh) == 1) ||
+             ((guard >= 0) &&
                 (self.guard_implies(OmegaGuardGoal::WordCeiling(root, offset, nlow, nhigh), guard, truth) == 1)) ||
              (self.statement_arm_goal(state_index, before, root, offset, field, kind,
                 OmegaGuardGoal::WordCeiling(root, offset, nlow, nhigh)) == 1) ||

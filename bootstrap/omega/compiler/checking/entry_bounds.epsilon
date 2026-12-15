@@ -1297,7 +1297,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine upper_place(index: i32, bound: OmegaEntryBound, place: i32) {
-        transition bound.field >= 0 {
+        transition (bound.field >= 0) && (self.index_plans[place].schema == 0) {
             true -> proved_order(index, self.prove_word_place(source, state_index, before,
                 self.place_roots[place], self.place_offsets[place] + bound.offset, bound.field,
                 self.field_types[bound.field], bound.maximum, bound.ceiling_high, guard, truth))
@@ -1446,7 +1446,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine referent(index: i32, bound: OmegaEntryBound, place: i32) {
         let field: i32 = bound.field;
-        transition field >= 0 {
+        transition (field >= 0) && (self.index_plans[place].schema == 0) {
             true -> field_bound(index, bound, place, field)
             _ -> unsupported()
         }
@@ -2415,8 +2415,14 @@ machine OmegaScalarCompiler::resolve_field_arg_root(@mutable self, arg: i32, fie
     machine record_arg() {
         transition self.value_kinds[arg] {
             OmegaCheckedValueKind::ForwardedReference -> return self.value_payloads[arg]
-            OmegaCheckedValueKind::Borrow -> return self.place_roots[self.value_payloads[arg]]
+            OmegaCheckedValueKind::Borrow -> borrow_root(self.value_payloads[arg])
             OmegaCheckedValueKind::Place -> record_place()
+            _ -> return -1
+        }
+    }
+    machine borrow_root(place: i32) {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
+            true -> return self.place_roots[place]
             _ -> return -1
         }
     }
@@ -2442,7 +2448,7 @@ machine OmegaScalarCompiler::resolve_field_arg_offset(@mutable self, arg: i32, b
         }
     }
     machine borrow_off(place: i32) {
-        transition self.place_offsets[place] >= 0 {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
             true -> return self.place_offsets[place] + bound_off
             _ -> return -1
         }

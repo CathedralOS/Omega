@@ -15436,6 +15436,226 @@ machine main() -> u8 {
     )
 
 
+def diff_floor_carrier_ne_span_sum_slice_borrows_and_mut_slice_read_cases():
+    """PR #94: literal-subtrahend diff_floor_place, carrier-max ne_tighten,
+    record-field slice_sum_order, shared slice element borrows with indexed-borrow
+    field-bound soundness guards, and range-preserved mutable SliceRead bounds."""
+    from compiler_cases import application_packet
+    pos_src = (
+        rb"data Span [copy] { start: u64; len: u64; }" + b"\n"
+        + rb"data Digest [copy] { bytes: [u8; 4]; }" + b"\n"
+        + rb"// 1. diff_floor_place with positive literal subtrahend (last_index = count - 1; last_index == 1 => entries[1])" + b"\n"
+        + rb"machine pick_second(entries: @[u8], count: u64) -> u8 requires count <= entries.length {" + b"\n"
+        + rb"    match count == 0u64 {" + b"\n"
+        + rb"        true -> 0u8," + b"\n"
+        + rb"        false -> {" + b"\n"
+        + rb"            let last_idx: u64 = count - 1u64;" + b"\n"
+        + rb"            match last_idx == 1u64 { true -> entries[1u64], false -> entries[0u64] }" + b"\n"
+        + rb"        }" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 2. carrier-max ne_tighten (rows != max_u64 => rows + 1u64 fits)" + b"\n"
+        + rb"machine inc_checked(rows: u64) -> u64 {" + b"\n"
+        + rb"    let max_u64: u64 = 18446744073709551615u64;" + b"\n"
+        + rb"    transition rows == max_u64 { true -> 0u64, false -> rows + 1u64 }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 3. record-field slice_sum_order (a.len <= pool.length - a.start && offset < a.len => pool[a.start + offset], @pool[a.start..a.start + a.len])" + b"\n"
+        + rb"machine slice_len_helper(s: @[u8]) -> u64 { s.length }" + b"\n"
+        + rb"machine span_byte(pool: @[u8], a: Span, offset: u64) -> u8" + b"\n"
+        + rb"    requires a.start <= pool.length" + b"\n"
+        + rb"    requires a.len <= pool.length - a.start" + b"\n"
+        + rb"    requires offset <= a.len" + b"\n"
+        + rb"{" + b"\n"
+        + rb"    let n: u64 = slice_len_helper(@pool[a.start..a.start + a.len]);" + b"\n"
+        + rb"    match offset < a.len && n == a.len { true -> pool[a.start + offset], false -> 0u8 }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"machine run_span(pool: @[u8], sp: Span) -> u8 {" + b"\n"
+        + rb"    match sp.start <= pool.length && sp.len <= pool.length - sp.start && 1u64 <= sp.len {" + b"\n"
+        + rb"        true -> span_byte(pool, sp, 1u64)," + b"\n"
+        + rb"        false -> 0u8" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 4. shared slice element borrows (@packages[i], @packages[j])" + b"\n"
+        + rb"machine digest_sum(a: @Digest, b: @Digest) -> u8 {" + b"\n"
+        + rb"    let x: u8 = a.bytes[1u64];" + b"\n"
+        + rb"    let y: u8 = b.bytes[2u64];" + b"\n"
+        + rb"    match x <= 100u8 && y <= 100u8 { true -> x + y, false -> 0u8 }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"machine check_digests(pkgs: @[Digest]) -> u8 {" + b"\n"
+        + rb"    match pkgs.length >= 2u64 { true -> digest_sum(@pkgs[0u64], @pkgs[1u64]), false -> 0u8 }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 5. guarded mutable SliceRead decrement" + b"\n"
+        + rb"machine dec_slot(inbound: @mutable [u64], idx: u64) -> u64 requires idx < inbound.length {" + b"\n"
+        + rb"    mutable out: u64 = 0u64;" + b"\n"
+        + rb"    match inbound[idx] > 0u64 {" + b"\n"
+        + rb"        true -> {" + b"\n"
+        + rb"            let rem: u64 = inbound[idx] - 1u64;" + b"\n"
+        + rb"            inbound[idx] = rem;" + b"\n"
+        + rb"            out = rem;" + b"\n"
+        + rb"        }," + b"\n"
+        + rb"        false -> {}" + b"\n"
+        + rb"    };" + b"\n"
+        + rb"    out" + b"\n"
+        + rb"}" + b"\n"
+        + rb"machine main() -> u8 reaches none {" + b"\n"
+        + rb"    let arr: [u8; 4] = [3u8, 10u8, 7u8, 5u8];" + b"\n"
+        + rb"    let a: u8 = pick_second(@arr[0u64..2u64], 2u64);" + b"\n"
+        + rb"    let b: u64 = inc_checked(4u64);" + b"\n"
+        + rb"    let sp: Span = Span { start: 1u64, len: 2u64 };" + b"\n"
+        + rb"    let c: u8 = run_span(@arr[0u64..4u64], sp);" + b"\n"
+        + rb"    let ds: [Digest; 2] = [Digest { bytes: [1u8, 11u8, 2u8, 3u8] }, Digest { bytes: [4u8, 5u8, 9u8, 6u8] }];" + b"\n"
+        + rb"    let d: u8 = check_digests(@ds[0u64..2u64]);" + b"\n"
+        + rb"    mutable inb: [u64; 2] = [1u64, 6u64];" + b"\n"
+        + rb"    let e: u64 = dec_slot(@mutable inb[0u64..2u64], 1u64);" + b"\n"
+        + rb"    // a=10, b=5, c=7, d=11+9=20, e=5, inb[1]=5 -> a+c+d = 37; b==5 && e==5 && inb[1]==5 => 37+5=42" + b"\n"
+        + rb"    match a == 10u8 && b == 5u64 && c == 7u8 && d == 20u8 && e == 5u64 && inb[1u64] == 5u64 {" + b"\n"
+        + rb"        true -> 42u8," + b"\n"
+        + rb"        false -> 1u8" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}"
+    )
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "diff-floor-off-by-one-refused",
+            rb"machine bad(entries: @[u8], count: u64) -> u8 requires count <= entries.length {" + b"\n"
+            + rb"    match count == 0u64 {" + b"\n"
+            + rb"        true -> 0u8," + b"\n"
+            + rb"        false -> { let last: u64 = count - 1u64; match last == 1u64 { true -> entries[2u64], false -> 0u8 } }" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"entries[2u64]",
+        ),
+        neg_case(
+            "diff-floor-zero-sub-refused",
+            rb"machine bad(entries: @[u8], count: u64) -> u8 requires count <= entries.length {" + b"\n"
+            + rb"    let same: u64 = count - 0u64;" + b"\n"
+            + rb"    match same == 1u64 { true -> entries[1u64], false -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"entries[1u64]",
+        ),
+        neg_case(
+            "carrier-ne-max-wrong-const-refused",
+            rb"machine bad(rows: u64) -> u64 {" + b"\n"
+            + rb"    let almost: u64 = 18446744073709551614u64;" + b"\n"
+            + rb"    transition rows == almost { true -> 0u64, false -> rows + 1u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "carrier-ne-max-add-two-refused",
+            rb"machine bad(rows: u64) -> u64 {" + b"\n"
+            + rb"    let max_u64: u64 = 18446744073709551615u64;" + b"\n"
+            + rb"    transition rows == max_u64 { true -> 0u64, false -> rows + 2u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 2u64",
+        ),
+        neg_case(
+            "span-field-offset-le-index-refused",
+            rb"data Span [copy] { start: u64; len: u64; }" + b"\n"
+            + rb"machine bad(pool: @[u8], a: Span, offset: u64) -> u8" + b"\n"
+            + rb"    requires a.start <= pool.length && a.len <= pool.length - a.start && offset <= a.len" + b"\n"
+            + rb"{ pool[a.start + offset] }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ offset]",
+        ),
+        neg_case(
+            "span-field-no-extent-refused",
+            rb"data Span [copy] { start: u64; len: u64; }" + b"\n"
+            + rb"machine bad(pool: @[u8], a: Span, offset: u64) -> u64" + b"\n"
+            + rb"    requires a.start <= pool.length && offset < a.len" + b"\n"
+            + rb"{ a.start + offset }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ offset",
+        ),
+        neg_case(
+            "slice-element-borrow-mut-from-shared-refused",
+            rb"data D [copy] { x: u64; }" + b"\n"
+            + rb"machine bump(d: @mutable D) -> u64 { d.x }" + b"\n"
+            + rb"machine bad(xs: @[D]) -> u64 requires xs.length > 0u64 { bump(@mutable xs[0u64]) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"xs[0u64]",
+        ),
+        neg_case(
+            "slice-element-borrow-oob-refused",
+            rb"data D [copy] { x: u64; }" + b"\n"
+            + rb"machine peek(d: @D) -> u64 { d.x }" + b"\n"
+            + rb"machine bad(xs: @[D], idx: u64) -> u64 { peek(@xs[idx]) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"xs[idx]",
+        ),
+        neg_case(
+            "slice-element-borrow-aliasing-mut-refused",
+            rb"data D [copy] { x: u64; }" + b"\n"
+            + rb"machine pair_use(a: @mutable D, b: @D) -> u64 { a.x = b.x; a.x }" + b"\n"
+            + rb"machine bad(xs: @mutable [D]) -> u64 requires xs.length >= 2u64 { pair_use(@mutable xs[0u64], @xs[1u64]) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"machine bad(",
+        ),
+        neg_case(
+            "slice-element-borrow-field-bound-refused",
+            rb"data Pair [copy] { a: u64; b: u64; }" + b"\n"
+            + rb"machine need_b_pos(p: @Pair) -> u64 requires p.b > 0u64 { p.b - 1u64 }" + b"\n"
+            + rb"machine bad(xs: @[Pair]) -> u64 requires xs.length > 0u64 { need_b_pos(@xs[0u64]) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_b_pos(@xs[0u64])",
+        ),
+        neg_case(
+            "mut-slice-read-guard-clobbered-refused",
+            rb"machine bad(inbound: @mutable [u64], idx: u64, other: u64) -> u64 requires idx < inbound.length && other < inbound.length {" + b"\n"
+            + rb"    match inbound[idx] > 0u64 {" + b"\n"
+            + rb"        true -> { inbound[other] = 0u64; inbound[idx] - 1u64 }," + b"\n"
+            + rb"        false -> 0u64" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+        neg_case(
+            "mut-slice-read-guard-off-by-one-refused",
+            rb"machine bad(inbound: @mutable [u64], idx: u64) -> u64 requires idx < inbound.length {" + b"\n"
+            + rb"    match inbound[idx] >= 0u64 {" + b"\n"
+            + rb"        true -> { let r: u64 = inbound[idx] - 1u64; r }," + b"\n"
+            + rb"        false -> 0u64" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64",
+        ),
+    ]
+
+    return (
+        [
+            ("diff-floor-carrier-ne-span-sum-slice-borrows-and-mut-slice-read",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -15718,6 +15938,9 @@ if __name__ == "__main__":
     cf_pr93_pos, cf_pr93_neg = const_field_upper_radix_ne_case_views_call_match_and_eq_index_cases()
     programs.extend(cf_pr93_pos)
     refusals.extend(cf_pr93_neg)
+    df_pr94_pos, df_pr94_neg = diff_floor_carrier_ne_span_sum_slice_borrows_and_mut_slice_read_cases()
+    programs.extend(df_pr94_pos)
+    refusals.extend(df_pr94_neg)
     run_cases(__doc__, programs, refusals)
 
 
