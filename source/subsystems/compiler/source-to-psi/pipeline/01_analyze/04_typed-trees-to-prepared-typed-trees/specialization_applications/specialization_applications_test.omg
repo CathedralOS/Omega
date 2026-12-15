@@ -493,65 +493,129 @@ public machine test_application_site_routing_and_forwarded_binder_shifting()
     assert_equal_u32(shifted[1u64].symbol, 300u32);
 }
 
+public machine test_bound_arguments_require_valid_distinct_declarations()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let missing: [u32; 1] = [0];
+    let unbound: [|application_dispatch|::BoundArgEntry; 1] = [|application_dispatch|::BoundArgEntry { parameter_symbol: 0, identity: 111,.. }];
+    let invalid: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @missing[..],
+        @missing[..],
+        @unbound[..],
+        @unbound[..]
+    );
+    assert_equal_u32(invalid.status as u32, |application_dispatch|::BOUND_ERR_BINDER_MISMATCH as u32);
+    assert_equal_u64(invalid.matched_count, 0);
+    let repeated: [u32; 2] = [20, 20];
+    let duplicate: [|application_dispatch|::BoundArgEntry; 2] = [
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 20, identity: 111, .. },
+        |application_dispatch|::BoundArgEntry { parameter_symbol: 20, identity: 222, .. }
+    ];
+    let aligned: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @repeated[..],
+        @repeated[..],
+        @duplicate[..],
+        @duplicate[..]
+    );
+    assert_equal_u32(aligned.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
+    assert_equal_u64(aligned.matched_count, 0);
+}
+
 // 8. Bound-argument verification takes the positional fast path when aligned, falls back
 //    to reordered lookup when permuted, and rejects open/mismatched/duplicate binders.
 public machine test_bound_arguments_positional_and_reordered_matching()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
 {
-    let params: [u32; 2] = [10u32, 20u32];
-    let req_ok: [|application_dispatch|::BoundArgEntry; 2] = [
+    let parameters: [u32; 2] = [10u32, 20u32];
+    let requested: [|application_dispatch|::BoundArgEntry; 2] = [
         |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 },
         |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 }
     ];
-    let sel_aligned: [|application_dispatch|::BoundArgEntry; 2] = [
+    let selected: [|application_dispatch|::BoundArgEntry; 2] = [
         |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 },
         |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 }
     ];
-    let r_fast: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
-        @params[..],
-        @params[..],
-        @req_ok[..],
-        @sel_aligned[..]
+    let positional: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @parameters[..],
+        @parameters[..],
+        @requested[..],
+        @selected[..]
     );
-    assert_equal_u32(r_fast.status as u32, |application_dispatch|::BOUND_OK as u32);
-    assert_equal_bool(r_fast.used_positional_fast_path, true);
-    assert_equal_u64(r_fast.matched_count, 2u64);
+    assert_equal_u32(positional.status as u32, |application_dispatch|::BOUND_OK as u32);
+    assert_equal_bool(positional.used_positional_fast_path, true);
+    assert_equal_u64(positional.matched_count, 2u64);
 
     // Reordered selection falls back without fast path and still validates identities.
-    let sel_swapped: [|application_dispatch|::BoundArgEntry; 2] = [
+    let reversed: [|application_dispatch|::BoundArgEntry; 2] = [
         |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 },
         |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 }
     ];
-    let r_slow: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
-        @params[..],
-        @params[..],
-        @req_ok[..],
-        @sel_swapped[..]
+    let permuted: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @parameters[..],
+        @parameters[..],
+        @requested[..],
+        @reversed[..]
     );
-    assert_equal_u32(r_slow.status as u32, |application_dispatch|::BOUND_OK as u32);
-    assert_equal_bool(r_slow.used_positional_fast_path, false);
+    assert_equal_u32(permuted.status as u32, |application_dispatch|::BOUND_OK as u32);
+    assert_equal_bool(permuted.used_positional_fast_path, false);
 
-    // Open requested argument is refused.
-    let req_open: [|application_dispatch|::BoundArgEntry; 2] = [
+    let reversed_parameters: [u32; 2] = [20, 10];
+    let ordered_lookup: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @reversed_parameters[..],
+        @reversed_parameters[..],
+        @reversed[..],
+        @selected[..]
+    );
+    assert_equal_u32(ordered_lookup.status as u32, |application_dispatch|::BOUND_OK as u32);
+    assert_equal_bool(ordered_lookup.used_positional_fast_path, false);
+    let wrong_declaration: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @parameters[..],
+        @parameters[..],
+        @reversed[..],
+        @selected[..]
+    );
+    assert_equal_u32(wrong_declaration.status as u32, |application_dispatch|::BOUND_ERR_BINDER_MISMATCH as u32);
+
+    // Both sides must be closed.
+    let open_arguments: [|application_dispatch|::BoundArgEntry; 2] = [
         |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: true, identity: 111u64 },
         |application_dispatch|::BoundArgEntry { parameter_symbol: 20u32, is_open: false, identity: 222u64 }
     ];
-    let r_open: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
-        @params[..],
-        @params[..],
-        @req_open[..],
-        @sel_aligned[..]
+    let open_request: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @parameters[..],
+        @parameters[..],
+        @open_arguments[..],
+        @selected[..]
     );
-    assert_equal_u32(r_open.status as u32, |application_dispatch|::BOUND_ERR_OPEN_OR_DIFF as u32);
+    assert_equal_u32(open_request.status as u32, |application_dispatch|::BOUND_ERR_OPEN_OR_DIFF as u32);
 
-    // Duplicate binder in selection is refused.
-    let sel_dup: [|application_dispatch|::BoundArgEntry; 2] = [
-        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 },
-        |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 }
-    ];
-    let r_dup: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(@params[..], @params[..], @req_ok[..], @sel_dup[..]);
-    assert_equal_u32(r_dup.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
+    let open_selection: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @parameters[..],
+        @parameters[..],
+        @requested[..],
+        @open_arguments[..]
+    );
+    assert_equal_u32(open_selection.status as u32, |application_dispatch|::BOUND_ERR_OPEN_OR_DIFF as u32);
+
+    // A duplicate must be reported even when the first requested binder is missing.
+    let repeated: [|application_dispatch|::BoundArgEntry; 2] = [selected[1], selected[1]];
+    let repeated_first: [|application_dispatch|::BoundArgEntry; 2] = [selected[0], selected[0]];
+    let earlier_duplicate: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @parameters[..],
+        @parameters[..],
+        @requested[..],
+        @repeated_first[..]
+    );
+    assert_equal_u32(earlier_duplicate.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
+    let duplicate: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
+        @parameters[..],
+        @parameters[..],
+        @requested[..],
+        @repeated[..]
+    );
+    assert_equal_u32(duplicate.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
 }
 
 public machine test_forwarded_machine_binders_keep_positions_and_report_required_capacity()
