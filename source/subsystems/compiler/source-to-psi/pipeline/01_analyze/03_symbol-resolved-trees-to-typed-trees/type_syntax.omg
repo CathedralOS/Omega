@@ -3080,7 +3080,7 @@ machine check_struct_literal_fields(
                     false -> {
                         seen[field_slot - 1] = true;
                         let expected_ty: u32 = field_type(resolved, typed, receiver, field_sym);
-                        let actual_ty: u32 = get_expr_type(typed, field_init.value);
+                        let actual_ty: u32 = destination_type(tables, resolved, field_init.value, expected_ty, typed);
                         match |tside|::types_compatible(@typed.pool, expected_ty, actual_ty) {
                             true -> {},
                             false ->
