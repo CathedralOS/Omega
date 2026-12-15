@@ -12,7 +12,12 @@ same handle.
 */
 
 #[cfg(any(target_os = "macos", windows))]
-use super::lock::same_std_and_capability_file_identity;
+use super::lock::same_classified_file_identity;
+#[cfg(windows)]
+pub(super) type ClassifiedMetadata = CapabilityMetadata;
+#[cfg(not(windows))]
+pub(super) type ClassifiedMetadata = std::fs::Metadata;
+
 use super::tree::{StorageCustodyKind, cache_custody_invalid};
 use crate::source_acquisition::SourceResolveError;
 #[cfg(any(target_os = "macos", windows))]
@@ -89,7 +94,7 @@ pub(crate) fn verify_capability_cache_node_owner_and_mode(
 pub(super) fn verify_cache_node_owner_and_mode(
     kind: StorageCustodyKind,
     path: &Path,
-    metadata: &std::fs::Metadata,
+    metadata: &ClassifiedMetadata,
 ) -> Result<(), SourceResolveError> {
     #[cfg(unix)]
     {
@@ -140,7 +145,7 @@ fn verify_owner_and_mode(
 pub(super) fn verify_windows_open_cache_directory_identity(
     kind: StorageCustodyKind,
     path: &Path,
-    classified: &std::fs::Metadata,
+    classified: &ClassifiedMetadata,
 ) -> Result<(), SourceResolveError> {
     let directory = open_absolute_directory_nofollow(path).map_err(|error| {
         cache_custody_invalid(
@@ -150,7 +155,7 @@ pub(super) fn verify_windows_open_cache_directory_identity(
         )
     })?;
     let opened = directory.dir_metadata().at(path)?;
-    if !opened.is_dir() || !same_std_and_capability_file_identity(classified, &opened) {
+    if !opened.is_dir() || !same_classified_file_identity(classified, &opened) {
         return Err(cache_custody_invalid(
             kind,
             path,
@@ -164,7 +169,7 @@ pub(super) fn verify_windows_open_cache_directory_identity(
 pub(super) fn retain_verified_windows_cache_ancestor(
     kind: StorageCustodyKind,
     path: &Path,
-    classified: &std::fs::Metadata,
+    classified: &ClassifiedMetadata,
     verified_parent: Option<&CapabilityDirectory>,
 ) -> Result<CapabilityDirectory, SourceResolveError> {
     let directory = match verified_parent {
@@ -181,7 +186,7 @@ pub(super) fn retain_verified_windows_cache_ancestor(
         )
     })?;
     let opened = directory.dir_metadata().at(path)?;
-    if !opened.is_dir() || !same_std_and_capability_file_identity(classified, &opened) {
+    if !opened.is_dir() || !same_classified_file_identity(classified, &opened) {
         return Err(cache_custody_invalid(
             kind,
             path,
@@ -195,7 +200,7 @@ pub(super) fn retain_verified_windows_cache_ancestor(
 pub(super) fn verify_windows_open_cache_directory_identity(
     _kind: StorageCustodyKind,
     _path: &Path,
-    _classified: &std::fs::Metadata,
+    _classified: &ClassifiedMetadata,
 ) -> Result<(), SourceResolveError> {
     Ok(())
 }
@@ -322,7 +327,7 @@ pub(crate) fn verify_macos_open_cache_extended_acl_custody(
 pub(crate) fn verify_macos_open_cache_directory_acl_custody(
     kind: StorageCustodyKind,
     path: &Path,
-    classified: &std::fs::Metadata,
+    classified: &ClassifiedMetadata,
 ) -> Result<(), SourceResolveError> {
     verify_macos_cache_ancestor_acl_custody(kind, path, classified, None).map(|_| ())
 }
@@ -331,7 +336,7 @@ pub(crate) fn verify_macos_open_cache_directory_acl_custody(
 pub(crate) fn verify_macos_open_cache_directory_acl_custody(
     _kind: StorageCustodyKind,
     _path: &Path,
-    _classified: &std::fs::Metadata,
+    _classified: &ClassifiedMetadata,
 ) -> Result<(), SourceResolveError> {
     Ok(())
 }
@@ -361,7 +366,7 @@ pub(crate) fn verify_macos_cache_ancestor_acl_custody(
         )
     })?;
     let metadata = opened.dir_metadata().at(path)?;
-    if !metadata.is_dir() || !same_std_and_capability_file_identity(classified, &metadata) {
+    if !metadata.is_dir() || !same_classified_file_identity(classified, &metadata) {
         return Err(cache_custody_invalid(
             kind,
             path,

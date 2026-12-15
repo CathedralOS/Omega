@@ -3,15 +3,15 @@
 set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 version=$(tr -d '[:space:]' < "$repo/tools/mbx-version")
-# Patches apply in this order: checksum caching, then the host CPU ceiling.
-patches=(mbx-checksum.patch mbx-host-ceiling.patch)
+# Patches apply in this order: checksum caching, host CPU ceiling and stable Cargo freshness.
+patches=(mbx-checksum.patch mbx-host-ceiling.patch mbx-stable.patch)
 # The release supplies only the verified bootstrap compiler wrapper. The
 # installed tool comes from this exact commit with the repository's patch.
 upstream_version=1.29.2
 upstream_revision=7fa83b28d239bd39d1079127ffd2f8b0f92df00a
 # Avoid upstream's expensive fat LTO for this host tool. Tests and delivery use
 # this same optimized profile; its identity participates in the artifact key.
-build_recipe='release;opt=3;debug=0;lto=false;codegen-units=16;panic=unwind;strip=symbols;windows-bundled-lld;content-fingerprints;build-script-execution=false'
+build_recipe='release;opt=3;debug=0;lto=false;codegen-units=16;panic=unwind;strip=symbols;windows-bundled-lld;stable-content-v1;build-script-execution=false'
 if command -v sha256sum >/dev/null; then hash=(sha256sum); else hash=(shasum -a 256); fi
 hash_file() { "${hash[@]}" "$1" | awk '{print $1}'; }
 patches_digest() {
@@ -161,7 +161,7 @@ if ! valid_artifact; then
     echo "Building mbx $version once for $target ($key)" >&2
     printf 'mbx build workspace: %s\n' "$work" >&2
     (cd "$source" && RUSTUP_TOOLCHAIN="$mbx_toolchain" CARGO_TARGET_DIR="$cargo_target" \
-      CARGO_UNSTABLE_CHECKSUM_FRESHNESS=true CARGO_BUILD_FINGERPRINT=content MBX_GC_AUTO=false MBX_BUILD_SCRIPT_EXECUTION=false \
+      MBX_GC_AUTO=false MBX_BUILD_SCRIPT_EXECUTION=false \
       "$bootstrap" build --locked --release --package mbx --target "$target" \
         "${build_config[@]}" < /dev/null)
     staged="$scratch/artifact"

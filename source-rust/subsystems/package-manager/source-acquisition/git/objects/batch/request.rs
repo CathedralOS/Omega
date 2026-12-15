@@ -1,4 +1,3 @@
-use crate::source_acquisition::custody::lock::same_std_and_capability_file_identity;
 use crate::source_acquisition::custody::platform::{
     same_capability_file_identity, verify_capability_cache_node_owner_and_mode,
     verify_macos_open_cache_extended_acl_custody,
@@ -157,12 +156,12 @@ fn verify_git_batch_request_identity(
     expected: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     let named = parent.symlink_metadata(name).at(path)?;
-    let opened = file.metadata().at(path)?;
+    let opened = CapabilityMetadata::from_file(file).at(path)?;
     if named.file_type().is_symlink()
         || !named.is_file()
         || !opened.is_file()
         || !same_capability_file_identity(expected, &named)
-        || !same_std_and_capability_file_identity(&opened, expected)
+        || !same_capability_file_identity(&opened, expected)
     {
         return Err(cache_invalid(
             path,
@@ -195,11 +194,10 @@ impl Drop for PendingGitBatchRequest {
             return;
         }
         if let Some(file) = self.file.as_ref() {
-            let Ok(opened) = file.metadata() else {
+            let Ok(opened) = CapabilityMetadata::from_file(file) else {
                 return;
             };
-            if !opened.is_file() || !same_std_and_capability_file_identity(&opened, &retained_name)
-            {
+            if !opened.is_file() || !same_capability_file_identity(&opened, &retained_name) {
                 return;
             }
         } else if !self

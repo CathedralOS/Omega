@@ -22,6 +22,13 @@ use crate::build_output::staged_output_tree::{
 };
 use crate::filesystem_authority::FilesystemSponsor;
 use diagnostics::Diagnostic;
+#[cfg(windows)]
+use platform_custody::capability::{
+    ambient_authority,
+    fs::{Dir, Metadata},
+};
+#[cfg(not(windows))]
+use std::fs::Metadata;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
@@ -72,6 +79,15 @@ pub fn capture(
                 directory.display()
             )));
         }
+        // Inspect the leaf itself through a directory handle. A path-only
+        // Windows stat cannot establish the volume, file index and link count.
+        #[cfg(windows)]
+        let parent = Dir::open_ambient_dir(&directory, ambient_authority()).map_err(|error| {
+            diagnostics(format!(
+                "cannot open staged-output directory {}: {error}",
+                directory.display()
+            ))
+        })?;
         let children = std::fs::read_dir(&directory).map_err(|error| {
             diagnostics(format!(
                 "cannot enumerate build staged-output directory `{}`: {error}",
@@ -103,7 +119,11 @@ pub fn capture(
             })?;
             let relative_path = canonical_relative_path(relative, &path)?;
             total_path_bytes = reserve_path_bytes(total_path_bytes, relative_path.len())?;
-            let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
+            #[cfg(windows)]
+            let metadata = parent.symlink_metadata(child.file_name());
+            #[cfg(not(windows))]
+            let metadata = std::fs::symlink_metadata(&path);
+            let metadata = metadata.map_err(|error| {
                 diagnostics(format!(
                     "cannot inspect build staged-output entry `{}`: {error}",
                     path.display()
@@ -159,7 +179,7 @@ pub fn capture(
 fn capture_file(
     path: &Path,
     relative_path: &[u8],
-    path_metadata: &std::fs::Metadata,
+    path_metadata: &Metadata,
     expected_extent: u64,
 ) -> Result<CapturedFileContent, Vec<Diagnostic>> {
     let relative_path = String::from_utf8_lossy(relative_path);
@@ -169,7 +189,7 @@ fn capture_file(
             relative_path
         ))
     })?;
-    let before = file.metadata().map_err(|error| {
+    let before = observe(&file).map_err(|error| {
         diagnostics(format!(
             "cannot inspect opened build staged-output file `{}`: {error}",
             relative_path
@@ -218,7 +238,7 @@ fn capture_file(
         bytes.extend_from_slice(&buffer[..count]);
         debug_assert_eq!(bytes.len(), total);
     }
-    let after = file.metadata().map_err(|error| {
+    let after = observe(&file).map_err(|error| {
         diagnostics(format!(
             "cannot inspect captured build staged-output file `{}`: {error}",
             relative_path
@@ -239,14 +259,22 @@ fn capture_file(
     })
 }
 
+#[cfg(windows)]
+fn observe(file: &std::fs::File) -> std::io::Result<Metadata> {
+    Metadata::from_file(file)
+}
+#[cfg(not(windows))]
+fn observe(file: &std::fs::File) -> std::io::Result<Metadata> {
+    file.metadata()
+}
+
 #[cfg(unix)]
 fn has_single_link(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     metadata.nlink() == 1
 }
 #[cfg(windows)]
-fn has_single_link(metadata: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
+fn has_single_link(metadata: &Metadata) -> bool {
     metadata.number_of_links() == Some(1)
 }
 #[cfg(not(any(unix, windows)))]
@@ -260,7 +288,7 @@ pub(crate) fn is_executable(metadata: &std::fs::Metadata) -> bool {
     metadata.mode() & 0o111 != 0
 }
 #[cfg(not(unix))]
-pub(crate) fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_executable(_metadata: &Metadata) -> bool {
     false
 }
 
@@ -279,19 +307,38 @@ pub(crate) fn same_file_observation(left: &std::fs::Metadata, right: &std::fs::M
         && left.ctime_nsec() == right.ctime_nsec()
 }
 #[cfg(windows)]
-pub(crate) fn same_file_observation(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
+pub(crate) fn same_file_observation(left: &Metadata, right: &Metadata) -> bool {
     left.is_file()
         && right.is_file()
-        && left.volume_serial_number().is_some()
-        && left.volume_serial_number() == right.volume_serial_number()
-        && left.file_index().is_some()
-        && left.file_index() == right.file_index()
+        && left.same_identity(right)
         && left.len() == right.len()
         && left.file_attributes() == right.file_attributes()
-        && left.last_write_time() == right.last_write_time()
+        && matches!((left.modified(), right.modified()), (Ok(a), Ok(b)) if a == b)
 }
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn same_file_observation(_left: &std::fs::Metadata, _right: &std::fs::Metadata) -> bool {
     false
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn captured_handle_detects_replacement_and_hard_links() {
+    let root = platform_custody::temporary_directory::TemporaryDirectory::create("capture", false)
+        .unwrap();
+    let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+    let path = root.path().join("input");
+    std::fs::write(&path, b"same").unwrap();
+    let classified = dir.symlink_metadata("input").unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    let before = observe(&file).unwrap();
+    assert!(same_file_observation(&classified, &before));
+    assert!(has_single_link(&before));
+    std::fs::hard_link(&path, root.path().join("alias")).unwrap();
+    assert!(!has_single_link(&observe(&file).unwrap()));
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, b"same").unwrap();
+    assert!(!same_file_observation(
+        &before,
+        &dir.symlink_metadata("input").unwrap()
+    ));
 }

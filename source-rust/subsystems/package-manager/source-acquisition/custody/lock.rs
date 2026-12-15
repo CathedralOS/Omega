@@ -224,9 +224,9 @@ pub(crate) fn verify_cache_lock_path_identity(
             "cache lock was replaced while being acquired",
         ));
     }
-    let handle_metadata = file.metadata().at(path)?;
+    let handle_metadata = CapabilityMetadata::from_file(file).at(path)?;
     if !handle_metadata.is_file()
-        || !same_std_and_capability_file_identity(&handle_metadata, &path_metadata)
+        || !same_capability_file_identity(&handle_metadata, &path_metadata)
     {
         return Err(cache_custody_invalid(
             kind,
@@ -275,8 +275,8 @@ pub(crate) fn verify_retained_cache_parent_path(
     Ok(())
 }
 
-pub(crate) fn same_std_and_capability_file_identity(
-    left: &std::fs::Metadata,
+pub(crate) fn same_classified_file_identity(
+    left: &super::platform::ClassifiedMetadata,
     right: &CapabilityMetadata,
 ) -> bool {
     #[cfg(unix)]
@@ -286,12 +286,7 @@ pub(crate) fn same_std_and_capability_file_identity(
     }
     #[cfg(windows)]
     {
-        use std::os::windows::fs::MetadataExt;
-        matches!(
-            (left.volume_serial_number(), left.file_index(), right.volume_serial_number(), right.file_index()),
-            (Some(left_volume), Some(left_index), Some(right_volume), Some(right_index))
-                if left_volume == right_volume && left_index == right_index
-        )
+        left.same_identity(right)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -322,7 +317,7 @@ impl Drop for StorageEntryLock {
 
 #[cfg(all(test, any(unix, windows)))]
 mod file_identity_tests {
-    use super::same_std_and_capability_file_identity;
+    use super::{CapabilityMetadata, same_capability_file_identity};
 
     #[test]
     fn open_file_identity_matches_duplicates_and_rejects_other_files() {
@@ -335,12 +330,12 @@ mod file_identity_tests {
                 first.try_clone().expect("duplicate first"),
             );
             let capability = duplicate.metadata().expect("capability metadata");
-            assert!(same_std_and_capability_file_identity(
-                &first.metadata().expect("first metadata"),
+            assert!(same_capability_file_identity(
+                &CapabilityMetadata::from_file(&first).expect("first metadata"),
                 &capability,
             ));
-            assert!(!same_std_and_capability_file_identity(
-                &second.metadata().expect("second metadata"),
+            assert!(!same_capability_file_identity(
+                &CapabilityMetadata::from_file(&second).expect("second metadata"),
                 &capability,
             ));
         }

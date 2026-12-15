@@ -1,6 +1,5 @@
 //! Restricted operations a Build asks its receiving host to authorize.
 #![forbid(unsafe_code)]
-#![cfg_attr(windows, feature(windows_by_handle))]
 
 #[path = "../../../inputs/trees/trees.rs"]
 pub mod build_output;
