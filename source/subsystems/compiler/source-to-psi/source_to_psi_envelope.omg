@@ -1305,20 +1305,33 @@ machine crash_arm(
     }
 }
 
-machine supported_equality(
+machine unsigned_scalar(
+    type_id: u32
+) -> bool {
+    type_id == |tside|::TYPE_U8 || type_id == |tside|::TYPE_U16 || type_id == |tside|::TYPE_U32 || type_id == |tside|::TYPE_U64
+}
+
+machine supported_comparison(
     typed: @|tside|::TypedSyntaxSideTable,
     expression: |values|::TableBinaryExpression
 ) -> bool {
     let left: u64 = expression.left.arena_index as u64;
     let right: u64 = expression.right.arena_index as u64;
+    let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
+    let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
+        || expression.operator in |values|::BinaryOperator::GreaterOrEqual;
     transition {
-        !(expression.operator in |values|::BinaryOperator::Equal) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
+        (!equality && !order) || expression.negation || expression.policy != |numeric|::ARITH_EXACT -> false,
         left == 0 || left > typed.expr_types.length || right == 0 || right > typed.expr_types.length -> false,
         _ -> {
             let lhs: u32 = typed.expr_types[left - 1];
             let rhs: u32 = typed.expr_types[right - 1];
-            (lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL) || (lhs == |tside|::TYPE_U64 || lhs == |tside|::TYPE_UNTYPED_INT) && (rhs == |tside|::TYPE_U64
-                || rhs == |tside|::TYPE_UNTYPED_INT)
+            match {
+                lhs == |tside|::TYPE_BOOL && rhs == |tside|::TYPE_BOOL -> equality,
+                lhs == |tside|::TYPE_UNTYPED_INT -> unsigned_scalar(rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
+                rhs == |tside|::TYPE_UNTYPED_INT -> unsigned_scalar(lhs),
+                _ -> lhs == rhs && unsigned_scalar(lhs)
+            }
         }
     }
 }
@@ -1338,10 +1351,10 @@ machine supported_expressions(
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
                 |values|::ExpressionNode::Binary { expression } ->
-                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_equality(typed, expression))
-                        || (typed.expr_types[index] == |tside|::TYPE_U64 && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT
-                        || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING) && (expression.operator in |values|::BinaryOperator::Add
-                        || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply))),
+                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
+                        || (unsigned_scalar(typed.expr_types[index]) && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING
+                        || expression.policy == |numeric|::ARITH_SATURATING) && (expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
+                        || expression.operator in |values|::BinaryOperator::Multiply))),
                 |values|::ExpressionNode::Block { value } -> crash_arm(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
