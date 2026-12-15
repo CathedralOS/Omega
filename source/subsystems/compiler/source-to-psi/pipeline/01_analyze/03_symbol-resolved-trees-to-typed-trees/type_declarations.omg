@@ -1278,6 +1278,13 @@ public machine type_data_definition(
             };
             bind_const_parameters(tables, resolved, data_sym, definition.generics.type_parameters, 0, typed);
             let data_ty: u32 = get_sym_type(typed, data_sym);
+            match definition.requires_facts.count > 0 {
+                true -> {
+                    let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, 0, |rside|::KIND_PARAMETER);
+                    set_sym_type(typed, subject, data_ty);
+                },
+                false -> {}
+            };
             let members_span: |rel|::PageHandleSpan = definition.members;
             transition members_span.count == 0u32 || members_span.start.arena_index == 0u32 {
                 true -> {},
