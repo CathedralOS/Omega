@@ -207,11 +207,19 @@ impl Flow {
         if self.successors.is_empty() || writer == consumer {
             return false;
         }
-        let reaches = |avoid: Option<usize>| {
+        self.covered_by(&[writer], consumer)
+    }
+
+    // Multiple predecessor copies can jointly define an inlined block parameter.
+    pub(super) fn covered_by(&self, writers: &[usize], consumer: usize) -> bool {
+        if self.successors.is_empty() {
+            return false;
+        }
+        let reaches = |avoid: &[usize]| {
             let mut seen = vec![false; self.successors.len()];
             let mut pending = vec![self.entry];
             while let Some(block) = pending.pop() {
-                if seen[block] || avoid == Some(block) {
+                if seen[block] || avoid.contains(&block) {
                     continue;
                 }
                 if block == consumer {
@@ -222,7 +230,7 @@ impl Flow {
             }
             false
         };
-        reaches(None) && !reaches(Some(writer))
+        reaches(&[]) && !reaches(writers)
     }
 
     // Follow only forced predecessor edges. The compared word must be
@@ -342,6 +350,23 @@ mod tests {
     use super::super::{Input, Span};
     use crate::aegraph::byte_replay::correspondence::{Premises, verify};
 
+    #[test]
+    fn predecessor_copies_must_cover_both_arms_and_reach_the_store() {
+        let flow = super::Flow {
+            successors: vec![
+                [Some(1), Some(2)],
+                [Some(3), None],
+                [Some(3), None],
+                [Some(0), None],
+                [None, None],
+            ],
+            ..Default::default()
+        };
+        assert!(flow.covered_by(&[1, 2], 3));
+        assert!(!flow.covered_by(&[1], 3));
+        assert!(!flow.covered_by(&[2], 3));
+        assert!(!flow.covered_by(&[1, 2], 4));
+    }
     #[test]
     fn a_copied_call_literal_requires_the_writer_on_every_reachable_path() {
         use super::super::super::visits::{ScalarInput, ScalarOrigin};

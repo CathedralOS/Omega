@@ -3,7 +3,7 @@
 //! inlined copies. This check gives no credit for those copies.
 use super::{Contract, Function, occurrences, positive};
 
-fn direct(call: &Contract) -> Option<u64> {
+pub(super) fn direct(call: &Contract) -> Option<u64> {
     // The contract and selected instruction targets have already agreed.
     let target = call.target.strip_prefix("Machine(MachineId(")?;
     Some(positive(target.strip_suffix("))").unwrap()))
@@ -143,6 +143,7 @@ mod tests {
             },
             target: format!("Machine(MachineId({target}))"),
             payload: [0; 32],
+            stack: None,
         }
     }
 

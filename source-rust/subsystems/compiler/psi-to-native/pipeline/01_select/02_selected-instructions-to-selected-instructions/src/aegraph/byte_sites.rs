@@ -57,7 +57,11 @@ fn frame_evidence(
         return false;
     };
     if let selected_instructions::FrameStorageSlotId::Local(id) = access.slot
-        && matches!(kind, SelectedInstructionKind::FrameAddress { .. })
+        && (matches!(kind, SelectedInstructionKind::FrameAddress { .. })
+            || matches!(
+                id,
+                selected_instructions::LocalStorageSlotId::Inlined { .. }
+            ))
     {
         let mut slots = function
             .local_storage_slots

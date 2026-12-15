@@ -120,6 +120,7 @@ struct Contract {
     origin: Origin,
     target: String,
     payload: [u8; 32],
+    stack: Option<String>,
 }
 
 fn positive(value: &str) -> u64 {
@@ -242,7 +243,8 @@ impl Audit {
         let mut fields = payload.split('\t');
         let _origin = fields.next().unwrap();
         let target = fields.next().unwrap().to_owned();
-        assert_eq!(fields.count(), 4, "malformed source contract");
+        let arguments = fields.next().expect("missing arguments");
+        assert_eq!(fields.count(), 3, "malformed source contract");
         let mut digest = DomainDigestEncoder::new(b"omega.call.contract.v1\0");
         digest.raw(payload.as_bytes());
         let contract = Contract {
@@ -254,6 +256,9 @@ impl Audit {
             origin: Origin { site, path },
             target,
             payload: digest.finish(),
+            stack: arguments
+                .contains("locations: [Stack { ")
+                .then(|| arguments.to_owned()),
         };
         match kind {
             "DAGCONTRACT1" => self.stages.push(contract),
@@ -324,6 +329,7 @@ impl Audit {
         functions: &[Function],
         passes: &[(usize, Visit)],
         sealed: &super::sealed::Audit,
+        mut incoming: Option<&mut super::bindings::incoming::Incoming>,
     ) {
         self.reconcile(functions);
         // The enclosing coverage check has already ruled out overlapping
@@ -364,6 +370,30 @@ impl Audit {
                 && let Some(protections) = sealed.body_protections(input.serial)
             {
                 bodies::check(original, published_bodies, &inputs, &outputs, protections);
+                if let Some(incoming) = incoming.as_deref_mut() {
+                    let removed = original
+                        .iter()
+                        .map(|row| row.machine)
+                        .filter(|machine| {
+                            published_bodies
+                                .binary_search_by_key(machine, |row| row.machine)
+                                .is_err()
+                        })
+                        .collect::<Vec<_>>();
+                    let calls = inputs
+                        .iter()
+                        .filter(|row| row.serial == input.serial)
+                        .filter_map(|row| {
+                            Some(super::bindings::incoming::Call {
+                                caller: row.machine,
+                                target: bodies::direct(row)?,
+                                site: &row.origin.site,
+                                arguments: row.stack.as_deref(),
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    incoming.inlined(input.serial, &removed, &calls);
+                }
             }
             let mut group = passes
                 .iter()
@@ -502,7 +532,7 @@ mod tests {
             argument_owner: None,
             claims: Vec::new(),
         };
-        audit.finish(&plans, &functions, &[(1, visit)], &Default::default());
+        audit.finish(&plans, &functions, &[(1, visit)], &Default::default(), None);
     }
 
     #[test]
@@ -619,6 +649,7 @@ fn auxiliary_call_sites_keep_their_full_owner() {
             },
             target: call.target.clone(),
             payload: [0; 32],
+            stack: None,
         };
         call.check(&mut contract);
         contract.origin.path.push((2, 9));

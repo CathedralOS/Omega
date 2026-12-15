@@ -397,6 +397,29 @@ The counts describe the in-memory comparison. They cannot establish the
 same facts offline. They grant no credit for later rewrites or missing
 incoming loads in the final operand audit.
 
+### Check private scalar slots after inlining
+
+With sealed inputs, visit contracts and final operands enabled, the x86
+audit can check an omitted function's scalar stack arguments after the
+body liveness check succeeds. It follows direct calls back through omitted
+callers to each surviving root operation. Each path needs a distinct
+transfer in both selected streams. The audit compares the original
+argument placement, type and value with the private store and the formal
+index and value with the load. It checks slot size, alignment and offset,
+the scratch definition, any unused adjacent addresses and narrow signed
+extension. All paths to the store must define the merged input. The
+immediate sources of the copies must agree across snapshots even when
+registers and instructions are renumbered.
+
+The `DAG inline scalar stack` line counts original formals and matched
+pairs of transfers. This check covers 8-, 16- and 32-bit integer arguments
+copied into a block parameter with a private store and load in one block.
+It establishes transport from the recorded argument. It does not establish
+the computation of that argument or verify later machine encoding.
+Ambiguous roots, missing private slots and unsupported shapes fail the
+strict audit. An eliminated pointer needs separate evidence. Old captures
+without private store geometry cannot qualify this case.
+
 ### Check complete visits
 
 For a full pass, replay checks opcode, ordered uses and definitions,
