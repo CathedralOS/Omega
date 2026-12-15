@@ -504,7 +504,9 @@ machine admit_host_provision_after_boundary(
                 _ -> PROV_ERR_PROCESS_EXIT_MISMATCH
             }
         },
-        _ -> check_foreign_or_native(input, provision)
+        1u8 -> check_foreign_or_native(input, provision),
+        2u8 -> check_foreign_or_native(input, provision),
+        _ -> PROV_ERR_NATIVE_EXECUTION_MISMATCH
     }
 
     machine check_foreign_or_native(
@@ -655,16 +657,51 @@ public machine lookup_host_requirement_sorted(
 ) -> HostRequirementLookupResult
     ensures result.status != PROV_OK || result.row_index < sorted_rows.length
 {
-    let start: u64 = lower_bound(sorted_rows, boundary_id, 0u64, sorted_rows.length, sorted_rows.length);
-    transition start < sorted_rows.length && sorted_rows[start].boundary_id == boundary_id {
+    match host_requirements_sorted_by_boundary(sorted_rows) {
+        false -> lookup_linear(sorted_rows, boundary_id, 0u64, false, 0u64),
         true -> {
-            let next_index: u64 = start + 1u64;
-            transition next_index < sorted_rows.length && sorted_rows[next_index].boundary_id == boundary_id {
-                true -> HostRequirementLookupResult { status: PROV_ERR_DUPLICATE_BOUNDARY, row_index: 0u64 },
-                _ -> HostRequirementLookupResult { status: PROV_OK, row_index: start }
+            let start: u64 = lower_bound(sorted_rows, boundary_id, 0u64, sorted_rows.length, sorted_rows.length);
+            transition start < sorted_rows.length && sorted_rows[start].boundary_id == boundary_id {
+                true -> {
+                    let next_index: u64 = start + 1u64;
+                    transition next_index < sorted_rows.length && sorted_rows[next_index].boundary_id == boundary_id {
+                        true -> HostRequirementLookupResult { status: PROV_ERR_DUPLICATE_BOUNDARY, row_index: 0u64 },
+                        _ -> HostRequirementLookupResult { status: PROV_OK, row_index: start }
+                    }
+                },
+                _ -> HostRequirementLookupResult { status: PROV_ERR_MISSING_BOUNDARY, row_index: 0u64 }
             }
-        },
-        _ -> HostRequirementLookupResult { status: PROV_ERR_MISSING_BOUNDARY, row_index: 0u64 }
+        }
+    }
+
+    machine lookup_linear(
+        requirements: @[HostRequirementRow],
+        target_boundary: u64,
+        idx: u64,
+        seen: bool,
+        found_idx: u64
+    ) -> HostRequirementLookupResult
+        requires idx <= requirements.length
+        requires !seen || found_idx < requirements.length
+        ensures result.status != PROV_OK || result.row_index < requirements.length
+        terminates by requirements.length - idx
+    {
+        transition idx < requirements.length {
+            false ->
+                match seen {
+                    true -> HostRequirementLookupResult { status: PROV_OK, row_index: found_idx },
+                    _ -> HostRequirementLookupResult { status: PROV_ERR_MISSING_BOUNDARY, row_index: 0u64 }
+                },
+            true ->
+                match requirements[idx].boundary_id == target_boundary {
+                    true ->
+                        match seen {
+                            true -> HostRequirementLookupResult { status: PROV_ERR_DUPLICATE_BOUNDARY, row_index: 0u64 },
+                            _ -> lookup_linear(requirements, target_boundary, idx + 1u64, true, idx)
+                        },
+                    _ -> lookup_linear(requirements, target_boundary, idx + 1u64, seen, found_idx)
+                }
+        }
     }
 
     machine lower_bound(
@@ -857,13 +894,49 @@ public machine external_binding_unique_match_sorted(
     requirement_hash: u64,
     provider_plan_identity: u64
 ) -> ExternalBindingMatchResult {
-    let wild_start: u64 = lower_bound(sorted_rows, requirement_hash, false, 0u64, 0u64, sorted_rows.length, sorted_rows.length);
-    let after_wild: ExternalBindingMatchResult = scan_wildcard(sorted_rows, requirement_hash, wild_start, false, 0u64);
-    match after_wild.status != PROV_OK {
-        true -> after_wild,
-        _ -> {
-            let plan_start: u64 = lower_bound(sorted_rows, requirement_hash, true, provider_plan_identity, 0u64, sorted_rows.length, sorted_rows.length);
-            scan_pinned(sorted_rows, requirement_hash, provider_plan_identity, plan_start, after_wild.found, after_wild.row_index)
+    let is_sorted: bool = match sorted_rows.length <= 1u64 {
+        true -> true,
+        _ -> rows_sorted(sorted_rows, 1u64)
+    };
+    match is_sorted {
+        false -> external_binding_unique_match_linear(sorted_rows, requirement_hash, provider_plan_identity),
+        true -> {
+            let wild_start: u64 = lower_bound(sorted_rows, requirement_hash, false, 0u64, 0u64, sorted_rows.length, sorted_rows.length);
+            let after_wild: ExternalBindingMatchResult = scan_wildcard(sorted_rows, requirement_hash, wild_start, false, 0u64);
+            match after_wild.status != PROV_OK {
+                true -> after_wild,
+                _ -> {
+                    let plan_start: u64 = lower_bound(sorted_rows, requirement_hash, true, provider_plan_identity, 0u64, sorted_rows.length, sorted_rows.length);
+                    scan_pinned(sorted_rows, requirement_hash, provider_plan_identity, plan_start, after_wild.found, after_wild.row_index)
+                }
+            }
+        }
+    }
+
+    machine rows_sorted(
+        targets: @[ExternalBindingTargetRow],
+        idx: u64
+    ) -> bool
+        requires 1u64 <= idx && idx <= targets.length
+        terminates by targets.length - idx
+    {
+        transition idx < targets.length {
+            false -> true,
+            true -> {
+                let prev: ExternalBindingTargetRow = targets[idx - 1u64];
+                let curr: ExternalBindingTargetRow = targets[idx];
+                match external_binding_key_lt(
+                        curr.requirement_hash,
+                        curr.has_plan_identity,
+                        curr.plan_identity,
+                        prev.requirement_hash,
+                        prev.has_plan_identity,
+                        prev.plan_identity
+                    ) {
+                    true -> false,
+                    _ -> rows_sorted(targets, idx + 1u64)
+                }
+            }
         }
     }
 

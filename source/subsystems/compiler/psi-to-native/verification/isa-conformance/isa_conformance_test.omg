@@ -102,6 +102,25 @@ public machine test_float_result_policy_oracles_inputs_and_mutations()
 
     let arm64_sweep: |harness|::ConformanceVerdict = |float_policy|::verify_rejects_corrupted_and_substituted_streams(|harness|::ARCH_AARCH64);
     require_true(arm64_sweep.passed && arm64_sweep.checked_cases == 4u64 && arm64_sweep.checked_mutations > 150u64);
+
+    // Negative twins: unknown architecture, policy, or format fail closed instead of encoding as AArch64/saturating/binary64.
+    require_true(|float_policy|::encode_reference_float_policy_stream(99u8, sat_f64, roster_sat).length == 0u64);
+    let bad_policy_form: |float_policy|::FloatResultPolicyForm = |float_policy|::FloatResultPolicyForm {
+        policy: 99u8,
+        format: |float_policy|::IEEE_FORMAT_BINARY64
+    };
+    require_true(|float_policy|::encode_reference_float_policy_stream(|harness|::ARCH_X86_64, bad_policy_form, roster_sat).length == 0u64);
+    let bad_format_form: |float_policy|::FloatResultPolicyForm = |float_policy|::FloatResultPolicyForm {
+        policy: |float_policy|::FLOAT_POLICY_SATURATING,
+        format: 99u8
+    };
+    require_true(|float_policy|::encode_reference_float_policy_stream(|harness|::ARCH_X86_64, bad_format_form, roster_sat).length == 0u64);
+    require_true(!|float_policy|::validate_reference_float_policy_stream(
+        99u8,
+        sat_f64,
+        roster_sat,
+        |harness|::byte_stream_from_slice(pinned_x64_bytes[0u64..6u64])
+    ));
 }
 
 public machine test_narrow_load_conformance_aarch64_and_x86_64()

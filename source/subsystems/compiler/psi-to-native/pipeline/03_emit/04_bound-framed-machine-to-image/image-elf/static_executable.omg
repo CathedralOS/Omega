@@ -72,7 +72,11 @@ public machine elf_page_size(
 ) -> u64 {
     match arch == |tp|::ARCH_X86_64 {
         true -> 4096u64,
-        _ -> 65536u64
+        _ ->
+            match arch == |tp|::ARCH_AARCH64 {
+                true -> 65536u64,
+                _ -> 0u64
+            }
     }
 }
 

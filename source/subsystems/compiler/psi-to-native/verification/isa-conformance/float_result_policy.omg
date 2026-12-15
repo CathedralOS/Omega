@@ -350,7 +350,10 @@ public machine encode_reference_float_policy_stream(
         true -> 2u64,
         false -> 3u64
     };
-    match roster.count == expected_operands && roster.count <= 4u64 {
+    let inputs_valid: bool = (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && (form.policy == FLOAT_POLICY_TRAPPING
+        || form.policy == FLOAT_POLICY_SATURATING) && (form.format == IEEE_FORMAT_BINARY32 || form.format == IEEE_FORMAT_BINARY64) && roster.count == expected_operands
+        && roster.count <= 4u64;
+    match inputs_valid {
         false -> stream,
         true -> {
             let arch_prefix: u8 = match architecture == |harness|::ARCH_X86_64 {
