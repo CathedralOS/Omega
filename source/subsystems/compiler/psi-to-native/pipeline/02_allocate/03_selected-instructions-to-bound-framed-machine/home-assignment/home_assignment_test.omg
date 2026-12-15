@@ -2106,3 +2106,64 @@ public machine test_same_home_and_consecutive_tuples_fail_closed()
         }
     }
 }
+
+public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    // Simulate AArch64 register views:
+    //   view 0: d0  (FLOAT64 = class 1, base_unit = 0)
+    //   view 1: d16 (FLOAT64 = class 1, base_unit = 16)
+    //   view 2: q0  (VECTOR128 = class 2, base_unit = 0)
+    //   view 3: q16 (VECTOR128 = class 2, base_unit = 16)
+    //   view 4: unbacked view (has_base_unit = false)
+    let views: [|pl|::PhysicalViewUnit; 5] = [
+        |pl|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 0u16 },
+        |pl|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 16u16 },
+        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 0u16 },
+        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 16u16 },
+        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: false, base_unit: 0u16 }
+    ];
+
+    // Direct affinity_views_match checks.
+    require_ok(|pl|::affinity_views_match(@views[..], 0u16, 0u16));
+    require_ok(|pl|::affinity_views_match(@views[..], 2u16, 0u16));
+    require_ok(|pl|::affinity_views_match(@views[..], 0u16, 2u16));
+    require_ok(!|pl|::affinity_views_match(@views[..], 0u16, 1u16));
+    require_ok(!|pl|::affinity_views_match(@views[..], 2u16, 1u16));
+    require_ok(!|pl|::affinity_views_match(@views[..], 4u16, 0u16));
+    require_ok(!|pl|::affinity_views_match(@views[..], 9u16, 0u16));
+
+    // matching_cross_class_view locates q0 (view 2) in {q0, q16} (mask 0b1100 = 12) for d0 (view 0).
+    require_ok(|pl|::matching_cross_class_view(@views[..], 0u16, 12u64) == 2u16);
+    require_ok(|pl|::matching_cross_class_view(@views[..], 1u16, 12u64) == 3u16);
+    require_ok(|pl|::matching_cross_class_view(@views[..], 0u16, 8u64) == |pl|::VIEW_NONE);
+
+    // Placement test mirroring AArch64 `store_f32`:
+    //   Domain 0 (float arg): fixed to d0 (viable mask = 1 << 0 = 1).
+    //   Domain 1 (promoted VECTOR128 bridge): viable {q0 (view 2), q16 (view 3)} (mask = 12),
+    //   affinity_partner = 0. Even if q0 is avoided/marked in callee_saved_mask (bit 2 = 4),
+    //   cross-class bridge affinity (+1000) beats fresh preservation penalty (+100) and coalesces onto q0 (view 2).
+    let specs: [|pl|::DomainSpec; 2] = [
+        |pl|::DomainSpec {
+            viable_mask: 1u64,
+            conflict_mask: 0u64,
+            first_point: 0u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 12u64,
+            conflict_mask: 0u64,
+            first_point: 1u32,
+            affinity_partner: 0u32
+        }
+    ];
+    mutable homes_with_views: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    let st_views: u32 = |pl|::assign_homes_packed_with_views(@specs[..], @views[..], 4u64, @mutable homes_with_views[..]);
+    require_ok(st_views == |pl|::ASSIGN_OK && homes_with_views[0u64] == 0u16 && homes_with_views[1u64] == 2u16);
+
+    // Negative twin: without cross-class view descriptors, q0 gets no affinity bonus and q16 (view 3) wins.
+    mutable homes_plain: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    let st_plain: u32 = |pl|::assign_homes_packed(@specs[..], 4u64, @mutable homes_plain[..]);
+    require_ok(st_plain == |pl|::ASSIGN_OK && homes_plain[0u64] == 0u16 && homes_plain[1u64] == 3u16);
+}
