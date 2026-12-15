@@ -136,19 +136,23 @@ fn emit_body_with_target<'execution>(
     if !retain_native_stage_inputs {
         target.release_replay();
     }
-    let physical =
-        crate::driver::register::compile_body::prepare_physical_body(target, None, Vec::new(), &observation)
-            .unwrap_or_else(|error| match error {
-                crate::driver::register::compile_body::BodyEmissionError::Physical(error) => {
-                    panic!("constant emission: {error}")
-                }
-                crate::driver::register::compile_body::BodyEmissionError::Installation(error) => {
-                    panic!("constant installation: {error}")
-                }
-                crate::driver::register::compile_body::BodyEmissionError::Object(errors) => {
-                    panic!("constant object: {errors:?}")
-                }
-            });
+    let physical = crate::driver::register::compile_body::prepare_physical_body(
+        target,
+        None,
+        Vec::new(),
+        &observation,
+    )
+    .unwrap_or_else(|error| match error {
+        crate::driver::register::compile_body::BodyEmissionError::Physical(error) => {
+            panic!("constant emission: {error}")
+        }
+        crate::driver::register::compile_body::BodyEmissionError::Installation(error) => {
+            panic!("constant installation: {error}")
+        }
+        crate::driver::register::compile_body::BodyEmissionError::Object(errors) => {
+            panic!("constant object: {errors:?}")
+        }
+    });
     inspect_physical(&physical);
     // A physical program whose machine plan differs from the one the frame
     // was planned for cannot take the installation resources.
@@ -202,8 +206,10 @@ fn emit_body_with_target<'execution>(
         crate::driver::register::compile_body::encode_physical_body(bound, &observation)
             .and_then(|encoded| {
                 let original = encoded.original_encoding_weak();
-                let projection =
-                    crate::driver::register::compile_body::publish_encoded_body(encoded, &observation)?;
+                let projection = crate::driver::register::compile_body::publish_encoded_body(
+                    encoded,
+                    &observation,
+                )?;
                 assert_eq!(
                     original.upgrade().is_some(),
                     retain_native_stage_inputs,
