@@ -51,6 +51,7 @@ public data X86MemAluCapabilities [copy] {
 }
 
 public data X86MemAluFoldSummary [copy] {
+    ok: bool;
     folded_count: u32;
     cmp_mem_folds: u32;
     cmp_mem_imm_folds: u32;
@@ -91,39 +92,32 @@ machine find_sole_safe_consumer(
     base_register: u32,
     probe_index: u64
 ) -> u64
-    requires probe_index <= instructions.length
+    requires probe_index <= instructions.length && instructions.length <= removed.length
     ensures result <= instructions.length
     terminates by instructions.length - probe_index
 {
     transition (probe_index < instructions.length) {
         false -> instructions.length,
-        true -> {
-            let is_removed: bool = match probe_index < removed.length {
-                true -> removed[probe_index],
-                false -> false
-            };
-            match is_removed {
+        true ->
+            match removed[probe_index] {
                 true -> find_sole_safe_consumer(instructions, removed, loaded_register, base_register, probe_index + 1u64),
                 false -> {
                     let mid: X86MemAluInst = instructions[probe_index];
                     let uses_loaded: u8 = count_uses_of_register(mid, loaded_register);
                     match uses_loaded > 0u8 {
-                        true -> {
+                        true ->
                             match uses_loaded == 1u8 && !mid.has_fixed_or_tied && !mid.is_protected_foreign {
                                 true -> probe_index,
                                 false -> instructions.length
-                            }
-                        },
-                        false -> {
+                            },
+                        false ->
                             match !mid.is_trap_and_memory_free || instruction_defines_register(mid, base_register) {
                                 true -> instructions.length,
                                 false -> find_sole_safe_consumer(instructions, removed, loaded_register, base_register, probe_index + 1u64)
                             }
-                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -133,34 +127,26 @@ machine flags_only_unsigned_or_eq_after(
     terminator_kind: u8,
     probe_index: u64
 ) -> bool
-    requires probe_index <= instructions.length
+    requires probe_index <= instructions.length && instructions.length <= removed.length
     terminates by instructions.length - probe_index
 {
     transition (probe_index < instructions.length) {
-        false -> {
-            terminator_kind == TERM_BRANCH_EQ_OR_UNSIGNED
-        },
-        true -> {
-            let is_removed: bool = match probe_index < removed.length {
-                true -> removed[probe_index],
-                false -> false
-            };
-            match is_removed {
+        false -> terminator_kind == TERM_BRANCH_EQ_OR_UNSIGNED,
+        true ->
+            match removed[probe_index] {
                 true -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, probe_index + 1u64),
                 false -> {
                     let after: X86MemAluInst = instructions[probe_index];
                     match after.reads_flags && after.kind != INST_MAT_BOOL_EQ_OR_UNSIGNED {
                         true -> false,
-                        false -> {
+                        false ->
                             match after.writes_or_clobbers_flags {
                                 true -> true,
                                 false -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, probe_index + 1u64)
                             }
-                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -171,34 +157,26 @@ machine flags_provably_dead_after(
     terminator_reads_flags: bool,
     probe_index: u64
 ) -> bool
-    requires probe_index <= instructions.length
+    requires probe_index <= instructions.length && instructions.length <= removed.length
     terminates by instructions.length - probe_index
 {
     transition (probe_index < instructions.length) {
-        false -> {
-            !terminator_reads_flags && terminator_kind == TERM_RETURN
-        },
-        true -> {
-            let is_removed: bool = match probe_index < removed.length {
-                true -> removed[probe_index],
-                false -> false
-            };
-            match is_removed {
+        false -> !terminator_reads_flags && terminator_kind == TERM_RETURN,
+        true ->
+            match removed[probe_index] {
                 true -> flags_provably_dead_after(instructions, removed, terminator_kind, terminator_reads_flags, probe_index + 1u64),
                 false -> {
                     let after: X86MemAluInst = instructions[probe_index];
                     match after.reads_flags {
                         true -> false,
-                        false -> {
+                        false ->
                             match after.writes_or_clobbers_flags {
                                 true -> true,
                                 false -> flags_provably_dead_after(instructions, removed, terminator_kind, terminator_reads_flags, probe_index + 1u64)
                             }
-                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -221,8 +199,7 @@ machine init_bool_slice(
     terminates by flags.length - flag_index
 {
     transition (flag_index < flags.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             flags[flag_index] = false;
             init_bool_slice(flags, flag_index + 1u64)
@@ -243,22 +220,20 @@ machine fold_x86_memory_alu_step(
     cmp_mem_imm_acc: u32,
     add_mem_acc: u32
 ) -> X86MemAluFoldSummary
-    requires load_index <= instructions.length
+    requires load_index <= instructions.length && instructions.length <= removed.length
     terminates by instructions.length - load_index
 {
     transition (load_index < instructions.length) {
         false ->
             X86MemAluFoldSummary {
+                ok: true,
                 folded_count: saturating_add_u32(saturating_add_u32(cmp_mem_acc, cmp_mem_imm_acc), add_mem_acc),
                 cmp_mem_folds: cmp_mem_acc,
                 cmp_mem_imm_folds: cmp_mem_imm_acc,
                 add_mem_folds: add_mem_acc
             },
         true -> {
-            let already_removed: bool = match load_index < removed.length {
-                true -> removed[load_index],
-                false -> false
-            };
+            let already_removed: bool = removed[load_index];
             let load: X86MemAluInst = instructions[load_index];
             let load_width: u8 = match load.kind == INST_LOAD64 {
                 true -> 8u8,
@@ -327,17 +302,10 @@ machine fold_x86_memory_alu_step(
                                                 defines_operand_1: false,
                                                 defines_operand_2: false
                                             };
-                                            match load_index < removed.length {
-                                                true -> {
-                                                    removed[load_index] = true;
-                                                },
-                                                false -> {
-                                                }
-                                            };
+                                            removed[load_index] = true;
                                             next_cmp = saturating_add_u32(next_cmp, 1u32);
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                 },
                                 false -> {
@@ -375,17 +343,10 @@ machine fold_x86_memory_alu_step(
                                                         defines_operand_1: false,
                                                         defines_operand_2: false
                                                     };
-                                                    match load_index < removed.length {
-                                                        true -> {
-                                                            removed[load_index] = true;
-                                                        },
-                                                        false -> {
-                                                        }
-                                                    };
+                                                    removed[load_index] = true;
                                                     next_cmp_imm = saturating_add_u32(next_cmp_imm, 1u32);
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         },
                                         false -> {
@@ -426,33 +387,23 @@ machine fold_x86_memory_alu_step(
                                                                 defines_operand_1: false,
                                                                 defines_operand_2: true
                                                             };
-                                                            match load_index < removed.length {
-                                                                true -> {
-                                                                    removed[load_index] = true;
-                                                                },
-                                                                false -> {
-                                                                }
-                                                            };
+                                                            removed[load_index] = true;
                                                             next_add = saturating_add_u32(next_add, 1u32);
                                                         },
-                                                        false -> {
-                                                        }
+                                                        false -> {}
                                                     };
                                                 },
-                                                false -> {
-                                                }
+                                                false -> {}
                                             };
                                         }
                                     };
                                 }
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
 
             fold_x86_memory_alu_step(
@@ -482,6 +433,29 @@ public machine fold_x86_memory_alu_block(
     terminator_kind: u8,
     terminator_reads_flags: bool
 ) -> X86MemAluFoldSummary {
-    init_bool_slice(removed, 0u64);
-    fold_x86_memory_alu_step(instructions, removed, use_counts, multi_def, capabilities, terminator_kind, terminator_reads_flags, 0u64, 0u32, 0u32, 0u32)
+    match instructions.length <= removed.length {
+        false -> X86MemAluFoldSummary {
+                ok: false,
+                folded_count: 0u32,
+                cmp_mem_folds: 0u32,
+                cmp_mem_imm_folds: 0u32,
+                add_mem_folds: 0u32
+            },
+        true -> {
+            init_bool_slice(removed, 0u64);
+            fold_x86_memory_alu_step(
+                instructions,
+                removed,
+                use_counts,
+                multi_def,
+                capabilities,
+                terminator_kind,
+                terminator_reads_flags,
+                0u64,
+                0u32,
+                0u32,
+                0u32
+            )
+        }
+    }
 }
