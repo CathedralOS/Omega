@@ -1,0 +1,297 @@
+// Research policy. Unknown evidence must fail the corresponding gate.
+machine prefer_mask(
+    proven: bool,
+    dependent_lanes: u64,
+    old_depth: u64,
+    new_depth: u64,
+    old_live: u64,
+    new_live: u64,
+    old_spills: u64,
+    new_spills: u64,
+    same_loop_layout: bool
+) -> bool {
+    transition {
+        _ -> proven && dependent_lanes == 1 && new_depth < old_depth && new_live <= old_live && new_spills <= old_spills && same_loop_layout
+    }
+}
+
+machine fold_flags(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 32 {
+        true -> (word & 1056) ^ salt,
+        false -> (word & 1056) | salt
+    }
+}
+
+machine wider(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition word < 33 {
+        true -> (word & 1056) ^ salt,
+        false -> (word & 1056) | salt
+    }
+}
+
+public trait PolicyTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies PolicyTests::run
+    crashes? Trap
+{
+    let boundary: bool = fold_flags(31, 32) == 32 && fold_flags(32, 32) == 32 && wider(32, 32) == 0 && fold_flags(1056, 1) == 1057;
+    let word: bool = prefer_mask(true, 1, 3, 2, 4, 2, 0, 0, true);
+    let salt: bool = prefer_mask(true, 1, 2, 1, 4, 2, 0, 0, true);
+    let unproven: bool = prefer_mask(false, 1, 3, 2, 4, 2, 0, 0, true);
+    let independent_calls: bool = prefer_mask(true, 0, 3, 2, 4, 2, 0, 0, true);
+    let two_chains: bool = prefer_mask(true, 2, 3, 2, 4, 2, 0, 0, true);
+    let same_depth: bool = prefer_mask(true, 1, 2, 2, 4, 2, 0, 0, true);
+    let pressure: bool = prefer_mask(true, 1, 3, 2, 4, 5, 0, 0, true);
+    let spill: bool = prefer_mask(true, 1, 3, 2, 4, 2, 0, 1, true);
+    let moved: bool = prefer_mask(true, 1, 3, 2, 4, 2, 0, 0, false);
+    let reject: bool = unproven || independent_calls || two_chains || same_depth || pressure || spill || moved;
+    transition boundary && word && salt && reject == false {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}
+
+public machine word_chain()
+    crashes? Trap
+{
+    transition {
+        _ -> iterate(0, 33554433, 0)
+    }
+    machine iterate(
+        cursor: u64,
+        limit: u64,
+        first: u64
+    )
+        crashes? Trap
+        requires cursor <= limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        transition cursor < limit {
+            true -> step(cursor, limit, first),
+            false -> finish(first)
+        }
+    }
+    machine step(
+        cursor: u64,
+        limit: u64,
+        first: u64
+    )
+        crashes? Trap
+        requires cursor < limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        let next_first: u64 = fold_flags(cursor ^ first, cursor >> 5);
+
+        transition {
+            _ -> iterate(cursor + 1, limit, next_first)
+        }
+    }
+    machine finish(
+        first: u64
+    )
+        crashes? Trap
+    {
+        transition first == 1049632 {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine salt_chain()
+    crashes? Trap
+{
+    transition {
+        _ -> iterate(0, 33554433, 0)
+    }
+    machine iterate(
+        cursor: u64,
+        limit: u64,
+        first: u64
+    )
+        crashes? Trap
+        requires cursor <= limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        transition cursor < limit {
+            true -> step(cursor, limit, first),
+            false -> finish(first)
+        }
+    }
+    machine step(
+        cursor: u64,
+        limit: u64,
+        first: u64
+    )
+        crashes? Trap
+        requires cursor < limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        let next_first: u64 = fold_flags(cursor, (cursor >> 5) ^ first);
+
+        transition {
+            _ -> iterate(cursor + 1, limit, next_first)
+        }
+    }
+    machine finish(
+        first: u64
+    )
+        crashes? Trap
+    {
+        transition first == 1049632 {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine dual_chain()
+    crashes? Trap
+{
+    transition {
+        _ -> iterate(0, 33554433, 0, 0)
+    }
+    machine iterate(
+        cursor: u64,
+        limit: u64,
+        first: u64,
+        second: u64
+    )
+        crashes? Trap
+        requires cursor <= limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        transition cursor < limit {
+            true -> step(cursor, limit, first, second),
+            false -> finish(first, second)
+        }
+    }
+    machine step(
+        cursor: u64,
+        limit: u64,
+        first: u64,
+        second: u64
+    )
+        crashes? Trap
+        requires cursor < limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        let next_first: u64 = fold_flags(cursor ^ first, cursor >> 5);
+        let next_second: u64 = fold_flags((cursor >> 5) ^ second, cursor >> 9);
+        transition {
+            _ -> iterate(cursor + 1, limit, next_first, next_second)
+        }
+    }
+    machine finish(
+        first: u64,
+        second: u64
+    )
+        crashes? Trap
+    {
+        transition first == 1049632 && second == 66592 {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine independent()
+    crashes? Trap
+{
+    transition {
+        _ -> iterate(0, 33554433, 0, 0)
+    }
+    machine iterate(
+        cursor: u64,
+        limit: u64,
+        first: u64,
+        second: u64
+    )
+        crashes? Trap
+        requires cursor <= limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        transition cursor < limit {
+            true -> step(cursor, limit, first, second),
+            false -> finish(first, second)
+        }
+    }
+    machine step(
+        cursor: u64,
+        limit: u64,
+        first: u64,
+        second: u64
+    )
+        crashes? Trap
+        requires cursor < limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        let next_first: u64 = first ^ fold_flags(cursor, cursor >> 5);
+        let next_second: u64 = second ^ fold_flags(cursor >> 5, cursor >> 9);
+        transition {
+            _ -> iterate(cursor + 1, limit, next_first, next_second)
+        }
+    }
+    machine finish(
+        first: u64,
+        second: u64
+    )
+        crashes? Trap
+    {
+        transition first == 1048576 && second == 65536 {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
