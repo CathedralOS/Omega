@@ -2866,6 +2866,128 @@ machine skip_to_semi_adv(
     }
 }
 
+// Constants may refer to earlier declarations of the same unsigned type.
+// A literal acquires that carrier for range checking, but only its own
+// suffix can select truncating division.
+machine unsigned_operand(
+    st: @mutable |acor|::CompilerState,
+    kind: u64
+) -> u64 {
+    st.last_expr_kind = kind;
+    transition {
+        st.tok_kind == |acor|::TK_INT -> {
+            let magnitude: u64 = st.tok_val;
+            let suffix: u64 = |acor|::integer_suffix(st, |acor|::SCALAR_U64);
+            st.last_expr_kind = suffix;
+            match (suffix != 0 && suffix != kind) || |acor|::positive_constant_kind(kind, magnitude) == 0 {
+                true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                _ -> {}
+            };
+            magnitude
+        },
+        |acor|::tok_is4(st, 116, 114, 117, 101) || |acor|::tok_is5(st, 102, 97, 108, 115, 101) -> {
+            |acor|::set_err(st, |acor|::ERR_TYPING);
+            0
+        },
+        st.tok_kind == |acor|::TK_IDENT -> {
+            let ci: u64 = |acor|::find_const(st, st.tok_start, st.tok_len, 0);
+            |acor|::next_tok(st);
+            transition ci < |acor|::MAX_CONSTS {
+                true -> {
+                    match |acor|::scalar_shape(st.c_kind[ci] as u64) != kind {
+                        true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                        _ -> {}
+                    };
+                    st.c_val[ci]
+                },
+                _ -> {
+                    |acor|::set_err(st, |acor|::ERR_RESOLUTION);
+                    0
+                }
+            }
+        },
+        _ -> {
+            |acor|::set_err(st, |acor|::ERR_PARSING);
+            0
+        }
+    }
+}
+
+machine unsigned_initializer(
+    st: @mutable |acor|::CompilerState,
+    kind: u64
+) -> u64 {
+    let left: u64 = unsigned_operand(st, kind);
+    let typed: bool = st.last_expr_kind != 0;
+    let rest: bool = st.tok_kind == |acor|::TK_PCT;
+    transition rest || st.tok_kind == |acor|::TK_SLASH {
+        true -> {
+            |acor|::next_tok(st);
+            let right: u64 = unsigned_operand(st, kind);
+            let exact: bool = !typed && st.last_expr_kind == 0;
+            transition {
+                st.err != 0 -> 0,
+                right == 0 || (exact && rest) -> {
+                    |acor|::set_err(st, |acor|::ERR_TYPING);
+                    0
+                },
+                _ -> scale_divisor(st, left, right, 1, rest, exact, 63)
+            }
+        },
+        _ -> left
+    }
+}
+
+// The self-hosted compiler needs the divisor of a runtime operation
+// to be a known constant. Scale by powers of two, then recover one
+// quotient bit at a time using unsigned comparison and exact subtraction.
+machine scale_divisor(
+    st: @mutable |acor|::CompilerState,
+    left: u64,
+    step: u64,
+    bit: u64,
+    rest: bool,
+    exact: bool,
+    fuel: u64
+) -> u64
+    requires fuel <= 63
+    terminates by fuel
+{
+    transition fuel > 0 && step <= left / 2 && step <= 9223372036854775807 && bit <= 9223372036854775807 {
+        true -> scale_divisor(st, left, step * 2, bit * 2, rest, exact, fuel - 1),
+        _ -> divide_unsigned(st, left, step, bit, 0, rest, exact, 64)
+    }
+}
+
+machine divide_unsigned(
+    st: @mutable |acor|::CompilerState,
+    left: u64,
+    step: u64,
+    bit: u64,
+    whole: u64,
+    rest: bool,
+    exact: bool,
+    fuel: u64
+) -> u64
+    requires fuel <= 64
+    terminates by fuel
+{
+    transition {
+        bit == 0 && rest -> left,
+        bit == 0 && (!exact || left == 0) -> whole,
+        fuel == 0 || bit == 0 -> {
+            |acor|::set_err(st, |acor|::ERR_TYPING);
+            0
+        },
+        left < step -> divide_unsigned(st, left, step / 2, bit / 2, whole, rest, exact, fuel - 1),
+        left >= step && whole <= 18446744073709551615 - bit -> divide_unsigned(st, left - step, step / 2, bit / 2, whole + bit, rest, exact, fuel - 1),
+        _ -> {
+            |acor|::set_err(st, |acor|::ERR_TYPING);
+            0
+        }
+    }
+}
+
 machine parse_const_decl(
     st: @mutable |acor|::CompilerState,
     exported: bool
@@ -2885,17 +3007,25 @@ machine parse_const_decl(
     };
     let truth: bool = |acor|::tok_is4(st, 116, 114, 117, 101);
     let logical: bool = truth || |acor|::tok_is5(st, 102, 97, 108, 115, 101);
-    let magnitude: u64 = st.tok_val;
-    let integer: bool = st.tok_kind == |acor|::TK_INT;
-    match integer {
+    let unsigned: bool = !negative && !logical && (kind == |acor|::SCALAR_U8 || kind == |acor|::SCALAR_U32 || kind == |acor|::SCALAR_U64);
+    let integer: bool = unsigned || st.tok_kind == |acor|::TK_INT;
+    mutable magnitude: u64 = st.tok_val;
+    match unsigned {
         true -> {
-            let suffix: u64 = |acor|::integer_suffix(st, |acor|::SCALAR_U64);
-            match suffix != 0 && suffix != kind {
-                true -> |acor|::set_err(st, |acor|::ERR_TYPING),
-                _ -> {}
-            };
+            magnitude = unsigned_initializer(st, kind);
         },
-        _ -> |acor|::next_tok(st)
+        _ -> {
+            match integer {
+                true -> {
+                    let suffix: u64 = |acor|::integer_suffix(st, |acor|::SCALAR_U64);
+                    match suffix != 0 && suffix != kind {
+                        true -> |acor|::set_err(st, |acor|::ERR_TYPING),
+                        _ -> {}
+                    };
+                },
+                _ -> |acor|::next_tok(st)
+            };
+        }
     };
     |acor|::expect(st, |acor|::TK_SEMI);
     transition {
