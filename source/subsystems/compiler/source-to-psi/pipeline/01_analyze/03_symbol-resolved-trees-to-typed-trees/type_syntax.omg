@@ -55,7 +55,6 @@ const EXPR_WORKLIST_CAP: u64 = 512u64;
 const EXPR_WORKLIST_FUEL: u64 = (|exprs|::EXPRESSION_CAPACITY + |flow|::STATEMENT_CAPACITY) * 2u64 + |exprs|::MATCH_ARM_CAPACITY + |flow|::TRANSITION_TARGET_CAPACITY * 2;
 const LOCAL_TYPE_CAPACITY: u64 = 64u64;
 const LOWERED_EXPR_INDEX_CAPACITY: u64 = 64u64;
-const MATCH_ARM_SCRATCH_CAPACITY: u64 = 64u64;
 
 const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
@@ -812,39 +811,33 @@ machine push_struct_field_exprs(
 
 machine push_match_children(
     tables: @|trees|::SyntaxTreeTables,
-    match_expr: |exprs|::TableMatchExpression,
+    match_expression: |exprs|::TableMatchExpression,
     expected: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     // The work stack is LIFO. Finish each subject once before any
     // guard or value is allowed to read its captured type.
-    let arms: |rel|::PageHandleSpan = match_expr.arms;
-    match arms.count > 0u32 && arms.start.arena_index != 0u32 {
-        true -> {
-            let abase: u64 = (arms.start.arena_index - 1u32) as u64;
-            let acount: u64 = arms.count as u64;
-            match abase <= tables.expressions.arms.length && acount <= tables.expressions.arms.length - abase {
-                true -> arm_loop(tables, match_expr.subjects, abase, 0u64, acount, expected, stack, typed),
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-            };
-        },
-        false -> {}
+    let arms: |rel|::PageHandleSpan = match_expression.arms;
+    let first_arm: u64 = arms.start.arena_index as u64;
+    let arm_count: u64 = arms.count as u64;
+    match {
+        arm_count == 0 -> {},
+        first_arm > 0 && first_arm - 1 + arm_count <= (tables.expressions.arm_count as u64) && first_arm <= tables.expressions.arms.length && arm_count <= tables.expressions.arms.length - (first_arm - 1) ->
+            push_arms(tables, match_expression.subjects, first_arm - 1, 0, arm_count, expected, stack, typed),
+        _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
     };
-    let subjects: |rel|::PageHandleSpan = match_expr.subjects;
-    match subjects.count > 0u32 && subjects.start.arena_index != 0u32 {
-        true -> {
-            let sbase: u64 = (subjects.start.arena_index - 1u32) as u64;
-            let scount: u64 = subjects.count as u64;
-            match sbase <= tables.expressions.subjects.length && scount <= tables.expressions.subjects.length - sbase {
-                true -> subj_loop(tables, sbase, 0u64, scount, stack, typed),
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-            };
-        },
-        false -> {}
+    let subjects: |rel|::PageHandleSpan = match_expression.subjects;
+    let first_subject: u64 = subjects.start.arena_index as u64;
+    let subject_count: u64 = subjects.count as u64;
+    match {
+        subject_count == 0 -> {},
+        first_subject > 0 && first_subject - 1 + subject_count <= (tables.expressions.subject_count as u64) && first_subject <= tables.expressions.subjects.length && subject_count <= tables.expressions.subjects.length - (first_subject - 1) ->
+            push_subjects(tables, first_subject - 1, 0, subject_count, stack, typed),
+        _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
     };
 
-    machine subj_loop(
+    machine push_subjects(
         tables: @|trees|::SyntaxTreeTables,
         base: u64,
         offset: u64,
@@ -858,13 +851,13 @@ machine push_match_children(
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
                 push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.subjects[base + offset].subject, 0u32, 0u32, typed);
-                subj_loop(tables, base, offset + 1u64, count, stack, typed)
+                push_subjects(tables, base, offset + 1u64, count, stack, typed)
             },
             false -> {}
         }
     }
 
-    machine arm_loop(
+    machine push_arms(
         tables: @|trees|::SyntaxTreeTables,
         subjects: |rel|::PageHandleSpan,
         base: u64,
@@ -883,7 +876,7 @@ machine push_match_children(
                 push_expr_work(stack, WORK_EXPR_EXPAND, arm.value, expected, 0u32, typed);
                 push_condition(arm.guard, stack, typed);
                 push_patterns(tables, false, subjects, arm.patterns, arm.patterns.count, stack, typed);
-                arm_loop(tables, subjects, base, offset + 1u64, count, expected, stack, typed)
+                push_arms(tables, subjects, base, offset + 1u64, count, expected, stack, typed)
             },
             false -> {}
         }
@@ -2082,75 +2075,31 @@ machine check_destructure(
     }
 }
 
+// Syntax types already carry untyped numeric and never IDs. Unification
+// keeps those cases available for the enclosing destination.
 machine unify_match_arms(
     tables: @|trees|::SyntaxTreeTables,
     expression: |exprs|::TableMatchExpression,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    let arms: |rel|::PageHandleSpan = expression.arms;
-    transition arms.count == 0u32 || arms.start.arena_index == 0u32 {
-        true -> |tside|::TYPE_UNIT,
-        false -> {
-            let base: u64 = (arms.start.arena_index - 1u32) as u64;
-            let count: u64 = arms.count as u64;
-            transition base < tables.expressions.arms.length && count > 0u64 && count <= tables.expressions.arms.length - base {
-                true -> {
-                    let unified_arm_ty: u32 = loop_arms(tables, base, 0, count, |tside|::TYPE_NONE, typed);
-                    match |tside|::is_ok(typed) && count <= MATCH_ARM_SCRATCH_CAPACITY {
-                        true -> {
-                            mutable arm_rows: [|dom_queries|::MatchArmType; MATCH_ARM_SCRATCH_CAPACITY];
-                            fill_arm_rows(tables, typed, base, 0u64, count, @mutable arm_rows[..]);
-                            let joined: |dom_queries|::TypeJoinResult = |dom_pat|::join_match_arms_canonical(@arm_rows[0u64..count]);
-                            match joined.valid {
-                                true -> joined.type_id,
-                                false -> unified_arm_ty
-                            }
-                        },
-                        false -> unified_arm_ty
-                    }
-                },
-                false -> {
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
-                    |tside|::TYPE_NONE
-                }
-            }
+    let first: u64 = expression.arms.start.arena_index as u64;
+    let count: u64 = expression.arms.count as u64;
+    transition {
+        count == 0 -> |tside|::TYPE_UNIT,
+        first > 0 && first <= tables.expressions.arms.length && count <= tables.expressions.arms.length - (first - 1) ->
+            join_arms(tables, first - 1, 0, count, |tside|::TYPE_NONE, typed),
+        _ -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+            |tside|::TYPE_NONE
         }
     }
 
-    machine fill_arm_rows(
-        tables: @|trees|::SyntaxTreeTables,
-        typed: @|tside|::TypedSyntaxSideTable,
-        base: u64,
-        offset: u64,
-        count: u64,
-        rows: @mutable [|dom_queries|::MatchArmType]
-    )
-        requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base && count <= rows.length
-        terminates by count - offset
-    {
-        transition offset < count {
-            true -> {
-                let arm_ty: u32 = get_expr_type(typed, tables.expressions.arms[base + offset].value);
-                let kind: u8 = |tside|::type_kind(@typed.pool, arm_ty);
-                let is_anon: bool = kind == |tside|::TY_KIND_UNTYPED_INT || kind == |tside|::TY_KIND_UNTYPED_FLOAT;
-                rows[offset] = |dom_queries|::MatchArmType {
-                    is_anonymous_numeric: is_anon,
-                    has_type: arm_ty != |tside|::TYPE_NONE,
-                    type_id: arm_ty,
-                    is_numeric_builtin: kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_FLOAT
-                };
-                fill_arm_rows(tables, typed, base, offset + 1u64, count, rows)
-            },
-            false -> {}
-        }
-    }
-
-    machine loop_arms(
+    machine join_arms(
         tables: @|trees|::SyntaxTreeTables,
         base: u64,
         offset: u64,
         count: u64,
-        acc_ty: u32,
+        joined_type: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u32
         requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
@@ -2158,29 +2107,28 @@ machine unify_match_arms(
     {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
-                let arm: |exprs|::TableMatchArm = tables.expressions.arms[base + offset];
-                let arm_val: |rel|::PageHandle = arm.value;
-                let arm_ty: u32 = get_expr_type(typed, arm_val);
+                let arm_value: |rel|::PageHandle = tables.expressions.arms[base + offset].value;
+                let candidate: u32 = get_expr_type(typed, arm_value);
                 let unified: u32 = match offset == 0 {
-                    true -> arm_ty,
-                    false -> |tside|::unify_types(@typed.pool, acc_ty, arm_ty)
+                    true -> candidate,
+                    false -> |tside|::unify_types(@typed.pool, joined_type, candidate)
                 };
                 match unified == |tside|::TYPE_NONE {
                     true -> {
                         |tside|::record_refusal(
                             typed,
                             |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                            expr_span_start(tables, arm_val),
-                            expr_span_end(tables, arm_val),
-                            acc_ty,
-                            arm_ty
+                            expr_span_start(tables, arm_value),
+                            expr_span_end(tables, arm_value),
+                            joined_type,
+                            candidate
                         );
                         |tside|::TYPE_NONE
                     },
-                    false -> loop_arms(tables, base, offset + 1u64, count, unified, typed)
+                    false -> join_arms(tables, base, offset + 1u64, count, unified, typed)
                 }
             },
-            false -> acc_ty
+            false -> joined_type
         }
     }
 }

@@ -22,45 +22,36 @@ public data BinaryOperandInfo [copy] {
     kind: u8;
 }
 
+// A declared result needs at least one typed arm. Anonymous numbers can
+// adopt a numeric carrier, but cannot supply one on their own.
 public machine join_match_arm_types(
     arms: @[MatchArmType]
 ) -> TypeJoinResult {
-    walk(arms, 0u64, false, 0u32, false, false)
+    join(arms, 0, TypeJoinResult { .. }, false, false)
 
-    machine walk(
+    machine join(
         arms: @[MatchArmType],
-        idx: u64,
-        has_joined: bool,
-        joined_type: u32,
-        joined_is_numeric: bool,
+        index: u64,
+        declared: TypeJoinResult,
+        declared_is_numeric: bool,
         has_anonymous: bool
     ) -> TypeJoinResult
-        requires idx <= arms.length
-        terminates by arms.length - idx
+        requires index <= arms.length
+        terminates by arms.length - index
     {
-        transition idx < arms.length {
-            false ->
-                match has_joined && (!has_anonymous || joined_is_numeric) {
-                    true -> TypeJoinResult { valid: true, type_id: joined_type },
-                    false -> TypeJoinResult { valid: false, type_id: 0u32 }
+        transition index == arms.length {
+            true ->
+                match has_anonymous && !declared_is_numeric {
+                    true -> TypeJoinResult { .. },
+                    false -> declared
                 },
-            true -> {
-                let arm: MatchArmType = arms[idx];
-                match arm.is_anonymous_numeric {
-                    true -> walk(arms, idx + 1u64, has_joined, joined_type, joined_is_numeric, true),
-                    false ->
-                        match arm.has_type {
-                            false -> TypeJoinResult { valid: false, type_id: 0u32 },
-                            true ->
-                                match has_joined {
-                                    false -> walk(arms, idx + 1u64, true, arm.type_id, arm.is_numeric_builtin, has_anonymous),
-                                    true ->
-                                        match joined_type == arm.type_id {
-                                            true -> walk(arms, idx + 1u64, true, joined_type, joined_is_numeric, has_anonymous),
-                                            false -> TypeJoinResult { valid: false, type_id: 0u32 }
-                                        }
-                                }
-                        }
+            false -> {
+                let arm: MatchArmType = arms[index];
+                transition {
+                    arm.is_anonymous_numeric -> join(arms, index + 1, declared, declared_is_numeric, true),
+                    !arm.has_type || (declared.valid && declared.type_id != arm.type_id) -> TypeJoinResult { .. },
+                    declared.valid -> join(arms, index + 1, declared, declared_is_numeric, has_anonymous),
+                    _ -> join(arms, index + 1, TypeJoinResult { valid: true, type_id: arm.type_id }, arm.is_numeric_builtin, has_anonymous)
                 }
             }
         }
