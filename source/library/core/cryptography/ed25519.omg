@@ -658,7 +658,7 @@ public machine sc_reduce_words(
     terminates?
 {
     mutable raw: [u8; 64];
-    sha512_words_to_bytes(words, @mutable raw, 0u64);
+    |sha|::words_to_bytes(words, @mutable raw);
     mutable s: [i64; 26];
     s[0] = 2097151i64 & sc_load3(@raw[..], 0u64);
     s[1] = 2097151i64 & (sc_load4(@raw[..], 2u64) >> 5i64);

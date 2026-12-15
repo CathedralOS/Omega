@@ -373,6 +373,15 @@ public machine sha512_3(
     h
 }
 
+public machine words_to_bytes(
+    words: @[u64; 8],
+    output: @mutable [u8; 64]
+)
+    terminates?
+{
+    sha512_words_to_bytes(words, output, 0u64);
+}
+
 machine sha512_words_to_bytes(
     h: @[u64; 8],
     out: @mutable [u8; 64],
@@ -400,5 +409,5 @@ public machine digest(
 {
     let empty: [u8; 0] = [];
     let words: [u64; 8] = sha512_3(message, @empty[..], @empty[..]);
-    sha512_words_to_bytes(@words, output, 0u64);
+    words_to_bytes(@words, output);
 }
