@@ -2,8 +2,10 @@
 // - `serve` call-site dispatch classification (early skips, bodyless vs sealed-header
 //   routing, trait/contract binding, explicit-proof refusals, generated entry, and
 //   remaining-arguments trimming)
-// - `forwarded_machine_binders` index shifting after prefix stripping
+// - `forwarded_machine_binders` positions after trimming or reordering
 // - `bound_arguments` positional fast path + out-of-order binder/identity matching
+
+use argument_and_overload_substitution.omg as substitution;
 
 public const ROUTE_SKIP: u8 = 0u8;
 public const ROUTE_REFUSE_MISSING_CONTRACT_ARGS: u8 = 1u8;
@@ -41,11 +43,6 @@ public data ApplicationSiteFacts [copy] {
     is_evidence_requirement: bool;
     callable_param_count: u32;
     is_declaration_query: bool;
-}
-
-public data ForwardedBinderEntry [copy] {
-    position: u32;
-    symbol: u32;
 }
 
 public data BoundArgEntry [copy] {
@@ -136,34 +133,31 @@ public machine classify_application_site(
     }
 }
 
-machine shift_binders_loop(
-    binders: @[ForwardedBinderEntry],
-    dropped: u32,
-    out: @mutable [ForwardedBinderEntry],
-    write_cursor: u64,
-    cursor: u64
-) -> u64
-    requires binders.length <= 4096u64
-    requires out.length <= 1048576u64
-    requires binders.length <= out.length
-    requires cursor <= binders.length
-    requires write_cursor <= cursor
-    requires write_cursor <= out.length
-    terminates by binders.length - cursor
+// Substitution emits one row per forwarded argument, in source position order.
+// The same caller symbol can occur at several different positions.
+machine forwarded_parameter(
+    binders: @[|substitution|::ForwardedMachineBinder],
+    source_position: u32,
+    first: u64,
+    remaining: u64
+) -> u32
+    requires first <= binders.length, remaining <= binders.length - first
+    terminates by remaining
 {
-    transition cursor == binders.length {
-        true -> write_cursor,
-        false -> {
-            let entry: ForwardedBinderEntry = binders[cursor];
-            transition entry.position >= dropped {
-                false -> shift_binders_loop(binders, dropped, out, write_cursor, cursor + 1u64),
+    transition remaining > 0 {
+        false -> 0,
+        true -> {
+            let offset: u64 = remaining / 2;
+            let after_probe: u64 = remaining - 1;
+            transition offset <= after_probe && offset < binders.length - first {
+                false -> 0,
                 true -> {
-                    transition write_cursor < out.length {
-                        false -> write_cursor,
-                        true -> {
-                            out[write_cursor] = ForwardedBinderEntry { position: entry.position - dropped, symbol: entry.symbol };
-                            shift_binders_loop(binders, dropped, out, write_cursor + 1u64, cursor + 1u64)
-                        }
+                    let position: u64 = first + offset;
+                    let binder: |substitution|::ForwardedMachineBinder = binders[position];
+                    transition {
+                        binder.position == source_position -> binder.parameter_symbol,
+                        binder.position > source_position -> forwarded_parameter(binders, source_position, first, offset),
+                        _ -> forwarded_parameter(binders, source_position, position + 1, after_probe - offset)
                     }
                 }
             }
@@ -171,18 +165,90 @@ machine shift_binders_loop(
     }
 }
 
-// Mirrors `forwarded_machine_binders` position shifting after stripping `dropped`
-// enclosing arguments in `serve`.
-public machine shift_forwarded_machine_binders(
-    binders: @[ForwardedBinderEntry],
-    dropped: u32,
-    out: @mutable [ForwardedBinderEntry]
+machine remap_binders_loop(
+    binders: @[|substitution|::ForwardedMachineBinder],
+    source_positions: @[u32],
+    retained: @mutable [|substitution|::ForwardedMachineBinder],
+    destination: u64,
+    count: u64
 ) -> u64
-    requires binders.length <= 4096u64
-    requires out.length <= 1048576u64
-    requires binders.length <= out.length
+    requires source_positions.length <= 4294967295
+    requires count <= destination, destination <= source_positions.length
+    terminates by source_positions.length - destination
 {
-    shift_binders_loop(binders, dropped, out, 0u64, 0u64)
+    transition destination < source_positions.length {
+        false -> count,
+        true -> {
+            let symbol: u32 = forwarded_parameter(binders, source_positions[destination], 0, binders.length);
+            transition symbol == 0 {
+                true -> remap_binders_loop(binders, source_positions, retained, destination + 1, count),
+                false -> {
+                    match count < retained.length {
+                        true -> {
+                            retained[count] = |substitution|::ForwardedMachineBinder { position: destination as u32, parameter_symbol: symbol };
+                        },
+                        false -> {}
+                    };
+                    remap_binders_loop(binders, source_positions, retained, destination + 1, count + 1)
+                }
+            }
+        }
+    }
+}
+
+// Use only the positions published by a successful trim. As in substitution,
+// return the required count even for a short destination span.
+public machine remap_forwarded_machine_binders(
+    binders: @[|substitution|::ForwardedMachineBinder],
+    trim: RemainingTrimResult,
+    source_positions: @[u32],
+    retained: @mutable [|substitution|::ForwardedMachineBinder]
+) -> u64
+    requires binders.length <= 4294967295
+{
+    transition {
+        trim.status != TRIM_OK || binders.length == 0 || trim.remaining_count == 0 -> 0,
+        trim.remaining_count > source_positions.length || trim.remaining_count > 4294967295 -> 0,
+        trim.used_positional_fast_path && trim.enclosing_count <= 4294967295 ->
+            shift_forwarded_machine_binders(binders, trim.enclosing_count as u32, trim.remaining_count, retained, 0, 0),
+        _ -> remap_binders_loop(binders, @source_positions[..trim.remaining_count], retained, 0, 0)
+    }
+}
+
+// When the retained arguments form a suffix, shift only the forwarded rows.
+machine shift_forwarded_machine_binders(
+    binders: @[|substitution|::ForwardedMachineBinder],
+    dropped: u32,
+    remaining: u64,
+    retained: @mutable [|substitution|::ForwardedMachineBinder],
+    position: u64,
+    count: u64
+) -> u64
+    requires binders.length <= 4294967295
+    requires count <= position, position <= binders.length
+    terminates by binders.length - position
+{
+    transition position < binders.length {
+        false -> count,
+        true -> {
+            let binder: |substitution|::ForwardedMachineBinder = binders[position];
+            transition binder.position < dropped || (binder.position - dropped) as u64 >= remaining {
+                true -> shift_forwarded_machine_binders(binders, dropped, remaining, retained, position + 1, count),
+                false -> {
+                    match count < retained.length {
+                        true -> {
+                            retained[count] = |substitution|::ForwardedMachineBinder {
+                                position: binder.position - dropped,
+                                parameter_symbol: binder.parameter_symbol
+                            };
+                        },
+                        false -> {}
+                    };
+                    shift_forwarded_machine_binders(binders, dropped, remaining, retained, position + 1, count + 1)
+                }
+            }
+        }
+    }
 }
 
 // A copied argument keeps its receiving declaration even if the retained

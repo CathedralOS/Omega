@@ -479,18 +479,79 @@ public machine test_application_site_routing_and_forwarded_binder_shifting()
     assert_equal_u32(|application_dispatch|::classify_application_site(decl_query) as u32, |application_dispatch|::ROUTE_SKIP as u32);
 
     // Forwarded machine binder shifting drops prefix positions < dropped and rebases survivors.
-    let forwarded: [|application_dispatch|::ForwardedBinderEntry; 3] = [
-        |application_dispatch|::ForwardedBinderEntry { position: 0u32, symbol: 100u32 },
-        |application_dispatch|::ForwardedBinderEntry { position: 2u32, symbol: 200u32 },
-        |application_dispatch|::ForwardedBinderEntry { position: 4u32, symbol: 300u32 }
+    let forwarded: [|argument_and_overload_substitution|::ForwardedMachineBinder; 3] = [
+        |argument_and_overload_substitution|::ForwardedMachineBinder { position: 0u32, parameter_symbol: 100u32 },
+        |argument_and_overload_substitution|::ForwardedMachineBinder { position: 2u32, parameter_symbol: 200u32 },
+        |argument_and_overload_substitution|::ForwardedMachineBinder { position: 4u32, parameter_symbol: 300u32 }
     ];
-    mutable shifted: [|application_dispatch|::ForwardedBinderEntry; 3];
-    let kept: u64 = |application_dispatch|::shift_forwarded_machine_binders(@forwarded[..], 2u32, @mutable shifted[..]);
+    mutable shifted: [|argument_and_overload_substitution|::ForwardedMachineBinder; 3];
+    let trim: |application_dispatch|::RemainingTrimResult = |application_dispatch|::RemainingTrimResult {
+        status: |application_dispatch|::TRIM_OK,
+        used_positional_fast_path: true,
+        enclosing_count: 2,
+        remaining_count: 3
+    };
+    let positions: [u32; 3] = [2, 3, 4];
+    let kept: u64 = |application_dispatch|::remap_forwarded_machine_binders(@forwarded[..], trim, @positions[..], @mutable shifted[..]);
     assert_equal_u64(kept, 2u64);
     assert_equal_u32(shifted[0u64].position, 0u32);
-    assert_equal_u32(shifted[0u64].symbol, 200u32);
+    assert_equal_u32(shifted[0u64].parameter_symbol, 200u32);
     assert_equal_u32(shifted[1u64].position, 2u32);
-    assert_equal_u32(shifted[1u64].symbol, 300u32);
+    assert_equal_u32(shifted[1u64].parameter_symbol, 300u32);
+}
+
+public machine test_forwarded_machine_binders_follow_trimmed_arguments()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let symbols: [u32; 5] = [100, 200, 0, 300, 100];
+    let parameters: [u32; 3] = [100, 200, 300];
+    mutable forwarded: [|argument_and_overload_substitution|::ForwardedMachineBinder; 5];
+    let count: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(@symbols[..], @parameters[..], @mutable forwarded[..]);
+    assert_equal_u64(count, 4);
+
+    let original: [|application_dispatch|::OriginalBinderSpec; 5] = [
+        |application_dispatch|::OriginalBinderSpec { symbol: 10, .. },
+        |application_dispatch|::OriginalBinderSpec { symbol: 20, .. },
+        |application_dispatch|::OriginalBinderSpec { symbol: 30, .. },
+        |application_dispatch|::OriginalBinderSpec { symbol: 40, .. },
+        |application_dispatch|::OriginalBinderSpec { symbol: 50, .. }
+    ];
+    let enclosing: [u32; 1] = [20];
+    let copied: [|application_dispatch|::CopiedBinderSpec; 4] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 40, .. },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30, .. },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 10, .. },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 50, .. }
+    ];
+    mutable positions: [u32; 4];
+    let trim: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @original[..],
+        @enclosing[..],
+        @copied[..],
+        5,
+        @mutable positions[..]
+    );
+    assert_equal_u32(trim.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_bool(trim.used_positional_fast_path, false);
+    assert_equal_u64(trim.remaining_count, 4);
+    mutable retained: [|argument_and_overload_substitution|::ForwardedMachineBinder; 3];
+    let kept: u64 = |application_dispatch|::remap_forwarded_machine_binders(@forwarded[..4], trim, @positions[..], @mutable retained[..]);
+    assert_equal_u64(kept, 3);
+    assert_equal_u32(retained[0].position, 0);
+    assert_equal_u32(retained[0].parameter_symbol, 300);
+    assert_equal_u32(retained[1].position, 2);
+    assert_equal_u32(retained[1].parameter_symbol, 100);
+    assert_equal_u32(retained[2].position, 3);
+    assert_equal_u32(retained[2].parameter_symbol, 100);
+    let required: u64 = |application_dispatch|::remap_forwarded_machine_binders(@forwarded[..4], trim, @positions[..], @mutable retained[..1]);
+    assert_equal_u64(required, 3);
+    let refused: |application_dispatch|::RemainingTrimResult = |application_dispatch|::RemainingTrimResult {
+        status: |application_dispatch|::TRIM_ERR_MISSING_BINDER,
+        ..
+    };
+    let rejected: u64 = |application_dispatch|::remap_forwarded_machine_binders(@forwarded[..4], refused, @positions[..], @mutable retained[..]);
+    assert_equal_u64(rejected, 0);
 }
 
 public machine test_bound_arguments_require_valid_distinct_declarations()

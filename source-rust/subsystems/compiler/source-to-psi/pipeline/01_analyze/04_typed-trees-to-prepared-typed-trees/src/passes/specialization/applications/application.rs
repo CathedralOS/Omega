@@ -231,28 +231,13 @@ pub(super) fn serve(
         .static_machine_application_arguments(applied.application)
         .to_vec();
     if parameters.len() != arguments.len() {
-        let old_len = arguments.len();
-        arguments = remaining_arguments(program, callee, &parameters, &arguments)?;
-        let dropped = old_len.saturating_sub(arguments.len());
-        if dropped > 0 {
-            let entry = program
-                .expression_table
-                .static_machine_application_mut(applied.application);
-            if !entry.forwarded_machine_binders.is_empty() {
-                let shifted = entry
-                    .forwarded_machine_binders
-                    .iter()
-                    .filter_map(|&(pos, sym)| {
-                        pos.checked_sub(u32::try_from(dropped).ok()?)
-                            .map(|new_pos| (new_pos, sym))
-                    })
-                    .collect::<Vec<_>>();
-                entry.forwarded_machine_binders = shifted.into_boxed_slice();
-            }
-        }
-        program
-            .expression_table
-            .set_static_machine_application_arguments(applied.application, &arguments);
+        arguments = remaining_arguments(
+            program,
+            callee,
+            &parameters,
+            &arguments,
+            applied.application,
+        )?;
         if let Some(call) = site.static_fields_mut(program) {
             *call.arguments = arguments.clone().into_boxed_slice();
         }
@@ -826,7 +811,13 @@ pub(super) fn close_machine_argument_with_owner(
     }
     let parameters = program.machine_callable_parameters(machine);
     let mut arguments = if parameters.len() != selected.arguments.len() {
-        remaining_arguments(program, callee, &parameters, &selected.arguments)?
+        remaining_arguments(
+            program,
+            callee,
+            &parameters,
+            &selected.arguments,
+            StaticMachineApplicationHandle::invalid(),
+        )?
     } else {
         selected.arguments.to_vec()
     };
@@ -920,11 +911,14 @@ pub(super) fn close_machine_argument_with_owner(
 /// Authenticate those arguments against its actual selection before removing
 /// them from this new call. Its independent binders keep their own arguments;
 /// the two applications retain the complete context through their receipts.
+/// A direct call also retains forwarded machine binders. A callback supplies
+/// its own argument tuple and has no call application to update.
 pub(super) fn remaining_arguments(
     program: &mut TypedTrees,
     callee: SymbolHandle,
     copied_parameters: &[TypeParameter],
     arguments: &[StaticMachineArgument],
+    call_application: StaticMachineApplicationHandle,
 ) -> Served<Vec<StaticMachineArgument>> {
     let (template, template_parameters, binding_application) = {
         let mut rows = program.machine_specializations.for_instance(callee);
@@ -951,6 +945,9 @@ pub(super) fn remaining_arguments(
         ));
     }
     let table = &program.expression_table;
+    if call_application.is_valid() && !table.static_machine_application_is_valid(call_application) {
+        return Err(unserved("a nested call lost its static application"));
+    }
     if !table.static_machine_application_is_valid(binding_application) {
         return Err(unserved(
             "a nested application lost its enclosing declaration",
@@ -1023,26 +1020,65 @@ pub(super) fn remaining_arguments(
             binding_application,
             &arguments[..enclosing.len()],
         )?;
-        return Ok(arguments[enclosing.len()..].to_vec());
+        let remaining = &arguments[enclosing.len()..];
+        if call_application.is_valid() {
+            let table = &mut program.expression_table;
+            let entry = table.static_machine_application_mut(call_application);
+            if !entry.forwarded_machine_binders.is_empty() {
+                let prefix_length = u32::try_from(enclosing.len()).map_err(|_| {
+                    unserved("a captured prefix exceeds the argument position range")
+                })?;
+                let mut forwarded = std::mem::take(&mut entry.forwarded_machine_binders).into_vec();
+                forwarded.retain_mut(|(position, _)| {
+                    let Some(adjusted) = position.checked_sub(prefix_length) else {
+                        return false;
+                    };
+                    *position = adjusted;
+                    (adjusted as usize) < remaining.len()
+                });
+                entry.forwarded_machine_binders = forwarded.into_boxed_slice();
+            }
+            table.set_static_machine_application_arguments(call_application, remaining);
+        }
+        return Ok(remaining.to_vec());
     }
     let position_for = |symbol| {
         order
             .position(&original_parameters, |parameter| parameter.symbol, symbol)
             .ok_or_else(|| unserved("a nested application has no argument for its binder"))
     };
-    let remaining = copied_parameters
-        .iter()
-        .map(|parameter| {
-            let position = position_for(program.symbols.get(parameter.symbol).generated_from)?;
-            let original = &original_parameters[position];
-            if parameter.kind != original.kind || parameter.bounds != original.bounds {
-                return Err(unserved(
-                    "a nested application changed its independent binder's properties",
-                ));
-            }
-            Ok(arguments[position].clone())
-        })
-        .collect::<Served<Vec<_>>>()?;
+    // Substitution records caller binders in ascending source argument order.
+    // Follow the exact same permutation as the arguments, including repeated
+    // uses of the same caller symbol at different positions.
+    let forwarded = if call_application.is_valid() {
+        program
+            .expression_table
+            .static_machine_application(call_application)
+            .forwarded_machine_binders
+            .as_ref()
+    } else {
+        &[]
+    };
+    let mut remapped = Vec::with_capacity(forwarded.len().min(copied_parameters.len()));
+    let mut remaining = Vec::with_capacity(copied_parameters.len());
+    for parameter in copied_parameters {
+        let position = position_for(program.symbols.get(parameter.symbol).generated_from)?;
+        let original = &original_parameters[position];
+        if parameter.kind != original.kind || parameter.bounds != original.bounds {
+            return Err(unserved(
+                "a nested application changed its independent binder's properties",
+            ));
+        }
+        if !forwarded.is_empty()
+            && let Ok(index) = forwarded
+                .binary_search_by_key(&position, |&(source_position, _)| source_position as usize)
+        {
+            let destination = u32::try_from(remaining.len())
+                .map_err(|_| unserved("a copied binder exceeds the argument position range"))?;
+            remapped.push((destination, forwarded[index].1));
+        }
+        remaining.push(arguments[position].clone());
+    }
     if enclosing_is_prefix {
         bound_arguments(
             program,
@@ -1065,6 +1101,13 @@ pub(super) fn remaining_arguments(
             binding_application,
             &enclosing_arguments,
         )?;
+    }
+    if call_application.is_valid() {
+        let table = &mut program.expression_table;
+        table
+            .static_machine_application_mut(call_application)
+            .forwarded_machine_binders = remapped.into_boxed_slice();
+        table.set_static_machine_application_arguments(call_application, &remaining);
     }
     Ok(remaining)
 }

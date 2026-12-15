@@ -1525,10 +1525,35 @@ fn nested_arguments_require_distinct_source_binders_and_a_live_receipt() {
     let own = original.handles().next_back().unwrap();
     let enclosing_symbol = program.data_type_parameters.get(captured).symbol;
     let copied = program.machine_callable_parameters(program.machine_by_symbol(child).unwrap());
+    let application = program.expression_table.retain_static_machine_application(
+        child,
+        Identifier::generated("nested"),
+        &arguments,
+    );
+    let forwarded = [(0, nested.parameter), (1, enclosing_symbol)];
+    program
+        .expression_table
+        .static_machine_application_mut(application)
+        .forwarded_machine_binders = Box::new(forwarded);
     let trim = |program: &mut TypedTrees| {
-        super::application::remaining_arguments(program, child, &copied, &arguments)
+        super::application::remaining_arguments(program, child, &copied, &arguments, application)
     };
     assert_eq!(trim(&mut program).unwrap(), arguments[1..]);
+    let check_retained = |program: &TypedTrees, symbol| {
+        let table = &program.expression_table;
+        assert_eq!(
+            table.static_machine_application_arguments(application),
+            &arguments[1..]
+        );
+        assert_eq!(
+            table
+                .static_machine_application(application)
+                .forwarded_machine_binders
+                .as_ref(),
+            &[(0, symbol)]
+        );
+    };
+    check_retained(&program, enclosing_symbol);
 
     // Keep the captured declaration intact while moving it behind the child's
     // own binder in the source tuple. Its argument moves with it.
@@ -1550,11 +1575,27 @@ fn nested_arguments_require_distinct_source_binders_and_a_live_receipt() {
         .data_type_parameters
         .mutate_handle(own, |parameter| parameter.symbol = enclosing_symbol);
     let reordered = [arguments[1].clone(), arguments[0].clone()];
+    program
+        .expression_table
+        .set_static_machine_application_arguments(application, &reordered);
+    program
+        .expression_table
+        .static_machine_application_mut(application)
+        .forwarded_machine_binders = Box::new(forwarded);
     assert_eq!(
-        super::application::remaining_arguments(&mut program, child, &copied, &reordered).unwrap(),
+        super::application::remaining_arguments(
+            &mut program,
+            child,
+            &copied,
+            &reordered,
+            application
+        )
+        .unwrap(),
         arguments[1..]
     );
+    check_retained(&program, nested.parameter);
     assert!(trim(&mut program).is_err());
+    check_retained(&program, nested.parameter);
     program
         .data_type_parameters
         .mutate_handle(captured, |parameter| parameter.symbol = enclosing_symbol);
@@ -1567,8 +1608,14 @@ fn nested_arguments_require_distinct_source_binders_and_a_live_receipt() {
     let mut ungenerated = copied.clone();
     ungenerated[0].symbol = nested.parameter;
     assert!(
-        super::application::remaining_arguments(&mut program, child, &ungenerated, &arguments)
-            .is_err()
+        super::application::remaining_arguments(
+            &mut program,
+            child,
+            &ungenerated,
+            &arguments,
+            application
+        )
+        .is_err()
     );
     program
         .data_type_parameters
