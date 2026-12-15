@@ -914,7 +914,7 @@ terminates? {
         transition k < w {
             true -> {
                 let args: [@[u8]; 6] = [
-                    "lex",
+                    "table",
                     iters_s,
                     "corpus/compiler_snapshot/build.omg",
                     "corpus/compiler_snapshot/arena_slab.omg",
@@ -983,7 +983,7 @@ terminates? {
     reaches |prog_auth|::ProgramLaunch
     terminates? {
         let args: [@[u8]; 6] = [
-            "lex",
+            "table",
             iters_s,
             "corpus/compiler_snapshot/build.omg",
             "corpus/compiler_snapshot/arena_slab.omg",
@@ -1056,7 +1056,8 @@ terminates? {
         let rust_bin_bytes: u64 = blocks? query_rust_lexer_bin_bytes();
         mutable rmeas: RuntimeMeasurement;
         let bytes: bool = omega_meas.work_kind_len == 5 && |text|::bytes_eq(@omega_meas.work_kind[0..5], "bytes");
-        rmeas.ok = ok && bytes && parsed.work_units == omega_meas.work_units;
+        rmeas.ok = ok && bytes && omega_meas.ok && parsed.work_units == omega_meas.work_units
+            && parsed.tokens == omega_meas.tokens && parsed.checksum == omega_meas.checksum;
         rmeas.verify_status = 0;
         rmeas.runs = runs;
         rmeas.warmup = warmup;
@@ -1096,7 +1097,7 @@ terminates? {
         match !rmeas.ok {
             true -> {
                 ks.fail_count = match ks.fail_count < 1000000 { true -> ks.fail_count + 1, false -> ks.fail_count };
-                |console|::Console::write_line("  Rust Psi 00 parity requires successful, repeatable samples over the same byte count as the Omega lexer.");
+                |console|::Console::write_line("  Rust Psi 00 parity requires successful, repeatable samples over the same bytes, token counts and table fingerprints as the Omega lexer.");
             },
             false -> {}
         };
@@ -1115,7 +1116,7 @@ terminates? {
                 |text|::buf_push_tenths(text_buf, pct_x10);
                 |text|::buf_push_bytes(text_buf, "% / ");
                 |text|::buf_push_hundredths(text_buf, ratio_x100);
-                |text|::buf_push_bytes(text_buf, "x Rust Psi 00; note: Rust tokens include whitespace/comments)\n");
+                |text|::buf_push_bytes(text_buf, "x Rust Psi 00, compact token tables)\n");
                 |console|::Console::write(@text_buf.bytes[0..text_buf.len]);
             },
             false -> {}
