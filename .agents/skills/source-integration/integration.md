@@ -178,3 +178,19 @@ and sample build counts, newly passing boundaries per compiler build
 (omit the ratio at zero), distinct failure families, matched inputs over
 Rust passes, native executions, first remaining gap and next action.
 Link the evidence here when changing a state. Keep raw logs out of the tree.
+
+For hosted entries, compare the argument identity, access and storage
+declaration at every ordinal. Two addresses can share a structural type
+while retaining different identities. Check signed and unsigned results
+separately and reject an unknown carrier without consuming a table slot.
+
+When refreshing a scoped copy from Git, include rename destinations.
+Use `git diff --no-renames --name-only --diff-filter=AM BASE HEAD -- source`
+and compare copied files with the worktree before compiling. A plain AM
+filter skipped the move from division_evidence.omg to integer_evidence.omg
+and the application failed before scheduling any tests.
+
+For a one-based local ID guarded by `id > start`, alpha.5 could prove
+`(id - 1) - start` but lost the lower bound in `id - start - 1`. Convert
+to the zero-based table index before subtracting the owner offset. Verify
+that removing the guard still refuses and keep exact arithmetic.
