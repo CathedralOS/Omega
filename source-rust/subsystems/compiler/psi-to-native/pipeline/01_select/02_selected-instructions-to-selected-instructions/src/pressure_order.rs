@@ -10,6 +10,8 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 #[path = "pressure_order/certificate.rs"]
 mod certificate;
+#[path = "pressure_order/discovery.rs"]
+mod discovery;
 #[path = "pressure_order/feedback.rs"]
 mod feedback;
 #[cfg(test)]
@@ -50,6 +52,9 @@ pub(crate) fn apply(
     mode: Mode,
     budget: OptimizationWorkBudget,
 ) -> usize {
+    if mode.reassociate && worker_budget::event_report_enabled() {
+        discovery::report(functions);
+    }
     let mut accepted = 0;
     let mut remaining = budget.commits().min(64);
     let mut visits = budget.rule_evaluations().min(65_536);

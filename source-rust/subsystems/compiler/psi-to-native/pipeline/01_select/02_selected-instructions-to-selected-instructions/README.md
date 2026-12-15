@@ -39,6 +39,29 @@ scratch; completed inter-stage facts belong to the representation.
 [Choosing when to share an intermediate value](src/aegraph/README.md) explains
 how instruction selection compares plans and what the measurements support.
 
+## Finding connected word reductions
+
+Enable `SelectedReductionReassociation` and call
+`Optimizations::emit_report(@mutable builder.optimizations)` to inspect
+the input to the pass. Each `reduction_site` identifies a machine, block
+and root instruction before any renumbering. Follow direct register edges
+within that block for XOR, AND, OR, wrapping addition or wrapping multiplication
+on 64-bit words. Copies and different operators end a path. Only maximal
+roots of depth two or greater appear.
+
+- `depth` counts operations on the longest same-kind path to the root.
+- `shared` flags an intermediate register with multiple uses anywhere in
+  the function, including terminators and edge transports. Reused register
+  IDs can conservatively flag unrelated reads.
+- `constrained` flags a row that fails the pass's movement checks, including
+  operand, provenance and unsigned-word requirements.
+
+The scan visits up to 262,144 combined functions, blocks, registers and
+ordinary instruction rows per invocation and emits up to 256 sites.
+A `reduction_scan` event identifies which limit truncated the scan.
+Sites can overlap and include reductions the pass later changes. Check
+rewrite events and measure runtime separately before drawing conclusions.
+
 ## Loop-carried XOR under reduction reassociation
 
 An XOR chain that reads the preceding iteration’s result first makes

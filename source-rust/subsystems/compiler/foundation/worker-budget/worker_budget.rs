@@ -239,6 +239,15 @@ impl Drop for Experiment {
 
 pub struct EventReport(Arc<PoolState>);
 
+/// Allows expensive diagnostic observations to stay off the normal compile path.
+pub fn event_report_enabled() -> bool {
+    CURRENT_POOL.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|pool| pool.reporting.load(Ordering::Relaxed))
+    })
+}
+
 pub fn begin_event_report() -> Option<EventReport> {
     let pool = current_pool()?;
     pool.reporting
@@ -1457,7 +1466,9 @@ mod tests {
 fn only_accepted_trial_events_join_existing_counts() {
     let pool = ExecutionBudget::with_workers(2).unwrap();
     pool.run(|| {
+        assert!(!event_report_enabled());
         let report = begin_event_report().unwrap();
+        assert!(event_report_enabled());
         record_event(1, format_args!("retained"));
         let guard = begin_experiment(Arc::new(42u32)).unwrap();
         let (_, accepted) = guard.capture_events(|| {
@@ -1472,6 +1483,8 @@ fn only_accepted_trial_events_join_existing_counts() {
         drop(guard);
         let events = report.counts();
         assert_eq!(events.len(), 1);
+        drop(report);
+        assert!(!event_report_enabled());
         assert_eq!(events[&(1, "retained".into())], 3);
     });
 }
