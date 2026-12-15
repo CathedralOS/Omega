@@ -547,7 +547,7 @@ machine stream_compact(
     written: u32,
     remaining: u32
 )
-    requires remaining as u64 <= |input_packet|::MAX_STREAM_BYTES
+    requires remaining <= |input_packet|::MAX_STREAM_BYTES
     terminates by remaining
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
@@ -707,7 +707,7 @@ public machine read_input(
         requires extra <= 2688
         blocks?
     {
-        transition input.buffer_length as u64 > |input_packet|::MAX_STREAM_BYTES {
+        transition input.buffer_length > |input_packet|::MAX_STREAM_BYTES {
             true -> |input_packet|::capacity_exceeded(),
             _ -> blocks? check_bounds(input, extra)
         }
@@ -717,7 +717,7 @@ public machine read_input(
         input: @mutable |input_packet|::ConstructionInput,
         extra: u64
     )
-        requires extra <= 2688, input.buffer_length as u64 <= |input_packet|::MAX_STREAM_BYTES
+        requires extra <= 2688, input.buffer_length <= |input_packet|::MAX_STREAM_BYTES
         blocks?
     {
         let packages: u64 = input.package_count as u64;
@@ -764,7 +764,7 @@ public machine read_input(
         blocks?
     {
         let blen: u32 = input.buffer_length;
-        transition blen as u64 <= |input_packet|::MAX_STREAM_BYTES {
+        transition blen <= |input_packet|::MAX_STREAM_BYTES {
             true -> {
                 blocks? stream_compact(input, 0, blen);
                 blocks? end()

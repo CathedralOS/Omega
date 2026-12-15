@@ -11,7 +11,7 @@ public const MAX_ROW_WORDS: u64 = 6464;
 // The packet header uses u32 lengths and array accesses use u64 indices.
 public const MAX_BUFFER_LENGTH: u32 = 327680;
 public const MAX_BUFFER_BYTES: u64 = 327680;
-public const MAX_STREAM_BYTES: u64 = 8388608;
+public const MAX_STREAM_BYTES: u32 = 8388608;
 
 public const STATUS_UNSUPPORTED_EXECUTION: i32 = 246;
 public const STATUS_CAPACITY: i32 = 252;
