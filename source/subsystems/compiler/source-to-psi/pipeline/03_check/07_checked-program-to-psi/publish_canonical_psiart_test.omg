@@ -296,6 +296,62 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     require_ok(!exact_shift.ok && exact_shift.written == 0 && exact_shift.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
+public machine test_fixed_array_places_and_constant_projections(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U64, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let pair: u32 = |lowered_ir|::append_local(@mutable program, 100, array, false, false);
+    program.machines[0].local_count = 1;
+    require_ok(|lowered_ir|::append_arg(@mutable program, 1));
+    require_ok(|lowered_ir|::append_arg(@mutable program, 2));
+    program.insts[2] = |lowered_ir|::LoweredInst {
+        op: |lowered_ir|::OP_ARRAY_INIT,
+        type_id: array,
+        arg_b: 2,
+        imm_u64: 2,
+        ..
+    };
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, array, pair, 3, 0);
+    let loaded: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, array, pair, 0, 0);
+    let index: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 1);
+    let element: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_INDEX_READ, |typed_table|::TYPE_U64, loaded, index, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, element, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(published.ok && published.written > 0);
+    require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_types[1].array_length == 2 && bufs.workspace.input.structural_types[1].target_type == 1);
+    require_ok(bufs.workspace.input.machines[0].structural_place_count == 1 && bufs.workspace.input.ops[2].id == 3 && bufs.workspace.input.ops[2].constant == 0
+        && bufs.workspace.input.struct_op_results[0].place_id == bufs.workspace.input.structural_places[0].place_id);
+    require_ok(bufs.workspace.input.struct_op_count == 2 && bufs.workspace.input.struct_ops[0].op_tag == 64 && bufs.workspace.input.struct_ops[1].op_tag == 89);
+    require_ok(bufs.workspace.input.struct_id_count == 2 && bufs.workspace.input.struct_ids[0] == 1 && bufs.workspace.input.struct_ids[1] == 2);
+    require_ok(bufs.workspace.input.struct_ops[1].id_a == bufs.workspace.input.structural_places[0].place_id && bufs.workspace.input.path_segs[0].u64_a == 1);
+
+    program.insts[5].imm_u64 = 2;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[5].imm_u64 = 1;
+    program.insts[2].arg_b = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[2].arg_b = 2;
+    program.locals[0].is_mutable = true;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls(
     bufs: @mutable CanonicalPsiartTestBufs
 )

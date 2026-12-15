@@ -862,6 +862,28 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
+                // Only primitive fixed arrays have a structural producer here.
+                // Stage 07 also requires a constant projection and an immutable place.
+                |values|::ExpressionNode::ArrayLiteral { elements } -> {
+                    let array: u32 = typed.expr_types[index];
+                    match |tside|::array_length(@typed.pool, array) {
+                        |tside|::FixedArrayLength::Literal { value } -> value == elements.count as u64 && scalar_value(|tside|::type_data_a(@typed.pool, array)),
+                        _ -> false
+                    }
+                },
+                |values|::ExpressionNode::Indexed { expression } -> {
+                    let source: u64 = expression.collection.arena_index as u64;
+                    transition source > 0 && source <= typed.expr_types.length && index < typed.expr_types.length {
+                        false -> false,
+                        true -> {
+                            let array: u32 = typed.expr_types[source - 1];
+                            scalar_value(typed.expr_types[index]) && typed.expr_types[index] == |tside|::type_data_a(@typed.pool, array) && |tside|::array_length(
+                                @typed.pool,
+                                array
+                            ) in |tside|::FixedArrayLength::Literal
+                        }
+                    }
+                },
                 // Checked matches use the same block parameters and jump
                 // arguments as other scalar joins.
                 |values|::ExpressionNode::Match { .. } ->

@@ -2352,6 +2352,202 @@ machine scalar_spelling(
     }
 }
 
+// Storage identities retain the source carrier, including the fixed extent.
+// Reuse only plain unrestricted declarations with the same shape.
+machine fixed_array_type(
+    input: @mutable CanonicalPublishInput,
+    scalar: |scalar|::ScalarType,
+    element: u64,
+    length: u64
+) -> u64 {
+    mutable text: [u8; 64];
+    mutable writer: |identity|::Writer = |identity|::start();
+    match element != 0 {
+        true -> |identity|::append(@mutable text[..], @mutable writer, "array("),
+        false -> {}
+    };
+    |identity|::append(@mutable text[..], @mutable writer, "named(name(");
+    scalar_spelling(@mutable text[..], @mutable writer, scalar);
+    |identity|::append(@mutable text[..], @mutable writer, "))");
+    match element != 0 {
+        true -> {
+            |identity|::append(@mutable text[..], @mutable writer, ",literal(");
+            |identity|::decimal(@mutable text[..], @mutable writer, length);
+            |identity|::append(@mutable text[..], @mutable writer, "))");
+        },
+        false -> {}
+    };
+    let used: u64 = writer.length;
+    transition writer.ok && used <= 64 {
+        true -> intern(input, @text[0..used], scalar, element, length, 0),
+        false -> 0
+    }
+
+    machine intern(
+        input: @mutable CanonicalPublishInput,
+        description: @[u8],
+        scalar: |scalar|::ScalarType,
+        element: u64,
+        length: u64,
+        slot: u64
+    ) -> u64
+        requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
+        terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
+    {
+        transition {
+            slot >= input.structural_types.length -> 0,
+            slot == input.structural_type_count -> {
+                let start: u64 = push_name_bytes(input, description);
+                transition start < CANONICAL_MAX_NAMES {
+                    false -> 0,
+                    true -> {
+                        let tag: u8 = match element == 0 {
+                            true -> |stype|::TAG_PRIMITIVE_SCALAR,
+                            false -> |stype|::TAG_FIXED_ARRAY
+                        };
+                        input.structural_types[slot] = PublishedStructuralTypeSpec {
+                            id: slot + 1,
+                            name_start: start,
+                            name_len: description.length,
+                            multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                            shape_tag: tag,
+                            target_type: element,
+                            array_length: length,
+                            primitive_scalar: |scalar|::scalar_type_to_wire(scalar),
+                            ..
+                        };
+                        input.structural_type_count = slot + 1;
+                        slot + 1
+                    }
+                }
+            },
+            _ -> {
+                let row: PublishedStructuralTypeSpec = input.structural_types[slot];
+                let start: u64 = row.name_start;
+                let size: u64 = row.name_len;
+                transition {
+                    start > input.name_pool.length || size > input.name_pool.length - start -> 0,
+                    bytes_equal(@input.name_pool[start..start + size], description, 0) -> {
+                        let kind: bool = match element == 0 {
+                            true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR,
+                            false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
+                        };
+                        transition kind && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
+                            true -> row.id,
+                            false -> 0
+                        }
+                    },
+                    _ -> intern(input, description, scalar, element, length, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+// Elements already occupy the ordered struct_ids slice. Return the place
+// separately so a structural result never consumes a scalar value identity.
+public machine push_fixed_scalar_array(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    scalar: |scalar|::ScalarType,
+    first: u64,
+    count: u64
+) -> u64 {
+    let place: u64 = input.structural_place_count;
+    let result: u64 = input.struct_op_result_count;
+    let item: u64 = input.struct_op_count;
+    let op: u64 = input.op_count;
+    transition {
+        place >= input.structural_places.length || result >= input.struct_op_results.length || item >= input.struct_ops.length || op >= input.ops.length -> 0,
+        first > input.struct_id_count || count > input.struct_id_count - first || first > input.struct_ids.length || count > input.struct_ids.length - first ->
+            0,
+        _ -> {
+            let element: u64 = fixed_array_type(input, scalar, 0, 0);
+            let array: u64 = match element != 0 {
+                true -> fixed_array_type(input, scalar, element, count),
+                false -> 0
+            };
+            transition array != 0 {
+                false -> 0,
+                true -> {
+                    input.structural_places[place] = PublishedStructuralPlace {
+                        place_id: place + 1,
+                        kind: |places|::StructuralPlaceWire {
+                            tag: |places|::PLACE_OPERATION_RESULT,
+                            id_a: producer,
+                            id_b: array,
+                            ..
+                        }
+                    };
+                    input.structural_place_count = place + 1;
+                    input.struct_op_results[result] = PublishedStructOpResult {
+                        place_id: place + 1,
+                        structural_type: array,
+                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                        ..
+                    };
+                    input.struct_op_result_count = result + 1;
+                    input.struct_ops[item] = PublishedStructOp {
+                        op_tag: |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
+                        result_kind: |bwire|::TAG_OP_RESULT_STRUCTURAL,
+                        result_idx: result as u32,
+                        first_a: first as u32,
+                        count_a: count as u32,
+                        ..
+                    };
+                    input.struct_op_count = item + 1;
+                    input.ops[op] = |scalar|::ScalarOperation {
+                        id: producer,
+                        kind: OP_STRUCTURAL_DISPATCH,
+                        constant: item,
+                        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+                        ..
+                    };
+                    input.op_count = op + 1;
+                    place + 1
+                }
+            }
+        }
+    }
+}
+
+public machine push_fixed_scalar_read(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    source: u64,
+    index: u64,
+    result: |scalar|::ScalarValue
+) -> bool {
+    let segment: u64 = input.path_seg_count;
+    let item: u64 = input.struct_op_count;
+    let op: u64 = input.op_count;
+    transition source != 0 && segment < input.path_segs.length && item < input.struct_ops.length && op < input.ops.length {
+        false -> false,
+        true -> {
+            input.path_segs[segment] = PublishedPathSeg { tag: |places|::SEG_FIXED_INDEX, u64_a: index, .. };
+            input.path_seg_count = segment + 1;
+            input.struct_ops[item] = PublishedStructOp {
+                op_tag: |sop_enc|::OP_PRIMITIVE_SCALAR_READ_PROJECTED,
+                result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+                id_a: source,
+                first_a: segment as u32,
+                count_a: 1,
+                ..
+            };
+            input.struct_op_count = item + 1;
+            input.ops[op] = |scalar|::ScalarOperation {
+                id: producer,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: result,
+                ..
+            };
+            input.op_count = op + 1;
+            true
+        }
+    }
+}
+
 machine intern_scalar_type(
     scratch: @mutable CanonicalPublishScratch,
     scalar_type: |scalar|::ScalarType
