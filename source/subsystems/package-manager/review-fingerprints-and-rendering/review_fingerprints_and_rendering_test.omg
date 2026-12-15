@@ -261,3 +261,167 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
     |rend|::push_token(@mutable obuf, oversized_tok);
     assert_true(obuf.overflow);
 }
+
+public machine test_fingerprints_and_rendering_fail_closed()
+    satisfies ReviewFingerprintsAndRenderingTests::run
+    crashes? Trap
+{
+    // 1. hash_row_set and package_context fail closed when row count > 4 (no silent clamping).
+    let r0: |fp|::AcceptanceRowInput = empty_row();
+    let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
+    mutable st_row: |fp|::HashState = |fp|::hash_new();
+    |fp|::hash_row_set(@mutable st_row, rows4, 5u64);
+    assert_true(st_row.invalid);
+
+    mutable st_pkg: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
+    let cand: |fp|::CandidateReviewInput = |fp|::CandidateReviewInput {
+        present: true,
+        checked: empty_ctx(),
+        source_commitment: 401u64,
+        policy_seed: 501u64,
+        build_machine_id: 601u64,
+        has_observation: false,
+        observation_seed: 0u64
+    };
+    let bad_pkg: |fp|::PackageContextMetrics = |fp|::package_context(@mutable st_pkg, 801u64, empty_ctx(), rows4, 5u64, cand, rows4, 1u64, false);
+    assert_true(!bad_pkg.ok && st_pkg.invalid);
+
+    // 2. finish_package rejects row_len > 8 and unknown change_kind.
+    let valid_delta: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+        baseline_ctx: empty_ctx(),
+        candidate_ctx: empty_ctx(),
+        change_kind: |fp|::CHANGE_ADDED,
+        requires_decision: true,
+        audit_recommended: false,
+        has_baseline: false,
+        baseline_row: r0,
+        has_candidate: true,
+        candidate_row: r0
+    };
+    let invalid_delta: |fp|::RowDeltaInput = |fp|::RowDeltaInput {
+        baseline_ctx: empty_ctx(),
+        candidate_ctx: empty_ctx(),
+        change_kind: 99u64,
+        requires_decision: true,
+        audit_recommended: false,
+        has_baseline: false,
+        baseline_row: r0,
+        has_candidate: true,
+        candidate_row: r0
+    };
+    let valid_deltas: [|fp|::RowDeltaInput; 8] = [
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta
+    ];
+    let bad_kind_deltas: [|fp|::RowDeltaInput; 8] = [
+        valid_delta,
+        invalid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta,
+        valid_delta
+    ];
+    let ok_fin: |fp|::FinishPackageResult = |fp|::finish_package(1u64, 801u64, false, 0u64, false, 0u64, 11u64, 12u64, false, false, false, valid_deltas, 1u64);
+    assert_true(ok_fin.ok && ok_fin.row_count == 1u64);
+    let oversized_fin: |fp|::FinishPackageResult = |fp|::finish_package(
+        1u64,
+        801u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        11u64,
+        12u64,
+        false,
+        false,
+        false,
+        valid_deltas,
+        9u64
+    );
+    assert_true(!oversized_fin.ok && oversized_fin.row_count == 0u64);
+    let bad_kind_fin: |fp|::FinishPackageResult = |fp|::finish_package(
+        1u64,
+        801u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        11u64,
+        12u64,
+        false,
+        false,
+        false,
+        bad_kind_deltas,
+        2u64
+    );
+    assert_true(!bad_kind_fin.ok && bad_kind_fin.row_count == 0u64);
+
+    // 3. source_replacement_checked rejects unknown site.kind instead of hashing as SITE_DEPENDENCY.
+    let bad_site: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
+        kind: 99u64,
+        requester_id: 42u64,
+        is_build: false,
+        alias_id: 7u64
+    };
+    let bad_site_res: |fp|::SourceReplacementResult = |fp|::source_replacement_checked(1234u64, bad_site, 10u64, 20u64);
+    assert_true(!bad_site_res.ok && bad_site_res.fingerprint == 0u64);
+
+    // 4. review_rendering fails closed (overflow = true, len = 0) on unknown transport, git_fields,
+    //    lineage.kind, and resolution.kind without forging "scp" / "local" / positional text.
+    let bad_transport_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
+        kind: |rend|::LINEAGE_GIT,
+        transport: 99u64,
+        field_a: tok3(103u8, 105u8, 116u8),
+        field_b: tok2(104u8, 49u8),
+        field_c: tok2(50u8, 50u8),
+        field_d: tok2(114u8, 49u8),
+        library_digest: [0u8, 0u8, 0u8, 0u8]
+    };
+    mutable tbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_source_lineage(@mutable tbuf, bad_transport_lineage, |rend|::GIT_FIELDS_POSITIONAL);
+    assert_true(tbuf.overflow && tbuf.len == 0u64);
+
+    let good_git_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
+        kind: |rend|::LINEAGE_GIT,
+        transport: |rend|::TRANSPORT_SCP,
+        field_a: tok3(103u8, 105u8, 116u8),
+        field_b: tok2(104u8, 49u8),
+        field_c: tok2(50u8, 50u8),
+        field_d: tok2(114u8, 49u8),
+        library_digest: [0u8, 0u8, 0u8, 0u8]
+    };
+    mutable gbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_source_lineage(@mutable gbuf, good_git_lineage, 99u64);
+    assert_true(gbuf.overflow && gbuf.len == 0u64);
+
+    let bad_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
+        kind: 99u64,
+        transport: |rend|::TRANSPORT_HTTPS,
+        field_a: tok2(97u8, 98u8),
+        field_b: tok2(0u8, 0u8),
+        field_c: tok2(0u8, 0u8),
+        field_d: tok2(0u8, 0u8),
+        library_digest: [0u8, 0u8, 0u8, 0u8]
+    };
+    mutable lbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_package_key(@mutable lbuf, tok3(112u8, 107u8, 103u8), tok2(97u8, 98u8), [1u8, 2u8, 3u8, 4u8], bad_lineage, |rend|::GIT_FIELDS_POSITIONAL);
+    assert_true(lbuf.overflow && lbuf.len == 0u64);
+
+    let bad_res: |rend|::ResolutionRenderInput = |rend|::ResolutionRenderInput {
+        kind: 99u64,
+        commit_digest: [0u8, 0u8, 0u8, 0u8],
+        tree_digest: [0u8, 0u8, 0u8, 0u8],
+        content_digest: [1u8, 2u8, 3u8, 4u8]
+    };
+    mutable resbuf: |rend|::RenderBuf = |rend|::buf_new();
+    |rend|::render_resolution(@mutable resbuf, tok3(114u8, 101u8, 115u8), bad_res);
+    assert_true(resbuf.overflow && resbuf.len == 0u64);
+}

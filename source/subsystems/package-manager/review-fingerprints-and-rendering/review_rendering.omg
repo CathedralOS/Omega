@@ -507,6 +507,36 @@ machine push_optional_profile(
     }
 }
 
+machine git_fields_valid(
+    git_fields: u64
+) -> bool {
+    git_fields == GIT_FIELDS_POSITIONAL || git_fields == GIT_FIELDS_LABELLED
+}
+
+machine transport_valid(
+    transport: u64
+) -> bool {
+    transport == TRANSPORT_HTTPS || transport == TRANSPORT_SSH || transport == TRANSPORT_SCP
+}
+
+machine lineage_input_valid(
+    lineage: LineageRenderInput,
+    git_fields: u64
+) -> bool {
+    transition (lineage.kind == LINEAGE_GIT) {
+        true -> transport_valid(lineage.transport) && git_fields_valid(git_fields),
+        false ->
+            lineage.kind == LINEAGE_GITHUB || lineage.kind == LINEAGE_GITLAB || lineage.kind == LINEAGE_BUNDLED || lineage.kind == LINEAGE_WORKSPACE
+                || lineage.kind == LINEAGE_EXTERNAL_LOCAL
+    }
+}
+
+machine resolution_kind_valid(
+    kind: u64
+) -> bool {
+    kind == RESOLUTION_GIT || kind == RESOLUTION_BUNDLED || kind == RESOLUTION_WORKSPACE || kind == RESOLUTION_EXTERNAL_LOCAL
+}
+
 machine push_git_transport(
     buf: @mutable RenderBuf,
     transport: u64
@@ -527,9 +557,16 @@ machine push_git_transport(
                     push_byte(buf, 104u8);
                 },
                 false -> {
-                    push_byte(buf, 115u8);
-                    push_byte(buf, 99u8);
-                    push_byte(buf, 112u8);
+                    transition (transport == TRANSPORT_SCP) {
+                        true -> {
+                            push_byte(buf, 115u8);
+                            push_byte(buf, 99u8);
+                            push_byte(buf, 112u8);
+                        },
+                        false -> {
+                            buf.overflow = true;
+                        }
+                    }
                 }
             }
         }
@@ -548,7 +585,14 @@ machine push_opt_label_user(
             push_byte(buf, 114u8);
             push_space(buf);
         },
-        false -> {}
+        false -> {
+            transition (git_fields == GIT_FIELDS_POSITIONAL) {
+                true -> {},
+                false -> {
+                    buf.overflow = true;
+                }
+            }
+        }
     }
 }
 
@@ -564,7 +608,14 @@ machine push_opt_label_host(
             push_byte(buf, 116u8);
             push_space(buf);
         },
-        false -> {}
+        false -> {
+            transition (git_fields == GIT_FIELDS_POSITIONAL) {
+                true -> {},
+                false -> {
+                    buf.overflow = true;
+                }
+            }
+        }
     }
 }
 
@@ -580,7 +631,14 @@ machine push_opt_label_port(
             push_byte(buf, 116u8);
             push_space(buf);
         },
-        false -> {}
+        false -> {
+            transition (git_fields == GIT_FIELDS_POSITIONAL) {
+                true -> {},
+                false -> {
+                    buf.overflow = true;
+                }
+            }
+        }
     }
 }
 
@@ -596,7 +654,14 @@ machine push_opt_label_path(
             push_byte(buf, 104u8);
             push_space(buf);
         },
-        false -> {}
+        false -> {
+            transition (git_fields == GIT_FIELDS_POSITIONAL) {
+                true -> {},
+                false -> {
+                    buf.overflow = true;
+                }
+            }
+        }
     }
 }
 
@@ -614,7 +679,14 @@ machine push_non_git_resolution_kind(
                     push_word_workspace(buf);
                 },
                 false -> {
-                    push_word_local(buf);
+                    transition (kind == RESOLUTION_EXTERNAL_LOCAL) {
+                        true -> {
+                            push_word_local(buf);
+                        },
+                        false -> {
+                            buf.overflow = true;
+                        }
+                    }
                 }
             }
         }
@@ -650,74 +722,88 @@ public machine render_source_lineage(
     lineage: LineageRenderInput,
     git_fields: u64
 ) {
-    transition (lineage.kind == LINEAGE_GITHUB) {
-        true -> {
-            push_word_git(buf);
-            push_byte(buf, 104u8);
-            push_byte(buf, 117u8);
-            push_byte(buf, 98u8);
-            push_space(buf);
-            push_quoted_token(buf, lineage.field_a);
-            push_space(buf);
-            push_quoted_token(buf, lineage.field_b);
-            push_newline(buf);
-        },
+    transition (lineage_input_valid(lineage, git_fields)) {
         false -> {
-            transition (lineage.kind == LINEAGE_GITLAB) {
+            buf.overflow = true;
+        },
+        true -> {
+            transition (lineage.kind == LINEAGE_GITHUB) {
                 true -> {
                     push_word_git(buf);
-                    push_byte(buf, 108u8);
-                    push_byte(buf, 97u8);
+                    push_byte(buf, 104u8);
+                    push_byte(buf, 117u8);
                     push_byte(buf, 98u8);
                     push_space(buf);
                     push_quoted_token(buf, lineage.field_a);
+                    push_space(buf);
+                    push_quoted_token(buf, lineage.field_b);
                     push_newline(buf);
                 },
                 false -> {
-                    transition (lineage.kind == LINEAGE_GIT) {
+                    transition (lineage.kind == LINEAGE_GITLAB) {
                         true -> {
                             push_word_git(buf);
+                            push_byte(buf, 108u8);
+                            push_byte(buf, 97u8);
+                            push_byte(buf, 98u8);
                             push_space(buf);
-                            push_git_transport(buf, lineage.transport);
-                            push_space(buf);
-                            push_opt_label_user(buf, git_fields);
                             push_quoted_token(buf, lineage.field_a);
-                            push_space(buf);
-                            push_opt_label_host(buf, git_fields);
-                            push_quoted_token(buf, lineage.field_b);
-                            push_space(buf);
-                            push_opt_label_port(buf, git_fields);
-                            push_quoted_token(buf, lineage.field_c);
-                            push_space(buf);
-                            push_opt_label_path(buf, git_fields);
-                            push_quoted_token(buf, lineage.field_d);
                             push_newline(buf);
                         },
                         false -> {
-                            transition (lineage.kind == LINEAGE_BUNDLED) {
+                            transition (lineage.kind == LINEAGE_GIT) {
                                 true -> {
-                                    push_word_bundled(buf);
+                                    push_word_git(buf);
                                     push_space(buf);
+                                    push_git_transport(buf, lineage.transport);
+                                    push_space(buf);
+                                    push_opt_label_user(buf, git_fields);
                                     push_quoted_token(buf, lineage.field_a);
                                     push_space(buf);
-                                    push_word_library(buf);
+                                    push_opt_label_host(buf, git_fields);
+                                    push_quoted_token(buf, lineage.field_b);
                                     push_space(buf);
-                                    push_hex4(buf, lineage.library_digest);
+                                    push_opt_label_port(buf, git_fields);
+                                    push_quoted_token(buf, lineage.field_c);
+                                    push_space(buf);
+                                    push_opt_label_path(buf, git_fields);
+                                    push_quoted_token(buf, lineage.field_d);
                                     push_newline(buf);
                                 },
                                 false -> {
-                                    transition (lineage.kind == LINEAGE_WORKSPACE) {
+                                    transition (lineage.kind == LINEAGE_BUNDLED) {
                                         true -> {
-                                            push_word_workspace(buf);
+                                            push_word_bundled(buf);
                                             push_space(buf);
                                             push_quoted_token(buf, lineage.field_a);
+                                            push_space(buf);
+                                            push_word_library(buf);
+                                            push_space(buf);
+                                            push_hex4(buf, lineage.library_digest);
                                             push_newline(buf);
                                         },
                                         false -> {
-                                            push_word_local(buf);
-                                            push_space(buf);
-                                            push_quoted_token(buf, lineage.field_a);
-                                            push_newline(buf);
+                                            transition (lineage.kind == LINEAGE_WORKSPACE) {
+                                                true -> {
+                                                    push_word_workspace(buf);
+                                                    push_space(buf);
+                                                    push_quoted_token(buf, lineage.field_a);
+                                                    push_newline(buf);
+                                                },
+                                                false -> {
+                                                    transition (lineage.kind == LINEAGE_EXTERNAL_LOCAL) {
+                                                        true -> {
+                                                            push_word_local(buf);
+                                                            push_space(buf);
+                                                            push_quoted_token(buf, lineage.field_a);
+                                                            push_newline(buf);
+                                                        },
+                                                        false -> {
+                                                            buf.overflow = true;
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -738,13 +824,20 @@ public machine render_package_key(
     lineage: LineageRenderInput,
     git_fields: u64
 ) {
-    push_token(buf, prefix);
-    push_space(buf);
-    push_quoted_token(buf, name);
-    push_space(buf);
-    push_hex4(buf, identity);
-    push_space(buf);
-    render_source_lineage(buf, lineage, git_fields);
+    transition (lineage_input_valid(lineage, git_fields)) {
+        false -> {
+            buf.overflow = true;
+        },
+        true -> {
+            push_token(buf, prefix);
+            push_space(buf);
+            push_quoted_token(buf, name);
+            push_space(buf);
+            push_hex4(buf, identity);
+            push_space(buf);
+            render_source_lineage(buf, lineage, git_fields);
+        }
+    }
 }
 
 public machine render_resolution(
@@ -752,32 +845,39 @@ public machine render_resolution(
     prefix: ShortToken,
     res: ResolutionRenderInput
 ) {
-    push_token(buf, prefix);
-    push_space(buf);
-    transition (res.kind == RESOLUTION_GIT) {
-        true -> {
-            push_word_git(buf);
-            push_space(buf);
-            push_word_commit(buf);
-            push_space(buf);
-            push_hex4(buf, res.commit_digest);
-            push_space(buf);
-            push_word_tree(buf);
-            push_space(buf);
-            push_hex4(buf, res.tree_digest);
-            push_space(buf);
-            push_word_content(buf);
-            push_space(buf);
-            push_hex4(buf, res.content_digest);
-            push_newline(buf);
-        },
+    transition (resolution_kind_valid(res.kind)) {
         false -> {
-            push_non_git_resolution_kind(buf, res.kind);
+            buf.overflow = true;
+        },
+        true -> {
+            push_token(buf, prefix);
             push_space(buf);
-            push_word_content(buf);
-            push_space(buf);
-            push_hex4(buf, res.content_digest);
-            push_newline(buf);
+            transition (res.kind == RESOLUTION_GIT) {
+                true -> {
+                    push_word_git(buf);
+                    push_space(buf);
+                    push_word_commit(buf);
+                    push_space(buf);
+                    push_hex4(buf, res.commit_digest);
+                    push_space(buf);
+                    push_word_tree(buf);
+                    push_space(buf);
+                    push_hex4(buf, res.tree_digest);
+                    push_space(buf);
+                    push_word_content(buf);
+                    push_space(buf);
+                    push_hex4(buf, res.content_digest);
+                    push_newline(buf);
+                },
+                false -> {
+                    push_non_git_resolution_kind(buf, res.kind);
+                    push_space(buf);
+                    push_word_content(buf);
+                    push_space(buf);
+                    push_hex4(buf, res.content_digest);
+                    push_newline(buf);
+                }
+            }
         }
     }
 }
