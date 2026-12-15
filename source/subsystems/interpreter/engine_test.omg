@@ -3298,3 +3298,87 @@ public machine test_mutable_record_call_checks_borrow_and_type(
     check_record_call(bufs, writable, 31, 1, writable, false);
     check_record_call(bufs, shared, 31, 0, shared, true);
 }
+
+// An ordinary sum defaults to its first case ID, independent of declaration
+// identity or field order. A zeroed record selects it for every array element.
+machine run_zeroed_selection(
+    bufs: @mutable EngineTestBufs,
+    establishment: u8,
+    sum_tag: u8,
+    wanted_case: u64
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.structural_types[0].header.type_id = 21;
+    bufs.tables.structural_types[0].header.shape.shape_tag = sum_tag;
+    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    match sum_tag == |stype|::TAG_MIXED {
+        true -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+        },
+        false -> {}
+    };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 5001, 3, 1);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 81, 7, 24);
+    _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 2, 5017, 4, 1);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 82, 8, 24);
+
+    bufs.tables.structural_types[1].header.type_id = 22;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    bufs.tables.structural_types[1].target_type = 21;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 21);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2);
+    bufs.tables.structural_types[2].header.type_id = 23;
+    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 22);
+
+    bufs.tables.structural_types[3].header.type_id = 24;
+    bufs.tables.structural_types[3].header.shape.shape_tag = |stype|::TAG_SUM;
+    bufs.tables.structural_types[3].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 5, 6003, 6, 0);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 2);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 1, 23);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], establishment);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 102, 1, scalar_bool_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 66);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 1, field_index: 9,.. });
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 2, u64_a: 1,.. });
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], wanted_case);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module_with_types(bufs, writer.offset, 0, 0, 4)
+}
+
+public machine test_zeroed_case_selection_through_record_and_array(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_zeroed_selection(bufs, 94, |stype|::TAG_SUM, 5001)));
+    require_ok(bufs.vm.case_count == 4 && bufs.vm.scalar_vals[0].lo == 1);
+    let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
+    let item: |st|::PathKey = |st|::path_append(field, |st|::SEG_KIND_INDEX, 1);
+    let payload: |st|::PathKey = |st|::path_append(item, |st|::SEG_KIND_CASE, 5001);
+    let child: |st|::PathKey = |st|::path_append(payload, |st|::SEG_KIND_FIELD, 7);
+    require_ok(|st|::case_get(@bufs.vm, bufs.vm.place_bindings[0].root_id, child).case_id == 6003);
+    require_ok(is_complete_unit(run_zeroed_selection(bufs, 94, |stype|::TAG_MIXED, 5017)));
+    require_ok(bufs.vm.case_count == 4 && bufs.vm.scalar_vals[0].lo == 0);
+    require_ok(is_malformed(run_zeroed_selection(bufs, 103, |stype|::TAG_SUM, 5001)));
+    require_ok(bufs.vm.case_count == 0);
+}

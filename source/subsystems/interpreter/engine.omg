@@ -589,29 +589,41 @@ machine index_case_list_loop(
     semantic: @[u8],
     owner_type_id: u64,
     vm: @mutable |st|::InterpreterState,
+    slot: u64,
+    first: bool,
     remaining: u64
 ) -> u8
+    requires slot < vm.zero_shapes.length
     terminates by remaining
 {
     transition remaining == 0u64 {
         true -> INIT_OK,
         false -> {
             let s0: u8 = |wire|::read_u32(reader, semantic).status;
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> |wire|::read_id(reader, semantic).status,
-                false -> s0
+            let selected: |wire|::ReadU64Result = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::read_id(reader, semantic),
+                false -> |wire|::ReadU64Result { status: s0, value: 0 }
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
+            let s2: u8 = match selected.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u32(reader, semantic).status,
-                false -> s1
+                false -> selected.status
             };
             match s2 != |codec|::CODEC_OK {
                 true -> INIT_ERR_MALFORMED,
                 false -> {
+                    let payload_start: u64 = vm.field_map_count;
                     let fl: u8 = index_field_list(reader, semantic, owner_type_id, vm);
+                    match first {
+                        true -> {
+                            vm.zero_shapes[slot].case_id = selected.value;
+                            vm.zero_shapes[slot].payload_start = payload_start;
+                            vm.zero_shapes[slot].fields_end = vm.field_map_count;
+                        },
+                        false -> {}
+                    };
                     match fl != INIT_OK {
                         true -> fl,
-                        false -> index_case_list_loop(reader, semantic, owner_type_id, vm, remaining - 1u64)
+                        false -> index_case_list_loop(reader, semantic, owner_type_id, vm, slot, false, remaining - 1u64)
                     }
                 }
             }
@@ -623,20 +635,26 @@ machine index_case_list(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     owner_type_id: u64,
-    vm: @mutable |st|::InterpreterState
-) -> u8 {
+    vm: @mutable |st|::InterpreterState,
+    slot: u64
+) -> u8
+    requires slot < vm.zero_shapes.length
+{
     let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     match cnt.status != |codec|::CODEC_OK {
         true -> INIT_ERR_MALFORMED,
-        false -> index_case_list_loop(reader, semantic, owner_type_id, vm, cnt.value as u64)
+        false -> index_case_list_loop(reader, semantic, owner_type_id, vm, slot, true, cnt.value as u64)
     }
 }
 
 machine index_one_structural_type(
     semantic: @[u8],
     row: |structural|::StructuralRow,
-    vm: @mutable |st|::InterpreterState
-) -> u8 {
+    vm: @mutable |st|::InterpreterState,
+    slot: u64
+) -> u8
+    requires slot < vm.zero_shapes.length
+{
     let tag: u8 = row.header.shape.shape_tag;
     let tid: u64 = row.header.type_id;
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -672,7 +690,7 @@ machine index_one_structural_type(
             }
         },
         tag == |stype|::TAG_RECORD_PACKED -> index_field_list(@mutable r, semantic, tid, vm),
-        tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> index_case_list(@mutable r, semantic, tid, vm),
+        tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> index_case_list(@mutable r, semantic, tid, vm, slot),
         tag == |stype|::TAG_MIXED || tag == |stype|::TAG_RECORD_TARGET_LAYOUT || tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES -> {
             let s0: u8 = match tag == |stype|::TAG_MIXED {
                 true -> |codec|::CODEC_OK,
@@ -685,7 +703,7 @@ machine index_one_structural_type(
                     transition {
                         fl != INIT_OK -> fl,
                         tag == |stype|::TAG_RECORD_TARGET_LAYOUT -> INIT_OK,
-                        _ -> index_case_list(@mutable r, semantic, tid, vm)
+                        _ -> index_case_list(@mutable r, semantic, tid, vm, slot)
                     }
                 }
             }
@@ -706,7 +724,21 @@ machine index_structural_types_loop(
     transition idx >= stypes.length {
         true -> INIT_OK,
         false -> {
-            let s: u8 = index_one_structural_type(semantic, stypes[idx], vm);
+            let s: u8 = match idx < vm.zero_shapes.length {
+                false -> INIT_ERR_CAPACITY,
+                true -> {
+                    vm.zero_shapes[idx] = |st|::ZeroShape { fields_start: vm.field_map_count, .. };
+                    let status: u8 = index_one_structural_type(semantic, stypes[idx], vm, idx);
+                    match vm.zero_shapes[idx].case_id == 0u64 {
+                        true -> {
+                            vm.zero_shapes[idx].fields_end = vm.field_map_count;
+                            vm.zero_shapes[idx].payload_start = vm.field_map_count;
+                        },
+                        false -> {}
+                    };
+                    status
+                }
+            };
             match s != INIT_OK {
                 true -> s,
                 false -> index_structural_types_loop(semantic, stypes, vm, idx + 1u64)
@@ -730,6 +762,153 @@ machine find_structural_row_loop(
                 true -> |st|::IndexLookupResult { found: true, index: idx },
                 false -> find_structural_row_loop(stypes, type_id, idx + 1u64)
             }
+    }
+}
+
+// Record the same selections used by membership tests, case dispatch and
+// subtree copies. An uninitialized home (operation 103) has no selections.
+// A scalar-only array needs no per-element work after the first element.
+// The column of pending parents is bounded by MAX_PATH_DEPTH. Keep a
+// separate traversal budget, matching Rust's MAX_ZEROED_LEAVES ceiling,
+// so a malformed or highly shared type graph cannot expand without bound.
+const MAX_ZERO_VISITS: u64 = 131072u64;
+
+data ZeroFrame [copy] {
+    type_id: u64;
+    path: |st|::PathKey;
+    cursor: u64;
+    prior_cases: u64;
+}
+
+data ZeroStep [copy] {
+    case Invalid;
+    case Done;
+    case Advance;
+    case Child(type_id: u64, path: |st|::PathKey);
+}
+
+machine next_zero_step(
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    root: u64,
+    frame: ZeroFrame
+) -> ZeroStep {
+    let found: |st|::IndexLookupResult = find_structural_row_loop(stypes, frame.type_id, 0);
+    transition !found.found || found.index >= stypes.length || found.index >= vm.zero_shapes.length {
+        true -> ZeroStep::Invalid,
+        false -> {
+            let tag: u8 = stypes[found.index].header.shape.shape_tag;
+            let shape: |st|::ZeroShape = vm.zero_shapes[found.index];
+            transition {
+                // A target-defined tag needs its own resolved mapping for zero.
+                tag == |stype|::TAG_TARGET_SUM || tag == |stype|::TAG_TARGET_SUM_WITH_REQUIRES -> ZeroStep::Invalid,
+                tag == |stype|::TAG_FIXED_ARRAY -> {
+                    let array: |st|::ArrayShape = |st|::lookup_array_shape(vm, frame.type_id);
+                    transition {
+                        array.element == 0 -> ZeroStep::Invalid,
+                        frame.cursor >= array.extent || (frame.cursor > 0 && vm.case_count == frame.prior_cases) -> ZeroStep::Done,
+                        frame.path.len as u64 >= |st|::MAX_PATH_DEPTH -> ZeroStep::Invalid,
+                        _ -> ZeroStep::Child {
+                                type_id: array.element,
+                                path: |st|::path_append(frame.path, |st|::SEG_KIND_INDEX, frame.cursor)
+                            }
+                    }
+                },
+                (tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES || tag == |stype|::TAG_MIXED) && shape.case_id == 0 -> ZeroStep::Invalid,
+                frame.cursor == 0 && shape.case_id != 0 && !|st|::case_set(vm, root, frame.path, shape.case_id) -> ZeroStep::Invalid,
+                shape.fields_start > shape.fields_end || shape.fields_end > |st|::MAX_FIELD_MAP -> ZeroStep::Invalid,
+                frame.cursor >= shape.fields_end - shape.fields_start -> ZeroStep::Done,
+                _ -> {
+                    let index: u64 = shape.fields_start + frame.cursor;
+                    transition index < |st|::MAX_FIELD_MAP {
+                        false -> ZeroStep::Invalid,
+                        true -> {
+                            let child: u64 = vm.field_target_types[index];
+                            let payload: bool = index >= shape.payload_start;
+                            let base: |st|::PathKey = match payload {
+                                true -> |st|::path_append(frame.path, |st|::SEG_KIND_CASE, shape.case_id),
+                                false -> frame.path
+                            };
+                            transition {
+                                child == 0 -> ZeroStep::Advance,
+                                base.len as u64 >= |st|::MAX_PATH_DEPTH || (payload && base.len == frame.path.len) -> ZeroStep::Invalid,
+                                _ -> ZeroStep::Child {
+                                        type_id: child,
+                                        path: |st|::path_append(base, |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine establish_zero_cases(
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    home: |st|::PlaceBinding
+) -> bool {
+    mutable frames: [ZeroFrame; 9];
+    frames[0] = ZeroFrame {
+        type_id: home.type_id,
+        path: home.path,
+        cursor: 0,
+        prior_cases: vm.case_count
+    };
+    visit(stypes, vm, home.root_id, @mutable frames, 0, MAX_ZERO_VISITS)
+
+    machine visit(
+        stypes: @[|structural|::StructuralRow],
+        vm: @mutable |st|::InterpreterState,
+        root: u64,
+        frames: @mutable [ZeroFrame; 9],
+        depth: u64,
+        remaining: u64
+    ) -> bool
+        requires depth < frames.length
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> false,
+            false -> {
+                let frame: ZeroFrame = frames[depth];
+                transition next_zero_step(stypes, vm, root, frame) {
+                    ZeroStep::Invalid -> false,
+                    ZeroStep::Done -> {
+                        transition depth > 0 {
+                            false -> true,
+                            true -> visit(stypes, vm, root, frames, depth - 1, remaining - 1)
+                        }
+                    },
+                    ZeroStep::Advance -> {
+                        transition frame.cursor < MAX_ZERO_VISITS {
+                            false -> false,
+                            true -> {
+                                frames[depth].cursor = frame.cursor + 1;
+                                visit(stypes, vm, root, frames, depth, remaining - 1)
+                            }
+                        }
+                    },
+                    ZeroStep::Child { type_id, path } -> {
+                        transition depth + 1 < frames.length && frame.cursor < MAX_ZERO_VISITS {
+                            false -> false,
+                            true -> {
+                                frames[depth].cursor = frame.cursor + 1;
+                                frames[depth + 1] = ZeroFrame {
+                                    type_id: type_id,
+                                    path: path,
+                                    cursor: 0,
+                                    prior_cases: vm.case_count
+                                };
+                                visit(stypes, vm, root, frames, depth + 1, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2041,7 +2220,7 @@ machine exec_op_payload(
                 cap: ext,
                 path: |st|::empty_path()
             };
-            match has_pres && |st|::frame_set_place(vm, pres_id, b) {
+            match has_pres && establish_zero_cases(stypes, vm, b) && |st|::frame_set_place(vm, pres_id, b) {
                 true -> cont_op(),
                 false -> yield_op(RunEvent::Malformed { code: 46u8 })
             }
@@ -2245,7 +2424,7 @@ machine exec_op_payload(
                 true -> {
                     let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
                     let cur: |st|::CaseLookupResult = |st|::case_get(vm, pl.binding.root_id, full_p);
-                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(cur.found && cur.case_id == cid.value)) {
+                    match cur.found && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(cur.case_id == cid.value)) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 61u8 })
                     }
