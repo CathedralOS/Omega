@@ -691,3 +691,324 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     require_true(unit_pe.status == |compiler|::COMPILE_OK && unit_pe.text_byte_length == 3u64 && unit_pe.text_file_offset == 512u64);
     require_true(buffers.image_output[512u64] == 49u8 && buffers.image_output[513u64] == 192u8 && buffers.image_output[514u64] == 195u8);
 }
+
+public machine test_saved_psi_six_targets_and_register_recycling(
+    buffers: @mutable SavedPsiTestBuffers
+)
+    satisfies SavedPsiToNativeTests::run
+    crashes? Trap
+{
+    let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
+    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+
+    // 1. Compile 19 +% 23 (= 42) to macOS x86-64 signed Mach-O executable.
+    let pub_x64: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true);
+    require_true(pub_x64.ok && pub_x64.written > 0u64 && pub_x64.written <= 16384u64);
+    let macho_x64: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+        @buffers.artifact_bytes[0u64..pub_x64.written],
+        load_limits,
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_true(macho_x64.status == |compiler|::COMPILE_OK);
+    require_true(macho_x64.object_format == |target_profile_mod|::FMT_MACHO);
+    require_true(macho_x64.architecture == |target_profile_mod|::ARCH_X86_64);
+    // mov eax, 19 (5) + mov ecx, 23 (5) + lea rdx, [rax+rcx] (4) + mov rax, rdx (3) + ret (1) = 18 bytes.
+    require_true(macho_x64.text_byte_length == 18u64);
+    require_true(macho_x64.image_byte_length > 4096u64 && macho_x64.image_byte_length <= 65536u64);
+    require_true(read_u32_le(@buffers.image_output[..], 0u64) == 4277009103u32); // 0xFEEDFACF
+    require_true(read_u32_le(@buffers.image_output[..], 4u64) == |macho_isa|::macho_isa_cpu_type(|macho_isa|::MACHO_ISA_X86_64));
+    require_true(read_u32_le(@buffers.image_output[..], 12u64) == |macho_commands|::MH_EXECUTE);
+    let x64_ident: |macho_signature|::IdentifierSpanResult = |macho_signature|::parse_code_signature_identifier(@buffers.image_output[0u64..macho_x64.image_byte_length]);
+    require_true(x64_ident.found && x64_ident.len == 15u64);
+
+    // 2. Compile 7 +% 35 (= 42) to Windows ARM64 PE64 executable.
+    let pub_arm64: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 7u64, 35u64, true);
+    require_true(pub_arm64.ok && pub_arm64.written > 0u64 && pub_arm64.written <= 16384u64);
+    let pe_arm64: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+        @buffers.artifact_bytes[0u64..pub_arm64.written],
+        load_limits,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_true(pe_arm64.status == |compiler|::COMPILE_OK);
+    require_true(pe_arm64.object_format == |target_profile_mod|::FMT_COFF);
+    require_true(pe_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
+    // movz x0,#7 (4) + movz x1,#35 (4) + add x2,x0,x1 (4) + mov x0,x2 (4) + ret (4) = 20 bytes.
+    require_true(pe_arm64.text_byte_length == 20u64);
+    require_true(pe_arm64.text_file_offset == 512u64);
+    require_true(pe_arm64.entry_address == 4096u64);
+    require_true(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
+    require_true(read_u16_le(@buffers.image_output[..], 132u64) == |pe_headers|::IMAGE_FILE_MACHINE_ARM64);
+    require_true(read_u16_le(@buffers.image_output[..], 152u64) == |pe_headers|::PE32_PLUS_MAGIC);
+    require_true(read_u32_le(@buffers.image_output[..], 168u64) == |pe_headers|::TEXT_RVA);
+    require_true(read_u32_le(@buffers.image_output[..], 512u64) == 3531604192u32); // movz x0, #7
+    require_true(read_u32_le(@buffers.image_output[..], 516u64) == 3531605089u32); // movz x1, #35
+    require_true(read_u32_le(@buffers.image_output[..], 520u64) == 2332098562u32); // add x2, x0, x1
+    require_true(read_u32_le(@buffers.image_output[..], 528u64) == 3596551104u32); // ret (0xD65F03C0)
+
+    // 3. 20-operation sequential chain exceeds every physical register pool
+    //    (7 Win64, 9 macOS x64, 13 Linux x64, 16 ARM64) and must succeed via dead-register recycling.
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let chain_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::long");
+    buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 6u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 2u64,
+        callee: 0u64,
+        argument_count: 0u64,
+        argument_start: 0u64,
+        left: 0u64,
+        right: 0u64
+    };
+    fill_chain_ops(@mutable buffers.publish_input.ops[..], word_type, 2u64, 20u64);
+    buffers.publish_input.op_count = 20u64;
+    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 20u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 20u64 }
+    };
+    buffers.publish_input.blocks.count = 1u64;
+    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+        package_key: sample_package_key(41u8),
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: chain_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 20u64, scalar_type: word_type },
+        ..
+    };
+    buffers.publish_input.machine_count = 1u64;
+    let chain_pub: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.artifact_bytes[..]
+    );
+    require_true(chain_pub.ok && chain_pub.written > 0u64 && chain_pub.written <= 16384u64);
+
+    let chain_profiles: [u8; 4] = [
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64
+    ];
+    verify_chain_profiles(buffers, @chain_profiles[..], chain_pub.written, load_limits, 0u64);
+
+    // 4. ABI volatile-register guard: 8 simultaneously live values must fail closed on
+    //    Windows x64 (7 volatile regs, never clobbering callee-saved regs) while succeeding
+    //    on macOS x64 (9 volatile regs) and Linux x64 (13 regs).
+    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let live8_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::wide");
+    fill_live_constants(@mutable buffers.publish_input.ops[..], word_type, 0u64, 8u64);
+    fill_wide_adds(@mutable buffers.publish_input.ops[..], word_type, 0u64, 7u64);
+    buffers.publish_input.op_count = 15u64;
+    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 15u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 15u64 }
+    };
+    buffers.publish_input.blocks.count = 1u64;
+    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
+        package_key: sample_package_key(43u8),
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: live8_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 15u64, scalar_type: word_type },
+        ..
+    };
+    buffers.publish_input.machine_count = 1u64;
+    let wide_pub: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @buffers.publish_input,
+        @mutable buffers.publish_scratch,
+        @mutable buffers.artifact_bytes[..]
+    );
+    require_true(wide_pub.ok && wide_pub.written > 0u64 && wide_pub.written <= 16384u64);
+
+    let win64_wide: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+        @buffers.artifact_bytes[0u64..wide_pub.written],
+        load_limits,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_true(win64_wide.status == |compiler|::COMPILE_ERR_REGISTER_EXHAUSTED && win64_wide.image_byte_length == 0u64);
+
+    let mac_x64_wide: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+        @buffers.artifact_bytes[0u64..wide_pub.written],
+        load_limits,
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_true(mac_x64_wide.status == |compiler|::COMPILE_OK && mac_x64_wide.lowered_operation_count == 15u64);
+
+    let linux_x64_wide: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+        @buffers.artifact_bytes[0u64..wide_pub.written],
+        load_limits,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_true(linux_x64_wide.status == |compiler|::COMPILE_OK && linux_x64_wide.lowered_operation_count == 15u64);
+
+    machine fill_chain_ops(
+        ops: @mutable [|scalar_body|::ScalarOperation],
+        wtype: |scalar_body|::ScalarType,
+        idx: u64,
+        total: u64
+    )
+        requires total <= ops.length && idx >= 2u64 && idx <= total
+        terminates by total - idx
+    {
+        transition idx >= total {
+            true -> {},
+            false -> {
+                let cur_id: u64 = idx + 1u64;
+                ops[idx] = |scalar_body|::ScalarOperation {
+                    id: cur_id,
+                    result: |scalar_body|::ScalarValue { id: cur_id, scalar_type: wtype },
+                    kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+                    constant: 0u64,
+                    callee: 0u64,
+                    argument_count: 0u64,
+                    argument_start: 0u64,
+                    left: idx,
+                    right: 2u64
+                };
+                fill_chain_ops(ops, wtype, idx + 1u64, total)
+            }
+        }
+    }
+
+    machine fill_live_constants(
+        ops: @mutable [|scalar_body|::ScalarOperation],
+        wtype: |scalar_body|::ScalarType,
+        idx: u64,
+        count: u64
+    )
+        requires count <= ops.length && idx <= count
+        terminates by count - idx
+    {
+        transition idx >= count {
+            true -> {},
+            false -> {
+                ops[idx] = |scalar_body|::ScalarOperation {
+                    id: idx + 1u64,
+                    result: |scalar_body|::ScalarValue { id: idx + 1u64, scalar_type: wtype },
+                    kind: |scalar_body|::INTEGER_CONSTANT,
+                    constant: idx + 1u64,
+                    callee: 0u64,
+                    argument_count: 0u64,
+                    argument_start: 0u64,
+                    left: 0u64,
+                    right: 0u64
+                };
+                fill_live_constants(ops, wtype, idx + 1u64, count)
+            }
+        }
+    }
+
+    machine fill_wide_adds(
+        ops: @mutable [|scalar_body|::ScalarOperation],
+        wtype: |scalar_body|::ScalarType,
+        step: u64,
+        count: u64
+    )
+        requires ops.length >= 15u64 && count <= 7u64 && step <= count
+        terminates by count - step
+    {
+        transition step >= count {
+            true -> {},
+            false -> {
+                let slot: u64 = 8u64 + step;
+                let left_id: u64 = match step == 0u64 {
+                    true -> 1u64,
+                    false -> slot
+                };
+                let right_id: u64 = step + 2u64;
+                ops[slot] = |scalar_body|::ScalarOperation {
+                    id: slot + 1u64,
+                    result: |scalar_body|::ScalarValue { id: slot + 1u64, scalar_type: wtype },
+                    kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+                    constant: 0u64,
+                    callee: 0u64,
+                    argument_count: 0u64,
+                    argument_start: 0u64,
+                    left: left_id,
+                    right: right_id
+                };
+                fill_wide_adds(ops, wtype, step + 1u64, count)
+            }
+        }
+    }
+
+    machine verify_chain_profiles(
+        bufs: @mutable SavedPsiTestBuffers,
+        targets: @[u8],
+        artifact_len: u64,
+        limits: |closed_module|::PsiLoadLimits,
+        idx: u64
+    )
+        requires artifact_len <= 16384u64 && idx <= targets.length
+        terminates by targets.length - idx
+        crashes? Trap
+    {
+        transition idx >= targets.length {
+            true -> {},
+            false -> {
+                let res: |compiler|::CompiledNativeImage = |compiler|::compile_saved_psi_to_native_executable(
+                    @bufs.artifact_bytes[0u64..artifact_len],
+                    limits,
+                    targets[idx],
+                    @mutable bufs.compile_workspace,
+                    @mutable bufs.image_output[..]
+                );
+                require_true(res.status == |compiler|::COMPILE_OK && res.lowered_operation_count == 20u64 && res.image_byte_length > 0u64);
+                verify_chain_profiles(bufs, targets, artifact_len, limits, idx + 1u64)
+            }
+        }
+    }
+}
