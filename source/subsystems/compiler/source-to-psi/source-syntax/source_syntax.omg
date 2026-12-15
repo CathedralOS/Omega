@@ -24,11 +24,24 @@ public machine parse_text(
 ) -> ParseResult
     crashes? Trap
 {
+    parse_page(text, 0u32, 1u32, parsed)
+}
+
+// A retained independent page keeps file-local byte offsets, the admitted
+// source ID and a separate, nonzero generation for syntax handles.
+public machine parse_page(
+    text: @[u8],
+    source_id: u32,
+    generation: u32,
+    parsed: @mutable ParsedText
+) -> ParseResult
+    crashes? Trap
+{
     |parser|::clear(@mutable parsed.roots);
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
     transition lexed.status {
         |lexer|::OK -> {
-            transition |parser|::parse_into(text, @parsed.tokens, 0u32, 1u32, @mutable parsed.roots) {
+            transition |parser|::parse_into(text, @parsed.tokens, source_id, generation, @mutable parsed.roots) {
                 |parser|::ParseResult::Complete -> ParseResult::Complete,
                 |parser|::ParseResult::Refused { error } -> ParseResult::Parse { error: error },
                 |parser|::ParseResult::Incomplete -> ParseResult::Incomplete
