@@ -2,6 +2,28 @@
 //! static-machine application bindings on `ExpressionTable`.
 
 use super::*;
+use crate::source_state::static_applications::StaticMachineBindingValue;
+
+/// Validate the whole source span before appending. Handles stay valid when
+/// reserving starts a new page or moves the current page's storage.
+fn snapshot_span<Row: Default + Clone>(
+    arena: &mut Arena<Row>,
+    source: HandleSpan<Row>,
+    mut detach_members: impl FnMut(&mut Row),
+) -> HandleSpan<Row> {
+    let mut snapshot = HandleSpan::empty();
+    if source.is_empty() {
+        return snapshot;
+    }
+    let count = arena.span_or_empty(source).len();
+    arena.reserve(count);
+    for handle in source.handles() {
+        let mut row = arena.get(handle).clone();
+        detach_members(&mut row);
+        snapshot.push_contiguous(arena.append(row));
+    }
+    snapshot
+}
 
 impl ExpressionTable {
     pub fn insert_static_member(
@@ -363,9 +385,11 @@ impl ExpressionTable {
         arguments: impl IntoIterator<Item = StaticMachineArgument>,
     ) -> StaticMachineApplicationHandle {
         let source = self.static_machine_applications.get(original);
-        let lifetime_bindings = self
-            .static_machine_lifetime_bindings
-            .copy_span_pair(source.lifetime_bindings, HandleSpan::empty());
+        let lifetime_bindings = snapshot_span(
+            &mut self.static_machine_lifetime_bindings,
+            source.lifetime_bindings,
+            |_| {},
+        );
         let applied = StaticMachineApplication {
             registration_operation: source.registration_operation,
             target: source.target.clone(),
@@ -443,24 +467,25 @@ impl ExpressionTable {
         &mut self,
         application: StaticMachineApplicationHandle,
     ) -> HandleSpan<StaticMachineBinding> {
-        let existing = self.static_machine_application_bindings(application);
-        if existing.is_empty() {
-            return HandleSpan::empty();
-        }
-        let mut bindings = existing.to_vec();
-        for binding in &mut bindings {
-            if let crate::source_state::static_applications::StaticMachineBindingValue::Machine(argument)
-            | crate::source_state::static_applications::StaticMachineBindingValue::Proof(
-                argument,
-            )
-            | crate::source_state::static_applications::StaticMachineBindingValue::Conformance(
-                argument,
-            ) = &mut binding.value
-            {
-                *argument = self.copy_static_argument_from_self(argument);
-            }
-        }
-        self.static_machine_bindings.insert_many(bindings)
+        let source = self.static_machine_application(application).bindings;
+        snapshot_span(
+            &mut self.static_machine_bindings,
+            source,
+            |binding| match &mut binding.value {
+                StaticMachineBindingValue::Machine(argument)
+                | StaticMachineBindingValue::Proof(argument)
+                | StaticMachineBindingValue::Conformance(argument) => {
+                    Self::copy_static_argument_members_in_place(
+                        &mut self.static_machine_arguments,
+                        None,
+                        argument,
+                    );
+                }
+                StaticMachineBindingValue::Type(_)
+                | StaticMachineBindingValue::Const(_)
+                | StaticMachineBindingValue::RuntimeValue { .. } => {}
+            },
+        )
     }
 
     pub fn static_machine_binding_snapshot(

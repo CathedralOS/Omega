@@ -1,4 +1,4 @@
-use super::{ExpressionTable, StaticMachineApplicationHandle, StaticMachineArgument};
+use super::{Arena, ExpressionTable, StaticMachineApplicationHandle, StaticMachineArgument};
 use crate::source_state::remapped;
 
 impl ExpressionTable {
@@ -12,7 +12,11 @@ impl ExpressionTable {
         destination.clear();
         destination.extend_from_slice(self.static_machine_application_arguments(application));
         for argument in destination {
-            self.copy_static_argument_members_in_place(None, argument);
+            Self::copy_static_argument_members_in_place(
+                &mut self.static_machine_arguments,
+                None,
+                argument,
+            );
         }
     }
 
@@ -37,27 +41,35 @@ impl ExpressionTable {
         argument: &StaticMachineArgument,
     ) -> StaticMachineArgument {
         let mut copied = argument.clone();
-        self.copy_static_argument_members_in_place(source, &mut copied);
+        Self::copy_static_argument_members_in_place(
+            &mut self.static_machine_arguments,
+            source.map(|table| &table.static_machine_arguments),
+            &mut copied,
+        );
         copied
     }
 
-    fn copy_static_argument_members_in_place(
-        &mut self,
-        source: Option<&Self>,
+    pub(super) fn copy_static_argument_members_in_place(
+        destination: &mut Arena<StaticMachineArgument>,
+        source: Option<&Arena<StaticMachineArgument>>,
         argument: &mut StaticMachineArgument,
     ) {
         if let Some(application) = &mut argument.application {
             for nested in &mut application.arguments {
-                self.copy_static_argument_members_in_place(source, nested);
+                Self::copy_static_argument_members_in_place(destination, source, nested);
             }
             if application.member.is_valid() {
                 let mut copied_member = source
-                    .unwrap_or(self)
-                    .static_member(application.member)
+                    .unwrap_or(destination)
+                    .try_get(application.member)
                     .expect("qualified static member belongs to its source expression table")
                     .clone();
-                self.copy_static_argument_members_in_place(source, &mut copied_member);
-                application.member = self.insert_static_member(copied_member);
+                Self::copy_static_argument_members_in_place(
+                    destination,
+                    source,
+                    &mut copied_member,
+                );
+                application.member = destination.insert(copied_member);
             }
         }
     }

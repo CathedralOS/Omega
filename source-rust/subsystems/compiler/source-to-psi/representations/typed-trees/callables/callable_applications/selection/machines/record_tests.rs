@@ -8,6 +8,73 @@ use arena::HandleSpan;
 use symbols::{SymbolKind, SymbolNameRef};
 
 #[test]
+fn binding_snapshots_survive_a_fork_and_in_place_replacement() {
+    let mut symbols = SymbolTableBuilder::default();
+    let caller = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("caller"));
+    let mut program = TypedTrees {
+        symbols: symbols.finish(),
+        ..Default::default()
+    };
+    let table = &mut program.expression_table;
+    let invocation =
+        table.retain_static_machine_application(caller, Identifier::from("caller"), &[]);
+    assert_eq!(
+        table.snapshot_static_machine_bindings(invocation),
+        HandleSpan::empty()
+    );
+
+    let original = table.insert_static_member(StaticMachineArgument {
+        symbol: caller,
+        ..Default::default()
+    });
+    let qualified = StaticMachineArgument {
+        application: Some(Box::new(StaticSymbolApplication {
+            member: original,
+            lifetime_arguments: Box::default(),
+            arguments: Box::default(),
+        })),
+        ..Default::default()
+    };
+    let bindings = [
+        StaticMachineBindingValue::Proof(qualified.clone()),
+        StaticMachineBindingValue::Conformance(qualified),
+        StaticMachineBindingValue::Type(Default::default()),
+    ]
+    .map(|value| StaticMachineBinding {
+        parameter: caller,
+        value,
+    });
+    table.set_static_machine_application_bindings(invocation, &bindings);
+    let mut fork = table.clone();
+    let snapshot = fork.snapshot_static_machine_bindings(invocation);
+    let replacement: [StaticMachineBinding; 3] = Default::default();
+    fork.set_static_machine_application_bindings(invocation, &replacement);
+    assert_eq!(
+        fork.static_machine_application_bindings(invocation),
+        replacement
+    );
+    *fork.static_member_mut(original).unwrap() = StaticMachineArgument::default();
+    let saved = fork.static_machine_binding_snapshot(snapshot);
+    let StaticMachineBindingValue::Proof(proof) = &saved[0].value else {
+        panic!("lost proof binding");
+    };
+    let StaticMachineBindingValue::Conformance(conformance) = &saved[1].value else {
+        panic!("lost conformance binding");
+    };
+    let proof_member = proof.application.as_ref().unwrap().member;
+    let conformance_member = conformance.application.as_ref().unwrap().member;
+    assert_ne!(proof_member, conformance_member);
+    for member in [proof_member, conformance_member] {
+        assert_eq!(fork.static_member(member).unwrap().symbol, caller);
+    }
+    assert_eq!(saved[2], bindings[2]);
+    assert_eq!(
+        table.static_machine_application_bindings(invocation),
+        bindings
+    );
+}
+
+#[test]
 fn selected_contract_records_keep_caller_bindings_and_completion_state() {
     let mut symbols = SymbolTableBuilder::default();
     let caller = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("caller"));
@@ -64,8 +131,7 @@ fn selected_contract_records_keep_caller_bindings_and_completion_state() {
         .snapshot_static_machine_bindings(invocation);
     let snapshot_rows = program
         .expression_table
-        .static_machine_binding_snapshot(snapshot)
-        .to_vec();
+        .static_machine_binding_snapshot(snapshot);
     let StaticMachineBindingValue::Machine(snapshot_argument) = &snapshot_rows[0].value else {
         unreachable!()
     };
@@ -121,7 +187,9 @@ fn selected_contract_records_keep_caller_bindings_and_completion_state() {
             restored
                 .expression_table
                 .static_machine_binding_snapshot(caller_bindings),
-            snapshot_rows.as_slice()
+            program
+                .expression_table
+                .static_machine_binding_snapshot(snapshot)
         );
     }
     assert_eq!(

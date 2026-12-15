@@ -118,6 +118,11 @@ public machine snapshot_span_fast(
     requires source.len <= arena_len - source.start
     requires source.len <= arena.length - source.start
     requires source.len <= arena.length - arena_len
+    ensures result.arena_len == arena_len + source.len
+    ensures result.arena_len <= arena.length
+    ensures result.span.len == source.len
+    ensures source.len == 0u64 || result.span.start == arena_len
+    ensures source.len != 0u64 || result.span.start == 0u64
 {
     match source.len == 0u64 {
         true -> SpanUpdateResult {
