@@ -156,7 +156,7 @@ machine root_symbol(
             transition sym > 0 && sym <= resolved.symbol_count {
                 true -> {
                     let slot: u64 = (sym - 1) as u64;
-                    transition slot < |rside|::MAX_SYMBOLS && resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL && resolved.symbol_kind[slot] == kind
+                    transition slot < |rside|::MAX_SYMBOLS && resolved.symbol_parent[slot] == resolved.active_module && resolved.symbol_kind[slot] == kind
                             && (resolved.symbol_decl_index[slot] as u64) == index {
                         true -> sym,
                         false -> invalid(typed)
@@ -180,6 +180,7 @@ machine root_symbol(
 public data TypedPage {
     source_id: u64;
     generation: u32;
+    module_scope: u32;
     static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
     expr_types: [u32; |tside|::MAX_EXPR_TYPES];
@@ -232,13 +233,21 @@ machine visit(
     transition {
         count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
+        resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE -> {
+            page.source_id = id;
+            page.generation = binding.generation;
+            page.module_scope = |rside|::SYMBOL_NONE;
+            ModuleResult::Complete
+        },
         _ -> {
+            resolved.active_module = binding.module_scope;
             resolved.static_syms = binding.static_syms;
             resolved.type_syms = binding.type_syms;
             resolved.expr_syms = binding.expr_syms;
             resolved.fact_syms = binding.fact_syms;
             match phase {
                 Pass::Aliases -> {
+                    page.module_scope = binding.module_scope;
                     page.source_id = id;
                     page.generation = binding.generation;
                     let empty: TypedPage = TypedPage { .. };
@@ -289,12 +298,14 @@ public machine type_with_entry(
         additional.length != bindings.length || output.length <= additional.length -> ModuleResult::Capacity,
         _ -> {
             |stage03_type|::init_typed_side_table(resolved, typed);
+            let saved_scope: u32 = resolved.active_module;
             let saved_static: [u32; |values|::STATIC_ARGUMENT_CAPACITY] = resolved.static_syms;
             let saved_types: [u32; |rside|::MAX_TYPE_SYMS] = resolved.type_syms;
             let saved_exprs: [u32; |rside|::MAX_EXPR_SYMS] = resolved.expr_syms;
             let saved_facts: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY] = resolved.fact_syms;
             let phases: [Pass; 3] = [Pass::Aliases, Pass::Signatures, Pass::Bodies];
             let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases, 0);
+            resolved.active_module = saved_scope;
             resolved.static_syms = saved_static;
             resolved.type_syms = saved_types;
             resolved.expr_syms = saved_exprs;
