@@ -633,20 +633,33 @@ fn parse_reference<'tokens, 'source>(
                 };
 
                 if is_boolean_literal || starts_const_punctuation || input.at_numeric() {
-                    let (expression, rest) = parse_static_argument_expression(syntax_trees, input)?
-                        .ok_or_else(|| input.error_here("expected static argument expression"))?;
-                    let handle = if let ExpressionNode::Name { .. } =
-                        syntax_trees.expressions.expression(expression)
-                    {
-                        let name = Identifier::new(
-                            syntax_trees.display_expression_name(expression),
-                            syntax_trees.expressions.source_span(expression),
-                        );
-                        syntax_trees.type_references.insert_named(name)
-                    } else {
-                        syntax_trees
+                    let checkpoint = syntax_trees.append_checkpoint();
+                    let Some((expression, rest)) =
+                        parse_static_argument_expression(syntax_trees, input)
+                    else {
+                        syntax_trees.rewind_appended(checkpoint);
+                        return Err(input.error_here("expected static argument expression"));
+                    };
+                    let handle = match syntax_trees.expressions.expression(expression) {
+                        ExpressionNode::Name {
+                            members,
+                            application: None,
+                        } => {
+                            let path = syntax_trees.expressions.identifier_path_members(*members);
+                            let name = Identifier::from_path(syntax_trees, path);
+                            syntax_trees.rewind_appended(checkpoint);
+                            syntax_trees.type_references.insert_named(name)
+                        }
+                        ExpressionNode::Name { .. } => {
+                            let name = Identifier::new(
+                                syntax_trees.display_expression_name(expression),
+                                syntax_trees.expressions.source_span(expression),
+                            );
+                            syntax_trees.type_references.insert_named(name)
+                        }
+                        _ => syntax_trees
                             .type_references
-                            .insert(TypeReferenceNode::ConstExpression(expression))
+                            .insert(TypeReferenceNode::ConstExpression(expression)),
                     };
                     input = rest;
                     step = Step::Unwind(handle);
@@ -685,7 +698,7 @@ fn parse_reference<'tokens, 'source>(
                         _ => {
                             let checkpoint = syntax_trees.append_checkpoint();
                             let const_expression =
-                                parse_static_argument_expression(syntax_trees, input)?;
+                                parse_static_argument_expression(syntax_trees, input);
                             if let Some((expression, expression_rest)) = const_expression
                                 && !matches!(
                                     syntax_trees.expressions.expression(expression),

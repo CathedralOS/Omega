@@ -492,7 +492,7 @@ fn try_parse_static_argument<'tokens, 'source>(
             input.restarted_after_first().first_punctuation(),
             Some(PunctuationKind::Comma | PunctuationKind::Greater)
         ) {
-            return try_parse_static_value_argument(syntax_trees, input);
+            return Ok(try_parse_static_value_argument(syntax_trees, input));
         }
         let Ok((literal, rest)) = input.take_integer_literal() else {
             return Ok(None);
@@ -517,13 +517,13 @@ fn try_parse_static_argument<'tokens, 'source>(
             return Ok(Some((argument, rest)));
         }
         syntax_trees.rewind_appended(argument_checkpoint);
-        return try_parse_static_value_argument(syntax_trees, input);
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
     }
     let Some((argument, rest)) =
         parse_name_selection(syntax_trees, input, SelectionPosition::Argument)?
     else {
         syntax_trees.rewind_appended(argument_checkpoint);
-        return try_parse_static_value_argument(syntax_trees, input);
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
     };
     if rest.at_punctuation(PunctuationKind::LeftBracket) || rest.at_contextual("in") {
         syntax_trees.rewind_appended(argument_checkpoint);
@@ -534,7 +534,7 @@ fn try_parse_static_argument<'tokens, 'source>(
         || rest.at_punctuation(PunctuationKind::Greater))
     {
         syntax_trees.rewind_appended(argument_checkpoint);
-        return try_parse_static_value_argument(syntax_trees, input);
+        return Ok(try_parse_static_value_argument(syntax_trees, input));
     }
 
     Ok(Some((argument, rest)))
@@ -543,42 +543,35 @@ fn try_parse_static_argument<'tokens, 'source>(
 fn try_parse_static_value_argument<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
-) -> Result<Option<(StaticMachineArgument, Input<'tokens, 'source>)>, ParseError> {
+) -> Option<(StaticMachineArgument, Input<'tokens, 'source>)> {
     let checkpoint = syntax.append_checkpoint();
-    let result = parse_static_value_alternatives(syntax, input);
-    if !matches!(&result, Ok(Some((argument, _))) if argument.const_literal.is_none()) {
-        syntax.rewind_appended(checkpoint);
-    }
-    result
-}
-
-fn parse_static_value_alternatives<'tokens, 'source>(
-    scratch: &mut SyntaxTrees,
-    input: Input<'tokens, 'source>,
-) -> Result<Option<(StaticMachineArgument, Input<'tokens, 'source>)>, ParseError> {
     let Some((expression, rest)) =
-        crate::expressions::static_arguments::parse_static_argument_expression(scratch, input)?
+        crate::expressions::static_arguments::parse_static_argument_expression(syntax, input)
     else {
-        return Ok(None);
+        syntax.rewind_appended(checkpoint);
+        return None;
     };
-    let (type_reference, const_literal) = match scratch.expressions.expression(expression) {
-        ExpressionNode::Name { .. } => return Ok(None),
-        ExpressionNode::Integer(literal) => (Default::default(), Some(literal.clone())),
-        _ => (
-            scratch.type_references.insert(
+    let argument = match syntax.expressions.expression(expression) {
+        ExpressionNode::Name { .. } => {
+            syntax.rewind_appended(checkpoint);
+            return None;
+        }
+        ExpressionNode::Integer(literal) => {
+            let literal = literal.clone();
+            syntax.rewind_appended(checkpoint);
+            StaticMachineArgument {
+                const_literal: Some(literal),
+                ..Default::default()
+            }
+        }
+        _ => StaticMachineArgument {
+            type_reference: syntax.type_references.insert(
                 syntax_trees::types::TypeReferenceNode::ConstExpression(expression),
             ),
-            None,
-        ),
-    };
-    Ok(Some((
-        StaticMachineArgument {
-            type_reference,
-            const_literal,
             ..Default::default()
         },
-        rest,
-    )))
+    };
+    Some((argument, rest))
 }
 
 pub(crate) fn try_parse_static_symbol_application<'tokens, 'source>(

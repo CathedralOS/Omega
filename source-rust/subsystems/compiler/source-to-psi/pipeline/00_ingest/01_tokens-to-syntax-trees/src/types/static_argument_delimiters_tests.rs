@@ -46,6 +46,59 @@ fn a_right_shift_in_a_static_argument_needs_parentheses() {
 }
 
 #[test]
+fn parenthesized_static_names_keep_paths_and_inner_spans() {
+    let source: std::sync::Arc<str> = "data Packet = Layout<(Limit), ((Limits /* gap */ ::Size)), (|wire|::Width), (Limits.maximum)>; use wire.omg;".into();
+    let tokens = crate::frontend_fixture::lex_retained(source.clone()).unwrap();
+    let syntax = crate::parse_syntax_trees(&tokens).unwrap();
+    let mut items = syntax.root_items();
+    let Some(Item::TypeAlias(alias)) = items.next() else {
+        panic!("expected Packet alias");
+    };
+    let types = &syntax.type_references;
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(alias.expansion) else {
+        panic!("expected Layout application");
+    };
+    let [limit, size, width, maximum] = types.type_reference_handles(*arguments) else {
+        panic!("expected four arguments");
+    };
+    for (argument, spelling, written) in [
+        (limit, "Limit", "Limit"),
+        (size, "Limits::Size", "Limits /* gap */ ::Size"),
+        (width, "|wire|::Width", "|wire|::Width"),
+    ] {
+        let name = types.type_reference(*argument).as_named().unwrap();
+        let span = name.source_span().span;
+        assert_eq!(name.as_str(&syntax), spelling);
+        assert_eq!(&source[span.start..span.end], written);
+        if spelling == written {
+            assert!(std::ptr::eq(
+                name.as_str(&syntax),
+                &source[span.start..span.end]
+            ));
+        }
+    }
+    assert_eq!(syntax.expressions.iter_expressions().count(), 2);
+    assert!(matches!(
+        types.type_reference(*maximum),
+        TypeReferenceNode::ConstExpression(_)
+    ));
+    let Some(Item::Use(import)) = items.next() else {
+        panic!("expected wire import");
+    };
+    let [usage] = syntax.items.file_qualifiers(import.qualifiers) else {
+        panic!("expected one file qualifier");
+    };
+    assert_eq!(usage.offset, source.find("|wire|").unwrap());
+}
+
+#[test]
+fn parenthesized_static_names_require_a_list_delimiter() {
+    let source = "data Packet = Layout<(Limit) Extra>;";
+    let span = crate::tests::parse_error(source).source_span.span;
+    assert_eq!(&source[span.start..span.end], "(");
+}
+
+#[test]
 fn qualified_static_arguments_distinguish_members_from_types() {
     let source = "data Packet = Layout<|wire| /* gap */ ::Limits.maximum, |wire|::Byte, |wire|::Frame<u8>>; use wire.omg;";
     let syntax = crate::tests::parse_source(source);
