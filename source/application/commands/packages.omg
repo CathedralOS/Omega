@@ -15,6 +15,8 @@ use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
+use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as identity;
+use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {system}/console.omg;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as fshost;
@@ -23,8 +25,11 @@ use {system}/virtual_memory.omg as vmem;
 
 const MAX_LOCKFILE_READ_BYTES: u64 = 1048576u64;
 const REPORT_BUFFER_BYTES: u64 = 65536u64;
-const MAX_PENDING_DIRS: u64 = 1024u64;
-const MAX_PENDING_DIR_BYTES: u64 = 262144u64;
+// LocalSourceLimits::default() in the package resolver.
+const MAX_TREE_ENTRIES: u64 = 4096u64;
+const MAX_TREE_BYTES: u64 = 268435456u64;
+const MAX_TREE_DEPTH: u64 = 64u64;
+const MAX_TREE_PATH_BYTES: u64 = 4194304u64;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 
 public domain PackageAuditScratch::PackageAuditMemory;
@@ -32,15 +37,13 @@ public domain PackageAuditScratch::PackageAuditMemory;
 public data PackageAuditScratch {
     lockfile_bytes: [u8; 1048576];
     report_buffer: [u8; 65536];
-    dir_starts: [u64; 1024];
-    dir_lengths: [u64; 1024];
-    dir_logical_lengths: [u64; 1024];
-    dir_bytes: [u8; 262144];
-    dir_count: u64;
-    dir_bytes_used: u64;
+    entries: [|inventory|::Entry; 4096];
+    paths: [u8; 4194304];
+    entry_count: u64;
+    paths_used: u64;
+    identity_state: |identity|::TreeIdentity;
     file_count: u64;
     byte_count: u64;
-    digest_bytes: [u8; 32];
 }
 
 data FileReadStatus [copy] {
@@ -472,86 +475,236 @@ machine audit_project_in_scratch(
 // Local source locator audit (`omega packages audit --kind local <dir>`)
 // =========================================================================
 
-machine mix_digest_bytes_loop(
-    data: @[u8],
-    byte_index: u64,
-    digest_bytes: @mutable [u8; 32]
-)
-    requires byte_index <= data.length
-    terminates by data.length - byte_index
+machine within_directory_depth(
+    path: @[u8],
+    offset: u64,
+    remaining: u64
+) -> bool
+    requires offset <= path.length
+    terminates by path.length - offset
 {
-    transition byte_index < data.length {
-        false -> {},
+    transition remaining > 0u64 {
+        false -> false,
         true -> {
-            let slot: u64 = byte_index & 31u64;
-            let next_slot: u64 = (byte_index + 1u64) & 31u64;
-            let current_val: u8 = digest_bytes[slot];
-            let neighbor_val: u8 = digest_bytes[next_slot];
-            let incoming: u8 = data [byte_index];
-            digest_bytes[slot] = ((current_val ^ incoming) ^ ((neighbor_val >> 3u8) | ((neighbor_val & 7u8) << 5u8)));
-            mix_digest_bytes_loop(data, byte_index + 1u64, digest_bytes)
+            transition offset < path.length {
+                false -> true,
+                true -> {
+                    let next: u64 = match path[offset] == 47u8 {
+                        true -> remaining - 1u64,
+                        false -> remaining
+                    };
+                    within_directory_depth(path, offset + 1u64, next)
+                }
+            }
         }
     }
 }
 
-machine enqueue_source_dir(
+// Keep relative paths in one pool. Until sorting, the append-only inventory
+// also serves as the work queue for walking subdirectories.
+machine remember_entry(
     path: @[u8],
-    logical_dir_len: u64,
+    directory: bool,
     scratch: @mutable PackageAuditScratch
 ) -> bool
     reaches |process|::StandardError
 {
-    let count: u64 = scratch.dir_count;
-    let used: u64 = scratch.dir_bytes_used;
-    transition count < MAX_PENDING_DIRS && used <= MAX_PENDING_DIR_BYTES && path.length <= MAX_PENDING_DIR_BYTES - used {
+    let count: u64 = scratch.entry_count;
+    let used: u64 = scratch.paths_used;
+    transition count < MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES && path.length <= MAX_TREE_PATH_BYTES - used && (!directory || within_directory_depth(
+            path,
+            0u64,
+            MAX_TREE_DEPTH
+        )) {
         false -> {
-            |err|::ErrorConsole::write_line("cannot inspect package source: directory tree exceeds hosted queue capacity");
+            |err|::ErrorConsole::write_line("cannot inspect package source: tree exceeds hosted inventory capacity");
             false
         },
         true -> {
-            copy_bytes_at(@mutable scratch.dir_bytes[..], used, path, 0u64);
-            scratch.dir_starts[count] = used;
-            scratch.dir_lengths[count] = path.length;
-            scratch.dir_logical_lengths[count] = logical_dir_len;
-            scratch.dir_count = count + 1u64;
-            scratch.dir_bytes_used = used + path.length;
+            copy_bytes_at(@mutable scratch.paths[..], used, path, 0u64);
+            scratch.entries[count] = |inventory|::Entry { start: used, end: used + path.length, directory: directory };
+            scratch.entry_count = count + 1u64;
+            scratch.paths_used = used + path.length;
             true
+        }
+    }
+}
+
+machine source_entry_metadata_valid(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    reaches |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    blocks? |fs|::Filesystem::symlink_metadata(path as + |fshost|::Path)
+}
+
+machine source_entry_metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    reaches |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? source_entry_metadata_valid(path)
+    }
+}
+
+machine inspect_entry(
+    path: @[u8],
+    relative_length: u64,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition relative_length > 0u64 && relative_length <= path.length {
+        false -> false,
+        true -> {
+            match blocks? source_entry_metadata(path) {
+                |fs|::MetadataResult::Error { kind as _ } -> {
+                    |err|::ErrorConsole::write_line("cannot inspect package source: missing directory entry");
+                    false
+                },
+                |fs|::MetadataResult::Ok { meta } -> {
+                    let directory: bool = |fs|::metadata_is_dir(@meta);
+                    transition directory || |fs|::metadata_is_file(@meta) {
+                        false -> {
+                            |err|::ErrorConsole::write("cannot inspect package source: unsupported link or special file ");
+                            |err|::ErrorConsole::write_line(path);
+                            false
+                        },
+                        true -> remember_entry(@path[path.length - relative_length..path.length], directory, scratch)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Frame each file once with its declared byte length. A short read, extra
+// byte or I/O failure invalidates the entire digest before publication.
+machine stream_local_file(
+    file: |fs|::File,
+    remaining: u64,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |fsauth|::FilesystemContentRead
+    blocks?
+    terminates?
+{
+    let requested: u64 = match remaining > 0u64 {
+        true -> min_chunk(remaining, 65536u64),
+        false -> 1u64
+    };
+    match blocks? |fs|::Filesystem::read(file, @mutable scratch.lockfile_bytes[0u64..requested], requested) {
+        |fs|::IoResult::Error { kind as _ } -> false,
+        |fs|::IoResult::Ok { count } -> {
+            transition count == 0u64 {
+                true -> remaining == 0u64,
+                false -> {
+                    transition count <= requested && count <= remaining {
+                        false -> false,
+                        true -> {
+                            |identity|::file_chunk(@mutable scratch.identity_state, @scratch.lockfile_bytes[0u64..count]);
+                            blocks? stream_local_file(file, remaining - count, scratch)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine same_file(
+    expected: @|fs|::Metadata,
+    actual: @|fs|::Metadata
+) -> bool {
+    let same_identity: bool = match expected.posix {
+        |fs|::PosixMetadataResult::Ok { details } ->
+            match actual.posix {
+                |fs|::PosixMetadataResult::Ok { details as observed } ->
+                    details.dev == observed.dev && details.ino == observed.ino && details.mode == observed.mode,
+                _ -> false
+            },
+        _ -> true
+    };
+    same_identity && |fs|::metadata_is_file(actual) && expected.length == actual.length && expected.modified_secs == actual.modified_secs && expected.changed_secs == actual.changed_secs
+}
+
+machine verify_open_file(
+    file: |fs|::File,
+    expected: @|fs|::Metadata
+) -> bool
+    reaches |fsauth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    match blocks? |fs|::Filesystem::metadata(file) {
+        |fs|::MetadataResult::Ok { meta } -> same_file(expected, @meta),
+        _ -> false
+    }
+}
+
+machine account_local_file_valid(
+    file_path: @[u8],
+    relative_path: @[u8],
+    expected: @|fs|::Metadata,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(file_path)
+{
+    transition expected.length >= 0i64 {
+        false -> false,
+        true -> {
+            let length: u64 = expected.length as u64;
+            transition length <= MAX_TREE_BYTES && scratch.byte_count <= MAX_TREE_BYTES - length && scratch.file_count < MAX_TREE_ENTRIES {
+                false -> false,
+                true -> {
+                    // Any failure discards the entire scratch report.
+                    scratch.file_count = scratch.file_count + 1u64;
+                    scratch.byte_count = scratch.byte_count + length;
+                    let executable: bool = match expected.permissions {
+                        |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
+                        _ -> false
+                    };
+                    match blocks? |fs|::Filesystem::open(file_path as + |fshost|::Path) {
+                        |fs|::OpenResult::Error { kind as _ } -> false,
+                        |fs|::OpenResult::Ok { file } -> {
+                            |identity|::begin_file(@mutable scratch.identity_state, relative_path, executable, length);
+                            let complete: bool = blocks? verify_open_file(file, expected) && blocks? stream_local_file(file, length, scratch)
+                                && blocks? verify_open_file(file, expected);
+                            _ = blocks? |fs|::Filesystem::close(file);
+                            complete
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 machine account_local_file(
     file_path: @[u8],
-    entry_name: @[u8],
+    relative_path: @[u8],
+    expected: @|fs|::Metadata,
     scratch: @mutable PackageAuditScratch
 ) -> bool
-    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let read_res: FileReadStatus = blocks? read_file_bounded(file_path, @mutable scratch.lockfile_bytes[..], MAX_LOCKFILE_READ_BYTES);
-    match read_res {
-        FileReadStatus::Ok { length } -> {
-            transition length <= MAX_LOCKFILE_READ_BYTES && scratch.file_count < 1000000000u64 && scratch.byte_count <= 1000000000000u64 - length {
-                false -> {
-                    |err|::ErrorConsole::write_line("cannot inspect package source: captured file totals exceed hosted bounds");
-                    false
-                },
-                true -> {
-                    let file_commitment: [u8; 32] = |pm_driver|::hash_source_file_commitment(@scratch.lockfile_bytes[0u64..length]);
-                    mix_digest_bytes_loop(entry_name, 0u64, @mutable scratch.digest_bytes);
-                    mix_digest_bytes_loop(@file_commitment[..], 0u64, @mutable scratch.digest_bytes);
-                    scratch.file_count = scratch.file_count + 1u64;
-                    scratch.byte_count = scratch.byte_count + length;
-                    true
-                }
-            }
-        },
-        _ -> {
-            |err|::ErrorConsole::write("cannot inspect package source: failed to read ");
-            |err|::ErrorConsole::write_line(file_path);
-            false
-        }
+    transition |bytes|::no_nul(file_path) {
+        false -> false,
+        true -> blocks? account_local_file_valid(file_path, relative_path, expected, scratch)
     }
 }
 
@@ -597,22 +750,9 @@ machine scan_source_dir_entries(
                                         },
                                         true -> {
                                             let child_path: @[u8] = @child_buf[0u64..child_len];
-                                            let next_logical_len: u64 = match logical_dir_len <= 1000000u64 && entry_name.length <= 1000000u64 {
-                                                true -> logical_dir_len + entry_name.length + 1u64,
-                                                false -> 1000000u64
-                                            };
-                                            let step_ok: bool = match entry.is_dir {
-                                                true -> enqueue_source_dir(child_path, next_logical_len, scratch),
-                                                false ->
-                                                    match entry.is_file {
-                                                        true -> blocks? account_local_file(child_path, entry_name, scratch),
-                                                        false ->
-                                                            match blocks? probe_path_presence(child_path) {
-                                                                PathPresence::Directory -> enqueue_source_dir(child_path, next_logical_len, scratch),
-                                                                PathPresence::File -> blocks? account_local_file(child_path, entry_name, scratch),
-                                                                _ -> true
-                                                            }
-                                                    }
+                                            let step_ok: bool = match logical_dir_len <= 4096u64 && entry_name.length <= 4096u64 {
+                                                true -> blocks? inspect_entry(child_path, logical_dir_len + entry_name.length, scratch),
+                                                false -> false
                                             };
                                             match step_ok {
                                                 false -> false,
@@ -670,30 +810,110 @@ machine open_and_scan_source_dir(
     }
 }
 
-machine drain_source_dirs(
-    head_index: u64,
+// Recheck the kind before opening a queued path. Never deliberately
+// dereference a link encountered while auditing a local package.
+machine visit_path(
+    path: @[u8],
+    relative_length: u64,
+    directory: bool,
+    hashing: bool,
     scratch: @mutable PackageAuditScratch
 ) -> bool
     reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
     blocks?
     terminates?
 {
-    let count: u64 = scratch.dir_count;
-    transition head_index < count && head_index < MAX_PENDING_DIRS {
+    transition relative_length <= path.length && path.length <= 4096u64 {
+        false -> false,
+        true -> {
+            let relative: @[u8] = @path[path.length - relative_length..path.length];
+            match blocks? source_entry_metadata(path) {
+                |fs|::MetadataResult::Error { kind as _ } -> false,
+                |fs|::MetadataResult::Ok { meta } -> {
+                    match directory {
+                        true ->
+                            match |fs|::metadata_is_dir(@meta) {
+                                false -> false,
+                                true ->
+                                    match hashing {
+                                        false -> blocks? open_and_scan_source_dir(path, relative_length + 1u64, scratch),
+                                        true -> {
+                                            |identity|::add_directory(@mutable scratch.identity_state, relative);
+                                            true
+                                        }
+                                    }
+                            },
+                        false ->
+                            match |fs|::metadata_is_file(@meta) {
+                                false -> false,
+                                true -> {
+                                    blocks? account_local_file(path, relative, @meta, scratch)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine visit_inventory(
+    root: @[u8],
+    index: u64,
+    hashing: bool,
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    transition index < scratch.entry_count && index < MAX_TREE_ENTRIES {
         false -> true,
         true -> {
-            let start: u64 = scratch.dir_starts[head_index];
-            let length: u64 = scratch.dir_lengths[head_index];
-            let logical_len: u64 = scratch.dir_logical_lengths[head_index];
-            mutable dir_buf: [u8; 4096];
-            transition start <= MAX_PENDING_DIR_BYTES && length <= MAX_PENDING_DIR_BYTES - start && length <= dir_buf.length {
+            let entry: |inventory|::Entry = scratch.entries[index];
+            transition hashing || entry.directory {
+                false -> blocks? visit_inventory(root, index + 1u64, hashing, scratch),
+                true -> {
+                    transition entry.start < entry.end && entry.end <= MAX_TREE_PATH_BYTES {
+                        false -> false,
+                        true -> {
+                            mutable path: [u8; 4096];
+                            let length: u64 = join_child_path(root, @scratch.paths[entry.start..entry.end], @mutable path[..]);
+                            transition length > 0u64 && length <= path.length {
+                                false -> false,
+                                true -> {
+                                    match blocks? visit_path(@path[0u64..length], entry.end - entry.start, entry.directory, hashing, scratch) {
+                                        false -> false,
+                                        true -> blocks? visit_inventory(root, index + 1u64, hashing, scratch)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hash_inventory(
+    root: @[u8],
+    scratch: @mutable PackageAuditScratch
+) -> bool
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    let count: u64 = scratch.entry_count;
+    let used: u64 = scratch.paths_used;
+    transition count <= MAX_TREE_ENTRIES && used <= MAX_TREE_PATH_BYTES {
+        false -> false,
+        true -> {
+            match |inventory|::sort(@mutable scratch.entries[0u64..count], @scratch.paths[0u64..used]) {
                 false -> false,
                 true -> {
-                    copy_bytes_at(@mutable dir_buf[..], 0u64, @scratch.dir_bytes[start..start + length], 0u64);
-                    match blocks? open_and_scan_source_dir(@dir_buf[0u64..length], logical_len, scratch) {
-                        false -> false,
-                        true -> blocks? drain_source_dirs(head_index + 1u64, scratch)
-                    }
+                    |identity|::begin(@mutable scratch.identity_state, count);
+                    blocks? visit_inventory(root, 0u64, true, scratch)
                 }
             }
         }
@@ -718,19 +938,23 @@ machine audit_local_source_in_scratch(
             let resolved_path: @[u8] = @locator[req.path_start..req.path_start + req.path_len];
             match blocks? probe_path_presence(resolved_path) {
                 PathPresence::Directory -> {
-                    scratch.dir_count = 0u64;
-                    scratch.dir_bytes_used = 0u64;
+                    scratch.entry_count = 0u64;
+                    scratch.paths_used = 0u64;
                     scratch.file_count = 0u64;
                     scratch.byte_count = 0u64;
-                    match enqueue_source_dir(resolved_path, 0u64, scratch) {
+                    match blocks? open_and_scan_source_dir(resolved_path, 0u64, scratch) {
                         false -> 1i32,
                         true ->
-                            match blocks? drain_source_dirs(0u64, scratch) {
-                                false -> 1i32,
+                            match blocks? visit_inventory(resolved_path, 0u64, false, scratch) && blocks? hash_inventory(resolved_path, scratch) {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("cannot inspect package source: incomplete or changed tree");
+                                    1i32
+                                },
                                 true -> {
+                                    let digest: [u8; 32] = |identity|::finish(@scratch.identity_state);
                                     let report_len: u64 = |pm_driver|::render_local_source_audit_report(
                                         resolved_path,
-                                        @scratch.digest_bytes,
+                                        @digest,
                                         scratch.file_count,
                                         scratch.byte_count,
                                         @mutable scratch.report_buffer[..]

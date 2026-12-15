@@ -1,0 +1,154 @@
+// Sort spans, never payload bytes. A directory walk is not bytewise path
+// order: "a.txt" must precede "a/x", even when "a" is visited first.
+public data Entry [copy] {
+    start: u64;
+    end: u64;
+    directory: bool;
+}
+
+machine bytes_before(
+    left: @[u8],
+    right: @[u8],
+    offset: u64
+) -> bool
+    requires offset <= left.length
+    terminates by left.length - offset
+{
+    transition offset < left.length && offset < right.length {
+        false -> left.length < right.length,
+        true ->
+            match left[offset] == right[offset] {
+                true -> bytes_before(left, right, offset + 1u64),
+                false -> left[offset] < right[offset]
+            }
+    }
+}
+
+machine valid(
+    entry: Entry,
+    paths: @[u8]
+) -> bool {
+    entry.start < entry.end && entry.end <= paths.length
+}
+
+machine before(
+    left: Entry,
+    right: Entry,
+    paths: @[u8]
+) -> bool {
+    transition left.start < left.end && left.end <= paths.length && right.start < right.end && right.end <= paths.length {
+        true -> bytes_before(@paths[left.start..left.end], @paths[right.start..right.end], 0u64),
+        false -> false
+    }
+}
+
+machine swap(
+    entries: @mutable [Entry],
+    first: u64,
+    second: u64
+)
+    requires first < entries.length, second < entries.length
+{
+    let saved: Entry = entries[first];
+    entries[first] = entries[second];
+    entries[second] = saved;
+}
+
+// A heap of at most 65536 entries has at most 16 edges from root to leaf.
+const MAX_DEPTH: u64 = 16u64;
+
+machine sift_down(
+    entries: @mutable [Entry],
+    paths: @[u8],
+    count: u64,
+    parent: u64,
+    levels: u64
+)
+    requires count <= entries.length, count <= 65536u64, parent < count
+    terminates by levels
+{
+    let left: u64 = parent * 2u64 + 1u64;
+    let right: u64 = left + 1u64;
+    transition levels > 0u64 && left < count && left < entries.length {
+        false -> {},
+        true -> {
+            let larger: u64 = match right < count && right < entries.length {
+                true ->
+                    match before(entries[left], entries[right], paths) {
+                        true -> right,
+                        false -> left
+                    },
+                false -> left
+            };
+            transition before(entries[parent], entries[larger], paths) {
+                false -> {},
+                true -> {
+                    swap(entries, parent, larger);
+                    sift_down(entries, paths, count, larger, levels - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine heapify(
+    entries: @mutable [Entry],
+    paths: @[u8],
+    remaining: u64
+)
+    requires remaining <= entries.length, entries.length <= 65536u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> {},
+        true -> {
+            let count: u64 = entries.length;
+            sift_down(entries, paths, count, remaining - 1u64, MAX_DEPTH);
+            heapify(entries, paths, remaining - 1u64)
+        }
+    }
+}
+
+// Each extraction fixes one more member of the sorted suffix. Require
+// strict order at the boundary to reject duplicate paths and invalid spans.
+machine extract(
+    entries: @mutable [Entry],
+    paths: @[u8],
+    count: u64
+) -> bool
+    requires count <= entries.length, entries.length <= 65536u64
+    terminates by count
+{
+    transition count > 0u64 {
+        false -> true,
+        true -> {
+            transition !valid(entries[0u64], paths) || (count < entries.length && !before(entries[0u64], entries[count], paths)) {
+                true -> false,
+                false -> {
+                    transition count > 1u64 {
+                        false -> true,
+                        true -> {
+                            swap(entries, 0u64, count - 1u64);
+                            sift_down(entries, paths, count - 1u64, 0u64, MAX_DEPTH);
+                            extract(entries, paths, count - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sort(
+    entries: @mutable [Entry],
+    paths: @[u8]
+) -> bool {
+    transition entries.length <= 65536u64 {
+        false -> false,
+        true -> {
+            let count: u64 = entries.length;
+            heapify(entries, paths, count / 2u64);
+            extract(entries, paths, count)
+        }
+    }
+}

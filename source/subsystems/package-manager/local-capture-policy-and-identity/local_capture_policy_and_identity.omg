@@ -1,8 +1,7 @@
 // Local source capture exclusion policy (`tree/capture/traversal.rs`),
-// single-allocation canonical relative path encoding, `omega-source-tree-v4`
-// entry identity accounting (`tree/identity.rs`), and frozen package assembly
-// fast paths (`local/frozen_package.rs`, `local/local.rs`), ported 1:1 from
-// source-rust/subsystems/package-manager/source-acquisition/.
+// canonical relative path encoding and frozen package summary accounting.
+// The summary commitment covers metadata only. Use tree_identity.omg for
+// the canonical source identity over paths, modes, file bytes and links.
 
 public const POLICY_LOCAL_PACKAGE: u64 = 1u64;
 public const POLICY_EXACT_MATERIALIZED: u64 = 2u64;
@@ -11,7 +10,7 @@ public const NODE_DIRECTORY: u64 = 1u64;
 public const NODE_FILE: u64 = 2u64;
 public const NODE_SYMLINK: u64 = 3u64;
 
-public const CANONICAL_DIRECTORY_MODE: u64 = 493u64;
+public const CANONICAL_DIRECTORY_MODE: u64 = 365u64; // 0555
 
 public const ID_OK: u64 = 0u64;
 public const ID_TOO_MANY_BYTES: u64 = 1u64;

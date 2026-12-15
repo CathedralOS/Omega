@@ -1,0 +1,82 @@
+// Canonical source identity from source-acquisition/tree/identity.rs.
+// Feed exactly count entries, including directories, in sorted canonical
+// relative path byte order. Capture owns path validation and byte limits.
+
+use {wire}/digest_encoder.omg as dde;
+use local_capture_policy_and_identity.omg as lc;
+
+public data TreeIdentity {
+    encoder: |dde|::DomainDigestEncoder;
+}
+
+public machine begin(
+    state: @mutable TreeIdentity,
+    count: u64
+) {
+    |dde|::dde_init(@mutable state.encoder, "omega-source-tree-v4\0");
+    |dde|::dde_u64(@mutable state.encoder, count);
+}
+
+machine add_path(
+    state: @mutable TreeIdentity,
+    path: @[u8]
+) {
+    |dde|::dde_raw(@mutable state.encoder, "entry");
+    |dde|::dde_bytes(@mutable state.encoder, path);
+}
+
+public machine add_directory(
+    state: @mutable TreeIdentity,
+    path: @[u8]
+) {
+    add_path(state, path);
+    |dde|::dde_raw(@mutable state.encoder, "directory");
+    |dde|::dde_u16(@mutable state.encoder, |lc|::CANONICAL_DIRECTORY_MODE as u16);
+}
+
+// File length is framed once. Capture must supply exactly length bytes
+// through file_chunk before starting another entry or finishing the tree.
+public machine begin_file(
+    state: @mutable TreeIdentity,
+    path: @[u8],
+    executable: bool,
+    length: u64
+) {
+    add_path(state, path);
+    |dde|::dde_raw(@mutable state.encoder, "file");
+    |dde|::dde_bool(@mutable state.encoder, executable);
+    |dde|::dde_len(@mutable state.encoder, length);
+}
+
+public machine file_chunk(
+    state: @mutable TreeIdentity,
+    bytes: @[u8]
+) {
+    |dde|::dde_raw(@mutable state.encoder, bytes);
+}
+
+public machine add_file(
+    state: @mutable TreeIdentity,
+    path: @[u8],
+    executable: bool,
+    bytes: @[u8]
+) {
+    begin_file(state, path, executable, bytes.length);
+    file_chunk(state, bytes);
+}
+
+public machine add_symlink(
+    state: @mutable TreeIdentity,
+    path: @[u8],
+    target: @[u8]
+) {
+    add_path(state, path);
+    |dde|::dde_raw(@mutable state.encoder, "symlink");
+    |dde|::dde_bytes(@mutable state.encoder, target);
+}
+
+public machine finish(
+    state: @TreeIdentity
+) -> [u8; 32] {
+    |dde|::dde_finish(@state.encoder)
+}

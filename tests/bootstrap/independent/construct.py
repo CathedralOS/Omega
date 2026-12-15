@@ -2454,6 +2454,7 @@ CLI_DEPENDENCIES = {
     'package_manager_git_snapshot_and_member_materialization': (),
     'package_manager_git_tree_objects': (),
     'package_manager_git_workspace_session_and_declarations': (),
+    'package_manager_local_capture_policy_and_identity': ('wire',),
     'package_manager_local_recovery_and_staging': (),
     'package_manager_local_snapshot_publication': (),
     'package_manager_local_tree_capture_and_observation': (),
