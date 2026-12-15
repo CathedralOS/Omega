@@ -165,18 +165,23 @@ machine collect_machine_params_step(
             transition p.float_format == FLOAT_NONE {
                 true -> collect_machine_params_step(owner_id, machine_params, idx + 1u64, len, out, out_len),
                 false -> {
-                    transition out_len < out.length {
-                        false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: out_len },
-                        true -> {
-                            out[out_len] = FloatMeaningSourceRow {
-                                kind: SRC_MACHINE_PARAM,
-                                owner_id: owner_id,
-                                block_or_op_id: 0u32,
-                                value_id: p.value_id,
-                                float_format: p.float_format,
-                                literal_bits: 0u64
-                            };
-                            collect_machine_params_step(owner_id, machine_params, idx + 1u64, len, out, out_len + 1u64)
+                    transition p.float_format > FLOAT_BINARY64 {
+                        true -> FloatSourceBuildResult { status: FMS_ERR_FORMAT_MISMATCH, count: 0u64 },
+                        false -> {
+                            transition out_len < out.length {
+                                false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
+                                true -> {
+                                    out[out_len] = FloatMeaningSourceRow {
+                                        kind: SRC_MACHINE_PARAM,
+                                        owner_id: owner_id,
+                                        block_or_op_id: 0u32,
+                                        value_id: p.value_id,
+                                        float_format: p.float_format,
+                                        literal_bits: 0u64
+                                    };
+                                    collect_machine_params_step(owner_id, machine_params, idx + 1u64, len, out, out_len + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -206,18 +211,23 @@ machine collect_one_block_params_step(
             transition p.float_format == FLOAT_NONE {
                 true -> collect_one_block_params_step(owner_id, block_id, block_params, idx + 1u64, end, out, out_len),
                 false -> {
-                    transition out_len < out.length {
-                        false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: out_len },
-                        true -> {
-                            out[out_len] = FloatMeaningSourceRow {
-                                kind: SRC_BLOCK_PARAM,
-                                owner_id: owner_id,
-                                block_or_op_id: block_id,
-                                value_id: p.value_id,
-                                float_format: p.float_format,
-                                literal_bits: 0u64
-                            };
-                            collect_one_block_params_step(owner_id, block_id, block_params, idx + 1u64, end, out, out_len + 1u64)
+                    transition p.float_format > FLOAT_BINARY64 {
+                        true -> FloatSourceBuildResult { status: FMS_ERR_FORMAT_MISMATCH, count: 0u64 },
+                        false -> {
+                            transition out_len < out.length {
+                                false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
+                                true -> {
+                                    out[out_len] = FloatMeaningSourceRow {
+                                        kind: SRC_BLOCK_PARAM,
+                                        owner_id: owner_id,
+                                        block_or_op_id: block_id,
+                                        value_id: p.value_id,
+                                        float_format: p.float_format,
+                                        literal_bits: 0u64
+                                    };
+                                    collect_one_block_params_step(owner_id, block_id, block_params, idx + 1u64, end, out, out_len + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -249,39 +259,15 @@ machine collect_blocks_step(
         true -> FloatSourceBuildResult { status: FMS_OK, count: out_len },
         false -> {
             let b: BlockParamRangeRow = blocks[idx];
-            let skip: bool = is_entry_header_repeat(entry_block_id, b, machine_params, machine_params_len, block_params);
-            transition skip {
-                true ->
-                    collect_blocks_step(
-                        owner_id,
-                        entry_block_id,
-                        machine_params,
-                        machine_params_len,
-                        blocks,
-                        idx + 1u64,
-                        blocks_len,
-                        block_params,
-                        out,
-                        out_len
-                    ),
-                false -> {
-                    transition b.params_start <= block_params.length {
-                        false ->
-                            collect_blocks_step(
-                                owner_id,
-                                entry_block_id,
-                                machine_params,
-                                machine_params_len,
-                                blocks,
-                                idx + 1u64,
-                                blocks_len,
-                                block_params,
-                                out,
-                                out_len
-                            ),
+            transition b.params_start <= block_params.length {
+                false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
+                true -> {
+                    transition b.params_len <= block_params.length - b.params_start {
+                        false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                         true -> {
-                            transition b.params_len <= block_params.length - b.params_start {
-                                false ->
+                            let skip: bool = is_entry_header_repeat(entry_block_id, b, machine_params, machine_params_len, block_params);
+                            transition skip {
+                                true ->
                                     collect_blocks_step(
                                         owner_id,
                                         entry_block_id,
@@ -294,7 +280,7 @@ machine collect_blocks_step(
                                         out,
                                         out_len
                                     ),
-                                true -> {
+                                false -> {
                                     let sub: FloatSourceBuildResult = collect_one_block_params_step(
                                         owner_id,
                                         b.block_id,
@@ -305,10 +291,10 @@ machine collect_blocks_step(
                                         out_len
                                     );
                                     transition sub.status != FMS_OK {
-                                        true -> sub,
+                                        true -> FloatSourceBuildResult { status: sub.status, count: 0u64 },
                                         false -> {
                                             transition sub.count <= out.length {
-                                                false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: out_len },
+                                                false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                                 true ->
                                                     collect_blocks_step(
                                                         owner_id,
@@ -355,25 +341,30 @@ machine collect_ops_step(
             transition !op.has_scalar_result || op.float_format == FLOAT_NONE {
                 true -> collect_ops_step(owner_id, ops, idx + 1u64, ops_len, out, out_len),
                 false -> {
-                    transition !op.has_semantic_row {
-                        true -> FloatSourceBuildResult { status: FMS_ERR_MISSING_SEMANTIC_ROW, count: out_len },
+                    transition op.float_format > FLOAT_BINARY64 {
+                        true -> FloatSourceBuildResult { status: FMS_ERR_FORMAT_MISMATCH, count: 0u64 },
                         false -> {
-                            transition out_len < out.length {
-                                false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: out_len },
-                                true -> {
-                                    let kind: u8 = match op.is_call_composition {
-                                        true -> SRC_CALL_RESULT,
-                                        false -> SRC_OP_RESULT
-                                    };
-                                    out[out_len] = FloatMeaningSourceRow {
-                                        kind: kind,
-                                        owner_id: owner_id,
-                                        block_or_op_id: op.op_id,
-                                        value_id: op.result_value_id,
-                                        float_format: op.float_format,
-                                        literal_bits: 0u64
-                                    };
-                                    collect_ops_step(owner_id, ops, idx + 1u64, ops_len, out, out_len + 1u64)
+                            transition !op.has_semantic_row {
+                                true -> FloatSourceBuildResult { status: FMS_ERR_MISSING_SEMANTIC_ROW, count: 0u64 },
+                                false -> {
+                                    transition out_len < out.length {
+                                        false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
+                                        true -> {
+                                            let kind: u8 = match op.is_call_composition {
+                                                true -> SRC_CALL_RESULT,
+                                                false -> SRC_OP_RESULT
+                                            };
+                                            out[out_len] = FloatMeaningSourceRow {
+                                                kind: kind,
+                                                owner_id: owner_id,
+                                                block_or_op_id: op.op_id,
+                                                value_id: op.result_value_id,
+                                                float_format: op.float_format,
+                                                literal_bits: 0u64
+                                            };
+                                            collect_ops_step(owner_id, ops, idx + 1u64, ops_len, out, out_len + 1u64)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -480,10 +471,22 @@ machine check_unique_sorted_float_sources(
     transition row_index == row_count {
         true -> true,
         false ->
-            match rows[row_index - 1u64].value_id == rows[row_index].value_id {
-                true -> false,
-                false -> check_unique_sorted_float_sources(rows, row_index + 1u64, row_count)
+            match rows[row_index - 1u64].value_id < rows[row_index].value_id {
+                false -> false,
+                true -> check_unique_sorted_float_sources(rows, row_index + 1u64, row_count)
             }
+    }
+}
+
+machine sources_strictly_sorted(
+    rows: @[FloatMeaningSourceRow],
+    row_count: u64
+) -> bool
+    requires row_count <= rows.length
+{
+    match row_count <= 1u64 {
+        true -> true,
+        false -> check_unique_sorted_float_sources(rows, 1u64, row_count)
     }
 }
 
@@ -524,7 +527,7 @@ public machine build_float_meaning_sources(
 {
     let r1: FloatSourceBuildResult = collect_machine_params_step(owner_id, machine_params, 0u64, machine_params_len, out, 0u64);
     transition r1.status != FMS_OK {
-        true -> r1,
+        true -> FloatSourceBuildResult { status: r1.status, count: 0u64 },
         false -> {
             transition r1.count <= out.length {
                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
@@ -542,14 +545,14 @@ public machine build_float_meaning_sources(
                         r1.count
                     );
                     transition r2.status != FMS_OK {
-                        true -> r2,
+                        true -> FloatSourceBuildResult { status: r2.status, count: 0u64 },
                         false -> {
                             transition r2.count <= out.length {
                                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
                                 true -> {
                                     let r3: FloatSourceBuildResult = collect_ops_step(owner_id, ops, 0u64, ops_len, out, r2.count);
                                     transition r3.status != FMS_OK {
-                                        true -> r3,
+                                        true -> FloatSourceBuildResult { status: r3.status, count: 0u64 },
                                         false -> {
                                             transition r3.count <= out.length {
                                                 false -> FloatSourceBuildResult { status: FMS_ERR_CAPACITY, count: 0u64 },
@@ -559,7 +562,7 @@ public machine build_float_meaning_sources(
                                                         false -> {
                                                             transition sort_and_check_unique_step(out, r3.count) {
                                                                 true -> r3,
-                                                                false -> FloatSourceBuildResult { status: FMS_ERR_DUPLICATE_PRODUCER, count: r3.count }
+                                                                false -> FloatSourceBuildResult { status: FMS_ERR_DUPLICATE_PRODUCER, count: 0u64 }
                                                             }
                                                         }
                                                     }
@@ -629,18 +632,26 @@ public machine resolve_float_source(
     requires sources_len <= sources.length
 {
     transition query.kind == TERM_F32_LIT {
-        true ->
-            FloatSourceLookupResult {
-                status: FMS_OK,
-                source: FloatMeaningSourceRow {
-                    kind: SRC_EXACT_F32_LIT,
-                    owner_id: 0u32,
-                    block_or_op_id: 0u32,
-                    value_id: 0u32,
-                    float_format: FLOAT_BINARY32,
-                    literal_bits: query.literal_bits
-                }
-            },
+        true -> {
+            transition query.literal_bits > 0xffffffffu64 {
+                true -> FloatSourceLookupResult {
+                        status: FMS_ERR_FORMAT_MISMATCH,
+                        source: empty_float_source()
+                    },
+                false ->
+                    FloatSourceLookupResult {
+                        status: FMS_OK,
+                        source: FloatMeaningSourceRow {
+                            kind: SRC_EXACT_F32_LIT,
+                            owner_id: 0u32,
+                            block_or_op_id: 0u32,
+                            value_id: 0u32,
+                            float_format: FLOAT_BINARY32,
+                            literal_bits: query.literal_bits
+                        }
+                    }
+            }
+        },
         false -> {
             transition query.kind == TERM_F64_LIT {
                 true ->
@@ -658,17 +669,33 @@ public machine resolve_float_source(
                 false -> {
                     transition query.kind == TERM_FLOAT_VALUE && query.float_format != FLOAT_NONE {
                         true -> {
-                            let pos: u64 = bsearch_value_step(sources, 0u64, sources_len, query.value_id);
-                            transition pos < sources_len {
-                                false -> FloatSourceLookupResult { status: FMS_ERR_NO_PRODUCER, source: empty_float_source() },
-                                true -> {
-                                    let found: FloatMeaningSourceRow = sources[pos];
-                                    transition found.float_format == query.float_format {
-                                        true -> FloatSourceLookupResult { status: FMS_OK, source: found },
+                            transition query.float_format > FLOAT_BINARY64 {
+                                true -> FloatSourceLookupResult {
+                                        status: FMS_ERR_FORMAT_MISMATCH,
+                                        source: empty_float_source()
+                                    },
+                                false -> {
+                                    transition sources_strictly_sorted(sources, sources_len) {
                                         false -> FloatSourceLookupResult {
-                                                status: FMS_ERR_FORMAT_MISMATCH,
+                                                status: FMS_ERR_SOURCE_MISMATCH,
                                                 source: empty_float_source()
+                                            },
+                                        true -> {
+                                            let pos: u64 = bsearch_value_step(sources, 0u64, sources_len, query.value_id);
+                                            transition pos < sources_len {
+                                                false -> FloatSourceLookupResult { status: FMS_ERR_NO_PRODUCER, source: empty_float_source() },
+                                                true -> {
+                                                    let found: FloatMeaningSourceRow = sources[pos];
+                                                    transition found.float_format == query.float_format {
+                                                        true -> FloatSourceLookupResult { status: FMS_OK, source: found },
+                                                        false -> FloatSourceLookupResult {
+                                                                status: FMS_ERR_FORMAT_MISMATCH,
+                                                                source: empty_float_source()
+                                                            }
+                                                    }
+                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
