@@ -67,17 +67,8 @@ machine index_roots(
                     );
                     |stage02_resolve|::SYMBOL_NONE
                 },
-                |parser|::Root::Mathematical { declaration } -> {
-                    |rside|::record_refusal(
-                        resolved,
-                        |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
-                        declaration.name.source_span.span.start,
-                        declaration.name.source_span.span.end,
-                        0u32,
-                        0u32
-                    );
-                    |stage02_resolve|::SYMBOL_NONE
-                },
+                |parser|::Root::Mathematical { declaration } ->
+                    |stage02_resolve|::index_mathematical_definition(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Conformance { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                 |parser|::Root::Trait { declaration } ->
                     |stage02_resolve|::index_trait_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
@@ -130,6 +121,8 @@ machine resolve_roots(
                         sym,
                         resolved
                     ),
+                |parser|::Root::Mathematical { declaration } ->
+                    |stage02_resolve|::resolve_mathematical_definition(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Constant { declaration } ->
                     |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
                 |parser|::Root::Machine { declaration } ->
