@@ -1,3 +1,5 @@
+use {symbol_table}/storage.omg as symbols;
+use {symbol_table}/resolved_syntax_side_table.omg as kinds;
 use trait_slot_classification.omg;
 use type_reference_queries.omg;
 use value_expression_and_slot_binding.omg as vesb;
@@ -180,19 +182,54 @@ public machine test_type_reference_shell_unwrapping_and_call_target_dispatch()
     );
 }
 
-// 4. Cleanup entry binary search and zero-copy alias definition-reference mode selection.
-public machine test_cleanup_entry_binary_search_and_alias_reference_merge_modes()
+public machine test_only_the_first_machine_state_selects_the_cleanup_owner()
     satisfies Stage02TypeReferenceResolutionTests::run
     crashes? Trap
 {
-    mutable entries: [|type_reference_queries|::CleanupEntryMapRow; 3];
-    entries[0u64] = |type_reference_queries|::CleanupEntryMapRow { entry_state_symbol: 100u32, machine_symbol: 500u32 };
-    entries[1u64] = |type_reference_queries|::CleanupEntryMapRow { entry_state_symbol: 200u32, machine_symbol: 600u32 };
-    entries[2u64] = |type_reference_queries|::CleanupEntryMapRow { entry_state_symbol: 300u32, machine_symbol: 700u32 };
+    mutable table: |symbols|::SymbolRowsTable;
+    |symbols|::sym_rows_init(@mutable table);
+    let owner: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_MACHINE,.. });
+    let binder: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(
+        @mutable table,
+        |symbols|::SymbolNode { kind: |kinds|::KIND_GENERIC_PARAM, parent: owner, .. }
+    );
+    let entry: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner,.. });
+    let other: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: owner,.. });
+    table.rows[0].children = |symbols|::HandleSpan { start: binder, count: 3 };
+    let contract: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(@mutable table, |symbols|::SymbolNode { kind: |kinds|::KIND_TRAIT,.. });
+    let requirement: |symbols|::SymbolHandle = |symbols|::sym_rows_insert(
+        @mutable table,
+        |symbols|::SymbolNode { kind: |kinds|::KIND_STATE, parent: contract, .. }
+    );
+    table.rows[4].children = |symbols|::HandleSpan { start: requirement, count: 1 };
+    let stale: |symbols|::SymbolHandle = |symbols|::SymbolHandle { arena_index: entry.arena_index, generation: 2 };
+    check_selection(@table, entry, owner);
+    check_selection(@table, other, other);
+    check_selection(@table, owner, owner);
+    check_selection(@table, binder, binder);
+    check_selection(@table, requirement, requirement);
+    check_selection(@table, stale, stale);
+    check_selection(@table, |symbols|::sym_handle_invalid(), |symbols|::sym_handle_invalid());
+    table.rows[0].children.start.generation = 2;
+    check_selection(@table, entry, entry);
 
-    assert_equal_u32(|type_reference_queries|::remap_cleanup_entry_to_machine(@entries[..], 200u32), 600u32);
-    assert_equal_u32(|type_reference_queries|::remap_cleanup_entry_to_machine(@entries[..], 250u32), 250u32);
+    machine check_selection(
+        table: @|symbols|::SymbolRowsTable,
+        selected: |symbols|::SymbolHandle,
+        expected: |symbols|::SymbolHandle
+    )
+        crashes? Trap
+    {
+        let actual: |symbols|::SymbolHandle = |type_reference_queries|::lookup_cleanup_machine(table, selected);
+        assert_equal_u32(actual.arena_index, expected.arena_index);
+        assert_equal_u32(actual.generation, expected.generation);
+    }
+}
 
+public machine test_alias_reference_merge_modes()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+{
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 0u32), |trait_slot_classification|::ALIAS_REFS_USE_OUTER);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(0u32, 2u32), |trait_slot_classification|::ALIAS_REFS_USE_PROVENANCE);
     assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 2u32), |trait_slot_classification|::ALIAS_REFS_MERGE_BOTH);
