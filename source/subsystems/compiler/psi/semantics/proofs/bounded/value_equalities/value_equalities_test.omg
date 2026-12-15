@@ -31,8 +31,7 @@ machine assert_check(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -142,6 +141,14 @@ public machine test_value_equalities_sorted_values_and_subject_filter(
     assert_check(d7.found && d7.right.payload == 300u64);
     assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 4u64, type_tag: 1u32, payload: 0u64 }).found);
     assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_VALUE, value_id: 8u64, type_tag: 1u32, payload: 0u64 }).found);
+
+    // Corrupted unsorted value_defs and oversized def_len fail closed instead of silently clamping.
+    bufs.eqs.value_defs[0u64].value_id = 99u64;
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, v5).found);
+    bufs.eqs.value_defs[0u64].value_id = 5u64;
+    bufs.eqs.def_len = |ve|::VE_MAX_DEFS + 1u64;
+    assert_check(!|ve|::ve_lookup(@bufs.eqs, v5).found);
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, v5, lit1) == |ve|::VE_ERR_FULL);
 }
 
 public machine test_other_subjects_spill_to_open_addressed_index(
@@ -175,6 +182,17 @@ public machine test_other_subjects_spill_to_open_addressed_index(
     verify_fields(@bufs.eqs, 0u64);
     assert_check(!|ve|::ve_lookup(@bufs.eqs, |ve|::ScalarKey { kind: |ve|::SCALAR_INTEGER_FIELD, value_id: 77u64, type_tag: 1u32, payload: 770u64 }).found);
 
+    // Full index_len fails closed WITHOUT partially incrementing def_len or other_def_len.
+    bufs.eqs.index_len = |ve|::VE_MAX_DEFS;
+    let new_k: |ve|::ScalarKey = |ve|::ScalarKey {
+        kind: |ve|::SCALAR_INTEGER_FIELD,
+        value_id: 88u64,
+        type_tag: 1u32,
+        payload: 880u64
+    };
+    assert_check(|ve|::ve_add_equality(@mutable bufs.eqs, new_k, alt_r) == |ve|::VE_ERR_FULL);
+    assert_check(bufs.eqs.def_len == 12u64 && bufs.eqs.other_def_len == 12u64);
+
     machine insert_fields(
         eqs: @mutable |ve|::ValueEqualities,
         i: u64
@@ -200,8 +218,7 @@ public machine test_other_subjects_spill_to_open_addressed_index(
                 assert_check(|ve|::ve_add_equality(eqs, k, r) == |ve|::VE_OK);
                 insert_fields(eqs, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -225,8 +242,7 @@ public machine test_other_subjects_spill_to_open_addressed_index(
                 assert_check(res.found && res.right.payload == 1000u64 + i);
                 verify_fields(eqs, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -258,6 +274,11 @@ public machine test_dense_index_set_and_replacement_memo_spill(
     // Depth distinguishes the same arena_index!
     assert_check(!|ve|::rmemo_get(@bufs.memo, 3u32, 99u32).found);
 
+    // Corrupted oversized entry_len fails closed in rmemo_get and rmemo_insert.
+    bufs.memo.entry_len = |ve|::RMEMO_MAX_ENTRIES + 1u64;
+    assert_check(!|ve|::rmemo_get(@bufs.memo, 0u32, 0u32).found);
+    assert_check(|ve|::rmemo_insert(@mutable bufs.memo, 99u32, 0u32, 1u32, 2u32) == |ve|::VE_ERR_FULL);
+
     machine fill_memo(
         memo: @mutable |ve|::ReplacementMemo,
         i: u32
@@ -271,8 +292,7 @@ public machine test_dense_index_set_and_replacement_memo_spill(
                 assert_check(|ve|::rmemo_insert(memo, i, i % 3u32, 100u32 + i, 200u32 + i) == |ve|::VE_OK);
                 fill_memo(memo, i + 1u32)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -290,8 +310,7 @@ public machine test_dense_index_set_and_replacement_memo_spill(
                 assert_check(got.found && got.rewritten == 100u32 + i && got.context == 200u32 + i);
                 check_memo(memo, i + 1u32)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

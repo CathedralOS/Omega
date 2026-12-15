@@ -170,7 +170,7 @@ public machine classify_closed_boundary_arg_access(
     arg_shape_kind: u64,
     has_shared_mutation: bool
 ) -> ClassifiedBoundaryAccess {
-    transition (arg_shape_kind >= 5u64) {
+    transition (arg_shape_kind >= 5u64 || formal_access >= 4u64) {
         true -> ClassifiedBoundaryAccess { ok: false, operation: 0u64, is_borrowed_byte_view: false },
         false -> {
             let shared_can_write: bool = arg_shape_kind == 0u64 || ((arg_shape_kind == 2u64 || arg_shape_kind == 4u64) && has_shared_mutation);
@@ -197,6 +197,33 @@ public data RoutedBodyRow [copy] {
 public data SliceRange [copy] {
     start: u64;
     end: u64;
+}
+
+machine routed_rows_sorted_loop(
+    rows: @[RoutedBodyRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition (idx >= rows.length) {
+        true -> true,
+        false -> {
+            transition (rows[idx - 1u64].boundary <= rows[idx].boundary) {
+                false -> false,
+                true -> routed_rows_sorted_loop(rows, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine routed_rows_non_decreasing(
+    rows: @[RoutedBodyRow]
+) -> bool {
+    transition (rows.length <= 1u64) {
+        true -> true,
+        false -> routed_rows_sorted_loop(rows, 1u64)
+    }
 }
 
 machine lower_bound_routed_loop(
@@ -269,9 +296,14 @@ public machine routed_bodies_range(
     rows: @[RoutedBodyRow],
     boundary: u64
 ) -> SliceRange {
-    let start: u64 = lower_bound_routed_loop(rows, boundary, 0u64, rows.length);
-    let end: u64 = upper_bound_routed_loop(rows, boundary, start, rows.length);
-    SliceRange { start: start, end: end }
+    transition (routed_rows_non_decreasing(rows)) {
+        false -> SliceRange { start: 0u64, end: 0u64 },
+        true -> {
+            let start: u64 = lower_bound_routed_loop(rows, boundary, 0u64, rows.length);
+            let end: u64 = upper_bound_routed_loop(rows, boundary, start, rows.length);
+            SliceRange { start: start, end: end }
+        }
+    }
 }
 
 // Mirrors `boundary_accesses::witness_supplies_root` with early return on extra uses.
