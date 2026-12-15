@@ -5070,3 +5070,107 @@ public machine test_fuses_aarch64_ror_shifted_logical_and_ubfx_chains(
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_UBFX && bufs.selected_program.instructions[1u64].shift_amount == 8u8
         && bufs.selected_program.instructions[1u64].immediate_value == 8u64);
 }
+
+public machine test_fuses_shifted_bic_orn_eon_and_folds_disjoint_redundant_shift_masks(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. AArch64: `v0 & ~(v1 << 4)` -> single `BIC(v0, v1, LSL #4)` (aux=6, shift=4)
+    //             and `(v0 << 8) & 0xFF` -> `0` (disjoint shift-mask)
+    //             and `result = v4 | v6` -> `v4` (OR with 0 eliminated!) -> 1 insn!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 6u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 6u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        shift_amount: 4u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_XOR_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 2u64,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 3u64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u64,
+        source_left_vreg: 0u64,
+        shift_amount: 8u8,
+        ..
+    };
+    bufs.selected_program.instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6u64,
+        source_left_vreg: 5u64,
+        immediate_value: 255u64,
+        ..
+    };
+    bufs.selected_program.instructions[5u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_OR_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 7u64,
+        source_left_vreg: 4u64,
+        source_right_vreg: 6u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 7u64,
+        ..
+    };
+    let status_arm: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_arm == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    // All 6 instructions collapse to 1 single `BIC(v0, v1, LSL #4)`!
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64);
+    require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[0u64].auxiliary_kind == 6u8
+        && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].source_right_vreg == 1u64
+        && bufs.selected_program.instructions[0u64].shift_amount == 4u8);
+
+    // 2. x86-64: `(v0 >>u 56) & 0xFFFF` -> single `SHR_U_RI(v0, 56)` (redundant mask eliminated!).
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 1u64,
+        source_left_vreg: 0u64,
+        shift_amount: 56u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 1u64,
+        immediate_value: 65535u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let status_x64: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_x64 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SHR_U_RI
+        && bufs.selected_program.instructions[0u64].shift_amount == 56u8);
+}

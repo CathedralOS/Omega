@@ -762,6 +762,26 @@ machine try_reassociate_imm_chain(
                         shift: 0u8
                     }
                 },
+                // 3b2. Disjoint and redundant shift-mask/extension folds (both x86-64 and AArch64):
+                //      `(x << k) & mask` where all mask bits are `< k` -> `0`.
+                //      `ZEXT/SEXT_w(x << k)` where `k >= w` -> `0`.
+                //      `(x >>u k) & mask` where `mask` covers all remaining `64 - k` bits -> `SHR_U_RI(x, k)`.
+                op1 == |selected_ir|::SEL_OP_SHL_RI && s1 >= 1u8 && s1 <= 63u8 && ((is_and2 && (c2 >>(s1 as u64)) == 0u64) || ((op2 == |selected_ir|::SEL_OP_ZEXT_U8 || op2 == |selected_ir|::SEL_OP_SEXT_I8) && s1 >= 8u8) || ((op2 == |selected_ir|::SEL_OP_ZEXT_U16 || op2 == |selected_ir|::SEL_OP_SEXT_I16) && s1 >= 16u8) || ((op2 == |selected_ir|::SEL_OP_ZEXT_U32 || op2 == |selected_ir|::SEL_OP_SEXT_I32) && s1 >= 32u8)) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                        src_vreg: 0u64,
+                        imm: 0u64,
+                        shift: 0u8
+                    },
+                op1 == |selected_ir|::SEL_OP_SHR_U_RI && is_and2 && s1 >= 1u8 && s1 <= 63u8 && (c2 & (ALL_ONES_U64 >>(s1 as u64))) == (ALL_ONES_U64 >>(s1 as u64)) ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: s1
+                    },
                 // 3c. AArch64 bitfield extraction (`UBFX` / `SBFX`):
                 //     `(x >>u lsb) & ((1 << width) - 1)` -> `SEL_OP_UBFX(x, lsb, width)`
                 //     `ZEXT_U8/U16/U32(x >>u lsb)` -> `SEL_OP_UBFX(x, lsb, 8/16/32)`
@@ -2854,21 +2874,61 @@ machine rewrite_block_instructions_loop(
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
                                         alu_aux >= 3u8 && alu_aux <= 5u8 && rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64 -> {
-                                            // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` -> single-instruction `BIC`/`ORN`/`EON`.
+                                            // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` (and shifted `~(y <<|>>|ror k)`) -> `BIC`/`ORN`/`EON`.
+                                            let inner_rhs: u64 = constants.imm_def_src[rhs_vreg];
+                                            let inner_tag: u8 = match inner_rhs < MAX_REWRITE_VREGS && constants.has_imm_def[inner_rhs] {
+                                                true ->
+                                                    match constants.imm_def_opcode[inner_rhs] {
+                                                        |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                                                        |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                                                        |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                        |selected_ir|::SEL_OP_ROR_RI -> 4u8,
+                                                        _ -> 0u8
+                                                    },
+                                                false -> 0u8
+                                            };
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
                                             program.instructions[cursor].auxiliary_kind = alu_aux + 3u8;
-                                            program.instructions[cursor].shift_amount = 0u8;
                                             program.instructions[cursor].immediate_value = 0u64;
+                                            match inner_tag != 0u8 && inner_rhs < MAX_REWRITE_VREGS {
+                                                true -> {
+                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_rhs];
+                                                    program.instructions[cursor].shift_amount = ((inner_tag - 1u8) << 6u8) | (constants.imm_def_shift[inner_rhs] & 63u8);
+                                                },
+                                                false -> {
+                                                    program.instructions[cursor].source_right_vreg = inner_rhs;
+                                                    program.instructions[cursor].shift_amount = 0u8;
+                                                }
+                                            };
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
                                         alu_aux >= 3u8 && alu_aux <= 5u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64 -> {
+                                            let inner_lhs: u64 = constants.imm_def_src[lhs_vreg];
+                                            let inner_tag: u8 = match inner_lhs < MAX_REWRITE_VREGS && constants.has_imm_def[inner_lhs] {
+                                                true ->
+                                                    match constants.imm_def_opcode[inner_lhs] {
+                                                        |selected_ir|::SEL_OP_SHL_RI -> 1u8,
+                                                        |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
+                                                        |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                        |selected_ir|::SEL_OP_ROR_RI -> 4u8,
+                                                        _ -> 0u8
+                                                    },
+                                                false -> 0u8
+                                            };
                                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             program.instructions[cursor].source_left_vreg = rhs_vreg;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
                                             program.instructions[cursor].auxiliary_kind = alu_aux + 3u8;
-                                            program.instructions[cursor].shift_amount = 0u8;
                                             program.instructions[cursor].immediate_value = 0u64;
+                                            match inner_tag != 0u8 && inner_lhs < MAX_REWRITE_VREGS {
+                                                true -> {
+                                                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_lhs];
+                                                    program.instructions[cursor].shift_amount = ((inner_tag - 1u8) << 6u8) | (constants.imm_def_shift[inner_lhs] & 63u8);
+                                                },
+                                                false -> {
+                                                    program.instructions[cursor].source_right_vreg = inner_lhs;
+                                                    program.instructions[cursor].shift_amount = 0u8;
+                                                }
+                                            };
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
                                         _ -> {}
