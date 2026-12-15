@@ -68,7 +68,7 @@ machine active_bit_width(
 }
 
 // Reinterprets a signed `i64` into its two's-complement `u64` bit pattern.
-machine i64_to_raw_u64(
+public machine i64_to_raw_u64(
     v: i64
 ) -> u64 {
     match v >= 0i64 {
@@ -175,7 +175,7 @@ public machine unsigned_bitwise_bounds(
     }
 }
 
-machine signed_admits(
+public machine signed_admits(
     width: u64,
     v: i64
 ) -> bool
@@ -190,17 +190,18 @@ machine signed_admits(
     }
 }
 
-machine sign_extend_u64(
+// Interpret the low width bits as a signed two's-complement value.
+public machine sign_extend_u64(
     bits: u64,
-    width: u64,
-    mask: u64
+    width: u64
 ) -> i64
     requires width >= 1u64 && width <= 64u64
 {
+    let mask: u64 = bit_width_mask_u64(width);
     let sign_bit: u64 = bit_at_pos(width - 1u64);
     let extended: u64 = match (bits & sign_bit) != 0u64 {
         true -> bits | (~mask),
-        _ -> bits
+        _ -> bits & mask
     };
     raw_u64_to_i64(extended)
 }
@@ -256,8 +257,8 @@ public machine signed_bitwise_bounds(
                 };
                 OptSignedBounds {
                     some: true,
-                    low: sign_extend_u64(low_bits, width, mask),
-                    high: sign_extend_u64(high_bits, width, mask)
+                    low: sign_extend_u64(low_bits, width),
+                    high: sign_extend_u64(high_bits, width)
                 }
             }
         }
