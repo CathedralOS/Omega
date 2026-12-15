@@ -152,7 +152,24 @@ public machine bounded_signed_contains(
     b: BoundedSignedInteger,
     value: i64
 ) -> bool {
-    |ic|::fixed_int_admits_i64(b.closed.fixed, value) && b.minimum <= value && value <= b.maximum
+    b.closed.carrier == INT_CARRIER_FIXED && b.closed.fixed.sign == |ic|::SIGN_SIGNED && b.minimum <= b.maximum && |ic|::fixed_int_admits_i64(
+        b.closed.fixed,
+        value
+    ) && b.minimum <= value && value <= b.maximum
+}
+
+public machine scalar_type_is_valid(
+    scalar: ScalarTypeDesc
+) -> bool {
+    match scalar.kind {
+        1u8 -> true,
+        2u8 ->
+            (scalar.int_carrier == INT_CARRIER_FIXED || scalar.int_carrier == INT_CARRIER_ADDRESS || scalar.int_carrier == INT_CARRIER_UNBOUNDED)
+                && (scalar.int_sign == |ic|::SIGN_SIGNED || scalar.int_sign == |ic|::SIGN_UNSIGNED),
+        3u8 -> scalar.float_format == IEEE_FMT_BINARY32 || scalar.float_format == IEEE_FMT_BINARY64,
+        4u8 -> true,
+        _ -> false
+    }
 }
 
 // Unsigned fixed 128-bit atomic cell carrier (`AtomicU128`, compare-exchange only).
@@ -170,8 +187,9 @@ public machine atomic_cell_scalar_supported(
     match scalar.kind {
         1u8 -> true, // Boolean
         2u8 ->
-            atomic_cell_scalar_is_compare_exchange_only(scalar) || (scalar.int_carrier == INT_CARRIER_FIXED && (scalar.int_bits == 8u16 || scalar.int_bits == 16u16
-                || scalar.int_bits == 32u16 || scalar.int_bits == 64u16)),
+            atomic_cell_scalar_is_compare_exchange_only(scalar) || (scalar.int_carrier == INT_CARRIER_FIXED && (scalar.int_sign == |ic|::SIGN_SIGNED
+                || scalar.int_sign == |ic|::SIGN_UNSIGNED) && (scalar.int_bits == 8u16 || scalar.int_bits == 16u16 || scalar.int_bits == 32u16
+                || scalar.int_bits == 64u16)),
         _ -> false
     }
 }
@@ -261,26 +279,33 @@ public machine encode_scalar_type_identity(
     ) -> |cb|::WriteResult
         requires pos <= out.length
     {
-        let sign_tag: u8 = match scalar.int_sign == |ic|::SIGN_SIGNED {
-            true -> 1u8,
-            _ -> 2u8
-        };
-        let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
-        match w1.ok && w1.next_pos <= out.length {
+        let valid_carrier: bool = scalar.int_carrier == INT_CARRIER_FIXED || scalar.int_carrier == INT_CARRIER_ADDRESS || scalar.int_carrier == INT_CARRIER_UNBOUNDED;
+        let valid_sign: bool = scalar.int_sign == |ic|::SIGN_SIGNED || scalar.int_sign == |ic|::SIGN_UNSIGNED;
+        match valid_carrier && valid_sign {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
             true -> {
-                let w2: |cb|::WriteResult = |cb|::write_byte(out, w1.next_pos, scalar.int_carrier);
-                match w2.ok && w2.next_pos <= out.length {
+                let sign_tag: u8 = match scalar.int_sign == |ic|::SIGN_SIGNED {
+                    true -> 1u8,
+                    _ -> 2u8
+                };
+                let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, 2u8);
+                match w1.ok && w1.next_pos <= out.length {
                     false -> |cb|::WriteResult { ok: false, next_pos: pos },
                     true -> {
-                        let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, sign_tag);
-                        match w3.ok && w3.next_pos <= out.length {
+                        let w2: |cb|::WriteResult = |cb|::write_byte(out, w1.next_pos, scalar.int_carrier);
+                        match w2.ok && w2.next_pos <= out.length {
                             false -> |cb|::WriteResult { ok: false, next_pos: pos },
-                            true ->
-                                match scalar.int_carrier == INT_CARRIER_UNBOUNDED {
-                                    true -> w3,
-                                    _ -> |cb|::write_u16(out, w3.next_pos, scalar.int_bits)
+                            true -> {
+                                let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, sign_tag);
+                                match w3.ok && w3.next_pos <= out.length {
+                                    false -> |cb|::WriteResult { ok: false, next_pos: pos },
+                                    true ->
+                                        match scalar.int_carrier == INT_CARRIER_UNBOUNDED {
+                                            true -> w3,
+                                            _ -> |cb|::write_u16(out, w3.next_pos, scalar.int_bits)
+                                        }
                                 }
+                            }
                         }
                     }
                 }
