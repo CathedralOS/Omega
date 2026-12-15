@@ -94,6 +94,36 @@ machine partition_point_le_loop(
     }
 }
 
+machine first_keys_strictly_sorted_step(
+    first_keys: [u64; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires 1u64 <= idx && idx <= count && count <= 8u64
+    terminates by count - idx
+{
+    transition idx < count {
+        true ->
+            match first_keys[idx - 1u64] < first_keys[idx] {
+                true -> first_keys_strictly_sorted_step(first_keys, count, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine first_keys_strictly_sorted(
+    first_keys: [u64; 8],
+    count: u64
+) -> bool
+    requires count <= 8u64
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> first_keys_strictly_sorted_step(first_keys, count, 1u64)
+    }
+}
+
 // Mirrors `PageData::get` / `get_by_parts` early-miss check (`after == 0`).
 public machine lookup_chunk_for_key(
     first_keys: [u64; 8],
@@ -102,9 +132,14 @@ public machine lookup_chunk_for_key(
 ) -> ChunkLookup
     requires count <= 8u64
 {
-    let after: u64 = partition_point_le_loop(first_keys, count, key, 0u64);
-    transition (after == 0u64) {
-        true -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
-        false -> ChunkLookup { found_candidate: true, chunk_idx: after - 1u64 }
+    match first_keys_strictly_sorted(first_keys, count) {
+        false -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
+        true -> {
+            let after: u64 = partition_point_le_loop(first_keys, count, key, 0u64);
+            transition (after == 0u64) {
+                true -> ChunkLookup { found_candidate: false, chunk_idx: 0u64 },
+                false -> ChunkLookup { found_candidate: true, chunk_idx: after - 1u64 }
+            }
+        }
     }
 }

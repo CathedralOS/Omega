@@ -265,11 +265,19 @@ public machine test_flat_loan_choice_nodes_lookup_take_root_and_grounding()
     let ungrounded_srcs: [|flcn|::LoanChoiceKey; 4] = [k_header, k_body, k_body, k_body];
     require_true(!|flcn|::verify_flat_inductive_grounding(@nodes[..], 4u64, @ungrounded_srcs[..], @mutable g_flags[..]));
 
-    // take_root extracts exact entry and decrements length (and misses absent root).
+    // take_root extracts exact entry, decrements length, and preserves sorted order for subsequent lookups.
     let miss_root: |flcn|::FlatTakeRootResult = |flcn|::take_root_loan_choice(@mutable nodes[..], 4u64, k_absent);
     require_true(!miss_root.found && miss_root.new_len == 4u64);
     let ok_root: |flcn|::FlatTakeRootResult = |flcn|::take_root_loan_choice(@mutable nodes[..], 4u64, k_from_1);
     require_true(ok_root.found && ok_root.new_len == 3u64 && ok_root.entry.obligation_id == 11u64);
+    let lk_after_take: |flcn|::FlatLookupResult = |flcn|::lookup_loan_choice(@nodes[..], 3u64, k_body);
+    require_true(lk_after_take.found && lk_after_take.index == 2u64);
+
+    // Unsorted nodes fail closed for lookup, insert, and inductive grounding.
+    mutable unsorted_nodes: [|flcn|::FlatLoanChoiceEntry; 2] = [e_body, e_from_1];
+    require_true(!|flcn|::lookup_loan_choice(@unsorted_nodes[..], 2u64, k_body).found);
+    require_true(|flcn|::insert_loan_choice(@mutable unsorted_nodes[..], 2u64, e_header).status == |flcn|::FLAT_NODE_FULL);
+    require_true(!|flcn|::verify_flat_inductive_grounding(@unsorted_nodes[..], 2u64, @grounded_srcs[..], @mutable g_flags[..]));
 }
 
 public machine test_flat_sorted_predecessor_edges_span_lookup()
@@ -306,6 +314,10 @@ public machine test_flat_sorted_predecessor_edges_span_lookup()
             edge_id: 40u64
         }
     ];
+    // Unsorted predecessor edges fail closed with empty span.
+    let unsorted_span: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 3u64, 0u32);
+    require_true(unsorted_span.start_index == 0u64 && unsorted_span.end_index == 0u64);
+
     |flcn|::sort_predecessor_edges_by_target(@mutable edges[..], 4u64);
 
     let span_b3: |flcn|::PredecessorEdgeSpan = |flcn|::lookup_predecessor_edges_span(@edges[..], 4u64, 3u64, 0u32);
@@ -384,6 +396,12 @@ public machine test_open_loan_choice_index_and_finalize()
     require_true(lk_h.found && lk_h.index == 2u64);
     let lk_miss: |flcn|::FlatLookupResult = |flcn|::open_loan_choice_lookup(@nodes[..], 4u64, @index_table, k_absent);
     require_true(!lk_miss.found);
+
+    // Corrupt slot pointing >= node_count fails closed on lookup and insert.
+    let lk_corrupt: |flcn|::FlatLookupResult = |flcn|::open_loan_choice_lookup(@nodes[..], 1u64, @index_table, k_header);
+    require_true(!lk_corrupt.found);
+    let ins_corrupt: |flcn|::FlatInsertResult = |flcn|::open_loan_choice_insert(@mutable nodes[..], 1u64, @mutable index_table, e_header);
+    require_true(ins_corrupt.status == |flcn|::FLAT_NODE_FULL && ins_corrupt.new_len == 1u64);
 
     |flcn|::finalize_sorted_loan_choices(@mutable nodes[..], 4u64);
     require_true(|flcn|::lookup_loan_choice(@nodes[..], 4u64, k_from_1).index == 0u64);

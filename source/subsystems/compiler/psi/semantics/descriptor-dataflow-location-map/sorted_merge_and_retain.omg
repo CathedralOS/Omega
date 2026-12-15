@@ -17,12 +17,64 @@ public machine row_entry(
     RowEntry { key: key, value: value }
 }
 
+machine rows_strictly_sorted_step(
+    rows: @[RowEntry],
+    idx: u64
+) -> bool
+    requires 1u64 <= idx && idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        true ->
+            match rows[idx - 1u64].key < rows[idx].key {
+                true -> rows_strictly_sorted_step(rows, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine rows_strictly_sorted(
+    rows: @[RowEntry]
+) -> bool {
+    match rows.length <= 1u64 {
+        true -> true,
+        false -> rows_strictly_sorted_step(rows, 1u64)
+    }
+}
+
+machine replacements_valid_and_sorted_step(
+    replacements: @[SubtreeReplacement],
+    idx: u64
+) -> bool
+    requires idx <= replacements.length
+    terminates by replacements.length - idx
+{
+    transition idx < replacements.length {
+        true -> {
+            let cur: SubtreeReplacement = replacements[idx];
+            let order_ok: bool = match idx == 0u64 {
+                true -> true,
+                false -> replacements[idx - 1u64].row.key < cur.row.key
+            };
+            match order_ok && cur.row.key <= cur.last_key {
+                true -> replacements_valid_and_sorted_step(replacements, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
 public machine merge_sorted_pages(
     existing: @[RowEntry],
     incoming: @[RowEntry],
     output: @mutable [RowEntry]
 ) -> PageWrite {
-    combine_rows(existing, incoming, 0u64, 0u64, output, 0u64, PageOperation::Merge)
+    match rows_strictly_sorted(existing) && rows_strictly_sorted(incoming) {
+        false -> PageWrite::InsufficientSpace,
+        true -> combine_rows(existing, incoming, 0u64, 0u64, output, 0u64, PageOperation::Merge)
+    }
 }
 
 public machine intersect_sorted_pages(
@@ -30,7 +82,10 @@ public machine intersect_sorted_pages(
     right: @[RowEntry],
     output: @mutable [RowEntry]
 ) -> PageWrite {
-    combine_rows(left, right, 0u64, 0u64, output, 0u64, PageOperation::Intersect)
+    match rows_strictly_sorted(left) && rows_strictly_sorted(right) {
+        false -> PageWrite::InsufficientSpace,
+        true -> combine_rows(left, right, 0u64, 0u64, output, 0u64, PageOperation::Intersect)
+    }
 }
 
 data PageOperation [copy] {
@@ -150,7 +205,10 @@ public machine replace_sorted_subtrees(
     coverage: SubtreeCoverage,
     output: @mutable [RowEntry]
 ) -> SubtreeWrite {
-    merge(existing, replacements, coverage, output, 0u64, 0u64, 0u64)
+    match rows_strictly_sorted(existing) && replacements_valid_and_sorted_step(replacements, 0u64) {
+        false -> SubtreeWrite::InvalidRange,
+        true -> merge(existing, replacements, coverage, output, 0u64, 0u64, 0u64)
+    }
 
     machine merge(
         existing: @[RowEntry],
