@@ -443,7 +443,7 @@ public machine compile_source_to_canonical_psiart_v4(
 }
 
 // The single-file path has no package resolver or service bindings. Keep
-// declarations and bodies outside the scalar publisher's coverage
+// declarations and bodies outside the canonical publisher's coverage
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
     roots: @|parser|::ParsedRootItems,
@@ -459,6 +459,13 @@ machine direct_application(
         _ -> {
             let root: |parser|::Root = roots.items[index];
             let supported: bool = match root {
+                |parser|::Root::Data { item } -> {
+                    let owner: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index as u32, |rside|::KIND_DATA);
+                    match item {
+                        |records|::DataItem::Definition { .. } -> |lpir|::can_zero_record(@workspace.lowered, owner),
+                        _ -> false
+                    }
+                },
                 |parser|::Root::Domain { declaration } ->
                     // An executable test does not establish a qualification on a stored value.
                     roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
@@ -516,6 +523,36 @@ machine names_local(
     }
 }
 
+machine local_receiver(
+    workspace: @Stage06Workspace,
+    receiver: u64
+) -> bool {
+    transition receiver > 0 && receiver <= workspace.resolved.expr_syms.length {
+        false -> false,
+        true -> {
+            let symbol: u32 = workspace.resolved.expr_syms[receiver - 1];
+            names_local(@workspace.resolved.symbol_kind, symbol)
+        }
+    }
+}
+
+// Only a named scalar field on a direct data value. The publisher
+// checks the field against the declared layout and the receiver's place.
+machine direct_field(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
+    member: |values|::TableMemberExpression,
+    ty: u32
+) -> bool {
+    let id: u64 = member.receiver.arena_index as u64;
+    transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
+            && scalar_value(ty) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+        false -> false,
+        true ->
+            roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA
+    }
+}
+
 // Stage 06 checks initialization, write permission and loans. Stage 07
 // remaps each scalar store to the value consumed by subsequent local loads.
 machine supported_local_store(
@@ -530,14 +567,36 @@ machine supported_local_store(
             let slot: u64 = target -1;
             let symbol: u32 = workspace.resolved.expr_syms[slot];
             let type_id: u32 = workspace.typed.expr_types[slot];
-            transition names_local(@workspace.resolved.symbol_kind, symbol) {
-                false -> false,
-                true ->
-                    roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name && (type_id == |tside|::TYPE_BOOL || local_integer(
-                        @workspace.typed,
-                        type_id
-                    ))
+            match roots.tables.expressions.nodes[slot] {
+                |values|::ExpressionNode::Name { .. } ->
+                    names_local(@workspace.resolved.symbol_kind, symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)),
+                |values|::ExpressionNode::Member { value } -> {
+                    let receiver: u64 = value.receiver.arena_index as u64;
+                    local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
+                },
+                _ -> false
             }
+        }
+    }
+}
+
+// Omitted initializers have no expression to check. Require the matching
+// lowered declaration to carry a successful default store, even if unused.
+machine supported_default(
+    workspace: @Stage06Workspace,
+    statement: u64
+) -> bool {
+    let symbol: u32 = |rside|::local_symbol(@workspace.resolved, statement);
+    let id: u64 = |lpir|::find_local_by_sym(@workspace.lowered, 0, workspace.lowered.local_count, symbol) as u64;
+    transition id > 0 && id <= workspace.lowered.locals.length {
+        false -> false,
+        true -> {
+            let local: |lpir|::LoweredLocal = workspace.lowered.locals[id - 1];
+            let ty: u32 = local.type_id;
+            local.defaulted && !local.is_param && (ty == |tside|::TYPE_BOOL || local_integer(@workspace.typed, ty) || (|tside|::type_kind(
+                @workspace.typed.pool,
+                ty
+            ) == |tside|::TY_KIND_DATA && |lpir|::can_zero_record(@workspace.lowered, |tside|::type_data_a(@workspace.typed.pool, ty))))
         }
     }
 }
@@ -558,7 +617,7 @@ machine supported_statements(
             let supported: bool = match statement {
                 |flow|::StatementNode::Call { .. } -> true,
                 |flow|::StatementNode::Expression { .. } -> true,
-                |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0,
+                |flow|::StatementNode::LocalData { value } -> value.initial_value.arena_index != 0 || supported_default(workspace, index),
                 |flow|::StatementNode::Assignment { value } -> supported_local_store(roots, workspace, value.target.arena_index as u64),
                 // Stage 05 has already checked coverage and lowered the selected targets.
                 |flow|::StatementNode::Dispatch { .. } -> true,
@@ -815,7 +874,8 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
-                // Only primitive fixed arrays have a structural producer here.
+                |values|::ExpressionNode::Member { value } -> index < typed.expr_types.length && direct_field(roots, typed, value, typed.expr_types[index]),
+                // Only primitive fixed arrays have an array producer here.
                 // Stage 07 also requires a constant projection and an immutable place.
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
                     let array: u32 = typed.expr_types[index];

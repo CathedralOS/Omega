@@ -725,6 +725,24 @@ machine emit_array_elements(
     }
 }
 
+// Stage 06 checks active loans and write permission. A by-value write
+// must still name the current place of the same mutable local.
+machine writable_record_root(
+    program: @|lowered_ir|::LoweredProgram,
+    root: |lowered_ir|::LoweredInst,
+    place: u64,
+    workspace: @CanonicalPsiPublishWorkspace
+) -> bool {
+    let id: u64 = root.arg_a as u64;
+    transition root.op == |lowered_ir|::OP_LOAD_LOCAL && id > 0 && id <= program.local_count && id <= program.locals.length && id <= workspace.local_places.length {
+        false -> false,
+        true -> {
+            let local: |lowered_ir|::LoweredLocal = program.locals[id - 1];
+            local.defaulted && local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1] == place
+        }
+    }
+}
+
 // An intermediate record selection extends a place. Only its scalar leaf
 // produces a wire operation and a read is the only one that defines a value.
 machine emit_field(
@@ -757,7 +775,7 @@ machine emit_field(
                 place == 0 -> invalid,
                 !write && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_DATA -> state,
                 |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
-                write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) ->
+                write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
                 write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types, inst.arg_b))) ->
                     invalid,

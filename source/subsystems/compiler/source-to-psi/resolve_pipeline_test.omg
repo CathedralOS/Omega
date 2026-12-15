@@ -1495,6 +1495,45 @@ public machine test_canonical_publication_requires_exact_arithmetic_proofs()
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && !multiply.ok && multiply.written == 0);
 }
 
+public machine test_defaulted_application_locals()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Counter [copy] { value: u64; } machine main() { mutable counter: Counter; }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(accepted.ok && accepted.written > 0 && accepted.entry_machine_id == 1);
+    require_ok(|envelope|::parse_through_check_text("machine main() { let flag: bool; mutable n: i32; let x: u64; }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let scalars: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(scalars.ok && scalars.written > 0 && scalars.entry_machine_id == 1);
+    workspace.lowered.locals[1].defaulted = false;
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!missing.ok && missing.written == 0);
+    require_ok(|envelope|::parse_through_check_text("machine main() { let x: u64 = 1; }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(!workspace.lowered.locals[0].defaulted);
+}
+
+public machine test_defaulted_record_field_access()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Row [copy] { a: u64; } machine main() crashes? Trap { mutable x: Row; x.a = 4; transition x.a == 4 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let valid: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(valid.ok && valid.written > 0);
+    workspace.lowered.locals[0].is_mutable = false;
+    let invalid: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!invalid.ok && invalid.written == 0);
+    let immutable: @[u8] = "data Row [copy] { a: u64; } machine main() { let x: Row; x.a = 1; }";
+    require_ok(!(|envelope|::parse_through_check_text(immutable, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 // Reuse workspace across a successful core binding and refusal twins.
 public machine test_build_selected_application_entry()
     satisfies ResolvePipelineTests::run
