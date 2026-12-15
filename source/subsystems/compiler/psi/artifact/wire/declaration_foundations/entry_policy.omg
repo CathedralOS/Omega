@@ -2,6 +2,7 @@
 // instance of requests for this declaration. Only one may bind the selected
 // application. Refusals for other declarations cannot select a policy.
 use module_catalog.omg as catalog;
+use prelude_and_proof_scope_catalog.omg as scope;
 use access_and_calling_catalog.omg as calls;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -22,6 +23,8 @@ public machine admitted(
         signatures > tables.calling_abi_signatures.length || machines > tables.machines.length -> false,
         !select(semantic, @tables.calling_policy_requests[..requests], declaration, application, @mutable selected, 0) -> false,
         selected.declaration == 0 || selected.callable_kind != |calls|::CALLABLE_TARGET_MACHINE || selected.callable == 0 -> false,
+        selected.declaration as u64 > counts.proof_declaration_count || !|scope|::owns_callable(semantic, tables.proof_callable_associations, counts.proof_callable_association_count, selected.declaration, selected.callable_kind, selected.callable) ->
+            false,
         selected.signature_count == 0 || selected.signature_count > signatures -> false,
         _ -> {
             let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], selected.callable);
