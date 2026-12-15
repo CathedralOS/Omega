@@ -170,17 +170,32 @@ machine invalidate_imm_defs_for_vreg(
     }
 }
 
+machine imm_fits_x64_signed32(
+    imm_val: u64
+) -> bool {
+    imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64
+}
+
+machine imm_fits_arm64_add_sub_cmp(
+    imm_val: u64
+) -> bool {
+    let neg_imm: u64 = 0u64 -% imm_val;
+    imm_val <= 4095u64 || ((imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64) || (neg_imm > 0u64 && neg_imm <= 4095u64) || (neg_imm > 0u64
+        && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64)
+}
+
 machine imm_fits_for_ri_opcode(
     opcode: u8,
     imm_val: u64,
     is_x64: bool
 ) -> bool {
     match is_x64 {
-        true -> imm_val <= 2147483647u64,
+        true -> imm_fits_x64_signed32(imm_val),
         false ->
-            match opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI {
-                true -> imm_val <= 4095u64,
-                false -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present
+            match {
+                opcode == |selected_ir|::SEL_OP_ADD_RI || opcode == |selected_ir|::SEL_OP_SUB_RI -> imm_fits_arm64_add_sub_cmp(imm_val),
+                opcode == |selected_ir|::SEL_OP_XOR_RI && imm_val == ALL_ONES_U64 -> true,
+                _ -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val).present
             }
     }
 }
@@ -1885,8 +1900,8 @@ machine rewrite_block_instructions_loop(
                                         },
                                         false -> {
                                             let cmp_fits: bool = match is_x64_arch {
-                                                true -> cmp_imm <= 2147483647u64,
-                                                false -> cmp_imm <= 4095u64
+                                                true -> imm_fits_x64_signed32(cmp_imm),
+                                                false -> imm_fits_arm64_add_sub_cmp(cmp_imm)
                                             };
                                             match cmp_fits {
                                                 true -> {
@@ -1946,11 +1961,12 @@ machine rewrite_block_instructions_loop(
                                                 false -> false
                                             };
                                             let imm_fits: bool = match is_x64_arch {
-                                                true -> imm_val <= 2147483647u64,
+                                                true -> imm_fits_x64_signed32(imm_val),
                                                 false ->
-                                                    match is_wrap_add_sub {
-                                                        true -> imm_val <= 4095u64,
-                                                        false -> a64_log_present
+                                                    match {
+                                                        is_wrap_add_sub -> imm_fits_arm64_add_sub_cmp(imm_val),
+                                                        cur_inst.opcode == |selected_ir|::SEL_OP_XOR_RR && imm_val == ALL_ONES_U64 -> true,
+                                                        _ -> a64_log_present
                                                     }
                                             };
                                             match imm_fits {
