@@ -199,8 +199,8 @@ machine product(
 )
     crashes? Trap
 {
-    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 }";
-    verify_pages(entry, true, operation, error, bytes, 50, true, 0);
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omg machine unrelated_module() { missing(); }public data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 } machine unrelated_shared() { missing(); }";
+    verify_pages(entry, true, operation, error, bytes, 92, true, 0);
 }
 
 public machine test_product_calls_require_the_installed_namespace_and_static_arity()
@@ -243,7 +243,7 @@ machine verify_pages(
     pages[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     check(|syntax|::parse_text(entry, @mutable main) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_page(@bytes[start..], 1, 2, true, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
-    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, .. };
+    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, demand_imported_bodies: true, .. };
     let count_pages: u64 = match start > 15 {
         false -> 1,
         true -> {
@@ -332,6 +332,11 @@ machine verify_pages(
                             };
                             check(id < typed.selection_count && id < typed.selections.length);
                             let row: |types|::BuildSelection = typed.selections[id];
+                            check(|side|::body_deferred(@symbols, symbols.selection_receiver) == (row.receiver in |types|::SelectionReceiver::Tests));
+                            match symbols.selection_target != 0 {
+                                true -> check(|side|::body_deferred(@symbols, symbols.selection_target) == (row.target == 0)),
+                                false -> {}
+                            };
                             check(row.commit > 0 && (row.commit as u64) <= typed.boundary_applications.length && row.prepare != 0);
                             match row.receiver {
                                 |types|::SelectionReceiver::Helper { symbol } -> check(symbol != 0 && symbol == symbols.selection_receiver),
