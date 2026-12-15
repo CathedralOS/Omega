@@ -1960,6 +1960,7 @@ machine write_word_suffix(
 // scalar declarations so the interpreter must derive both strides.
 machine run_scalar_representation(
     bufs: @mutable EngineTestBufs,
+    nested: bool,
     suffix: bool,
     target: |places|::ScalarTypeWire,
     index: u64,
@@ -1970,6 +1971,18 @@ machine run_scalar_representation(
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     write_scalar_types(bufs, @mutable writer, scalar_u32_type(), target, 2u64);
+    match nested {
+        true -> {
+            bufs.tables.structural_types[3u64].header.type_id = 32u64;
+            bufs.tables.structural_types[3u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+            bufs.tables.structural_types[3u64].header.shape.offset = writer.offset;
+            bufs.tables.structural_types[3u64].target_type = 31u64;
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 31u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
+            _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2u64);
+        },
+        false -> {}
+    };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_offset: u64 = writer.offset;
@@ -1979,7 +1992,11 @@ machine run_scalar_representation(
         10u64,
         match suffix {
             true -> 11u32,
-            false -> 9u32
+            false ->
+                match nested {
+                    true -> 10u32,
+                    false -> 9u32
+                }
         }
     );
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 600u64, 1u64, scalar_u32_type(), 0x01234567u64, 0u64);
@@ -1999,13 +2016,24 @@ machine run_scalar_representation(
         },
         false -> {}
     };
+    match nested {
+        true -> {
+            write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 607u64, 3u64, 32u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 107u8);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+            write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u8);
+            write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 1u8);
+            write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 608u64, 4u64, 36u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 79u8);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
     write_whole_struct_arg(
         @mutable writer,
         @mutable bufs.semantic[..],
-        match suffix {
+        match suffix || nested {
             true -> 3u64,
             false -> 1u64
         },
@@ -2036,7 +2064,31 @@ machine run_scalar_representation(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 611u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3u64)
+    run_module_with_types(
+        bufs,
+        writer.offset,
+        0u64,
+        0u64,
+        match nested {
+            true -> 4u64,
+            false -> 3u64
+        }
+    )
+}
+
+public machine test_nested_array_representation(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_scalar_representation(bufs, true, false, scalar_u16_type(), 7u64, scalar_u16_type())));
+    require_ok(bufs.vm.scalar_vals[5u64].lo == 8u64 && bufs.vm.scalar_vals[6u64].lo == 0x89abu64);
+    require_ok(is_complete_unit(run_scalar_representation(bufs, true, false, scalar_u8_type(), 9u64, scalar_u8_type())));
+    require_ok(bufs.vm.scalar_vals[5u64].lo == 16u64 && bufs.vm.scalar_vals[6u64].lo == 0x45u64);
+    require_ok(is_malformed(run_scalar_representation(bufs, true, false, scalar_u16_type(), 8u64, scalar_u16_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, true, false, scalar_u64_type(), 0u64, scalar_u64_type())));
 }
 
 public machine test_scalar_representation_reads(
@@ -2046,17 +2098,17 @@ public machine test_scalar_representation_reads(
     terminates?
     crashes? Trap
 {
-    require_ok(is_complete_unit(run_scalar_representation(bufs, false, scalar_u8_type(), 6u64, scalar_u8_type())));
+    require_ok(is_complete_unit(run_scalar_representation(bufs, false, false, scalar_u8_type(), 6u64, scalar_u8_type())));
     require_ok(bufs.vm.scalar_vals[5u64].lo == 8u64 && bufs.vm.scalar_vals[6u64].lo == 0xabu64);
     let bytes: |st|::PlaceBinding = bufs.vm.place_bindings[1u64];
     require_ok(|st|::stage_place_bytes_to_out(@bufs.semantic[..], @mutable bufs.vm, bytes, false));
     require_ok(bufs.vm.out_len == 8u64 && bufs.vm.out_buf[0u64] == 0x67u8 && bufs.vm.out_buf[7u64] == 0x89u8);
     require_ok(!|st|::write_place_byte_at(@mutable bufs.vm, bytes, 0u64, 0u8));
-    require_ok(is_complete_unit(run_scalar_representation(bufs, true, scalar_u16_type(), 0u64, scalar_u16_type())));
+    require_ok(is_complete_unit(run_scalar_representation(bufs, false, true, scalar_u16_type(), 0u64, scalar_u16_type())));
     require_ok(bufs.vm.scalar_vals[5u64].lo == 2u64 && bufs.vm.scalar_vals[6u64].lo == 0xcdefu64);
-    require_ok(is_complete_unit(run_scalar_representation(bufs, true, scalar_u16_type(), 1u64, scalar_u16_type())));
+    require_ok(is_complete_unit(run_scalar_representation(bufs, false, true, scalar_u16_type(), 1u64, scalar_u16_type())));
     require_ok(bufs.vm.scalar_vals[6u64].lo == 0x89abu64);
-    require_ok(is_complete_unit(run_scalar_representation(bufs, false, scalar_f32_type(), 1u64, scalar_f32_type())));
+    require_ok(is_complete_unit(run_scalar_representation(bufs, false, false, scalar_f32_type(), 1u64, scalar_f32_type())));
     require_ok(bufs.vm.scalar_vals[6u64].tag == |vals|::VAL_FLOAT32 && bufs.vm.scalar_vals[6u64].lo == 0x89abcdefu64);
 }
 
@@ -2067,11 +2119,11 @@ public machine test_scalar_representation_refusals(
     terminates?
     crashes? Trap
 {
-    require_ok(is_malformed(run_scalar_representation(bufs, false, scalar_u64_type(), 0u64, scalar_u64_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, false, false, scalar_u64_type(), 0u64, scalar_u64_type())));
     require_ok(!|st|::frame_get_place(@bufs.vm, 4u64).found);
-    require_ok(is_malformed(run_scalar_representation(bufs, false, scalar_bool_type(), 0u64, scalar_bool_type())));
-    require_ok(is_malformed(run_scalar_representation(bufs, false, scalar_u16_type(), 0u64, scalar_u8_type())));
-    require_ok(is_malformed(run_scalar_representation(bufs, true, scalar_u8_type(), 4u64, scalar_u8_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, false, false, scalar_bool_type(), 0u64, scalar_bool_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, false, false, scalar_u16_type(), 0u64, scalar_u8_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, false, true, scalar_u8_type(), 4u64, scalar_u8_type())));
 }
 
 machine run_collection_length(
