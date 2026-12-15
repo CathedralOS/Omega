@@ -940,7 +940,7 @@ machine validate_float_representation(
     }
 }
 
-public machine validate_float_bits_operand(
+machine validate_float_bits_operand(
     operand: @FullScalarNode,
     format: u8
 ) -> u8 {
@@ -1917,26 +1917,40 @@ public machine eval_full_scalar_arena(
         requires node_index < MAX_FULL_SCALAR_NODES
     {
         let kind: u8 = arena.nodes[node_index].kind;
-        match kind == SCALAR_KIND_INTEGER {
-            true -> ScalarOptTypedInt {
+        transition {
+            kind == SCALAR_KIND_INTEGER ->
+                ScalarOptTypedInt {
                     some: true,
                     integer_type: arena.nodes[node_index].primary_int_type,
                     value: arena.nodes[node_index].integer_value
                 },
-            false ->
-                match kind == SCALAR_KIND_INTEGER_BITWISE_NOT || kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST {
-                    true -> eval_unary_int(arena, output, node_index, kind),
-                    false ->
-                        match full_scalar_is_shift_kind(kind) {
-                            true -> eval_shift_int(arena, output, node_index, kind),
-                            false ->
-                                match kind == SCALAR_KIND_INTEGER_BITWISE_AND || (kind >= SCALAR_KIND_INTEGER_BITWISE_OR && kind <= SCALAR_KIND_INTEGER_BITWISE_XOR)
-                                        || (kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER) || (kind >= SCALAR_KIND_WRAPPING_ADD
-                                        && kind <= SCALAR_KIND_SATURATING_MULTIPLY) {
-                                    true -> eval_binary_int(arena, output, node_index, kind),
-                                    false -> none_typed_int()
-                                }
-                        }
+            kind == SCALAR_KIND_IEEE_FLOAT_BITS -> eval_float_bits(arena, node_index),
+            kind == SCALAR_KIND_INTEGER_BITWISE_NOT || kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST ->
+                eval_unary_int(arena, output, node_index, kind),
+            full_scalar_is_shift_kind(kind) -> eval_shift_int(arena, output, node_index, kind),
+            kind > SCALAR_KIND_INTEGER_LESS_OR_EQUAL && full_scalar_is_binary_kind(kind) -> eval_binary_int(arena, output, node_index, kind),
+            _ -> none_typed_int()
+        }
+    }
+
+    // Publish the projection before visiting expressions that consume it.
+    machine eval_float_bits(
+        arena: @FullScalarArena,
+        node_index: u64
+    ) -> ScalarOptTypedInt
+        requires node_index < MAX_FULL_SCALAR_NODES
+    {
+        let operand_index: u64 = arena.nodes[node_index].left_node as u64;
+        let format: u8 = arena.nodes[node_index].float_format;
+        transition {
+            operand_index >= node_index -> none_typed_int(),
+            arena.nodes[operand_index].kind != SCALAR_KIND_IEEE_FLOAT_LITERAL -> none_typed_int(),
+            validate_float_bits_operand(@arena.nodes[operand_index], format) != SCALAR_OK -> none_typed_int(),
+            _ ->
+                ScalarOptTypedInt {
+                    some: true,
+                    integer_type: ieee_float_bits_type(format),
+                    value: |integer_types|::int_val_u(arena.nodes[operand_index].float_bits)
                 }
         }
     }

@@ -1709,6 +1709,56 @@ fn logical_hash_keeps_the_derived_ordered_field_protocol() {
 }
 
 #[test]
+fn retained_float_bits_evaluate_inside_integer_expressions() {
+    use crate::{IeeeFloatFormat, IeeeFloatValue};
+
+    // Structural substitution can close an existing projection without
+    // passing the rebuilt term through the folding constructor.
+    for (literal, expected) in [
+        (IeeeFloatValue::Binary32(0x8000_0000), 0x8000_0000),
+        (
+            IeeeFloatValue::Binary64(0xfff0_0000_0000_0042),
+            0xfff0_0000_0000_0042,
+        ),
+    ] {
+        let format = literal.format();
+        let scalar_type = format.bits_type();
+        let mut bits = ScalarTerm::IeeeFloatBits {
+            format,
+            operand: Box::new(ScalarTerm::IeeeFloatLiteral(literal)),
+        };
+        let value = IntegerValue::Unsigned(expected);
+        assert_eq!(bits.integer_value(), Some((scalar_type, value)));
+        // An even number of complements reaches the iterative evaluator
+        // and leaves the expected bits unchanged.
+        for _ in 0..64 {
+            bits = ScalarTerm::IntegerBitwiseNot {
+                scalar_type,
+                operand: Box::new(bits),
+            };
+        }
+        let comparison = ScalarTerm::IntegerEqual {
+            scalar_type,
+            left: Box::new(bits),
+            right: Box::new(ScalarTerm::integer(scalar_type, value).unwrap()),
+        };
+        assert_eq!(comparison.boolean_value(), Some(true));
+    }
+
+    let format = IeeeFloatFormat::Binary32;
+    for operand in [
+        ScalarTerm::IeeeFloatLiteral(IeeeFloatValue::Binary64(0)),
+        ScalarTerm::value(ValueId::FIRST, ScalarType::IeeeFloat(format)),
+    ] {
+        let projection = ScalarTerm::IeeeFloatBits {
+            format,
+            operand: Box::new(operand),
+        };
+        assert_eq!(projection.integer_value(), None);
+    }
+}
+
+#[test]
 fn float_bits_are_the_unsigned_integer_as_wide_as_the_format() {
     use crate::{IeeeFloatFormat, IeeeFloatValue};
     let float = ScalarTerm::value(
