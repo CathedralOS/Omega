@@ -2,7 +2,7 @@
 // division has a crash site and never carries an arithmetic obligation.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checked;
-use {psi_artifact_codec}/division_evidence.omg as evidence;
+use {psi_artifact_codec}/integer_evidence.omg as evidence;
 use {psi_artifact_wire}/structural_operation_encode.omg as wire;
 
 public machine operation(

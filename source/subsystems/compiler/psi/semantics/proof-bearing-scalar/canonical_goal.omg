@@ -267,18 +267,17 @@ public data DivisionGoal [copy] {
     maximum: i128;
 }
 
-// Reconstruct the ordered disjunction before choosing a proof. In
-// particular i1 can express neither -2 nor +1 as a literal.
-public machine fixed_division_goal(
-    ty: IntegerTypeMeta,
-    exact: bool
-) -> DivisionGoal {
-    let shape: u8 = match exact {
-        true -> exact_division_defined_goal_shape(ty),
-        false -> nonzero_divisor_goal_shape(ty)
-    };
+public data FixedBounds [copy] {
+    valid: bool;
+    minimum: i128;
+    maximum: i128;
+}
+
+public machine fixed_bounds(
+    ty: IntegerTypeMeta
+) -> FixedBounds {
     transition ty.carrier == CARRIER_FIXED && ty.bits > 0 && ty.bits <= 64 && (ty.sign == SIGN_UNSIGNED || ty.sign == SIGN_SIGNED) {
-        false -> DivisionGoal { .. },
+        false -> FixedBounds { .. },
         true -> {
             let sign_bit: i128 = (1u64 << (ty.bits - 1)) as i128;
             let minimum: i128 = match ty.sign == SIGN_SIGNED {
@@ -289,6 +288,27 @@ public machine fixed_division_goal(
                 true -> sign_bit -% 1,
                 false -> (sign_bit +% sign_bit) -% 1
             };
+            FixedBounds { valid: true, minimum: minimum, maximum: maximum }
+        }
+    }
+}
+
+// Reconstruct the ordered disjunction before choosing a proof. In
+// particular i1 can express neither -2 nor +1 as a literal.
+public machine fixed_division_goal(
+    ty: IntegerTypeMeta,
+    exact: bool
+) -> DivisionGoal {
+    let shape: u8 = match exact {
+        true -> exact_division_defined_goal_shape(ty),
+        false -> nonzero_divisor_goal_shape(ty)
+    };
+    let bounds: FixedBounds = fixed_bounds(ty);
+    transition bounds.valid {
+        false -> DivisionGoal { .. },
+        true -> {
+            let minimum: i128 = bounds.minimum;
+            let maximum: i128 = bounds.maximum;
             let negative: DivisionClause = DivisionClause { first: DivisionBound { upper: true, limit: -1,.. }, .. };
             let positive: DivisionClause = DivisionClause { first: DivisionBound { limit: 1,.. }, .. };
             let exceptional: DivisionClause = DivisionClause {
