@@ -7,6 +7,7 @@ pub(super) mod incoming;
 mod shifts;
 mod stack;
 use super::Span;
+pub(super) use stack::Pointer;
 use std::fmt::Write;
 
 // Register and instruction numbers are local to a snapshot. Keep only

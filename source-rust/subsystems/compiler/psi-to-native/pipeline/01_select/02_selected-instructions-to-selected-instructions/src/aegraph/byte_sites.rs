@@ -46,9 +46,9 @@ fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool 
         )
 }
 
-// Retain the actual frame opcode and the slot geometry independently
+// Retain local addresses and outgoing frame opcodes and the slot geometry independently
 // of the argument placement on the call contract.
-fn outgoing(
+fn frame_evidence(
     function: &SelectedFunction,
     kind: &SelectedInstructionKind,
     result: &mut String,
@@ -56,6 +56,18 @@ fn outgoing(
     let Some(access) = kind.frame_slot_access() else {
         return false;
     };
+    if let selected_instructions::FrameStorageSlotId::Local(id) = access.slot
+        && matches!(kind, SelectedInstructionKind::FrameAddress { .. })
+    {
+        let mut slots = function
+            .local_storage_slots
+            .iter()
+            .filter(|entry| entry.id == id);
+        let entry = slots.next().expect("missing local slot");
+        assert!(slots.next().is_none(), "duplicate local slot");
+        write!(result, "{kind:?}#{}:{}", entry.byte_size, entry.alignment).unwrap();
+        return true;
+    }
     let selected_instructions::FrameStorageSlotId::Outgoing(id) = access.slot else {
         return false;
     };
@@ -117,9 +129,16 @@ fn bindings(
             .chain([terminator_instruction(&block.terminator)])
         {
             let site = roster.next().unwrap();
-            let recorded = calls && outgoing(function, &instruction.kind, &mut result);
+            let recorded = calls && frame_evidence(function, &instruction.kind, &mut result);
             if !recorded
                 && (record_opcode(site.as_bytes()[0], &instruction.kind, calls)
+                    || calls
+                        && instruction.vreg_defs().any(|register| {
+                            matches!(
+                                function.virtual_registers[register.0 as usize].origin,
+                                super::VirtualRegisterOrigin::AbiTransport { .. }
+                            )
+                        })
                     || matches!(
                         instruction.kind,
                         super::SelectedInstructionKind::CompareI64Zero

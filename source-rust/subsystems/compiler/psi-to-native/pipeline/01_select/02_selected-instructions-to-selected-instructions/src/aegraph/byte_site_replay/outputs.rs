@@ -30,7 +30,7 @@ struct Observation {
     machine: u64,
     target: usize,
     values: Vec<Value>,
-    pointers: Vec<u64>,
+    pointers: Vec<super::bindings::Pointer>,
 }
 
 struct Value {
@@ -164,7 +164,7 @@ impl Audit {
                 let pointers = frame.calls.verify_stack(
                     &input,
                     &operands,
-                    Some(((stage.owner, machine), &mut self.borrows)),
+                    Some(((stage.owner, machine, tail), &mut self.borrows)),
                 );
                 self.outputs.push(Observation {
                     serial,
@@ -193,7 +193,7 @@ impl Audit {
         input: &Input,
         scalars: &[ScalarInput],
         stream: &str,
-        pointers: Vec<u64>,
+        pointers: Vec<super::bindings::Pointer>,
     ) {
         let visit = self.visits.last_mut().unwrap();
         assert_eq!(visit.serial, input.serial);

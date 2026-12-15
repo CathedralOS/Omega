@@ -3,6 +3,118 @@
 use super::super::visits::{field, list};
 use super::Input;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::aegraph::byte_site_replay) struct Pointer {
+    pub(in crate::aegraph::byte_site_replay) place: u64,
+    writer: Writer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Writer {
+    Local(String),
+    Register(String),
+    Incoming(String),
+}
+
+impl Pointer {
+    // The admitted x86 convention assigns one word per parameter, scalars first.
+    // Derive the transport from the sealed caller, independently of the writer.
+    pub(in crate::aegraph::byte_site_replay) fn check_origin(
+        &self,
+        scalar_count: usize,
+        parameter: Option<usize>,
+        origin: &str,
+    ) {
+        let Some(ordinal) = parameter else {
+            assert!(
+                matches!(self.writer, Writer::Local(_)),
+                "expected local stack pointer"
+            );
+            return;
+        };
+        let index = scalar_count + ordinal;
+        let views = super::super::visits::X86_ARGUMENTS;
+        let storage = if let Some((name, view)) = views.get(index) {
+            let place = self.place;
+            assert_eq!(
+                self.writer,
+                Writer::Register(format!(
+                    "0~Integer(IntegerType{{kind:Fixed(Bits(64)),sign:Unsigned}})~StructuralParameter{{place:PlaceId({place}),parameter_index:{ordinal}}}~None~Some(RegisterViewId({view}))~"
+                )),
+                "wrong stack pointer register"
+            );
+            format!("Register({name})")
+        } else {
+            let offset = (index - views.len()) * 8;
+            assert_eq!(
+                self.writer,
+                Writer::Incoming(format!(
+                    "Load64Frame{{slot:Incoming{{parameter_index:{index},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
+                )),
+                "wrong stack pointer load"
+            );
+            format!("Stack {{ stack_byte_offset: {offset}, alignment: 8 }}")
+        };
+        if let Some(placement) = origin.strip_prefix("Placement(") {
+            let locations = field(placement.strip_suffix(')').unwrap(), "locations: ");
+            let mut locations = list(locations);
+            assert_eq!(field(locations.next().unwrap(), "pointer: "), storage);
+            assert!(locations.next().is_none());
+        }
+    }
+}
+
+impl Input {
+    fn pointer_writer(
+        &self,
+        declarations: &[&str],
+        source: usize,
+        position: usize,
+        target: &str,
+    ) -> Pointer {
+        let row = &self.rows[position];
+        assert_eq!(row.writes, [source], "wrong stack pointer result");
+        let place = transport_place(declarations[source], source, row.id);
+        let writer = if row.kind.starts_with("FrameAddress{") {
+            assert!(row.reads.is_empty());
+            let operation = field(field(target, "source: "), "psi_operation: ");
+            let shape = field(field(target, "destination: "), "shape: ");
+            let size = field(shape, "byte_size: ");
+            let alignment = field(shape, "alignment: ");
+            assert_eq!(
+                row.kind,
+                format!(
+                    "FrameAddress{{slot:Local(Structural{{operation:{operation},place:PlaceId({place})}}),byte_offset:0}}#{size}:{alignment}"
+                ),
+                "wrong local stack pointer"
+            );
+            Writer::Local(row.kind.clone())
+        } else {
+            assert!(!row.kind.is_empty(), "missing stack pointer writer");
+            let entry = self.flow.entry_block();
+            assert!(
+                position >= self.blocks[entry] && position + 1 < self.blocks[entry + 1],
+                "pointer outside entry"
+            );
+            assert!(row.operations.is_empty());
+            match (row.kind.as_str(), row.reads.as_slice()) {
+                ("CopyI64", [raw]) => {
+                    assert_eq!(
+                        self.registers[*raw].definitions, 1,
+                        "redefined pointer parameter"
+                    );
+                    Writer::Register(declarations[*raw].split_once('~').unwrap().1.into())
+                }
+                (kind, []) if kind.starts_with("Load64Frame{slot:Incoming{") => {
+                    Writer::Incoming(kind.into())
+                }
+                _ => panic!("unsupported stack pointer writer"),
+            }
+        };
+        Pointer { place, writer }
+    }
+}
+
 impl Input {
     pub(in crate::aegraph::byte_site_replay) fn check_stack(
         &self,
@@ -10,7 +122,7 @@ impl Input {
         position: usize,
         site: &str,
         arguments: &str,
-        pointers: &mut Vec<u64>,
+        pointers: &mut Vec<Pointer>,
     ) -> usize {
         let declarations = stream
             .split_once('!')
@@ -107,10 +219,11 @@ impl Input {
                     "wrong pointer store operation"
                 );
                 let writer = self.stack_writer(*source, block, cursor);
-                pointers.push(transport_place(
-                    declarations[*source],
+                pointers.push(self.pointer_writer(
+                    &declarations,
                     *source,
-                    self.rows[writer].id,
+                    writer,
+                    field(argument, "target: "),
                 ));
                 continue;
             }
@@ -249,5 +362,39 @@ fn scalar_stack_writes_bind_each_slot_to_its_source() {
     ] {
         assert_ne!(mutation, stream);
         assert!(std::panic::catch_unwind(|| check(&mutation)).is_err());
+    }
+}
+
+#[test]
+fn pointer_writer_follows_the_callers_scalar_prefix_and_structural_order() {
+    let register = Pointer {place: 2, writer: Writer::Register("0~Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})~StructuralParameter{place:PlaceId(2),parameter_index:1}~None~Some(RegisterViewId(40))~".into())};
+    let stack = Pointer {
+        place: 2,
+        writer: Writer::Incoming(
+            "Load64Frame{slot:Incoming{parameter_index:7,abi_stack_byte_offset:8},byte_offset:0}"
+                .into(),
+        ),
+    };
+    for (pointer, scalars, storage) in [
+        (register, 4, "Register(X86R9)"),
+        (stack, 6, "Stack { stack_byte_offset: 8, alignment: 8 }"),
+    ] {
+        let origin = format!(
+            "Placement(ValuePlacement {{ locations: [Indirect {{ pointer: {storage} }}] }})"
+        );
+        pointer.check_origin(scalars, Some(1), &origin);
+        for (count, ordinal) in [(scalars - 1, Some(1)), (scalars, Some(0)), (scalars, None)] {
+            assert!(
+                std::panic::catch_unwind(|| pointer.check_origin(count, ordinal, &origin)).is_err()
+            );
+        }
+        assert!(
+            std::panic::catch_unwind(|| pointer.check_origin(
+                scalars,
+                Some(1),
+                &origin.replace(storage, "Register(X86Rdi)")
+            ))
+            .is_err()
+        );
     }
 }
