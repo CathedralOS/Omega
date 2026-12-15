@@ -601,3 +601,138 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
     );
     require_ok(!bad_call.admitted && bad_call.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
 }
+
+machine seed_spill_and_mem_program(
+    arch: u8,
+    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    out_prog.admitted = true;
+    out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+    out_prog.refusal_site = 0u64;
+    out_prog.target_arch = arch;
+    out_prog.abi = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 1u8,
+        false -> 4u8
+    };
+    out_prog.entry_machine_id = 1u64;
+    out_prog.function_count = 1u64;
+    out_prog.block_count = 1u64;
+    out_prog.instruction_count = 5u64;
+    out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 32u64,
+        spill_slot_count: 1u64,
+        ..
+    };
+    out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 5u64
+    };
+    // 0: spill[1] = 42u64 (1-based spilled destination)
+    out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        destination_spill_slot: 1u16,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        immediate_value: 42u64,
+        ..
+    };
+    // 1: r0 = spill[1] & 255u64 (spilled lhs reload + SEL_OP_AND_MASK)
+    out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        destination_preg: 0u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_spill_slot: 1u16,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        immediate_value: 255u64,
+        ..
+    };
+    // 2: [r1 + 16] = r0 (8-byte store)
+    out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 1u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: 0u8,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        memory_offset: 16u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    // 3: r0 = [r1 + 16] (8-byte load)
+    out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        destination_preg: 0u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 1u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        memory_offset: 16u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    // 4: r2 = byte [r1 + 3] (1-byte load)
+    out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        destination_preg: 2u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 1u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        memory_offset: 3u32,
+        memory_width_bytes: 1u8,
+        ..
+    };
+    out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+}
+
+public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. Linux x86-64 ELF64 with spilled destination, spilled source reload, AND_MASK, and LOAD_MEM/STORE_MEM.
+    seed_spill_and_mem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
+    require_ok(x64_img.encoded_instruction_count == 6u64);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. macOS ARM64 signed Mach-O with spilled destination, spilled source reload, AND_MASK, and LDR/STR.
+    seed_spill_and_mem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
+    require_ok(arm_img.encoded_instruction_count == 6u64);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+
+    // 3. Negative twin: unaligned 8-byte AArch64 LOAD_MEM offset fails closed.
+    bufs.bound.instructions[3].memory_offset = 3u32;
+    let bad_align: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_align.admitted && bad_align.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+}
