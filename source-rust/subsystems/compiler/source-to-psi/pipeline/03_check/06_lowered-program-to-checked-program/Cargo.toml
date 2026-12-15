@@ -10,6 +10,8 @@ autobenches = false
 [features]
 publication-profile = ["terminal-semantics/publication-profile"]
 test-support = []
+# Dedicated Linux measurement with process-wide counters, see fuel_recursion.rs.
+proof-page-faults = []
 
 [dependencies]
 bignum = { path = "../../../../../../foundation/bignum" }

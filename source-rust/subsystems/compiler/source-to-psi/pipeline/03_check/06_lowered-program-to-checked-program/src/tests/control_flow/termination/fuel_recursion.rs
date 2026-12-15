@@ -903,3 +903,85 @@ fn a_mathematical_machine_with_another_scalar_result_is_refused() {
         "{verdicts:?}"
     );
 }
+
+/// Run with a single persistent worker and a retaining glibc heap:
+/// `MALLOC_ARENA_MAX=1 MALLOC_MMAP_MAX_=0 MALLOC_TRIM_THRESHOLD_=-1 mbx test --release -p lowered-program-to-checked-program --features proof-page-faults --lib -- repeated_proof_page_faults --nocapture --test-threads=1`.
+/// These settings apply only to this measurement. Budget 6 GiB on Linux.
+/// Exercise the original positive and negative judgments, including their
+/// assertions. Read process-wide counters so worker faults are counted too.
+#[cfg(all(target_os = "linux", target_env = "gnu", feature = "proof-page-faults"))]
+#[test]
+fn repeated_proof_page_faults() {
+    fn faults() -> (u64, u64) {
+        let status = std::fs::read_to_string("/proc/self/stat").unwrap();
+        let mut fields = status.rsplit_once(')').unwrap().1.split_whitespace();
+        let minor = fields.nth(7).unwrap().parse().unwrap();
+        let major = fields.nth(1).unwrap().parse().unwrap();
+        (minor, major)
+    }
+    type ProofCase = (&'static str, fn());
+    let cases: [ProofCase; 5] = [
+        (
+            "convergence",
+            the_public_real_quotient_identifies_converging_sequences,
+        ),
+        (
+            "publication",
+            the_published_real_and_its_total_carrier_keep_their_universe,
+        ),
+        (
+            "missing_convergence",
+            the_public_real_quotient_requires_convergence_of_the_projected_sequences,
+        ),
+        (
+            "regularity",
+            forming_a_regular_representative_requires_both_of_its_stored_conditions,
+        ),
+        ("cauchy", every_law_of_cauchy_is_judged),
+    ];
+    // Keep the same compiler worker, including its thread-local scratch, across
+    // invocations just as an embedding host with one execution budget does.
+    let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();
+    budget.run(|| {
+        let mut timings = [std::time::Duration::ZERO; 5];
+        let mut deltas = [(0, 0); 5];
+        let startup = faults();
+        eprintln!("startup {startup:?}");
+        // Two full warmups cover initial growth and reuse at different heap offsets.
+        // Count the entire next three passes, including the intervals between cases.
+        const WARMUPS: usize = 2;
+        const MEASURED: usize = 3;
+        let mut baseline = startup;
+        for pass in 0..WARMUPS + MEASURED {
+            let start = faults();
+            if pass == WARMUPS {
+                baseline = start;
+            }
+            for (index, (_, run)) in cases.iter().enumerate() {
+                let before = faults();
+                let began = std::time::Instant::now();
+                run();
+                timings[index] = began.elapsed();
+                let after = faults();
+                deltas[index] = (after.0 - before.0, after.1 - before.1);
+            }
+            let end = faults();
+            eprintln!(
+                "pass={pass} total minor={} major={}",
+                end.0 - start.0,
+                end.1 - start.1
+            );
+            for (index, (name, _)) in cases.iter().enumerate() {
+                eprintln!(
+                    "pass={pass} {name} minor={} major={} elapsed={:?}",
+                    deltas[index].0, deltas[index].1, timings[index]
+                );
+            }
+            if pass + 1 == WARMUPS + MEASURED {
+                let total = (end.0 - baseline.0, end.1 - baseline.1);
+                eprintln!("steady-state minor={} major={}", total.0, total.1);
+                assert_eq!(total, (0, 0), "page faults after warmup");
+            }
+        }
+    });
+}

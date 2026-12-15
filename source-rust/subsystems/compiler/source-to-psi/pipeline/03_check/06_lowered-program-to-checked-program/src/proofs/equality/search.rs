@@ -545,8 +545,17 @@ pub(super) fn settled(
             at.term,
             steps,
         )?;
+        // A single rearrangement can produce thousands of proof steps.
+        // Stop the attempt once it exceeds its allowance, including when
+        // the last step would otherwise finish the normal form.
+        if arena.len() > ceiling {
+            return Err(SearchError::NoProof);
+        }
         for step in &arrange {
             at.step(arena, &step.slots, step.rule)?;
+            if arena.len() > ceiling {
+                return Err(SearchError::NoProof);
+            }
         }
         let Some((slots, rule)) = first_rewrite(arena, rules, at.term) else {
             return Ok(at);
