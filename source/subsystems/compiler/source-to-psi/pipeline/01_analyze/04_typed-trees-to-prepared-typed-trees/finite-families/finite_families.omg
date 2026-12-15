@@ -2,7 +2,7 @@
 // - `ContractTable` dense indexed lookup by `RuntimeCallableContractHandle`
 // - `callable_contract_of` cycle-safe peeling through `Constrained` wrappers
 // - `classify_call_arguments` static-row vs runtime-dispatch classification
-// - `lookup_identity_slot` sorted identity deduplication for descriptor records
+// - Canonical identity bytes and hash for descriptor record lookup
 
 public const TY_NODE_OTHER: u8 = 0u8;
 public const TY_NODE_CONSTRAINED: u8 = 1u8;
@@ -74,15 +74,11 @@ public data RuntimeArgPlan [copy] {
     value_or_id: u64;
 }
 
-public data IdentityEntry [copy] {
-    identity_hash: u64;
-    record_symbol: u32;
-}
-
-public data IdentityLookupResult [copy] {
-    found: bool;
-    slot: u64;
-    record_symbol: u32;
+// One-based start in the shared canonical byte pool. The default span
+// represents an unavailable identity, which always gets a fresh record.
+public data IdentityKey [copy] {
+    start: u32;
+    count: u32;
 }
 
 // 1:1 port of `ContractTable::get`.
@@ -350,44 +346,64 @@ public machine classify_call_arguments(
     }
 }
 
-// 1:1 port of Phase 1 `by_identity.binary_search_by(...)`.
-machine bsearch_identity(
-    entries: @[IdentityEntry],
-    lo: u64,
-    hi: u64,
-    target_hash: u64,
-    rem: u64
-) -> IdentityLookupResult
-    requires lo <= hi, hi <= entries.length
-    terminates by rem
+machine hash_identity_bytes(
+    bytes: @[u8],
+    position: u64,
+    hash: u64
+) -> u64
+    requires position <= bytes.length
+    terminates by bytes.length - position
 {
-    transition rem == 0u64 || lo == hi {
-        true -> IdentityLookupResult { found: false, slot: lo, record_symbol: 0u32 },
-        _ -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition mid >= lo && mid < hi {
-                true -> {
-                    let cur: IdentityEntry = entries[mid];
-                    transition {
-                        cur.identity_hash == target_hash -> IdentityLookupResult { found: true, slot: mid, record_symbol: cur.record_symbol },
-                        cur.identity_hash < target_hash -> bsearch_identity(entries, mid + 1u64, hi, target_hash, rem - 1u64),
-                        _ -> bsearch_identity(entries, lo, mid, target_hash, rem - 1u64)
-                    }
-                },
-                _ -> IdentityLookupResult { found: false, slot: lo, record_symbol: 0u32 }
-            }
+    transition position < bytes.length {
+        false -> hash ^ (hash >> 33u64) ^ (hash >> 16u64),
+        true -> {
+            let value: u64 = bytes[position] as u64;
+            let mixed: u64 = (hash <<% 7u64) ^ (hash >> 11u64) ^ (value << 13u64) ^ value;
+            hash_identity_bytes(bytes, position + 1u64, mixed ^ (mixed >> 31u64))
         }
     }
 }
 
-public machine lookup_identity_slot(
-    entries: @[IdentityEntry],
-    count: u64,
-    target_hash: u64
-) -> IdentityLookupResult {
-    let lim: u64 = match count <= entries.length {
-        true -> count,
-        _ -> entries.length
-    };
-    bsearch_identity(entries, 0u64, lim, target_hash, 64u64)
+public machine identity_key_hash(
+    bytes: @[u8]
+) -> u64 {
+    hash_identity_bytes(bytes, 0u64, bytes.length ^ 11400714819323198485u64)
+}
+
+machine equal_identity_bytes(
+    first: @[u8],
+    second: @[u8],
+    position: u64
+) -> bool
+    requires first.length == second.length, position <= first.length
+    terminates by first.length - position
+{
+    transition position < first.length {
+        false -> true,
+        true ->
+            match first[position] == second[position] {
+                false -> false,
+                true -> equal_identity_bytes(first, second, position + 1u64)
+            }
+    }
+}
+
+public machine identity_matches(
+    pool: @[u8],
+    candidate: IdentityKey,
+    key: @[u8]
+) -> bool {
+    let start: u64 = candidate.start as u64;
+    let count: u64 = candidate.count as u64;
+    transition start > 0u64 && count == key.length {
+        false -> false,
+        true -> {
+            let offset: u64 = start - 1u64;
+            let end: u64 = offset + count;
+            match end <= pool.length {
+                false -> false,
+                true -> equal_identity_bytes(@pool[offset..end], key, 0u64)
+            }
+        }
+    }
 }

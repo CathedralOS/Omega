@@ -485,16 +485,6 @@ public machine can_rewrite_machine_value_entry(
     is_machine_value && has_callable_contract && is_lowered_family
 }
 
-public machine identity_u64_slot_hash(
-    identity_key: u64
-) -> u64 {
-    let low: u64 = identity_key & 4294967295u64;
-    let high: u64 = identity_key >> 32u64;
-    let mixed: u64 = identity_key ^ (low << 17u64) ^ (low >> 7u64) ^ (high << 23u64) ^ (high >> 5u64);
-    let folded: u64 = mixed ^ (mixed >> 33u64);
-    folded ^ (folded >> 16u64)
-}
-
 machine clear_identity_slots(
     slots: @mutable [u32],
     position: u64
@@ -514,9 +504,10 @@ machine clear_identity_slots(
 // A slot refers to the first occurrence in the input. The corresponding
 // output already holds its record index, including when that index is zero.
 machine probe_identity_slot(
-    identities: @[u64],
+    pool: @[u8],
+    identities: @[|ff|::IdentityKey],
     slots: @[u32],
-    key: u64,
+    key: @[u8],
     slot: u64,
     remaining: u64
 ) -> u64
@@ -533,14 +524,14 @@ machine probe_identity_slot(
         remaining == 0u64 -> slots.length,
         handle == 0u64 -> slot,
         first_position < identities.length -> {
-            transition identities[first_position] == key {
+            transition |ff|::identity_matches(pool, identities[first_position], key) {
                 true -> slot,
                 false -> {
                     let next_slot: u64 = match slot + 1u64 < slots.length {
                         true -> slot + 1u64,
                         false -> 0u64
                     };
-                    probe_identity_slot(identities, slots, key, next_slot, remaining - 1u64)
+                    probe_identity_slot(pool, identities, slots, key, next_slot, remaining - 1u64)
                 }
             }
         },
@@ -548,8 +539,69 @@ machine probe_identity_slot(
     }
 }
 
+machine lookup_identity_slot(
+    pool: @[u8],
+    identities: @[|ff|::IdentityKey],
+    slots: @[u32],
+    identity: |ff|::IdentityKey
+) -> u64
+    ensures result <= slots.length
+{
+    let start: u64 = identity.start as u64;
+    transition start > 0u64 && slots.length > 0u64 {
+        false -> slots.length,
+        true -> {
+            let offset: u64 = start - 1u64;
+            let end: u64 = offset + (identity.count as u64);
+            match end <= pool.length {
+                false -> slots.length,
+                true -> {
+                    let key: @[u8] = @pool[offset..end];
+                    let slot: u64 = |ff|::identity_key_hash(key) % slots.length;
+                    probe_identity_slot(pool, identities, slots, key, slot, slots.length)
+                }
+            }
+        }
+    }
+}
+
+// Return the first occurrence's one-based handle. An unavailable key
+// reserves its own record without occupying a slot. Zero signals failure.
+machine identity_entry_handle(
+    pool: @[u8],
+    previous: @[|ff|::IdentityKey],
+    identity: |ff|::IdentityKey,
+    slots: @mutable [u32]
+) -> u64
+    requires previous.length < 4294967295u64
+    ensures result <= previous.length + 1u64
+{
+    let next_handle: u64 = previous.length + 1u64;
+    match {
+        identity.start == 0u32 && identity.count == 0u32 -> next_handle,
+        _ -> {
+            let slot: u64 = lookup_identity_slot(pool, previous, @slots[..], identity);
+            transition slot < slots.length {
+                false -> 0u64,
+                true -> {
+                    let handle: u64 = slots[slot] as u64;
+                    match {
+                        handle == 0u64 -> {
+                            slots[slot] = next_handle as u32;
+                            next_handle
+                        },
+                        handle <= previous.length -> handle,
+                        _ -> 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine assign_identity_records(
-    identities: @[u64],
+    pool: @[u8],
+    identities: @[|ff|::IdentityKey],
     slots: @mutable [u32],
     record_indices: @mutable [u32],
     position: u64,
@@ -557,41 +609,31 @@ machine assign_identity_records(
 ) -> IdentityPoolSummary
     requires identities.length <= 4294967295u64
     requires identities.length <= record_indices.length
-    requires slots.length > 0u64
     requires position <= identities.length
     requires unique_count <= position
     terminates by identities.length - position
 {
-    transition position == identities.length {
-        true -> IdentityPoolSummary {
+    transition position < identities.length {
+        false -> IdentityPoolSummary {
                 unique_records: unique_count,
                 reused_hits: position - unique_count,
                 overflow: false
             },
-        false -> {
-            let key: u64 = identities[position];
-            let start_slot: u64 = identity_u64_slot_hash(key) % slots.length;
-            let slot: u64 = probe_identity_slot(@identities[..position], @slots[..], key, start_slot, slots.length);
-            transition slot < slots.length {
-                false -> IdentityPoolSummary {
+        true -> {
+            let handle: u64 = identity_entry_handle(pool, @identities[..position], identities[position], slots);
+            match {
+                handle == 0u64 -> IdentityPoolSummary {
                         unique_records: unique_count,
                         reused_hits: position - unique_count,
                         overflow: true
                     },
-                true -> {
-                    let handle: u64 = slots[slot] as u64;
-                    match {
-                        handle == 0u64 -> {
-                            slots[slot] = (position + 1u64) as u32;
-                            record_indices[position] = unique_count as u32;
-                            assign_identity_records(identities, slots, record_indices, position + 1u64, unique_count + 1u64)
-                        },
-                        handle <= position -> {
-                            record_indices[position] = record_indices[handle - 1u64];
-                            assign_identity_records(identities, slots, record_indices, position + 1u64, unique_count)
-                        },
-                        _ -> IdentityPoolSummary { overflow: true, .. }
-                    }
+                handle <= position -> {
+                    record_indices[position] = record_indices[handle - 1u64];
+                    assign_identity_records(pool, identities, slots, record_indices, position + 1u64, unique_count)
+                },
+                _ -> {
+                    record_indices[position] = unique_count as u32;
+                    assign_identity_records(pool, identities, slots, record_indices, position + 1u64, unique_count + 1u64)
                 }
             }
         }
@@ -601,7 +643,8 @@ machine assign_identity_records(
 // Phase 1 IdentityRecordIndex. Reuse the input and output as the dense entry
 // storage. Only the one-based probe handles need separate scratch space.
 public machine dedup_identity_record_pool(
-    identities: @[u64],
+    pool: @[u8],
+    identities: @[|ff|::IdentityKey],
     slots: @mutable [u32],
     record_indices: @mutable [u32]
 ) -> IdentityPoolSummary
@@ -610,10 +653,9 @@ public machine dedup_identity_record_pool(
 {
     match {
         identities.length == 0u64 -> IdentityPoolSummary { .. },
-        slots.length == 0u64 -> IdentityPoolSummary { overflow: true, .. },
         _ -> {
             clear_identity_slots(slots, 0u64);
-            assign_identity_records(identities, slots, record_indices, 0u64, 0u64)
+            assign_identity_records(pool, identities, slots, record_indices, 0u64, 0u64)
         }
     }
 }
