@@ -79,7 +79,7 @@ public machine project_owned_entry(
                 false -> Result::Refused,
                 true -> {
                     let source: @[u8] = file_bytes(input, files[index]);
-                    transition source.length > 0 && project(source, symbol, generation, @workspace.page.roots, @mutable workspace.symbols, surface) {
+                    transition source.length > 0 && project_boundary(source, symbol, generation, @workspace.page.roots, @mutable workspace.symbols, surface) {
                         false -> {
                             clear(surface);
                             Result::Refused
@@ -111,7 +111,7 @@ machine file_bytes(
     }
 }
 
-machine project(
+public machine project_boundary(
     source: @[u8],
     symbol: u32,
     generation: u32,
