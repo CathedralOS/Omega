@@ -382,7 +382,7 @@ public machine test_measure_components_and_signature_across_pages()
     crashes? Trap
 {
     let bytes: @[u8] = "measure Counter::Rank(subject: Counter) -> i32 { 0 }data Counter { value: i32; } measure Counter::Order lexicographic { value, inner.remaining, Slice::Length }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(7, 52, 107)];
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 107)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
