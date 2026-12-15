@@ -42,12 +42,16 @@ public data SatisfiesClause [copy] {
     alias: |ids|::Identifier;
 }
 
+// All declarations in a file share these arenas. One clause can own
+// several facts, and each fact indexes its own source span.
+public const CONTRACT_ROW_CAPACITY: u64 = 512u64;
+
 public data ClausePage {
     realizations: [SatisfiesClause; 128];
     realization_count: u32;
-    items: [OperationalClause; 128];
-    facts: [ProofFact; 128];
-    fact_spans: [|spans|::SyntaxSourceSpan; 128];
+    items: [OperationalClause; CONTRACT_ROW_CAPACITY];
+    facts: [ProofFact; CONTRACT_ROW_CAPACITY];
+    fact_spans: [|spans|::SyntaxSourceSpan; CONTRACT_ROW_CAPACITY];
     fact_count: u32;
     used: u32;
 }
