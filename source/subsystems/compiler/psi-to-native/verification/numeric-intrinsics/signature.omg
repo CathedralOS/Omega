@@ -134,7 +134,8 @@ public machine boundary_contract_matches_selected_schema(
     }
 }
 
-// O(log N) variant when `sorted_plan_rows` and `sorted_schema_methods` are sorted by `requirement_id`.
+// O(log N) variant when `sorted_plan_rows` and `sorted_schema_methods` are sorted by `requirement_id`,
+// falling back to linear uniqueness checks if either slice is unsorted.
 public machine boundary_contract_matches_selected_schema_sorted(
     boundary_completion: u8,
     boundary_unconditional_termination: bool,
@@ -142,12 +143,18 @@ public machine boundary_contract_matches_selected_schema_sorted(
     sorted_schema_methods: @[SchemaMethodContract],
     requirement_id: u64
 ) -> bool {
-    let row_index: u64 = find_unique_row_sorted(sorted_plan_rows, requirement_id);
+    let row_index: u64 = match plan_rows_non_decreasing(sorted_plan_rows, 0u64) {
+        true -> find_unique_row_sorted(sorted_plan_rows, requirement_id),
+        false -> find_unique_row_linear(sorted_plan_rows, requirement_id, 0u64, sorted_plan_rows.length)
+    };
     transition row_index >= sorted_plan_rows.length {
         true -> false,
         _ -> {
             let declared_id: u64 = sorted_plan_rows[row_index].declared_requirement_id;
-            let method_index: u64 = find_unique_method_sorted(sorted_schema_methods, declared_id);
+            let method_index: u64 = match schema_methods_non_decreasing(sorted_schema_methods, 0u64) {
+                true -> find_unique_method_sorted(sorted_schema_methods, declared_id),
+                false -> find_unique_method_linear(sorted_schema_methods, declared_id, 0u64, sorted_schema_methods.length)
+            };
             transition method_index >= sorted_schema_methods.length {
                 true -> false,
                 _ -> {
@@ -156,6 +163,92 @@ public machine boundary_contract_matches_selected_schema_sorted(
                         && method.memberships_valid
                 }
             }
+        }
+    }
+
+    machine plan_rows_non_decreasing(
+        rows: @[PlanRowContract],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition rows.length > 1u64 && idx < rows.length - 1u64 {
+            false -> true,
+            true ->
+                match rows[idx].requirement_id <= rows[idx + 1u64].requirement_id {
+                    true -> plan_rows_non_decreasing(rows, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine schema_methods_non_decreasing(
+        methods: @[SchemaMethodContract],
+        idx: u64
+    ) -> bool
+        requires idx <= methods.length
+        terminates by methods.length - idx
+    {
+        transition methods.length > 1u64 && idx < methods.length - 1u64 {
+            false -> true,
+            true ->
+                match methods[idx].requirement_id <= methods[idx + 1u64].requirement_id {
+                    true -> schema_methods_non_decreasing(methods, idx + 1u64),
+                    _ -> false
+                }
+        }
+    }
+
+    machine find_unique_row_linear(
+        rows: @[PlanRowContract],
+        req: u64,
+        row_index: u64,
+        found_index: u64
+    ) -> u64
+        requires row_index <= rows.length && found_index <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - row_index
+    {
+        transition row_index < rows.length {
+            true -> {
+                transition rows[row_index].requirement_id == req {
+                    true -> {
+                        transition found_index < rows.length {
+                            true -> rows.length,
+                            _ -> find_unique_row_linear(rows, req, row_index + 1u64, row_index)
+                        }
+                    },
+                    _ -> find_unique_row_linear(rows, req, row_index + 1u64, found_index)
+                }
+            },
+            _ -> found_index
+        }
+    }
+
+    machine find_unique_method_linear(
+        methods: @[SchemaMethodContract],
+        req: u64,
+        method_index: u64,
+        found_index: u64
+    ) -> u64
+        requires method_index <= methods.length && found_index <= methods.length
+        ensures result <= methods.length
+        terminates by methods.length - method_index
+    {
+        transition method_index < methods.length {
+            true -> {
+                transition methods[method_index].requirement_id == req {
+                    true -> {
+                        transition found_index < methods.length {
+                            true -> methods.length,
+                            _ -> find_unique_method_linear(methods, req, method_index + 1u64, method_index)
+                        }
+                    },
+                    _ -> find_unique_method_linear(methods, req, method_index + 1u64, found_index)
+                }
+            },
+            _ -> found_index
         }
     }
 

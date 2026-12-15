@@ -218,9 +218,11 @@ public machine test_host_provision_admission_and_foreign_call_formals()
     require_true(out_sc[0u64].position == 1u64 && out_sc[0u64].scalar_type_tag == 3u8);
     require_true(out_sc[1u64].position == 3u64 && out_sc[1u64].scalar_type_tag == 7u8);
 
-    // Mismatched scalar formal count is refused.
+    // Mismatched scalar formal count or unknown parameter-order tag is refused.
     let bad_stypes: [u8; 1] = [3u8];
     require_true(|rp|::admit_runtime_foreign_call(@order[..], @bad_stypes[..], @mutable out_sc[..]).status == |rp|::PROV_ERR_INVALID_PARAM_ORDER);
+    let bad_order: [u8; 2] = [|rp|::PARAM_KIND_SCALAR, 99u8];
+    require_true(|rp|::admit_runtime_foreign_call(@bad_order[..], @bad_stypes[..], @mutable out_sc[..]).status == |rp|::PROV_ERR_INVALID_PARAM_ORDER);
 
     // 3. Windows process-exit CompilerImport rewrites to builtin exit process; bad target refused.
     let boundaries: [u64; 2] = [100u64, 200u64];
@@ -397,7 +399,7 @@ public machine test_sorted_component_index_and_external_binding_index()
         @mutable scratch[..]
     ) == |pub_mod|::ROSTER_OK);
 
-    // Generation-stamped duplicate call detection with sorted lookup.
+    // Generation-stamped duplicate call detection with sorted lookup; error leaves scratch and seen_marks untouched.
     let dup_calls: [|pub_mod|::ComponentCallProvision; 2] = [root_calls[0u64], root_calls[0u64]];
     mutable seen_marks: [u32; 8];
     let sel_ok: |pub_mod|::SelectIndicesResult = |pub_mod|::select_component_indices_indexed(
@@ -410,6 +412,7 @@ public machine test_sorted_component_index_and_external_binding_index()
         @mutable scratch[..]
     );
     require_true(sel_ok.status == |pub_mod|::ROSTER_OK && sel_ok.count == 1u64 && scratch[0u64] == 0u64);
+    scratch[0u64] = 77u64;
     let sel_dup: |pub_mod|::SelectIndicesResult = |pub_mod|::select_component_indices_indexed(
         psi_root,
         @dup_calls[..],
@@ -419,14 +422,29 @@ public machine test_sorted_component_index_and_external_binding_index()
         2u32,
         @mutable scratch[..]
     );
-    require_true(sel_dup.status == |pub_mod|::ROSTER_ERR_DUPLICATE_CALL);
+    require_true(sel_dup.status == |pub_mod|::ROSTER_ERR_DUPLICATE_CALL && scratch[0u64] == 77u64 && seen_marks[0u64] != 2u32);
 
-    // 2. Sorted boundary & host requirement lookups match linear behavior.
+    // Unsorted components with stale components_are_sorted=true still detect non-adjacent duplicates.
+    let unsorted_ambig: [|pub_mod|::RuntimeComponentView; 3] = [sorted_comps[0u64], sorted_comps[2u64], sorted_comps[0u64]];
+    let sel_ambig: |pub_mod|::SelectIndicesResult = |pub_mod|::select_component_indices_indexed(
+        psi_root,
+        @root_calls[..],
+        @unsorted_ambig[..],
+        true,
+        @mutable seen_marks[..],
+        3u32,
+        @mutable scratch[..]
+    );
+    require_true(sel_ambig.status == |pub_mod|::ROSTER_ERR_AMBIGUOUS);
+
+    // 2. Sorted boundary & host requirement lookups match linear behavior, including unsorted non-adjacent duplicates.
     let sorted_boundaries: [u64; 4] = [10u64, 50u64, 100u64, 200u64];
     let dup_boundaries: [u64; 3] = [10u64, 100u64, 100u64];
+    let unsorted_dup_boundaries: [u64; 3] = [100u64, 10u64, 100u64];
     require_true(|rp|::lookup_unique_boundary_sorted(@sorted_boundaries[..], 100u64) == |rp|::PROV_OK);
     require_true(|rp|::lookup_unique_boundary_sorted(@sorted_boundaries[..], 75u64) == |rp|::PROV_ERR_MISSING_BOUNDARY);
     require_true(|rp|::lookup_unique_boundary_sorted(@dup_boundaries[..], 100u64) == |rp|::PROV_ERR_DUPLICATE_BOUNDARY);
+    require_true(|rp|::lookup_unique_boundary_sorted(@unsorted_dup_boundaries[..], 100u64) == |rp|::PROV_ERR_DUPLICATE_BOUNDARY);
 
     let contract: [u8; 32] = "cccccccccccccccccccccccccccccccc";
     let sorted_reqs: [|rp|::HostRequirementRow; 3] = [
