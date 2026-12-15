@@ -26,6 +26,7 @@ const CORE_ROOT: u64 = 66;
 const UNRESOLVED: u64 = 65;
 public const CONSOLE_PROVIDER: u64 = 66;
 public const EXIT_PROVIDER: u64 = 67;
+const BYTE_PROVIDER: u64 = 68;
 const ALIAS_CAP: u64 = 512;
 public const MAX_VARS: u64 = 48;
 public const MAX_OPS: u64 = 64;
@@ -352,6 +353,10 @@ public data CompilerState {
     standalone: bool;
     console_provider: [u8; 64];
     core_exit: bool;
+    byte_core: bool;
+    has_nul: bool;
+    v_view: [bool; 48];
+    m_view: [u8; 1024];
     alias_count: u64;
     alias_scope: [u64; 512];
     alias_start: [u64; 512];
@@ -2117,10 +2122,237 @@ public machine remember_integer_initializer(
     };
 }
 
+// Save the one-based shared slice slot while signatures are visible,
+// including for forward calls. Only a complete sealed predicate is a fact.
+public machine byte_requirement(
+    st: @mutable CompilerState,
+    index: u64,
+    start: u64
+) {
+    match index < MAX_MACHINES && st.err == 0 {
+        true -> {
+            let stop: u64 = st.tok_start;
+            view_clauses(st, index, start, 0, PKT_CAP);
+            st.pos = stop;
+            next_tok(st);
+        },
+        _ -> {}
+    };
+}
+
+// A leading requires followed only by opening parentheses introduces a
+// direct requirement. Keep scanning other clauses, but never derive a
+// positive fact from an observation in an unsupported expression.
+machine view_clauses(
+    st: @mutable CompilerState,
+    index: u64,
+    start: u64,
+    depth: u64,
+    fuel: u64
+)
+    requires index < MAX_MACHINES
+    terminates by fuel
+{
+    next_tok(st);
+    transition {
+        st.tok_kind == TK_LBRACE || st.tok_kind == TK_EOF || st.err != 0 -> {},
+        depth > 1 && depth <= PKT_CAP && st.tok_kind == TK_LPAREN && fuel > 0 -> view_clauses(st, index, start, depth + 1, fuel - 1),
+        fuel > 0 -> {
+            let first: bool = span_is(st, st.tok_start, st.tok_len, "requires");
+            match depth > 0 && st.tok_kind == TK_PIPE {
+                true -> view_predicate(st, index, start, depth),
+                _ -> {}
+            };
+            // Only a qualified observation can name the sealed operation.
+            match depth > 0 && st.tok_kind == TK_IDENT && span_is(st, st.tok_start, st.tok_len, "no_nul") {
+                true -> {
+                    let saved: u64 = st.tok_start;
+                    next_tok(st);
+                    match st.tok_kind == TK_LPAREN {
+                        true -> set_err(st, ERR_UNSUPPORTED),
+                        _ -> {}
+                    };
+                    st.pos = saved;
+                    next_tok(st);
+                },
+                _ -> {}
+            };
+            transition {
+                st.tok_kind == TK_LBRACE || st.err != 0 -> {},
+                first -> view_clauses(st, index, start, 2, fuel - 1),
+                depth > 0 -> view_clauses(st, index, start, 1, fuel - 1),
+                _ -> view_clauses(st, index, start, 0, fuel - 1)
+            }
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+machine view_operand(
+    st: @mutable CompilerState,
+    depth: u64
+) -> u64
+    requires depth <= PKT_CAP
+    terminates by PKT_CAP - depth
+{
+    next_tok(st);
+    transition st.tok_kind == TK_LPAREN && depth < PKT_CAP {
+        true -> view_operand(st, depth + 1),
+        _ -> depth
+    }
+}
+
+machine close_view(
+    st: @mutable CompilerState,
+    depth: u64
+)
+    terminates by depth
+{
+    transition depth > 0 && st.err == 0 {
+        true -> {
+            expect(st, TK_RPAREN);
+            close_view(st, depth - 1)
+        },
+        _ -> {}
+    }
+}
+
+machine view_predicate(
+    st: @mutable CompilerState,
+    index: u64,
+    start: u64,
+    depth: u64
+)
+    requires index < MAX_MACHINES
+{
+    next_tok(st);
+    let provider: u64 = qualified_unit(st);
+    next_tok(st);
+    expect(st, TK_PIPE);
+    expect(st, TK_DCOLON);
+    let observed: bool = span_is(st, st.tok_start, st.tok_len, "no_nul");
+    transition {
+        observed && provider == BYTE_PROVIDER && depth > 1 && depth <= PKT_CAP && st.m_view[index] == 0 -> {
+            next_tok(st);
+            match st.tok_kind != TK_LPAREN {
+                true -> set_err(st, ERR_PARSING),
+                _ -> {}
+            };
+            let closes: u64 = view_operand(st, depth - 1);
+            let s: u64 = st.tok_start;
+            let l: u64 = st.tok_len;
+            expect(st, TK_IDENT);
+            close_view(st, closes);
+            match st.tok_kind == TK_LBRACE || st.tok_kind == TK_IDENT {
+                true -> {
+                    let tail: u64 = st.tok_start;
+                    st.pos = start;
+                    next_tok(st);
+                    let slot: u8 = view_formal(st, s, l, 0, true, PKT_CAP);
+                    st.m_view[index] = slot;
+                    st.pos = tail;
+                    next_tok(st);
+                },
+                _ -> set_err(st, ERR_UNSUPPORTED)
+            };
+        },
+        observed || provider == BYTE_PROVIDER -> set_err(st, ERR_UNSUPPORTED),
+        _ -> {}
+    }
+}
+
+machine view_formal(
+    st: @mutable CompilerState,
+    s: u64,
+    l: u64,
+    slot: u64,
+    first: bool,
+    fuel: u64
+) -> u8
+    terminates by fuel
+{
+    transition {
+        st.err != 0 || st.tok_kind == TK_RPAREN -> {
+            set_err(st, ERR_CHECKING);
+            0
+        },
+        first && slot < MAX_VARS && span_eq(st, s, l, st.tok_start, st.tok_len) -> {
+            next_tok(st);
+            expect(st, TK_COLON);
+            expect(st, TK_AT);
+            expect(st, TK_LBRACK);
+            match !tok_is2(st, 117, 56) {
+                true -> set_err(st, ERR_CHECKING),
+                _ -> {}
+            };
+            next_tok(st);
+            expect(st, TK_RBRACK);
+            (slot + 1) as u8
+        },
+        slot < MAX_VARS && fuel > 0 -> {
+            let comma: bool = st.tok_kind == TK_COMMA;
+            next_tok(st);
+            transition comma {
+                true -> view_formal(st, s, l, slot + 1, true, fuel - 1),
+                _ -> view_formal(st, s, l, slot, false, fuel - 1)
+            }
+        },
+        _ -> {
+            set_err(st, ERR_CAPACITY);
+            0
+        }
+    }
+}
+
+// Re-read precisely one complete expression. A copy of a known view
+// preserves its bytes. Mutability and computed views lose the fact.
+machine clean_view(
+    st: @mutable CompilerState,
+    start: u64
+) -> bool {
+    let stop: u64 = st.tok_start;
+    st.pos = start;
+    rank_token(st, stop, MAX_OPS);
+    let slot: u64 = find_var(st, st.tok_start, st.tok_len);
+    let ok: bool = (st.tok_kind == TK_STR && !st.has_nul) || (st.tok_kind == TK_IDENT && slot < MAX_VARS && st.v_view[slot]);
+    rank_token(st, stop, MAX_OPS);
+    let whole: bool = st.tok_start == stop;
+    st.pos = stop;
+    next_tok(st);
+    ok && whole
+}
+
+public machine save_view(
+    st: @mutable CompilerState,
+    start: u64
+) {
+    let n: u64 = st.v_count;
+    match n > 0 && n <= MAX_VARS && st.v_kind[n - 1] == 3 && st.v_mutable[n - 1] == 0 && st.v_access[n - 1] == SHARED {
+        true -> {
+            let ok: bool = clean_view(st, start);
+            st.v_view[n - 1] = ok;
+        },
+        _ -> {}
+    };
+}
+
+public machine check_view(
+    st: @mutable CompilerState,
+    index: u64,
+    arg: u64,
+    start: u64
+) {
+    match index < MAX_MACHINES && arg < MAX_VARS && st.m_view[index] as u64 == arg + 1 && !clean_view(st, start) {
+        true -> set_err(st, ERR_CHECKING),
+        _ -> {}
+    };
+}
+
 machine lex_str(
     st: @mutable CompilerState,
     start: u64
 ) {
+    st.has_nul = false;
     st.tok_kind = TK_STR;
     let end: u64 = st.src_end;
     transition start < end {
@@ -2174,6 +2406,7 @@ machine quoted_bytes(
         },
         b == 92 && p < end -> {
             let value: u8 = escape_byte(st, p + 1, end);
+            st.has_nul = st.has_nul || value == 0;
             let after: u64 = st.pos;
             match emit && st.err == 0 {
                 true -> emit_u8(st, value),
@@ -2189,6 +2422,7 @@ machine quoted_bytes(
                 true -> pending - 1,
                 _ -> continuations(st, b, p + 1, end)
             };
+            st.has_nul = st.has_nul || b == 0;
             match emit {
                 true -> emit_u8(st, b),
                 _ -> {}
@@ -2836,13 +3070,26 @@ public machine add_provider(
     owner: u64,
     role: u64,
     start: u64,
-    end: u64
+    end: u64,
+    s: u64,
+    e: u64
 ) {
     match start < end {
         true -> {
             match role == 2 && owner < NO_PACKAGE && span_is(st, start, end - start, "console.omg") {
                 true -> {
                     st.console_provider[owner] = 1;
+                },
+                _ -> {}
+            };
+            match role == 1 && s < e && span_is(st, start, end - start, "collections/byte_observation.omg") {
+                true -> {
+                    st.byte_core = span_is(
+                        st,
+                        s,
+                        e - s,
+                        "// Compiler primitives for reading raw bytes and scalar values from slices.\n// Recognized by their exact path in this core module; returned values copy\n// the observed bytes and grant no ownership of the source slice.\npublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine no_nul<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine ascii_only<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine non_empty<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\n// Checked unaligned little-endian 32-bit and 64-bit word loads and stores over\n// byte slices. Lowered to single native word memory instructions (`ldr`/`str`\n// on AArch64, `mov` on x86-64) with identical little-endian Psi semantics.\npublic machine load_u32_le<'input>(bytes: @'input [u8], offset: u64) -> u32\nrequires embed(offset) + 4 <= embed(bytes.length)\nreaches none\n;\n\npublic machine load_u64_le<'input>(bytes: @'input [u8], offset: u64) -> u64\nrequires embed(offset) + 8 <= embed(bytes.length)\nreaches none\n;\n\npublic machine store_u32_le<'input>(bytes: @'input mutable [u8], offset: u64, value: u32)\nrequires embed(offset) + 4 <= embed(bytes.length)\nreaches none\n;\n\npublic machine store_u64_le<'input>(bytes: @'input mutable [u8], offset: u64, value: u64)\nrequires embed(offset) + 8 <= embed(bytes.length)\nreaches none\n;\n"
+                    );
                 },
                 _ -> {}
             };
@@ -3304,7 +3551,7 @@ machine import_owner(
     transition {
         owner < NO_PACKAGE -> owner,
         st.standalone && span_is(st, st.tok_start, st.tok_len, "system") -> SYSTEM_ROOT,
-        (st.standalone || st.core_exit) && span_is(st, st.tok_start, st.tok_len, "omega") -> CORE_ROOT,
+        (st.standalone || st.core_exit || st.byte_core) && span_is(st, st.tok_start, st.tok_len, "omega") -> CORE_ROOT,
         _ -> NO_PACKAGE
     }
 }
@@ -3316,7 +3563,8 @@ machine import_binding(
     len: u64
 ) -> u64 {
     transition {
-        owner == CORE_ROOT && span_is(st, start, len, "language/core/process/process_exit.omg") -> EXIT_PROVIDER,
+        owner == CORE_ROOT && st.byte_core && span_is(st, start, len, "language/core/collections/byte_observation.omg") -> BYTE_PROVIDER,
+        owner == CORE_ROOT && (st.standalone || st.core_exit) && span_is(st, start, len, "language/core/process/process_exit.omg") -> EXIT_PROVIDER,
         owner == SYSTEM_ROOT && span_is(st, start, len, "console.omg") -> CONSOLE_PROVIDER,
         owner < NO_PACKAGE -> {
             let unit: u64 = imported_unit(st, owner, start, len, 0);
@@ -4813,6 +5061,8 @@ machine register_binding(
     st.v_visible[idx] = visible;
     st.v_mutable[idx] = writable;
     st.v_access[idx] = access;
+    let caller: u64 = st.cur_fn;
+    st.v_view[idx] = visible == 1 && kind == 3 && access == SHARED && caller < MAX_MACHINES && st.m_view[caller] as u64 == idx + 1;
     st.v_origin[idx] = idx;
     let entry: u64 = match visible == 1 && access == OWNED && (kind == SCALAR_U8 || kind == SCALAR_U32 || kind == SCALAR_U64) {
         true -> idx,

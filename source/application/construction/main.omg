@@ -106,7 +106,16 @@ machine collect_authored_units(
                     let ue: u64 = |build_sources|::unit_source_end(packet, unit);
                     |acor|::add_src_unit(st, us, ue, owner, start, end, unit == packet.entry_unit);
                 },
-                _ -> |acor|::add_provider(st, owner, role as u64, start, end)
+                _ ->
+                    |acor|::add_provider(
+                        st,
+                        owner,
+                        role as u64,
+                        start,
+                        end,
+                        |build_sources|::unit_source_start(packet, unit),
+                        |build_sources|::unit_source_end(packet, unit)
+                    )
             };
             collect_authored_units(packet, st, unit + 1)
         },

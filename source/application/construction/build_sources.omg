@@ -202,7 +202,7 @@ public machine product_tables_valid(
                 let start: u32 = package_word(input, pkg, 0);
                 let end: u32 = package_word(input, pkg, 1);
                 let role: u32 = package_word(input, pkg, 2);
-                transition start < end && end <= input.buffer_length && end - start <= 256 && role <= 2 {
+                transition start < end && end <= input.buffer_length && end - start <= 256 && role <= 2 && (role != 1 || unique_core(input, pkg)) {
                     true -> packages(input, pkg + 1),
                     _ -> false
                 }

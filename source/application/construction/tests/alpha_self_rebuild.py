@@ -597,7 +597,86 @@ machine main() -> u8 {{
         check("1 * byte_value()", 42, forward=forward)
 
 
+def verify_byte_requirements(binary: Path, gen2: Path, *, streaming: bool) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
+    # Check sealed immutable byte-view requirements. Runtime observation
+    # guards need separate lowering and are outside this subset.
+    views = {
+        "relay", "empty", "escape", "backslash", "local-literal",
+        "unguarded", "authored-guard", "hex-nul", "escaped-nul",
+        "wrong-requirement", "unsupported-requirement",
+    }
+    for label, packet, outcome, expected in fixture_rows(directory / "byte_view_contracts"):
+        if label in views:
+            refusal = 246 if label == "unsupported-requirement" else 247
+            check_resolution(binary, gen2, packet, 0 if outcome == "exit" else refusal,
+                             expected if outcome == "exit" else None, label)
+    module = "collections/byte_observation.omg"
+    catalog = (ROOT / "source/library/core" / module).read_bytes()
+    source = br'''
+use {omega}/language/core/collections/byte_observation.omg as seen;
+machine main() -> u8 { let saved: @[u8] = "x\\0"; use_bytes(0, saved) }
+machine use_bytes(first: u8, bytes: @[u8]) -> u8 requires |seen|::no_nul(bytes) { 42 }
+'''
+    for label, role, path, provider, program, status in (
+        ("forward to second parameter", 1, module, catalog, source, 0),
+        ("copied NUL", 1, module, catalog, source.replace(br"x\\0", br"x\x00"), 247),
+        ("wrong role", 2, module, catalog, source, 246),
+        ("wrong path", 1, "other/byte_observation.omg", catalog, source, 246),
+        ("changed core", 1, module, catalog + b"\n", source, 246),
+    ):
+        packet = encode_packet([("app", 0), ("omega_language_core", role)], [],
+                               [(0, "main.omg", program), (1, path, provider)], 0, "main")
+        check_resolution(binary, gen2, packet, status, None if status else 42, label)
+
+    requirement = b"requires |seen|::no_nul(bytes)"
+    for condition, clean, bad in (
+        (b"requires ((|seen|::no_nul((bytes))))", 0, 247),
+        (b"reaches none " + requirement, 0, 247),
+        (requirement + b" reaches none", 0, 247),
+        (b"requires bytes.length > 0 && |seen|::no_nul(bytes)", 246, 246),
+        (requirement + b", bytes.length > 0", 246, 246),
+    ):
+        for literal, status in ((br"x\\0", clean), (br"x\0", bad)):
+            program = source.replace(requirement, condition).replace(br"x\\0", literal)
+            packet = encode_packet([("app", 0), ("omega_language_core", 1)], [],
+                                   [(0, "main.omg", program), (1, module, catalog)], 0, "main")
+            check_resolution(binary, gen2, packet, status, None if status else 42, repr(program))
+
+    # Check parameter names only at a parameter boundary. A type name
+    # can be the name of a later parameter.
+    shadow = source.replace(b"bytes: @", b"u8: @").replace(b"no_nul(bytes)", b"no_nul(u8)")
+    for label, program, status in (
+        ("type as name", shadow, 0),
+        ("type as name with NUL", shadow.replace(br"x\\0", br"x\0"), 247),
+        ("missing separator", source.replace(b"u8, bytes:", b"u8 bytes:"), 247),
+        ("adjacent observations", source.replace(requirement, requirement + b" no_nul(bytes)"), 246),
+        ("unqualified observation", source.replace(b"|seen|::no_nul", b"no_nul"), 246),
+    ):
+        packet = encode_packet([("app", 0), ("omega_language_core", 1)], [],
+                               [(0, "main.omg", program), (1, module, catalog)], 0, "main")
+        check_resolution(binary, gen2, packet, status, None if status else 42, label)
+
+    # Streaming compaction discards the provider body. Its path alone
+    # cannot establish the primitive's identity, even for a clean literal.
+    packet = encode_packet([("app", 0), ("omega_language_core", 1)], [],
+                           [(0, "main.omg", source), (1, module, catalog),
+                            (1, "padding.omg", b" " * (1024 * 1024))], 0, "main")
+    if streaming:
+        check_resolution(binary, gen2, packet, 246, None, "discarded core source")
+    else:
+        # The two-unit entry only reads packets that fit its retained buffer.
+        result = subprocess.run([str(gen2)], input=packet, capture_output=True, timeout=60)
+        assert (result.returncode, result.stdout, result.stderr) == (252, b"", b"")
+
+    for other in ([], [(2, module, catalog)], [(2, "unused.omg", b"")]):
+        packet = encode_packet([("app", 0), ("omega_language_core", 1), ("second_core", 1)], [],
+                               [(0, "main.omg", source), (1, module, catalog), *other], 0, "main")
+        check_resolution(binary, gen2, packet, 253, None, "two core roles")
+
+
 def verify_expression_types(binary: Path, gen2: Path) -> None:
+    verify_byte_requirements(binary, gen2, streaming=False)
     verify_integer_spellings(binary, gen2)
     verify_division(binary, gen2)
     verify_arithmetic_carriers(binary, gen2)
@@ -2287,6 +2366,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_file_records(binary, g2_exe)
         verify_file_constants(binary, g2_exe)
         verify_byte_guarantees(binary, g2_exe)
+        verify_byte_requirements(binary, g2_exe, streaming=True)
         verify_machine_limits(binary, g2_exe)
         verify_call_storage(binary, g2_exe)
         verify_default_locals(binary, g2_exe)
