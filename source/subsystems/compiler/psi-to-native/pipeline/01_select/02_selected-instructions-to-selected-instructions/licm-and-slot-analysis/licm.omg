@@ -39,6 +39,98 @@ public machine dominates_flat(
     }
 }
 
+machine clear_u64_prefix(
+    buf: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= buf.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            buf[index] = 0u64;
+            clear_u64_prefix(buf, count, index + 1u64)
+        }
+    }
+}
+
+machine clear_bool_prefix(
+    buf: @mutable [bool],
+    count: u64,
+    index: u64
+)
+    requires count <= buf.length && index <= count
+    terminates by count - index
+{
+    transition index < count {
+        false -> {},
+        true -> {
+            buf[index] = false;
+            clear_bool_prefix(buf, count, index + 1u64)
+        }
+    }
+}
+
+machine csr_predecessors_valid(
+    num_blocks: u64,
+    pred_starts: @[u64],
+    pred_ends: @[u64],
+    preds: @[u64]
+) -> bool {
+    match num_blocks <= pred_starts.length && num_blocks <= pred_ends.length {
+        false -> false,
+        true -> check_blocks(num_blocks, pred_starts, pred_ends, preds, 0u64)
+    }
+
+    machine check_preds(
+        num_blocks: u64,
+        preds: @[u64],
+        cursor: u64,
+        p_end: u64
+    ) -> bool
+        requires cursor <= p_end && p_end <= preds.length
+        terminates by p_end - cursor
+    {
+        transition cursor < p_end {
+            false -> true,
+            true ->
+                match preds[cursor] < num_blocks {
+                    false -> false,
+                    true -> check_preds(num_blocks, preds, cursor + 1u64, p_end)
+                }
+        }
+    }
+
+    machine check_blocks(
+        num_blocks: u64,
+        pred_starts: @[u64],
+        pred_ends: @[u64],
+        preds: @[u64],
+        block_index: u64
+    ) -> bool
+        requires num_blocks <= pred_starts.length && num_blocks <= pred_ends.length && block_index <= num_blocks
+        terminates by num_blocks - block_index
+    {
+        transition block_index < num_blocks {
+            false -> true,
+            true -> {
+                let ps: u64 = pred_starts[block_index];
+                let pe: u64 = pred_ends[block_index];
+                match ps <= pe && pe <= preds.length {
+                    false -> false,
+                    true ->
+                        match check_preds(num_blocks, preds, ps, pe) {
+                            false -> false,
+                            true -> check_blocks(num_blocks, pred_starts, pred_ends, preds, block_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
 public machine compute_dominators_64(
     num_blocks: u64,
     entry_idx: u64,
@@ -50,12 +142,32 @@ public machine compute_dominators_64(
 ) -> u64
     requires num_blocks <= 64u64
 {
-    let all_mask: u64 = match num_blocks == 0u64 {
-        true -> 0u64,
-        false -> 18446744073709551615u64 >>(64u64 - num_blocks)
-    };
-    init(num_blocks, entry_idx, all_mask, dom_bits, 0u64);
-    fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64)
+    let dom_len: u64 = dom_bits.length;
+    clear_u64_prefix(dom_bits, dom_len, 0u64);
+    let valid: bool = num_blocks <= dom_len && num_blocks <= reachable.length && (num_blocks == 0u64 || entry_idx < num_blocks) && csr_predecessors_valid(
+        num_blocks,
+        pred_starts,
+        pred_ends,
+        preds
+    );
+    match valid {
+        false -> 0u64,
+        true -> {
+            let all_mask: u64 = match num_blocks == 0u64 {
+                true -> 0u64,
+                false -> 18446744073709551615u64 >>(64u64 - num_blocks)
+            };
+            init(num_blocks, entry_idx, all_mask, dom_bits, 0u64);
+            let iters: u64 = fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64);
+            match iters == 0u64 {
+                true -> {
+                    clear_u64_prefix(dom_bits, dom_len, 0u64);
+                    0u64
+                },
+                false -> iters
+            }
+        }
+    }
 
     machine init(
         num_blocks: u64,
@@ -205,7 +317,7 @@ public machine compute_dominators_64(
         terminates by 65u64 - iters
     {
         transition iters < 65u64 {
-            false -> iters,
+            false -> 0u64,
             true -> {
                 let changed: bool = sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64, false);
                 match changed {
@@ -226,14 +338,19 @@ public machine mark_natural_loop(
     preds: @[u64],
     in_loop: @mutable [bool]
 ) -> u64 {
-    match header < num_blocks && header < in_loop.length && header < pred_starts.length && header < pred_ends.length {
+    let loop_len: u64 = in_loop.length;
+    clear_bool_prefix(in_loop, loop_len, 0u64);
+    let valid: bool = header < num_blocks && num_blocks <= loop_len && num_blocks <= dom_bits.length && header < pred_starts.length && header < pred_ends.length
+        && csr_predecessors_valid(num_blocks, pred_starts, pred_ends, preds);
+    match valid {
         false -> 0u64,
         true -> {
             let ps: u64 = pred_starts[header];
-            match ps <= preds.length {
+            let pe: u64 = pred_ends[header];
+            match ps <= pe && ps <= preds.length && pe <= preds.length {
                 false -> 0u64,
                 true -> {
-                    let seeded: u64 = seed_backedges(header, dom_bits, preds, ps, pred_ends[header], in_loop, 0u64);
+                    let seeded: u64 = seed_backedges(header, dom_bits, preds, ps, pe, in_loop, 0u64);
                     match seeded == 0u64 {
                         true -> 0u64,
                         false -> {
