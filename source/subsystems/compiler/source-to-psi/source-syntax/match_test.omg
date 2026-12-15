@@ -383,25 +383,25 @@ public machine test_tuple_components_diagnose_arity_and_duplicates()
         "machine choose() { match (left, right) { (Success { ; selected }, _) -> 0 } }",
         "outcome proof selectors are only allowed on a single exact result-case arm"
     );
+}
 
-    machine rejected(
-        file: @mutable |syntax|::ParsedText,
-        source: @[u8],
-        message: @[u8]
-    )
-        crashes? Trap
-    {
-        match |syntax|::parse_text(source, file) {
-            |syntax|::ParseResult::Parse { error } -> {
-                mutable bytes: [u8; 128];
-                let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
-                check(|keywords|::lexeme_equals(@bytes[..size], message));
-            },
-            _ -> check(false)
-        };
-        check(file.roots.tables.expressions.pattern_count == 0 && file.roots.tables.expressions.subject_count == 0);
-        check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 0);
-    }
+machine rejected(
+    file: @mutable |syntax|::ParsedText,
+    source: @[u8],
+    message: @[u8]
+)
+    crashes? Trap
+{
+    match |syntax|::parse_text(source, file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            mutable bytes: [u8; 128];
+            let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+            check(|keywords|::lexeme_equals(@bytes[..size], message));
+        },
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.pattern_count == 0 && file.roots.tables.expressions.subject_count == 0);
+    check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 0);
 }
 
 public machine test_tuple_components_require_a_complete_pattern_span()
@@ -781,6 +781,31 @@ public machine test_match_outcome_proof_selectors()
             }
         }
     }
+}
+
+public machine test_nested_arm_checks_fields_before_proof_aliases()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: original, checked: verified } if original -> verified, _ -> original } } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 9 && file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 2);
+    rejected(
+        @mutable file,
+        "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload as source; selected: original, checked: verified } if original -> verified, _ -> original } } }",
+        "pattern binding `source` is introduced more than once in this arm"
+    );
+    rejected(
+        @mutable file,
+        "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: original, checked: payload } if original -> verified, _ -> original } } }",
+        "pattern binding `payload` is introduced more than once in this arm"
+    );
+    rejected(
+        @mutable file,
+        "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: payload, checked: source } if original -> verified, _ -> original } } }",
+        "pattern binding `source` is introduced more than once in this arm"
+    );
 }
 
 public machine test_rejected_match_operand_preserves_prior_selectors()

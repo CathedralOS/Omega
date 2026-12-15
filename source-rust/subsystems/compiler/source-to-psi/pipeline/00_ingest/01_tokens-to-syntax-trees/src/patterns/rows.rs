@@ -51,10 +51,18 @@ impl Decomposition {
                 .statements
                 .outcome_proof_selectors(self.pattern.proof_selectors);
             if fields.len() > 1 || !selectors.is_empty() {
-                let mut names = FlatBindingSubjectSet::new(fields.len());
-                for field in fields {
+                // The last field has no later reader. Nine fields only need
+                // eight inline entries, even when the last name is distinct.
+                let prefix_count = fields.len() - 1;
+                let mut names = FlatBindingSubjectSet::new(prefix_count);
+                for (index, field) in fields.iter().enumerate() {
                     let name = field.name(trees);
-                    if names.record(name, field.subject).is_valid()
+                    let previous = if index < prefix_count {
+                        names.record(name, field.subject)
+                    } else {
+                        names.lookup(name)
+                    };
+                    if previous.is_valid()
                         || selectors
                             .iter()
                             .any(|selector| selector.binding.as_str(trees) == name)
@@ -123,7 +131,7 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
 
     // Tuple patterns were handled above. The remaining rows can keep only
     // one component. Parse the entire list to preserve syntax and arity errors.
-    // A subjectless guard such as (a + b) > a is one ordinary expression.
+    // A subjectless guard such as (used + needed) > capacity is one expression.
     let component_list = if subject_count == 0 {
         pattern_input.leading_paren_group_has_top_level_comma()
     } else {
@@ -545,7 +553,14 @@ mod tests {
     #[test]
     fn inline_bindings_keep_the_first_subject_even_when_full() {
         let names = [
-            "nameX", "nameY", "name", "left", "right", "top", "bottom", "center",
+            "packet_count",
+            "packet_limit",
+            "packet",
+            "left",
+            "right",
+            "top",
+            "bottom",
+            "center",
         ];
         assert_eq!(names.len(), INLINE_BINDING_CAPACITY);
         let mut subjects = FlatBindingSubjectSet::new(names.len());
@@ -553,11 +568,38 @@ mod tests {
         for (index, name) in names.into_iter().enumerate() {
             assert!(!subjects.record(name, subject(index)).is_valid());
         }
-        assert_eq!(subjects.record("nameX", subject(2)), subject(0));
+        assert_eq!(subjects.record("packet_count", subject(2)), subject(0));
         assert_eq!(subjects.record("center", subject(0)), subject(7));
         assert!(!subjects.lookup("missing").is_valid());
-        assert_eq!(subjects.lookup("nameX"), subject(0));
+        assert_eq!(subjects.lookup("packet_count"), subject(0));
         assert_eq!(subjects.lookup("center"), subject(7));
+    }
+
+    #[test]
+    fn nested_arm_checks_the_last_field_and_each_proof_alias_in_field_order() {
+        crate::tests::parse_source(
+            "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: original, checked: verified } if original -> verified, _ -> original } } }",
+        );
+        for (source, name) in [
+            (
+                "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload as source; selected: original, checked: verified } if original -> verified, _ -> original } } }",
+                "source",
+            ),
+            (
+                "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: original, checked: payload } if original -> verified, _ -> original } } }",
+                "payload",
+            ),
+            (
+                "machine inspect() { match packet { original -> match result { Outcome::Success { source, destination, sequence, priority, length, checksum, version, timestamp, payload; selected: payload, checked: source } if original -> verified, _ -> original } } }",
+                "source",
+            ),
+        ] {
+            let error = crate::tests::parse_error(source);
+            assert_eq!(
+                error.message,
+                format!("pattern binding `{name}` is introduced more than once in this arm")
+            );
+        }
     }
 
     #[test]
