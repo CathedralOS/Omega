@@ -684,22 +684,15 @@ machine store_argument(
         Taken::Invalid -> ArgumentStep::Stop { result: Result::Invalid },
         Taken::Incomplete -> ArgumentStep::Stop { result: Result::Incomplete },
         Taken::Value { item, rest } -> {
-            // A completed single operand needs no pending slot. A path
-            // that can still take a member or an application must wait.
-            let first: bool = slot == list.first && list.owner_count == 0;
-            let comma: bool = first && |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+            // At a delimiter only selected members still need linking.
+            // Keep the final operand out of the pending sibling prefix.
+            let comma: bool = list.owner_count == 0 && |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
             let next: |input|::ParserCursor = match comma {
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
             };
             transition {
-                first && slot <= pending.items.length && |input|::cursor_code(stream, next) == GREATER -> {
-                    let start: |rel|::PageHandle = |values|::insert_static_argument(table, generation, item);
-                    transition start.arena_index == 0 {
-                        true -> ArgumentStep::Stop { result: Result::Incomplete },
-                        false -> finish_arguments(stream, next, generation, pending, list, |rel|::PageHandleSpan { start: start, count: 1u32 })
-                    }
-                },
+                list.owner_count == 0 && |input|::cursor_code(stream, next) == GREATER -> close_arguments(stream, next, generation, table, pending, list, item),
                 slot >= pending.items.length -> ArgumentStep::Stop { result: Result::Incomplete },
                 _ -> {
                     pending.items[slot] = item;
@@ -832,7 +825,18 @@ machine argument_suffix(
                 false -> cursor
             };
             transition {
-                |input|::cursor_code(stream, closing) == GREATER -> close_arguments(stream, closing, generation, table, pending, list),
+                |input|::cursor_code(stream, closing) == GREATER -> {
+                    // Linking an application leaves its root on the stack.
+                    let end: u64 = pending.count;
+                    transition end > list.first && end <= pending.items.length {
+                        false -> ArgumentStep::Stop { result: Result::Incomplete },
+                        true -> {
+                            let last: |values|::StaticMachineArgument = pending.items[end - 1];
+                            pending.count = end - 1;
+                            close_arguments(stream, closing, generation, table, pending, list, last)
+                        }
+                    }
+                },
                 code == |input|::PUNCT_COMMA -> {
                     mutable next: ArgumentList = list;
                     next.owner_count = 0;
@@ -844,27 +848,38 @@ machine argument_suffix(
     }
 }
 
+// Reserve the prefix and the final argument together. A full page must
+// never expose a partial sibling span to the enclosing application.
 machine close_arguments(
     stream: @|tokens|::CompactTokenStream,
     closing: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
-    list: ArgumentList
+    list: ArgumentList,
+    last: |values|::StaticMachineArgument
 ) -> ArgumentStep {
     let first: u64 = list.first;
     let end: u64 = pending.count;
     let base: u64 = table.static_count as u64;
-    transition first <= end && end <= pending.items.length && base <= table.static_arguments.length && end - first <= table.static_arguments.length - base
-            && end - first <= 4294967295 - base {
+    transition first <= end && end <= pending.items.length {
         false -> ArgumentStep::Stop { result: Result::Incomplete },
         true -> {
-            let limit: u64 = base + (end - first);
-            copy_arguments(@pending.items[first..end], @mutable table.static_arguments[base..limit], 0);
-            pending.count = first;
-            table.static_count = limit as u32;
-            let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
-            finish_arguments(stream, closing, generation, pending, list, arguments)
+            let last_slot: u64 = base + (end - first);
+            transition last_slot < table.static_arguments.length && last_slot < 4294967295 {
+                false -> ArgumentStep::Stop { result: Result::Incomplete },
+                true -> {
+                    match first < end {
+                        true -> copy_arguments(@pending.items[first..end], @mutable table.static_arguments[base..last_slot], 0),
+                        false -> {}
+                    };
+                    table.static_arguments[last_slot] = last;
+                    pending.count = first;
+                    table.static_count = (last_slot + 1) as u32;
+                    let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
+                    finish_arguments(stream, closing, generation, pending, list, arguments)
+                }
+            }
         }
     }
 }

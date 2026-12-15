@@ -184,6 +184,36 @@ fn nested_lifetime_only_lists_leave_the_next_operand_to_the_parent() {
 }
 
 #[test]
+fn final_static_operand_follows_its_siblings_without_absorbing_nested_arguments() {
+    for source in [
+        "::<Header,Buffer<Entry>,Footer>()",
+        "::<Header,Buffer<Entry>,Footer,>()",
+    ] {
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
+            .unwrap()
+            .expect("static call");
+        assert!(opening.at_punctuation(PunctuationKind::LeftParen));
+        let [header, buffer, footer] = call.arguments.as_ref() else {
+            panic!("expected three outer operands in {source}");
+        };
+        assert_eq!(header.path[0].as_str(&syntax), "Header");
+        assert_eq!(buffer.path[0].as_str(&syntax), "Buffer");
+        assert_eq!(footer.path[0].as_str(&syntax), "Footer");
+        let application = buffer.application.as_ref().expect("buffer application");
+        let [element] = application.arguments.as_ref() else {
+            panic!("expected only the element in {source}");
+        };
+        assert_eq!(element.path[0].as_str(&syntax), "Entry");
+    }
+}
+
+#[test]
 fn single_static_arguments_preserve_lifetimes_and_nested_owners() {
     for source in [
         "::<'scope, Entry>()",
@@ -226,33 +256,35 @@ fn single_static_arguments_preserve_lifetimes_and_nested_owners() {
 
 #[test]
 fn standalone_static_integers_need_no_expression_or_type_rows() {
-    let source_id = source_text::SourceId(7);
-    let tokens = crate::frontend_fixture::Lexer::new("::<42 /* gap */,0xffu32>()")
-        .tokenize()
-        .unwrap();
-    let mut syntax = SyntaxTrees::new(source_id);
-    let input = Input::new(source_id, &tokens, &mut syntax);
-    let initial_type_count = syntax.type_references.type_reference_count();
-    let (call, rest) = try_parse_static_machine_arguments(&mut syntax, input)
-        .unwrap()
-        .unwrap();
-    assert!(rest.at_punctuation(PunctuationKind::LeftParen));
-    assert_eq!(call.arguments.len(), 2);
-    for (argument, expected_value, has_landing) in [
-        (&call.arguments[0], 42, false),
-        (&call.arguments[1], 255, true),
-    ] {
-        let literal = argument.const_literal.as_ref().unwrap();
-        assert_eq!(literal.value_i64(), Some(expected_value));
-        assert_eq!(literal.landing().is_some(), has_landing);
-        assert!(!argument.type_reference.is_valid());
-        assert!(argument.path.is_empty());
+    for source in ["::<42 /* gap */,0xffu32>()", "::<42,0xffu32,>()"] {
+        let source_id = source_text::SourceId(7);
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let initial_type_count = syntax.type_references.type_reference_count();
+        let (call, rest) = try_parse_static_machine_arguments(&mut syntax, input)
+            .unwrap()
+            .unwrap();
+        assert!(rest.at_punctuation(PunctuationKind::LeftParen));
+        assert_eq!(call.arguments.len(), 2);
+        for (argument, expected_value, has_landing) in [
+            (&call.arguments[0], 42, false),
+            (&call.arguments[1], 255, true),
+        ] {
+            let literal = argument.const_literal.as_ref().unwrap();
+            assert_eq!(literal.value_i64(), Some(expected_value));
+            assert_eq!(literal.landing().is_some(), has_landing);
+            assert!(!argument.type_reference.is_valid());
+            assert!(argument.path.is_empty());
+        }
+        assert_eq!(syntax.expressions.iter_expressions().count(), 0);
+        assert_eq!(
+            syntax.type_references.type_reference_count(),
+            initial_type_count
+        );
     }
-    assert_eq!(syntax.expressions.iter_expressions().count(), 0);
-    assert_eq!(
-        syntax.type_references.type_reference_count(),
-        initial_type_count
-    );
 }
 
 #[test]
@@ -588,6 +620,7 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<'request Entry>()",
         "::<'request, Buffer<'storage Entry>, Footer>()",
         "::<Entry, 'late>()",
+        "::<Header,Buffer<Entry>,Footer + >()",
         "::<Outer<[u8; Count]>, value + >()",
         "::<Outer<Inner<3>>, value + >()",
         "::<Header, Buffer<Base + 1>, 4 + >()",
