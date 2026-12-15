@@ -1712,6 +1712,14 @@ public machine observe_forwarded_arguments(
 // Foreign Wrapper Return Chain Verification (`bindings.rs::Input::foreign_result`)
 // ============================================================================
 
+// Supplied from the original Psi boundary operation, independently of the
+// selected register origins. A missing selected write cannot establish void.
+public data ForeignReturnContract [copy] {
+    has_result: bool;
+    value_id: u64;
+    scalar_type_tag: u32;
+}
+
 public data ForeignResultCheck [copy] {
     status: u8;
     has_result: bool;
@@ -1734,7 +1742,6 @@ machine walk_foreign_return_chain(
     call_index: u64,
     site_index: u64,
     current_register: u32,
-    has_expected: bool,
     expected_value: u64,
     expected_type: u32,
     sites: @[BindingSite],
@@ -1765,15 +1772,7 @@ machine walk_foreign_return_chain(
                             match valid_origin {
                                 false -> foreign_result_err(BIND_STATUS_FOREIGN_WRONG_WRITER),
                                 true -> {
-                                    let next_value: u64 = match has_expected {
-                                        true -> expected_value,
-                                        false -> origin.origin_value
-                                    };
-                                    let next_type: u32 = match has_expected {
-                                        true -> expected_type,
-                                        false -> origin.scalar_type_tag
-                                    };
-                                    match origin.origin_value == next_value && origin.scalar_type_tag == next_type {
+                                    match origin.origin_value == expected_value && origin.scalar_type_tag == expected_type {
                                         false -> foreign_result_err(BIND_STATUS_FOREIGN_CHANGED_RESULT),
                                         true -> {
                                             transition site_index > call_index {
@@ -1785,9 +1784,8 @@ machine walk_foreign_return_chain(
                                                                 call_index,
                                                                 site_index - 1u64,
                                                                 writer.read0,
-                                                                true,
-                                                                next_value,
-                                                                next_type,
+                                                                expected_value,
+                                                                expected_type,
                                                                 sites,
                                                                 registers,
                                                                 reg_origins
@@ -1800,8 +1798,8 @@ machine walk_foreign_return_chain(
                                                             ForeignResultCheck {
                                                                 status: BIND_STATUS_OK,
                                                                 has_result: true,
-                                                                value_id: next_value,
-                                                                scalar_type_tag: next_type
+                                                                value_id: expected_value,
+                                                                scalar_type_tag: expected_type
                                                             }
                                                     }
                                             }
@@ -1817,55 +1815,61 @@ machine walk_foreign_return_chain(
     }
 }
 
-// Mirrors `byte_site_replay/bindings.rs::Input::foreign_result`: follows the
-// admitted single-block foreign wrapper return path from the terminator back
-// through `CopyI64` moves to the foreign call, checking single definition,
-// producer position, class 0, writer instruction ID, and consistent
-// `(origin_value, scalar_type_tag)`.
+// Follow every selected return copy back to the call. Compare each writer
+// with the original result, even when there is only one writer.
 public machine verify_foreign_result_chain(
+    expected: ForeignReturnContract,
     block_count: u64,
     call_index: u64,
     sites: @[BindingSite],
     registers: @[BindingRegister],
     reg_origins: @[RegisterOriginMeta]
 ) -> ForeignResultCheck {
-    match call_index < sites.length {
-        false -> foreign_result_err(BIND_STATUS_FOREIGN_BAD_TERMINATOR),
+    match block_count == 1u64 {
+        false -> foreign_result_err(BIND_STATUS_FOREIGN_REQUIRES_ONE_BLOCK),
         true ->
-            match sites[call_index].write_count == 0u8 {
-                true -> ForeignResultCheck {
-                        status: BIND_STATUS_OK,
-                        has_result: false,
-                        value_id: 0u64,
-                        scalar_type_tag: 0u32
-                    },
-                false ->
-                    match block_count == 1u64 {
-                        false -> foreign_result_err(BIND_STATUS_FOREIGN_REQUIRES_ONE_BLOCK),
-                        true ->
-                            match call_index + 1u64 < sites.length {
+            match call_index < sites.length {
+                false -> foreign_result_err(BIND_STATUS_FOREIGN_BAD_TERMINATOR),
+                true ->
+                    match call_index + 1u64 < sites.length {
+                        false -> foreign_result_err(BIND_STATUS_FOREIGN_BAD_TERMINATOR),
+                        true -> {
+                            let term_index: u64 = sites.length - 1u64;
+                            let terminator: BindingSite = sites[term_index];
+                            let call: BindingSite = sites[call_index];
+                            match terminator.kind == BIND_SITE_OTHER && terminator.write_count == 0u8 {
                                 false -> foreign_result_err(BIND_STATUS_FOREIGN_BAD_TERMINATOR),
-                                true -> {
-                                    let term_index: u64 = sites.length - 1u64;
-                                    let terminator: BindingSite = sites[term_index];
-                                    let valid_term: bool = terminator.kind == BIND_SITE_OTHER && terminator.write_count == 0u8 && terminator.read_count == 1u8;
-                                    match valid_term {
-                                        false -> foreign_result_err(BIND_STATUS_FOREIGN_BAD_TERMINATOR),
+                                true ->
+                                    match expected.has_result {
+                                        false ->
+                                            match expected.value_id == 0u64 && expected.scalar_type_tag == 0u32 && call.write_count == 0u8 && term_index == call_index + 1u64
+                                                    && terminator.read_count == 0u8 {
+                                                false -> foreign_result_err(BIND_STATUS_FOREIGN_CHANGED_RESULT),
+                                                true -> ForeignResultCheck {
+                                                        status: BIND_STATUS_OK,
+                                                        has_result: false,
+                                                        value_id: 0u64,
+                                                        scalar_type_tag: 0u32
+                                                    }
+                                            },
                                         true ->
-                                            walk_foreign_return_chain(
-                                                call_index,
-                                                term_index - 1u64,
-                                                terminator.read0,
-                                                false,
-                                                0u64,
-                                                0u32,
-                                                sites,
-                                                registers,
-                                                reg_origins
-                                            )
+                                            match expected.value_id != 0u64 && call.write_count == 1u8 && terminator.read_count == 1u8 {
+                                                false -> foreign_result_err(BIND_STATUS_FOREIGN_CHANGED_RESULT),
+                                                true ->
+                                                    walk_foreign_return_chain(
+                                                        call_index,
+                                                        term_index - 1u64,
+                                                        terminator.read0,
+                                                        expected.value_id,
+                                                        expected.scalar_type_tag,
+                                                        sites,
+                                                        registers,
+                                                        reg_origins
+                                                    )
+                                            }
                                     }
-                                }
                             }
+                        }
                     }
             }
     }

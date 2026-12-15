@@ -6605,62 +6605,83 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
             source_value_op: 0u64
         }
     ];
-    let ok: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]);
+    let expected_return: |ba|::ForeignReturnContract = |ba|::ForeignReturnContract { has_result: true, value_id: 8u64, scalar_type_tag: 64u32 };
+    let ok: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]);
     require_true(ok.status == |ba|::BIND_STATUS_OK && ok.has_result && ok.value_id == 8u64 && ok.scalar_type_tag == 64u32);
 
-    // Multi-block wrapper rejected.
-    require_true(|ba|::verify_foreign_result_chain(2u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_REQUIRES_ONE_BLOCK);
+    // Consistent copies still have to return the original value and type.
+    mutable coordinated: [|ba|::RegisterOriginMeta; 2] = origins_ok;
+    coordinated[0u64].origin_value = 7u64;
+    coordinated[1u64].origin_value = 7u64;
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @coordinated[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    coordinated = origins_ok;
+    coordinated[0u64].scalar_type_tag = 32u32;
+    coordinated[1u64].scalar_type_tag = 32u32;
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @coordinated[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
 
-    // Void foreign call (write_count == 0) returns OK with has_result == false.
-    mutable void_sites: [|ba|::BindingSite; 3] = sites_ok;
-    void_sites[0u64].write_count = 0u8;
-    let void_res: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(1u64, 0u64, @void_sites[..], @regs_ok[..], @origins_ok[..]);
+    // Multi-block wrapper rejected.
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 2u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_REQUIRES_ONE_BLOCK);
+
+    // A missing scalar write is not evidence of a void return.
+    let expected_void: |ba|::ForeignReturnContract = |ba|::ForeignReturnContract { has_result: false, value_id: 0u64, scalar_type_tag: 0u32 };
+    mutable missing_write: [|ba|::BindingSite; 3] = sites_ok;
+    missing_write[0u64].write_count = 0u8;
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @missing_write[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    require_true(|ba|::verify_foreign_result_chain(expected_void, 1u64, 0u64, @missing_write[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    mutable direct: [|ba|::BindingSite; 2] = [sites_ok[0u64], sites_ok[2u64]];
+    direct[1u64].read0 = 0u32;
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @direct[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_OK);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @direct[..], @regs_ok[..], @coordinated[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    require_true(|ba|::verify_foreign_result_chain(expected_void, 1u64, 0u64, @direct[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    direct[0u64].write_count = 0u8;
+    direct[1u64].read_count = 0u8;
+    let void_res: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(expected_void, 1u64, 0u64, @direct[..], @regs_ok[..], @origins_ok[..]);
     require_true(void_res.status == |ba|::BIND_STATUS_OK && !void_res.has_result);
 
     // Redirected return (terminator reads r0 instead of r1) rejected.
     mutable redir_sites: [|ba|::BindingSite; 3] = sites_ok;
     redir_sites[2u64].read0 = 0u32;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @redir_sites[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_REDIRECTED_RETURN);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @redir_sites[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_REDIRECTED_RETURN);
 
     // Non-CopyI64 intermediate op rejected.
     mutable bad_op_sites: [|ba|::BindingSite; 3] = sites_ok;
     bad_op_sites[1u64].kind = |ba|::BIND_SITE_SIGN_EXTEND_I32;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @bad_op_sites[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @bad_op_sites[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
 
     // Wrong writer instruction ID rejected.
     mutable bad_writer_origins: [|ba|::RegisterOriginMeta; 2] = origins_ok;
     bad_writer_origins[0u64].origin_instruction = 2u32;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_writer_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_WRONG_WRITER);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_writer_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_WRONG_WRITER);
 
     // Changed result value or scalar type across chain rejected.
     mutable bad_val_origins: [|ba|::RegisterOriginMeta; 2] = origins_ok;
     bad_val_origins[0u64].origin_value = 7u64;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_val_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_val_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
     mutable bad_type_origins: [|ba|::RegisterOriginMeta; 2] = origins_ok;
     bad_type_origins[0u64].scalar_type_tag = 32u32;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_type_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @bad_type_origins[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
 
     // Ambiguous multi-def register rejected.
     mutable bad_regs: [|ba|::BindingRegister; 2] = regs_ok;
     bad_regs[1u64].definition_count = 2u32;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @bad_regs[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @bad_regs[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT);
 
     // The register summary and the instruction must describe the same copy.
     mutable changed_copy: [|ba|::BindingRegister; 2] = regs_ok;
     changed_copy[1u64].copy_source = 1u32;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_copy[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @changed_copy[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
     changed_copy[1u64].copy_source = 0u32;
     changed_copy[1u64].has_copy = false;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_copy[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @changed_copy[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
 
     mutable changed_call: [|ba|::BindingRegister; 2] = regs_ok;
     changed_call[0u64].has_copy = true;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_call[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @changed_call[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_UNVERIFIED_OP);
     changed_call[0u64].has_copy = false;
     changed_call[0u64].has_literal = true;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @changed_call[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @changed_call[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_AMBIGUOUS_RESULT);
 
     mutable changed_class: [|ba|::RegisterOriginMeta; 2] = origins_ok;
     changed_class[1u64].class_id = 1u16;
-    require_true(|ba|::verify_foreign_result_chain(1u64, 0u64, @sites_ok[..], @regs_ok[..], @changed_class[..]).status == |ba|::BIND_STATUS_FOREIGN_WRONG_WRITER);
+    require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @changed_class[..]).status == |ba|::BIND_STATUS_FOREIGN_WRONG_WRITER);
 }
