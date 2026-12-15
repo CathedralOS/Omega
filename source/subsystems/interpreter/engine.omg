@@ -2210,7 +2210,7 @@ machine exec_op_payload(
                     }
             }
         },
-        // 151: ByteSequenceRead
+        // 151: ByteSequenceRead (u8 / u32 / u64 little-endian)
         151u8 -> {
             let sa: StructArgRead = eval_structural_argument(r, semantic, stypes, vm);
             let idx_id: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
@@ -2226,8 +2226,8 @@ machine exec_op_payload(
             transition len_id.status == |codec|::CODEC_OK && idx_v.found && len_v.found && has_sres && len_v.val.lo == sa.binding.len && idx_v.val.lo < len_v.val.lo {
                 false -> yield_op(RunEvent::Malformed { code: 68u8 }),
                 true -> {
-                    let b: |st|::ScalarLookupResult = |st|::read_place_byte_at(semantic, vm, sa.binding, idx_v.val.lo);
-                    match b.found && |st|::frame_set_scalar(vm, sres_id, b.val) {
+                    let loaded: |st|::ScalarLookupResult = |st|::read_place_le_scalar(semantic, vm, sa.binding, idx_v.val.lo, sres_ty);
+                    match loaded.found && |st|::frame_set_scalar(vm, sres_id, loaded.val) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 69u8 })
                     }

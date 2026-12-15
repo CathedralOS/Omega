@@ -1351,6 +1351,54 @@ public machine concat_place_bytes_to_arena(
     }
 }
 
+// Read from the most significant byte down so each step adds one low byte.
+machine read_le_bytes_loop(
+    semantic: @[u8],
+    vm: @InterpreterState,
+    binding: PlaceBinding,
+    base_index: u64,
+    result_type: |places|::ScalarTypeWire,
+    remaining: u64,
+    assembled: u64
+) -> ScalarLookupResult
+    requires base_index <= binding.len, remaining <= binding.len - base_index, remaining <= 8u64
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> ScalarLookupResult {
+                found: true,
+                val: |vals|::int_val_from_type(result_type, assembled, 0u64)
+            },
+        false -> {
+            let lane: u64 = remaining - 1u64;
+            let byte: ScalarLookupResult = read_place_byte_at(semantic, vm, binding, base_index + lane);
+            let value: |vals|::ScalarVal = byte.val;
+            transition byte.found && value.tag == |vals|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 8u16 && value.hi == 0u64
+                    && value.lo <= 255u64 {
+                false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                true -> read_le_bytes_loop(semantic, vm, binding, base_index, result_type, lane, |vals|::wshl64(assembled, 8u8) | value.lo)
+            }
+        }
+    }
+}
+
+public machine read_place_le_scalar(
+    semantic: @[u8],
+    vm: @InterpreterState,
+    binding: PlaceBinding,
+    byte_index: u64,
+    result_type: |places|::ScalarTypeWire
+) -> ScalarLookupResult {
+    let is_unsigned: bool = result_type.tag == |places|::SCALAR_INTEGER && result_type.sub_tag == |places|::INT_WIRE_UNSIGNED;
+    let is_address: bool = result_type.sub_tag == |places|::INT_WIRE_ADDRESS;
+    // Both operations accept exactly the same unsigned word widths.
+    let width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, result_type.width_bits as u64);
+    transition width == 0u64 || byte_index > binding.len || width > binding.len - byte_index {
+        true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+        false -> read_le_bytes_loop(semantic, vm, binding, byte_index, result_type, width, 0u64)
+    }
+}
+
 machine commit_le_bytes_loop(
     vm: @mutable InterpreterState,
     binding: PlaceBinding,
