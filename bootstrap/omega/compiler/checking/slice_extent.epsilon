@@ -578,16 +578,52 @@ machine OmegaScalarCompiler::term_order_offset(@mutable self, term: i32) -> i32 
     }
 }
 
+// For upper-bound sum proofs (`x + y <= limit`), a checked unsigned subtraction
+// `a - b` is always at most its minuend `a` (preserving stability when unwrapped).
+machine OmegaScalarCompiler::upper_sum_order_expr(@mutable self, state: i32, expression: i32) -> i32 {
+    transition (self.checked_slice_length_slot(expression) >= 0) || (self.sum_operand(state, expression) >= 0) {
+        true -> return expression
+        _ -> sub(self.immutable_value_source(expression))
+    }
+    machine sub(origin: i32) {
+        transition omega_unsigned_width(self.cell_types[98304 + origin]) > 0 {
+            true -> kind(origin)
+            _ -> return expression
+        }
+    }
+    machine kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> check(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return expression
+        }
+    }
+    machine word(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check(origin, row)
+            _ -> return expression
+        }
+    }
+    machine check(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition (origin == expression) || (self.stable_predicate(state, row.left) == 1) {
+            true -> return row.left
+            _ -> return expression
+        }
+    }
+}
+
 machine OmegaScalarCompiler::sum_order_slot(@mutable self, state: i32, expression: i32) -> i32 {
-    let slice: i32 = self.checked_slice_length_slot(expression);
+    let upper: i32 = self.upper_sum_order_expr(state, expression);
+    let slice: i32 = self.checked_slice_length_slot(upper);
     transition slice >= 0 {
         true -> return slice
-        _ -> return self.sum_operand(state, expression)
+        _ -> return self.sum_operand(state, upper)
     }
 }
 
 machine OmegaScalarCompiler::sum_order_offset(@mutable self, state: i32, expression: i32) -> i32 {
-    transition self.checked_slice_length_slot(expression) >= 0 {
+    transition self.checked_slice_length_slot(self.upper_sum_order_expr(state, expression)) >= 0 {
         true -> return 8
         _ -> return 0
     }

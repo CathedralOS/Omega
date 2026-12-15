@@ -1400,6 +1400,20 @@ machine OmegaScalarCompiler::base_rank_change(
         }
     }
     machine descending(value: i32, current: i32) {
+        transition self.value_kinds[actual] {
+            OmegaCheckedValueKind::Place -> descending_actual_order(value, current)
+            _ -> descending_value(value, current)
+        }
+    }
+    machine descending_actual_order(value: i32, current: i32) {
+        transition (self.place_indirect[actual] == 0) && (self.immutable_integer_place(caller, actual) == 1) &&
+            (self.parameter_order(source, caller, before, self.place_roots[actual], self.place_offsets[actual],
+                current, 0, guard, truth, 1) == 1) {
+            true -> return OmegaRankChange::Strict
+            _ -> descending_value(value, current)
+        }
+    }
+    machine descending_value(value: i32, current: i32) {
         transition self.value_kinds[value] {
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[value]], current)
             OmegaCheckedValueKind::ExactWordArithmetic -> word_difference(self.parser.binary_expressions[self.parser.expressions[value].payload0], current)

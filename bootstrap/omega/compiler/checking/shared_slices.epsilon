@@ -3575,6 +3575,14 @@ machine OmegaScalarCompiler::prove_slice_length_equality(@mutable self, source: 
     machine forwarded(descriptor: i32) {
         transition self.slice_length_operand(value, descriptor) {
             1 -> return 1
+            _ -> other_slice(descriptor, self.checked_slice_length_slot(value))
+        }
+    }
+    machine other_slice(descriptor: i32, other: i32) {
+        transition (other >= 0) &&
+            (self.parameter_order(source, state, before, other, 8, descriptor, 8, guard, truth, 0) == 1) &&
+            (self.parameter_order(source, state, before, descriptor, 8, other, 8, guard, truth, 0) == 1) {
+            true -> return 1
             _ -> scalar(descriptor, self.sum_operand(state, value))
         }
     }

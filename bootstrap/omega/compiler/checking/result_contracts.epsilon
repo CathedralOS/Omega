@@ -1810,6 +1810,24 @@ machine OmegaScalarCompiler::prove_result_param_upper(
             (self.place_fields[value] < 0) && (self.place_indirect[value] == 0) &&
             (self.place_extent[value] == 8) {
             true -> place_order(root)
+            _ -> place_field_guard(root)
+        }
+    }
+    machine place_field_guard(root: i32) {
+        transition (is_slice_len == 0) && (root >= 0) && (self.place_fields[value] >= 0) &&
+            (self.place_indirect[value] == 0) && (self.place_extent[value] == 8) &&
+            (self.immutable_integer_place(state_index, value) == 1) {
+            true -> place_field_order(root, self.place_offsets[value])
+            _ -> place_origin()
+        }
+    }
+    machine place_field_order(root: i32, off: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::OrderedCells(root, off, param, 0, strict);
+        transition ((self.preserve_entry_place(state_index, before, root, off) == 1) &&
+                (self.entry_order_path(state_index, root, off, param, 0, -1, strict) == 1)) ||
+            ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
+            true -> return 1
             _ -> place_origin()
         }
     }
@@ -1931,7 +1949,7 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         }
     }
     machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
-        transition (row.payload2 < 0) && (self.pure_value(choice.condition) == 1) {
+        transition (row.payload2 < 0) && (choice.condition >= 0) {
             true -> match_arm_check(row, choice, choice.condition, 1, choice.condition, arm_count + 1)
             _ -> match_arm_check(row, choice, -1, 0, -1, arm_count + 1)
         }
@@ -2194,7 +2212,7 @@ machine OmegaScalarCompiler::prove_result_param_lower(
         }
     }
     machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
-        transition (row.payload2 < 0) && (self.pure_value(choice.condition) == 1) {
+        transition (row.payload2 < 0) && (choice.condition >= 0) {
             true -> match_arm_check(row, choice, choice.condition, 1, choice.condition, arm_count + 1)
             _ -> match_arm_check(row, choice, -1, 0, -1, arm_count + 1)
         }

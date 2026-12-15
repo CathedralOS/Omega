@@ -14480,6 +14480,213 @@ machine main() -> u8 {
     )
 
 
+def guarded_local_rank_field_result_upper_trans_word_ceil_slice_len_eq_and_sub_sum_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+data Slot [copy] {
+    occupied: bool;
+    row_index: u64;
+}
+
+machine eq_u64(a: u64, b: u64) -> bool {
+    a == b
+}
+
+machine full_bsearch_eq_diff(rows: @[u64], lo: u64, hi: u64, span: u64, target: u64) -> u64
+    requires lo <= hi, hi <= rows.length, span == hi - lo
+    terminates by span
+{
+    transition lo < hi {
+        false -> lo,
+        true -> {
+            let half: u64 = span / 2u64;
+            transition half < span {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let next_lo: u64 = mid + 1u64;
+                    let right_span: u64 = hi - next_lo;
+                    let cur: u64 = rows[mid];
+                    transition cur < target {
+                        true -> {
+                            transition right_span < span {
+                                true -> full_bsearch_eq_diff(rows, next_lo, hi, right_span, target),
+                                false -> lo
+                            }
+                        },
+                        false -> full_bsearch_eq_diff(rows, lo, mid, half, target)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_field_result_upper(rows: @[u64], row_count: u64, slots: @[Slot], target: u64) -> u64
+    requires row_count <= rows.length && slots.length > 0u64
+    ensures result <= row_count
+{
+    let current: Slot = slots[0u64];
+    match current.occupied {
+        false -> row_count,
+        true -> match current.row_index < row_count && eq_u64(rows[current.row_index], target) {
+            true -> current.row_index,
+            false -> row_count
+        }
+    }
+}
+
+machine need_bounded_slice(s: @[u64]) -> u64
+    requires s.length <= 4096u64
+{
+    s.length
+}
+
+machine trans_slice_word_ceil(a: @[u64], b: @[u64]) -> u64
+    requires a.length <= 4096u64
+    requires b.length == a.length
+{
+    need_bounded_slice(b)
+}
+
+machine need_len_eq(param_count: u64, args: @[u64]) -> u64
+    requires args.length == param_count
+{
+    param_count
+}
+
+machine other_slice_len_eq(params: @[u64], args: @[u64]) -> u64 {
+    transition args.length != params.length {
+        true -> 0u64,
+        _ -> need_len_eq(params.length, args)
+    }
+}
+
+machine sub_sum_rev(s: @[u64], start: u64, rem: u64) -> u64
+    requires s.length <= 1048576u64
+    requires start <= s.length
+    requires rem <= s.length - start
+{
+    transition rem > 0u64 {
+        true -> {
+            let idx: u64 = start + (rem - 1u64);
+            transition idx < s.length {
+                true -> s[idx],
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine main() -> u8 {
+    let arr: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let other: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let slots: [Slot; 1] = [Slot { occupied: true, row_index: 2u64 }];
+    let bs: u64 = full_bsearch_eq_diff(@arr[..], 0u64, 4u64, 4u64, 30u64);
+    let fu: u64 = find_field_result_upper(@arr[..], 4u64, @slots[..], 30u64);
+    let tc: u64 = trans_slice_word_ceil(@arr[..], @other[..]);
+    let eq: u64 = other_slice_len_eq(@arr[..], @other[..]);
+    let ss: u64 = sub_sum_rev(@arr[..], 1u64, 3u64);
+    transition (bs == 2u64) && (fu == 2u64) && (tc == 4u64) && (eq == 4u64) && (ss == 40u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, status, needle):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (status, 7 + src.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "guarded-local-rank-weak-le-refused",
+            rb"machine bad(n: u64) -> u64 terminates by n {" + b"\n"
+            + rb"    let next: u64 = n;" + b"\n"
+            + rb"    transition next <= n { true -> bad(next), false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bad(next)",
+        ),
+        neg_case(
+            "guarded-local-rank-mut-local-refused",
+            rb"machine bad(n: u64) -> u64 requires n > 0u64 terminates by n {" + b"\n"
+            + rb"    mutable next: u64 = n - 1u64;" + b"\n"
+            + rb"    transition next < n { true -> { next = n; bad(next) }, false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bad(next)",
+        ),
+        neg_case(
+            "field-result-upper-unguarded-refused",
+            rb"data Slot [copy] { row_index: u64; }" + b"\n"
+            + rb"machine bad(row_count: u64, s: Slot) -> u64 ensures result <= row_count { s.row_index }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result <= row_count",
+        ),
+        neg_case(
+            "field-result-upper-mut-record-refused",
+            rb"data Slot [copy] { row_index: u64; }" + b"\n"
+            + rb"machine bad(row_count: u64, init: Slot) -> u64 ensures result <= row_count {" + b"\n"
+            + rb"    mutable s: Slot = init;" + b"\n"
+            + rb"    match s.row_index < row_count { true -> { s.row_index = 99u64; s.row_index }, false -> row_count }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures result <= row_count",
+        ),
+        neg_case(
+            "trans-word-ceil-wrong-dir-refused",
+            rb"machine need_b(s: @[u64]) -> u64 requires s.length <= 4096u64 { s.length }" + b"\n"
+            + rb"machine bad(a: @[u64], b: @[u64]) -> u64 requires a.length <= 4096u64, a.length <= b.length { need_b(b) }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_b(b)",
+        ),
+        neg_case(
+            "other-slice-len-eq-only-le-refused",
+            rb"machine need_eq(n: u64, s: @[u64]) -> u64 requires s.length == n { n }" + b"\n"
+            + rb"machine bad(a: @[u64], b: @[u64]) -> u64 { match a.length <= b.length { true -> need_eq(a.length, b), false -> 0u64 } }" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_eq(a.length, b)",
+        ),
+        neg_case(
+            "sub-sum-add-instead-of-sub-refused",
+            rb"machine bad(s: @[u64], start: u64, rem: u64) -> u64" + b"\n"
+            + rb"    requires start <= s.length, rem <= s.length - start, rem < 100u64" + b"\n"
+            + rb"{" + b"\n"
+            + rb"    start + (rem + 1u64)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ (rem",
+        ),
+        neg_case(
+            "sub-sum-missing-extent-refused",
+            rb"machine bad(s: @[u64], start: u64, rem: u64) -> u64 requires start <= s.length, rem > 0u64 {" + b"\n"
+            + rb"    start + (rem - 1u64)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ (rem",
+        ),
+    ]
+
+    return (
+        [
+            ("guarded-local-rank-field-result-upper-trans-word-ceil-slice-len-eq-and-sub-sum",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -14750,6 +14957,9 @@ if __name__ == "__main__":
     ve_pr89_pos, ve_pr89_neg = varsum_eq_field_sum_trans_scalar_plus_const_subrange_eq_and_slice_diff_cases()
     programs.extend(ve_pr89_pos)
     refusals.extend(ve_pr89_neg)
+    gl_pr90_pos, gl_pr90_neg = guarded_local_rank_field_result_upper_trans_word_ceil_slice_len_eq_and_sub_sum_cases()
+    programs.extend(gl_pr90_pos)
+    refusals.extend(gl_pr90_neg)
     run_cases(__doc__, programs, refusals)
 
 
