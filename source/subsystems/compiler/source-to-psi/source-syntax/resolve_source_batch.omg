@@ -1,6 +1,8 @@
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use source-syntax/foundation_import.omg as foundation;
@@ -59,8 +61,30 @@ machine index_roots(
             let sym: u32 = match root_entry {
                 |parser|::Root::Data { item } ->
                     match item {
-                        |records|::DataItem::Definition { definition } ->
-                            |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved),
+                        |records|::DataItem::Definition { definition } -> {
+                            let id: u32 = |stage02_resolve|::index_data_definition(source, @roots.tables, definition, root_index as u32, resolved);
+                            match origin {
+                                PageOrigin::ExternalBindings { source_id } -> {
+                                    let span: |syntax_ids|::Identifier = definition.name;
+                                    let start: u64 = span.source_span.span.start;
+                                    let end: u64 = span.source_span.span.end;
+                                    match id > 0 && (id as u64) <= resolved.external_binding_locator.length && span.source_span.source_id == source_id
+                                            && start < end && end <= source.length {
+                                        false -> {},
+                                        true -> {
+                                            let selected: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(
+                                                |core_files|::BF_CORE_EXTERNAL_BINDING,
+                                                @source[start..end]
+                                            );
+                                            resolved.external_binding_locator[(id - 1) as u64] = selected.found && selected.vocab.tag == |vocabulary|::CV_EXTERNAL_BINDING
+                                                && selected.vocab.sub != |vocabulary|::EXT_BIND_FUNCTION_FIELD;
+                                        }
+                                    };
+                                },
+                                _ -> {}
+                            };
+                            id
+                        },
                         |records|::DataItem::Alias { definition } ->
                             |stage02_resolve|::index_type_alias(source, @roots.tables, definition, root_index as u32, resolved)
                     },
@@ -413,6 +437,7 @@ data PageOrigin [copy] {
     case User;
     case Toolchain;
     case NaturalRankings(source_id: u64);
+    case ExternalBindings(source_id: u64);
     case BuildPrelude;
     case PreludeModule;
     case BuildNamespace;
@@ -430,6 +455,7 @@ machine page_origin(
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
+        indexing && |foundation|::is_external_binding(bytes, file) -> PageOrigin::ExternalBindings { source_id: file.source_id.index },
         indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::NaturalRankings { source_id: file.source_id.index },
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,

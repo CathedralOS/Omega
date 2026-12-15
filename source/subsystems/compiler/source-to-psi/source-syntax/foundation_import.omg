@@ -33,6 +33,13 @@ public machine is_nat(
     is_core(bytes, file, |core_files|::BF_CORE_NAT)
 }
 
+public machine is_external_binding(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_EXTERNAL_BINDING)
+}
+
 machine is_core(
     bytes: @[u8],
     file: |custody|::SourceFile,
@@ -76,6 +83,45 @@ machine is_core(
         expected: u8
     ) -> bool {
         let file: |core_files|::BundledFileResult = match expected {
+            |core_files|::BF_CORE_EXTERNAL_BINDING -> {
+                // source_content_digest of source/library/core/process/external_binding.omg.
+                let digest: [u8; 32] = [
+                    104u8,
+                    247u8,
+                    76u8,
+                    120u8,
+                    229u8,
+                    200u8,
+                    5u8,
+                    45u8,
+                    26u8,
+                    228u8,
+                    226u8,
+                    151u8,
+                    88u8,
+                    79u8,
+                    7u8,
+                    251u8,
+                    223u8,
+                    120u8,
+                    52u8,
+                    137u8,
+                    119u8,
+                    157u8,
+                    189u8,
+                    233u8,
+                    14u8,
+                    111u8,
+                    27u8,
+                    220u8,
+                    24u8,
+                    255u8,
+                    29u8,
+                    110u8
+                ];
+                mutable enc: |dde|::DomainDigestEncoder;
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 2421, digest)
+            },
             |core_files|::BF_CORE_CONTENT -> {
                 // source_content_digest of source/library/core/memory/content.omg.
                 let digest: [u8; 32] = [
