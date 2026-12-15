@@ -274,4 +274,51 @@ public machine test_check_execution_components_wasm_and_error_precedence()
     );
     require_true(root_fact_fail.status == |sv|::ERR_FAILED && root_fact_fail.row_count == 1u64 && root_fact_fail.failed_count == 1u64);
     require_true(rows[0].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING && rows[0].failure_kind == |sv|::FAIL_FACT_TRANSPORT_MISMATCH);
+
+    // 6. Unknown validator tags, unknown artifact kinds, and unknown named_mask bits fail closed.
+    let bad_val_single: |sv|::SingleCheckOutcome = |sv|::check_single_validator(
+        |sv|::VALIDATOR_INVALID,
+        |sv|::ARTIFACT_DIRECT,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        2u64
+    );
+    require_true(bad_val_single.result == |sv|::RESULT_FAILED && bad_val_single.failure_kind == |sv|::FAIL_INVALID_INPUT);
+
+    let bad_val_wasm: |sv|::SingleCheckOutcome = |sv|::check_single_validator(3u8, |sv|::ARTIFACT_WASM, true, true, true, @comps_ok[..], 0u64);
+    require_true(bad_val_wasm.result == |sv|::RESULT_FAILED && bad_val_wasm.failure_kind == |sv|::FAIL_INVALID_INPUT);
+
+    let bad_art_single: |sv|::SingleCheckOutcome = |sv|::check_single_validator(
+        |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE,
+        99u8,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        2u64
+    );
+    require_true(bad_art_single.result == |sv|::RESULT_FAILED && bad_art_single.failure_kind == |sv|::FAIL_INVALID_INPUT);
+
+    let bad_art_req: |sv|::CheckRequestOutcome = |sv|::check_request(every_only, 6u64, 99u8, true, true, true, @comps_ok[..], 2u64, @mutable rows[..]);
+    require_true(bad_art_req.status == |sv|::ERR_INVALID_ARTIFACT && bad_art_req.row_count == 0u64);
+
+    let bad_mask_req: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 8u8, every: false };
+    let bad_mask_check: |sv|::CheckRequestOutcome = |sv|::check_request(
+        bad_mask_req,
+        7u64,
+        |sv|::ARTIFACT_DIRECT,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        2u64,
+        @mutable rows[..]
+    );
+    require_true(bad_mask_check.status == |sv|::ERR_UNKNOWN_VALIDATOR && bad_mask_check.unavailable_validator == |sv|::VALIDATOR_INVALID);
+
+    let targets: [u64; 1] = [10u64];
+    let bad_mask_snp: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(bad_mask_req, @targets[..], 1u64, @mutable rows[..]);
+    require_true(bad_mask_snp.status == |sv|::ERR_UNKNOWN_VALIDATOR && bad_mask_snp.unavailable_validator == |sv|::VALIDATOR_INVALID);
 }

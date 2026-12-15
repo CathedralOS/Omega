@@ -41,6 +41,7 @@ public machine test_intrinsic_classification_and_policy_rows()
     assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_SYSCALL, true, true, true, true, 0u64) == |pc|::POLICY_ROW_OK);
     assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_CHECKED_PORT_WRITE, true, false, false, false, |pc|::CLASS_MACHINE_CONTROL) == |pc|::POLICY_ERR_PORT_WRITE_NEEDS_PORT_IO);
     assert_true(|pc|::validate_explicit_policy_row(|pc|::MECH_CHECKED_PORT_WRITE, true, false, false, false, |pc|::CLASS_PORT_IO) == |pc|::POLICY_ROW_OK);
+    assert_true(|pc|::validate_explicit_policy_row(99u64, true, false, false, true, |pc|::CLASS_PORT_IO) == |pc|::POLICY_ERR_INVALID_MECHANISM);
 }
 
 public machine test_host_cohorts_and_builtin_catalog()
@@ -59,7 +60,18 @@ public machine test_host_cohorts_and_builtin_catalog()
     let unknown_f: |pc|::FacetLookup = |pc|::permitted_filesystem_facets(|pc|::FS_OP_UNKNOWN);
     assert_true(!unknown_f.known);
 
+    assert_true(!|pc|::is_settled_compiler_builtin_kind(4u64));
     assert_true(!|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_TASK_OR_SEGMENT));
     assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_HOSTED_EXIT));
     assert_true(|pc|::is_settled_compiler_builtin_kind(|pc|::INTRINSIC_PURE_STORAGE_OR_ARITH));
+    assert_true(!|pc|::is_settled_compiler_builtin_kind(11u64));
+
+    let hole_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(4u64);
+    assert_true(!hole_lookup.known && hole_lookup.classes == |pc|::CLASS_NONE);
+    let oob_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(99u64);
+    assert_true(!oob_lookup.known && oob_lookup.classes == |pc|::CLASS_NONE);
+    let pure_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_PURE_STORAGE_OR_ARITH);
+    assert_true(pure_lookup.known && pure_lookup.classes == |pc|::CLASS_NONE);
+    let exit_lookup: |pc|::AuthorityLookup = |pc|::lookup_compiler_intrinsic_kind(|pc|::INTRINSIC_HOSTED_EXIT);
+    assert_true(exit_lookup.known && exit_lookup.classes == |pc|::CLASS_PROCESS_TERMINATION);
 }
