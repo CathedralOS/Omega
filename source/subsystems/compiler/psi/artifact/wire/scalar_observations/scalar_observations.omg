@@ -362,13 +362,14 @@ public machine validate_observation_terms(
     ) -> u64
         requires idx <= roots.length
         requires sp <= stack.length
+        requires stack.length <= 64u64
         terminates by roots.length - idx
     {
         match idx >= roots.length {
             true -> sp,
             false ->
                 match sp >= stack.length {
-                    true -> stack.length +% 1u64,
+                    true -> stack.length + 1u64,
                     false -> {
                         stack[sp] = WorkItem { node_idx: roots[idx], selector: false };
                         push_roots(roots, stack, idx + 1u64, sp + 1u64)
@@ -388,13 +389,14 @@ public machine validate_observation_terms(
         requires idx <= end
         requires end <= children.length
         requires sp <= stack.length
+        requires stack.length <= 64u64
         terminates by end - idx
     {
         match idx >= end {
             true -> sp,
             false ->
                 match sp >= stack.length {
-                    true -> stack.length +% 1u64,
+                    true -> stack.length + 1u64,
                     false -> {
                         stack[sp] = WorkItem { node_idx: children[idx], selector: selector };
                         push_children(children, idx + 1u64, end, selector, stack, sp + 1u64)
@@ -415,7 +417,10 @@ public machine validate_observation_terms(
                 let slot: u64 = find_structural_param(params, place);
                 match slot >= params.length {
                     true -> false,
-                    false -> params[slot].access != ACCESS_WRITE_ONLY_BORROW
+                    false -> {
+                        let a: u32 = params[slot].access;
+                        a == ACCESS_OWNED || a == ACCESS_SHARED_BORROW || a == ACCESS_MUTABLE_BORROW
+                    }
                 }
             }
         }
