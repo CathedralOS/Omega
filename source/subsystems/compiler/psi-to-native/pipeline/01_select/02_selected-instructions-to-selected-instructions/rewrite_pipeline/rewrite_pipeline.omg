@@ -43,6 +43,10 @@ data ConstantTrackTable {
     imm_def_src: [u64; 64];
     imm_def_imm: [u64; 64];
     imm_def_shift: [u8; 64];
+    has_rr_def: [bool; 64];
+    rr_def_opcode: [u8; 64];
+    rr_def_lhs: [u64; 64];
+    rr_def_rhs: [u64; 64];
     mem_valid: [bool; 16];
     mem_base: [u64; 16];
     mem_offset: [u32; 16];
@@ -164,7 +168,221 @@ machine invalidate_imm_defs_for_vreg(
                     },
                     false -> {}
                 };
+                match table.has_rr_def[vreg_index] && (vreg_index == target_vreg || table.rr_def_lhs[vreg_index] == target_vreg || table.rr_def_rhs[vreg_index] == target_vreg) {
+                    true -> {
+                        table.has_rr_def[vreg_index] = false;
+                    },
+                    false -> {}
+                };
                 invalidate_loop(table, target_vreg, vreg_index + 1u64)
+            }
+        }
+    }
+}
+
+data RrCancelResult [copy] {
+    matched: bool;
+    opcode: u8;
+    lhs: u64;
+    rhs: u64;
+}
+
+machine opcode_is_rr_def_trackable(
+    opcode: u8,
+    aux_kind: u8
+) -> bool {
+    ((opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR) && aux_kind == |selected_ir|::SEL_ARITH_WRAPPING) || opcode == |selected_ir|::SEL_OP_XOR_RR
+        || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR
+}
+
+machine try_cancel_rr_chain(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable
+) -> RrCancelResult {
+    let none: RrCancelResult = RrCancelResult { matched: false, opcode: 0u8, lhs: 0u64, rhs: 0u64 };
+    match inst.writes_flags {
+        true -> none,
+        false -> {
+            let lhs: u64 = inst.source_left_vreg;
+            let rhs: u64 = inst.source_right_vreg;
+            let lhs_rr: bool = lhs < MAX_REWRITE_VREGS && constants.has_rr_def[lhs];
+            let rhs_rr: bool = rhs < MAX_REWRITE_VREGS && constants.has_rr_def[rhs];
+            let l_op: u8 = match lhs_rr {
+                true -> constants.rr_def_opcode[lhs],
+                false -> 0u8
+            };
+            let l_a: u64 = match lhs_rr {
+                true -> constants.rr_def_lhs[lhs],
+                false -> 0u64
+            };
+            let l_b: u64 = match lhs_rr {
+                true -> constants.rr_def_rhs[lhs],
+                false -> 0u64
+            };
+            let r_op: u8 = match rhs_rr {
+                true -> constants.rr_def_opcode[rhs],
+                false -> 0u8
+            };
+            let r_a: u64 = match rhs_rr {
+                true -> constants.rr_def_lhs[rhs],
+                false -> 0u64
+            };
+            let r_b: u64 = match rhs_rr {
+                true -> constants.rr_def_rhs[rhs],
+                false -> 0u64
+            };
+            let is_wrapping: bool = inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+            match {
+                // -(a - b) -> b - a
+                inst.opcode == |selected_ir|::SEL_OP_NEG && lhs_rr && l_op == |selected_ir|::SEL_OP_SUB_RR ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_SUB_RR,
+                        lhs: l_b,
+                        rhs: l_a
+                    },
+                // (a - b) + b -> a ; b + (a - b) -> a
+                inst.opcode == |selected_ir|::SEL_OP_ADD_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_SUB_RR && l_b == rhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: l_a,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_ADD_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_SUB_RR && r_b == lhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: r_a,
+                        rhs: 0u64
+                    },
+                // (a + b) - b -> a ; (a + b) - a -> b
+                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_b == rhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: l_a,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_a == rhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: l_b,
+                        rhs: 0u64
+                    },
+                // a - (a + b) -> -b ; b - (a + b) -> -a ; a - (a - b) -> b
+                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_ADD_RR && r_a == lhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_NEG,
+                        lhs: r_b,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_ADD_RR && r_b == lhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_NEG,
+                        lhs: r_a,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && rhs_rr && r_op == |selected_ir|::SEL_OP_SUB_RR && r_a == lhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: r_b,
+                        rhs: 0u64
+                    },
+                // (a ^ b) ^ b -> a ; (a ^ b) ^ a -> b ; symmetric
+                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_XOR_RR && l_b == rhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: l_a,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_XOR_RR && l_a == rhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: l_b,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_XOR_RR && r_b == lhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: r_a,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_XOR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_XOR_RR && r_a == lhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: r_b,
+                        rhs: 0u64
+                    },
+                // Bitwise absorption & idempotence:
+                // a & (a | b) -> a ; (a | b) & a -> a
+                inst.opcode == |selected_ir|::SEL_OP_AND_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_OR_RR && (r_a == lhs || r_b == lhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: lhs,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_AND_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_OR_RR && (l_a == rhs || l_b == rhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: rhs,
+                        rhs: 0u64
+                    },
+                // a | (a & b) -> a ; (a & b) | a -> a
+                inst.opcode == |selected_ir|::SEL_OP_OR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_AND_RR && (r_a == lhs || r_b == lhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: lhs,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_OR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_AND_RR && (l_a == rhs || l_b == rhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: rhs,
+                        rhs: 0u64
+                    },
+                // (a & b) & a -> (a & b) ; (a | b) | a -> (a | b)
+                inst.opcode == |selected_ir|::SEL_OP_AND_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_AND_RR && (l_a == rhs || l_b == rhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: lhs,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_AND_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_AND_RR && (r_a == lhs || r_b == lhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: rhs,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_OR_RR && lhs_rr && l_op == |selected_ir|::SEL_OP_OR_RR && (l_a == rhs || l_b == rhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: lhs,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_OR_RR && rhs_rr && r_op == |selected_ir|::SEL_OP_OR_RR && (r_a == lhs || r_b == lhs) ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: rhs,
+                        rhs: 0u64
+                    },
+                _ -> none
             }
         }
     }
@@ -1282,6 +1500,7 @@ machine clear_constant_track(
                 table.copy_of[vreg_index] = 0u64;
                 table.lvn_valid[vreg_index] = false;
                 table.has_imm_def[vreg_index] = false;
+                table.has_rr_def[vreg_index] = false;
                 clear_loop(table, vreg_index + 1u64)
             },
             false -> {}
@@ -1923,6 +2142,24 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    match !folded_in_step0 {
+                        true -> {
+                            let rr_cancel: RrCancelResult = try_cancel_rr_chain(program.instructions[cursor], constants);
+                            match rr_cancel.matched {
+                                true -> {
+                                    program.instructions[cursor].opcode = rr_cancel.opcode;
+                                    program.instructions[cursor].source_left_vreg = rr_cancel.lhs;
+                                    program.instructions[cursor].source_right_vreg = rr_cancel.rhs;
+                                    program.instructions[cursor].immediate_value = 0u64;
+                                    program.instructions[cursor].shift_amount = 0u8;
+                                    program.instructions[cursor].auxiliary_kind = |selected_ir|::SEL_ARITH_WRAPPING;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_CMP_RI && program.instructions[cursor].immediate_value == 0u64 {
                         true -> {
                             program.instructions[cursor].opcode = |selected_ir|::SEL_OP_CMP_ZERO;
@@ -2423,6 +2660,17 @@ machine rewrite_block_instructions_loop(
                                             constants.imm_def_src[final_inst.destination_vreg] = final_inst.source_left_vreg;
                                             constants.imm_def_imm[final_inst.destination_vreg] = final_inst.immediate_value;
                                             constants.imm_def_shift[final_inst.destination_vreg] = final_inst.shift_amount;
+                                        },
+                                        false -> {}
+                                    };
+                                    match opcode_is_rr_def_trackable(final_inst.opcode, final_inst.auxiliary_kind) && !final_inst.writes_flags
+                                            && final_inst.destination_vreg < MAX_REWRITE_VREGS && final_inst.destination_vreg != final_inst.source_left_vreg
+                                            && final_inst.destination_vreg != final_inst.source_right_vreg {
+                                        true -> {
+                                            constants.has_rr_def[final_inst.destination_vreg] = true;
+                                            constants.rr_def_opcode[final_inst.destination_vreg] = final_inst.opcode;
+                                            constants.rr_def_lhs[final_inst.destination_vreg] = final_inst.source_left_vreg;
+                                            constants.rr_def_rhs[final_inst.destination_vreg] = final_inst.source_right_vreg;
                                         },
                                         false -> {}
                                     };
