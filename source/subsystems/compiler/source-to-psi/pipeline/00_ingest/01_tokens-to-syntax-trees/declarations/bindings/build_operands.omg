@@ -13,7 +13,9 @@ public machine mark(
     table: @|values|::ExpressionTable,
     rows: @mutable [|uses|::Occurrence]
 ) {
-    transition table.count <= table.nodes.length {
+    // A Build selector has static operands and a reflection query has one
+    // value argument. Avoid walking an entire expression page for neither.
+    transition (table.static_count > 0 || table.handle_count > 0) && table.count <= table.nodes.length {
         true -> visit(source, table, rows, table.count),
         false -> {}
     }
