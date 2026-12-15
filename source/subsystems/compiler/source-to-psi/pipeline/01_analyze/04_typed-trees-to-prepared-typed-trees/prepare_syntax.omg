@@ -1619,12 +1619,16 @@ machine finish_prep_expr(
                         },
                         |exprs|::ExpressionNode::Cast { expression } -> get_expr_const(prepared, expression.value),
                         |exprs|::ExpressionNode::Membership { expression } -> {
-                            let domain_sym: u32 = resolved.expr_syms[expr_slot];
-                            match domain_sym != |rside|::SYMBOL_NONE && |pside|::get_sym_generic_param_count(prepared, domain_sym) > 0u32 {
+                            let domain_sym: u32 = typed.membership_domains[expr_slot];
+                            match domain_sym != |rside|::SYMBOL_NONE {
                                 true -> {
-                                    let expected_count: u32 = |pside|::get_sym_generic_param_count(prepared, domain_sym);
-                                    let direct_telescope: bool = |pside|::has_sym_flag_bits(prepared, domain_sym, |pside|::SYM_FLAG_DOMAIN_DIRECT_TELESCOPE);
-                                    match !direct_telescope || expression.domain_arguments.count != expected_count {
+                                    // The written index list excludes the implicit carrier parameter.
+                                    let indirect: bool = |pside|::get_sym_generic_param_count(prepared, domain_sym) > 0 && !|pside|::has_sym_flag_bits(
+                                        prepared,
+                                        domain_sym,
+                                        |pside|::SYM_FLAG_DOMAIN_DIRECT_TELESCOPE
+                                    );
+                                    match indirect || !|tside|::domain_arity_matches(typed, domain_sym, expression.domain_arguments.count) {
                                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, span_start, span_end, domain_sym),
                                         false -> {
                                             prepared.metrics.domain_checks_count = increment_u32_saturating(prepared.metrics.domain_checks_count);

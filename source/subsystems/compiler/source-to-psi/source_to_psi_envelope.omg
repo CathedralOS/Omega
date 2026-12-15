@@ -370,6 +370,10 @@ public machine type_resolved_file(
                             },
                             _ -> {}
                         },
+                    |parser|::Root::Domain { declaration } -> {
+                        let sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_DOMAIN);
+                        |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
+                    },
                     |parser|::Root::Machine { declaration } -> {
                         let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
                         |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
@@ -454,6 +458,8 @@ public const STAGE03_TYPE_U64: u32 = |tside|::TYPE_U64;
 public const STAGE03_TYPE_BOOL: u32 = |tside|::TYPE_BOOL;
 public const STAGE03_TY_KIND_DATA: u8 = |tside|::TY_KIND_DATA;
 public const STAGE03_TY_KIND_MACHINE: u8 = |tside|::TY_KIND_MACHINE;
+public const STAGE03_REFUSAL_DOMAIN_CARRIER: u8 = |tside|::TYPE_REFUSAL_DOMAIN_CARRIER;
+public const STAGE03_REFUSAL_DOMAIN_AMBIGUOUS: u8 = |tside|::TYPE_REFUSAL_DOMAIN_AMBIGUOUS;
 public const STAGE03_REFUSAL_TYPE_MISMATCH: u8 = |tside|::TYPE_REFUSAL_TYPE_MISMATCH;
 public const STAGE03_REFUSAL_ARITY_MISMATCH: u8 = |tside|::TYPE_REFUSAL_ARITY_MISMATCH;
 public const STAGE03_REFUSAL_UNKNOWN_FIELD: u8 = |tside|::TYPE_REFUSAL_UNKNOWN_FIELD;
