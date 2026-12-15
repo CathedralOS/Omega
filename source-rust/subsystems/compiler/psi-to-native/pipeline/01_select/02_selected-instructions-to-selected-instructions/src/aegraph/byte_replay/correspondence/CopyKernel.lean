@@ -9,7 +9,7 @@ abbrev State := Nat → BitVec 64
 
 inductive Source where
   | input (register : Nat)
-  | literal (word : Nat)
+  | literal (word : BitVec 64)
   deriving DecidableEq
 
 structure Write where
@@ -20,7 +20,7 @@ abbrev Program := List Write
 
 def read (state : State) : Source → BitVec 64
   | .input register => state register
-  | .literal word => BitVec.ofNat 64 word
+  | .literal word => word
 
 def step (state : State) (row : Write) : State :=
   fun register => if register = row.destination then read state row.source else state register
@@ -93,5 +93,91 @@ theorem contextual {Result : Type} (before after : Program) (dead : List Nat)
     observe (execute initial before) = observe (execute initial after) :=
   depends _ _ (sound before after dead accepted initial)
 
-end CopyKernel
+-- Equality for every concrete register file distinguishes both input
+-- identities and all 2^64 literal words.
+theorem distinguish (left right : Source)
+    (same : ∀ state, read state left = read state right) : left = right := by
+  cases left with
+  | literal first =>
+    cases right with
+    | literal second => exact congrArg Source.literal (same (fun _ => 0))
+    | input register =>
+      have zero : first = 0 := same (fun _ => 0)
+      have one : first = 1 := same (fun _ => 1)
+      exact absurd (zero.symm.trans one) (by decide)
+  | input first =>
+    cases right with
+    | literal word =>
+      have zero : 0 = word := same (fun _ => 0)
+      have one : 1 = word := same (fun _ => 1)
+      exact absurd (zero.trans one.symm) (by decide)
+    | input second =>
+      by_cases equal : first = second
+      · exact congrArg Source.input equal
+      · have conflict := same (fun index => if index = second then 1 else 0)
+        simp [read, equal] at conflict
 
+theorem exact_decision (before after : Program) (dead : List Nat)
+    (privateOnly : ∀ register ∈ dead, register ∈ writes before) :
+    accepts before after dead = true ↔ Preserves before after dead := by
+  refine ⟨sound before after dead, ?_⟩
+  intro equivalent
+  apply Bool.and_eq_true_iff.mpr
+  constructor
+  · exact List.all_eq_true.mpr fun register member => decide_eq_true (privateOnly register member)
+  · apply List.all_eq_true.mpr
+    intro register _
+    by_cases hidden : register ∈ dead
+    · simp [hidden]
+    · have same : resolve before register = resolve after register := by
+        apply distinguish
+        intro state
+        rw [resolve_correct, resolve_correct]
+        exact equivalent state register hidden
+      simp [same]
+
+-- Redirecting any live copy to a different input must fail, independently
+-- of the register numbers, including aliasing with the destination.
+theorem reject_redirect (first second destination : Nat) (different : first ≠ second) :
+    accepts [⟨destination, .input first⟩] [⟨destination, .input second⟩] [] = false := by
+  simp [accepts, writes, resolve, substitute, different]
+
+-- A necessary destination changes for at least one initial state.
+-- Every equivalent program has to write it, regardless of placement.
+def essential (before : Program) (dead : List Nat) (register : Nat) : Bool :=
+  decide (register ∉ dead) && decide (resolve before register ≠ .input register)
+
+def minimal (before after : Program) (dead : List Nat) : Bool :=
+  accepts before after dead && decide (writes after).Nodup &&
+    (writes after).all (essential before dead)
+
+def Optimal (before after : Program) (dead : List Nat) : Prop :=
+  Preserves before after dead ∧
+    ∀ other, Preserves before other dead → after.length ≤ other.length
+
+theorem optimal (before after : Program) (dead : List Nat)
+    (checked : minimal before after dead = true) : Optimal before after dead := by
+  simp only [minimal, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
+    essential] at checked
+  refine ⟨sound before after dead checked.1.1, ?_⟩
+  intro other equivalent
+  have subset : writes after ⊆ writes other := by
+    intro register member
+    obtain ⟨visible, changed⟩ := checked.2 register member
+    apply Classical.byContradiction
+    intro missing
+    apply changed
+    apply distinguish
+    intro state
+    rw [resolve_correct, equivalent state register visible, ← resolve_correct,
+      untouched other register missing]
+  simpa [writes] using checked.1.2.length_le_of_subset subset
+
+-- Failure cases keep their original outputs live and change only the
+-- proposed program. Use a full-width literal and an overwritten input.
+example : accepts [⟨2,.literal 18446744073709551615⟩] [⟨2,.literal 0⟩] [] = false := by decide +kernel
+example : accepts [⟨2,.input 0⟩,⟨0,.input 1⟩] [⟨0,.input 1⟩,⟨2,.input 0⟩] [] = false := by decide +kernel
+example : accepts [⟨2,.input 0⟩] [⟨2,.input 0⟩,⟨3,.input 0⟩] [3] = false := by decide +kernel
+example : minimal [⟨2,.input 0⟩] [⟨2,.input 0⟩,⟨2,.input 0⟩] [] = false := by decide +kernel
+
+end CopyKernel

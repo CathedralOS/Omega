@@ -416,6 +416,63 @@ It assumes the captured execution facts and provider declarations. It
 cannot prove external behavior, physical register allocation, structural
 argument contents or the provenance of the capture itself.
 
+### Lean validation of scalar regions
+
+An operand label cannot prove a rewrite reads the right value. The trace
+verifier can ask Lean 4.36.0 to check the actual ordered reads and writes.
+Put `lean` on PATH and set `OMEGA_DAG_TRACES` to indexed capture paths
+separated by the host path separator. To retain a standalone proof, set
+`OMEGA_DAG_LEAN_FILE` to a new file ending in `.lean`.
+
+```sh
+OMEGA_DAG_REQUIRE_LEAN=all timeout 360 mbx test -p selected-instructions-to-selected-instructions --features dag-bytes --lib aegraph::byte_replay::compare_production_traces -- --nocapture < /dev/null
+timeout 90 lean -DwarningAsError=true "$OMEGA_DAG_LEAN_FILE" < /dev/null
+timeout 240 omega build --compare-tests source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-bridge/build.omg < /dev/null
+```
+
+`OMEGA_DAG_REQUIRE_LEAN=copies` selects regions whose original instructions
+are scalar copies or 64-bit literal materializations. A replacement cannot
+remove a region from this population. `all` also checks supported arithmetic
+and fails on any inventoried region without a proof. Both modes require a
+changed copy program and ordinary correspondence checks. Other switches,
+including proof lineage and byte minima, remain independent.
+
+[CopyKernel.lean](byte_replay/correspondence/CopyKernel.lean) models a
+register file as a function from register numbers to 64-bit words. It
+resolves each output backwards through the two programs and checks the
+union of written registers. It proves the following claims.
+
+* `exact_decision` proves soundness and completeness of equality checking
+  for every initial state when only original destinations may be hidden.
+* `contextual` lifts equality to any continuation that ignores the hidden
+  registers. The continuation may observe a proof predicate.
+* `optimal` proves a lower bound on single-register writes for each
+  accepted rewrite. Every retained destination must be distinct and
+  change for some input. Kept programs receive only an equivalence proof.
+
+[WordKernel.lean](byte_replay/correspondence/WordKernel.lean) evaluates
+scalar masks, extensions, AND, XOR, wrapping addition and multiplication,
+and exact addition and subtraction. Each supported exact instruction emits
+an event with its operation, obligation ID, fact digest and ordered input
+words. The proof requires equal event sequences even for dead results.
+It establishes preservation of those subjects under the supplied facts.
+It does not establish the original facts or authorize a discharge.
+
+The Rust adapter supplies the independently checked use census, known
+input words and fresh scratch destinations. It hides original destinations
+whose uses are all internal and fresh arithmetic temporaries beyond the
+function inventory. Only parsed numbers enter fixed Lean expressions.
+Identical statements share one check. Each distinct copy statement also
+gets a negative check with an extra write to a fresh register. The Omega
+bridge implements the reverse traversal for bounded typed copy and literal
+inputs and tests native and Psi outcomes.
+
+The proof assumes accurate trace decoding, the supplied premises and
+the modeled instruction semantics. It does not verify either compiler,
+the capture mechanism, the Omega implementation, native encodings, flags,
+or byte and latency costs. The gate runs on explicit requests and adds
+no work to ordinary builds.
+
 ### Replay execution summaries
 
 With invocation capture enabled, set `OMEGA_DAG_REQUIRE_SEALED=1` on

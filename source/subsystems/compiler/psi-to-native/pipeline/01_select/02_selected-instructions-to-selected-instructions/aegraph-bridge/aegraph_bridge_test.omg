@@ -2300,6 +2300,26 @@ public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
     satisfies AegraphBridgeTests::run
     crashes? Trap
 {
+    // A live copy through a dead temporary may be shortened. Redirecting
+    // it, corrupting another register, or claiming a redundant write is
+    // minimal must fail.
+    let chain: [|ctr|::TransferInstRow; 2] = [
+        mk_xfer_inst(1u32, |ctr|::XINST_COPY_I64, 1u8, 0u32, 0u32, 1u32, 1u32, 0u64, 0u8, 3u32, false),
+        mk_xfer_inst(2u32, |ctr|::XINST_COPY_I64, 1u8, 1u32, 0u32, 2u32, 1u32, 0u64, 0u8, 3u32, false)
+    ];
+    mutable reduced: [|ctr|::TransferInstRow; 2] = [chain[1u64], chain[0u64]];
+    reduced[0u64].uses = 0u32;
+    reduced[1u64].uses = 0u32;
+    reduced[0u64].read0 = 0u32;
+    require_true(|ctr|::verify_copy_program(@chain[..], @reduced[..1u64], true));
+    require_true(|ctr|::verify_copy_program(@chain[..], @reduced[..], false));
+    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..], true));
+    reduced[1u64].destination = 3u32;
+    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..], false));
+    reduced[0u64].read0 = 3u32;
+    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..1u64], true));
+    require_true(!|ctr|::verify_copy_program(@chain[..], @reduced[..0u64], false));
+
     // 1. Mixed transfer pricing on x86_64 (masks 1..=7 -> 5B, 8..=31 -> 8B, u32 -> 5B)
     //    and AArch64 (2-halfword 0x0000_1234_0000_5678 -> 8B, rejecting repeated halfwords).
     let x86_mixed: [|ctr|::TransferInstRow; 3] = [

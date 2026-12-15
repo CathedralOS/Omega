@@ -1359,3 +1359,79 @@ public machine verify_copy_propagation_transfer(
             }
     }
 }
+
+// Typed counterpart of CopyKernel.lean. The caller supplies a complete
+// use census. No constant premises or register identities are assumed.
+machine copy_source(
+    rows: @[TransferInstRow],
+    remaining: u64,
+    register_id: u32
+) -> TransferExpr
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> TransferExpr { kind: EXPR_INPUT, val0: register_id as u64, val1: 0u32 },
+        false -> {
+            let prior: u64 = remaining - 1u64;
+            let row: TransferInstRow = rows[prior];
+            match row.destination != register_id {
+                true -> copy_source(rows, prior, register_id),
+                false ->
+                    match row.inst_kind == XINST_COPY_I64 {
+                        true -> copy_source(rows, prior, row.read0),
+                        false -> TransferExpr { kind: EXPR_LITERAL, val0: row.imm_value, val1: 0u32 }
+                    }
+            }
+        }
+    }
+}
+
+machine check_copy_destinations(
+    original: @[TransferInstRow],
+    retained: @[TransferInstRow],
+    rows: @[TransferInstRow],
+    original_side: bool,
+    minimum: bool,
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    match position < rows.length {
+        false -> true,
+        true -> {
+            let row: TransferInstRow = rows[position];
+            let destination: u32 = row.destination;
+            let supported: bool = (row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8) || (row.inst_kind == XINST_MATERIALIZE_U64 && row.read_count == 0u8);
+            let repeated: bool = find_orig_by_dest_loop(rows, destination, 0u64) != position;
+            let owner: u64 = find_orig_by_dest_loop(original, destination, 0u64);
+            let internal: u32 = count_internal_reads_loop(original, destination, 0u64, 0u32);
+            let dead: bool = owner < original.length && original[owner].uses == internal;
+            let before: TransferExpr = copy_source(original, original.length, destination);
+            let after: TransferExpr = copy_source(retained, retained.length, destination);
+            let unchanged: bool = before.kind == EXPR_INPUT && before.val0 == destination as u64;
+            let valid: bool = supported && !row.clobbers_flags && (dead || expr_equal(before, after)) && (!original_side || (!repeated && row.uses >= internal))
+                && (original_side || (row.uses == 0u32 && (!minimum || (!repeated && !dead && !unchanged))));
+            match valid {
+                false -> false,
+                true -> check_copy_destinations(original, retained, rows, original_side, minimum, position + 1u64)
+            }
+        }
+    }
+}
+
+public machine verify_copy_program(
+    original: @[TransferInstRow],
+    retained: @[TransferInstRow],
+    minimum: bool
+) -> bool {
+    original.length > 0u64 && original.length <= XFER_MAX_ITEMS && retained.length <= XFER_MAX_ITEMS && check_copy_destinations(
+        original,
+        retained,
+        original,
+        true,
+        minimum,
+        0u64
+    ) && check_copy_destinations(original, retained, retained, false, minimum, 0u64)
+}

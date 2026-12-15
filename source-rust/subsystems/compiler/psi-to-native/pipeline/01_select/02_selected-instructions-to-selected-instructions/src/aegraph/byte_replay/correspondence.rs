@@ -2,6 +2,7 @@
 //! definitions before grouping, independently of graph construction or DP.
 //! Inputs and use counts are premises, not derived from the graph being tested.
 mod binary;
+pub(crate) mod copy_kernel;
 mod facts;
 mod groups;
 mod packed;
@@ -9,6 +10,7 @@ mod packed;
 mod tests;
 pub(crate) mod transfers;
 mod values;
+mod word_kernel;
 
 use super::{Graph, bytes, graph};
 use values::{Algebra, Value};
