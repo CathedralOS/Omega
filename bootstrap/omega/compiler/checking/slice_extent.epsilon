@@ -600,6 +600,7 @@ machine OmegaScalarCompiler::term_order_slot(@mutable self, term: i32) -> i32 {
     transition self.equation_terms[term] {
         OmegaEquationTerm::Parameter{slot} -> return slot
         OmegaEquationTerm::SliceLength{slot} -> return slot
+        OmegaEquationTerm::ParameterField{slot, offset, field} -> return slot
         _ -> return -1
     }
 }
@@ -607,6 +608,7 @@ machine OmegaScalarCompiler::term_order_slot(@mutable self, term: i32) -> i32 {
 machine OmegaScalarCompiler::term_order_offset(@mutable self, term: i32) -> i32 {
     transition self.equation_terms[term] {
         OmegaEquationTerm::SliceLength{slot} -> return 8
+        OmegaEquationTerm::ParameterField{slot, offset, field} -> return offset
         _ -> return 0
     }
 }
@@ -651,14 +653,57 @@ machine OmegaScalarCompiler::sum_order_slot(@mutable self, state: i32, expressio
     let slice: i32 = self.checked_slice_length_slot(upper);
     transition slice >= 0 {
         true -> return slice
-        _ -> return self.sum_operand(state, upper)
+        _ -> operand(upper, self.sum_operand(state, upper))
+    }
+    machine operand(upper: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> return slot
+            _ -> field_place(upper)
+        }
+    }
+    machine field_place(upper: i32) {
+        transition self.value_kinds[upper] {
+            OmegaCheckedValueKind::Place -> field_ok(upper)
+            _ -> return -1
+        }
+    }
+    machine field_ok(upper: i32) {
+        let kind: i32 = self.place_types[upper];
+        transition ((kind == 32) || (kind == 64)) && (self.place_fields[upper] >= 0) &&
+            (self.place_offsets[upper] >= 0) && (self.place_indirect[upper] == 0) &&
+            (self.immutable_integer_place(state, upper) == 1) {
+            true -> return self.place_roots[upper]
+            _ -> return -1
+        }
     }
 }
 
 machine OmegaScalarCompiler::sum_order_offset(@mutable self, state: i32, expression: i32) -> i32 {
-    transition self.checked_slice_length_slot(self.upper_sum_order_expr(state, expression)) >= 0 {
+    let upper: i32 = self.upper_sum_order_expr(state, expression);
+    transition self.checked_slice_length_slot(upper) >= 0 {
         true -> return 8
-        _ -> return 0
+        _ -> operand(upper)
+    }
+    machine operand(upper: i32) {
+        transition self.sum_operand(state, upper) >= 0 {
+            true -> return 0
+            _ -> field_place(upper)
+        }
+    }
+    machine field_place(upper: i32) {
+        transition self.value_kinds[upper] {
+            OmegaCheckedValueKind::Place -> field_ok(upper)
+            _ -> return 0
+        }
+    }
+    machine field_ok(upper: i32) {
+        let kind: i32 = self.place_types[upper];
+        transition ((kind == 32) || (kind == 64)) && (self.place_fields[upper] >= 0) &&
+            (self.place_offsets[upper] >= 0) && (self.place_indirect[upper] == 0) &&
+            (self.immutable_integer_place(state, upper) == 1) {
+            true -> return self.place_offsets[upper]
+            _ -> return 0
+        }
     }
 }
 
