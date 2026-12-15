@@ -149,6 +149,52 @@ public machine test_root_formal_and_cyclic_bottom_ceilings()
     require_true(s2.reached_mask == (|cr|::bit_u64(0u64) | |cr|::bit_u64(1u64) | |cr|::bit_u64(2u64)));
     require_true((s2.formal_ceiling_mask & |cr|::bit_u64(1u64)) != 0u64);
     require_true(cyc_unres[3]);
+
+    // Part C: OOB initial_roots_mask bits are masked out, OOB constructed_mask marks site unresolved,
+    // and unknown actual_kind conservatively raises formal_ceiling.
+    let bad_sites: [|cr|::CallSiteDesc; 3] = [
+        |cr|::CallSiteDesc {
+            caller: 0u64,
+            target_kind: |cr|::TARGET_DYNAMIC_CONSTRUCTED,
+            direct_callee: 0u64,
+            constructed_mask: |cr|::bit_u64(5u64),
+            actual_kind: |cr|::ACTUAL_NONE,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        },
+        |cr|::CallSiteDesc {
+            caller: 0u64,
+            target_kind: |cr|::TARGET_DIRECT,
+            direct_callee: 1u64,
+            constructed_mask: 0u64,
+            actual_kind: 99u32,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        },
+        |cr|::CallSiteDesc {
+            caller: 1u64,
+            target_kind: |cr|::TARGET_DYNAMIC_FORMAL,
+            direct_callee: 0u64,
+            constructed_mask: 0u64,
+            actual_kind: |cr|::ACTUAL_NONE,
+            actual_mask: 0u64,
+            registrar_roots_mask: 0u64
+        }
+    ];
+    mutable bad_sel: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable bad_unres: [bool; 3] = [false, false, false];
+    let s3: |cr|::ReachSummary = |cr|::solve_reachable_callables(
+        2u64,
+        @bad_sites[..],
+        |cr|::bit_u64(0u64) | |cr|::bit_u64(10u64),
+        @mutable bad_sel[..],
+        @mutable bad_unres[..]
+    );
+    require_true(s3.roots_mask == |cr|::bit_u64(0u64));
+    require_true(s3.reached_mask == (|cr|::bit_u64(0u64) | |cr|::bit_u64(1u64)));
+    require_true(bad_unres[0]);
+    require_true((s3.formal_ceiling_mask & |cr|::bit_u64(1u64)) != 0u64);
+    require_true(bad_unres[2]);
 }
 
 public machine test_intrusive_incoming_edges_list()
@@ -184,6 +230,21 @@ public machine test_intrusive_incoming_edges_list()
     require_true(c1 == 3u64 && out[0u64] == 10u32 && out[1u64] == 30u32 && out[2u64] == 40u32);
     let c2: u64 = |cr|::collect_incoming_edges_intrusive(2u64, n4, @head[..], @nodes[..], @mutable out[..]);
     require_true(c2 == 1u64 && out[0u64] == 20u32);
+
+    // Corrupted head/tail link pointing >= node_count is rejected without mutating nodes/head/tail,
+    // and collect stops at node_count boundary.
+    mutable bad_head: [u32; 1] = [2u32];
+    mutable bad_tail: [u32; 1] = [2u32];
+    mutable bad_nodes: [|cr|::IncomingEdgeNode; 4] = [
+        |cr|::IncomingEdgeNode { invocation_index: 77u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 88u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 99u32, next_edge: |cr|::NO_INCOMING_EDGE },
+        |cr|::IncomingEdgeNode { invocation_index: 0u32, next_edge: |cr|::NO_INCOMING_EDGE }
+    ];
+    let rejected_n: u64 = |cr|::push_incoming_edge_intrusive(0u64, 55u32, 1u64, @mutable bad_head[..], @mutable bad_tail[..], @mutable bad_nodes[..]);
+    require_true(rejected_n == 1u64 && bad_nodes[1u64].invocation_index == 88u32 && bad_tail[0u64] == 2u32);
+    let collected_oob: u64 = |cr|::collect_incoming_edges_intrusive(0u64, 1u64, @bad_head[..], @bad_nodes[..], @mutable out[..]);
+    require_true(collected_oob == 0u64);
 }
 
 public machine test_dependency_worklist_selective_wakeup()
