@@ -1,5 +1,8 @@
 // declarations/data/data.rs. The item parser receives the cursor after
 // the data keyword and returns the first token belonging to the next item.
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {source_parser_token_input}/literals.omg;
+use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_parameters_and_properties}/requirements.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_machines_and_math_bindings}/facts.omg;
@@ -22,6 +25,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/callable_aliases.omg as aliases
 use pipeline/00_ingest/01_tokens-to-syntax-trees/domains.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
+const HASH: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH;
 const EQUAL: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
 const DATA: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_DATA;
 
@@ -215,7 +219,20 @@ machine parse_default_domain(
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE -> {
             mutable definition: |decl|::DataDefinition = owner;
             definition.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
-            parse_data_members(source, stream, start, generation, definition, storage.data_member_count, false, false, storage, |tokens|::COMPACT_MAX_TOKENS)
+            parse_data_members(
+                source,
+                stream,
+                start,
+                generation,
+                definition,
+                |members|::Scope {
+                    first: storage.data_member_count,
+                    retired: storage.retired_members.count,
+                    ..
+                },
+                storage,
+                |tokens|::COMPACT_MAX_TOKENS
+            )
         },
         !|facts|::starts_requirement(source, stream, cursor) -> DataResult::Refused {
                 error: |expected|::token(stream, cursor, |input|::PUNCT_LEFT_BRACE)
@@ -304,63 +321,167 @@ data MemberResult [copy] {
     case Incomplete;
 }
 
+data Head [copy] {
+    case Named(identity: |numbers|::OptU64, name: |ids|::Identifier, rest: |input|::ParserCursor);
+    case Retired(identity: |numbers|::OptU64, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+}
+
+machine named(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    identity: |numbers|::OptU64
+) -> Head {
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Head::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> Head::Named { identity: identity, name: member, rest: rest }
+    }
+}
+
+// Only the two-token introducer retires a number. In particular, retired:
+// is a field and #N retired: is a numbered field.
+machine take_head(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    payload: bool
+) -> Head {
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let next: u8 = |input|::cursor_code(stream, after);
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let retired: bool = next == HASH && |keywords|::lexeme_equals(word, "retired");
+    transition {
+        retired || |input|::cursor_code(stream, cursor) == HASH -> {
+            let number: |input|::ParserCursor = match retired {
+                true -> |input|::cursor_advance(stream, after),
+                false -> after
+            };
+            let code: u8 = |input|::cursor_code(stream, number);
+            transition |literals|::take_integer_literal(source, stream, number) {
+                |literals|::IntegerResult::Taken { value, rest,.. } -> {
+                    let id: |numbers|::OptU64 = |numbers|::int_lit_value_u64(value);
+                    transition {
+                        !id.some -> Head::Refused {
+                                error: |expected|::data_error(stream, number, |expected|::DataError::IdentityOverflow)
+                            },
+                        retired -> Head::Retired { identity: id, rest: rest },
+                        _ -> named(stream, rest, generation, id)
+                    }
+                },
+                |literals|::IntegerResult::Invalid -> {
+                    transition code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
+                        true -> Head::Refused {
+                                error: |expected|::expression_error(stream, number, |expressions|::ExpressionError::InvalidInteger)
+                            },
+                        false -> Head::Refused { error: |expected|::expected_identity(stream, number) }
+                    }
+                },
+                |literals|::IntegerResult::UnknownSuffix ->
+                    Head::Refused {
+                        error: |expected|::expression_error(stream, number, |expressions|::ExpressionError::UnknownIntegerSuffix)
+                    }
+            }
+        },
+        !payload && next >= |tokens|::INT_BASE && next < |tokens|::FLOAT_BASE && |keywords|::lexeme_equals(word, "reserved") ->
+            Head::Refused {
+                error: |expected|::data_error(stream, cursor, |expected|::DataError::Reserved)
+            },
+        !payload && |keywords|::lexeme_equals(word, "version") && |tokens|::compact_is_identifier_for_parser(next) && |input|::cursor_code(stream, |input|::cursor_advance(stream, after)) == |input|::PUNCT_LEFT_BRACE ->
+            Head::Refused {
+                error: |expected|::data_error(stream, cursor, |expected|::DataError::Version)
+            },
+        _ -> named(stream, cursor, generation, |numbers|::OptU64 { .. })
+    }
+}
+
+machine retire(
+    page: @mutable |trees|::RetiredIdentities,
+    number: u64
+) -> bool {
+    let slot: u64 = page.count;
+    transition slot < page.values.length {
+        false -> false,
+        true -> {
+            page.values[slot] = number;
+            page.count = slot + 1;
+            true
+        }
+    }
+}
+
 machine parse_data_members(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     owner: |decl|::DataDefinition,
-    start: u64,
-    fields: bool,
-    cases: bool,
+    scope: |members|::Scope,
     storage: @mutable |trees|::SyntaxTreeTables,
     remaining: u64
 ) -> DataResult
     terminates by remaining
 {
     let slot: u64 = storage.data_member_count;
+    let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
-        start > slot || slot > storage.data_members.length -> DataResult::Incomplete,
-        code == |input|::PUNCT_RIGHT_BRACE && fields && cases -> refused(stream, cursor, |expected|::DataError::Mixed),
+        scope.retired > retired || retired > storage.retired_members.values.length -> DataResult::Incomplete,
+        scope.first > slot || slot > storage.data_members.length -> DataResult::Incomplete,
         code == |input|::PUNCT_RIGHT_BRACE -> {
-            mutable definition: |decl|::DataDefinition = owner;
-            match slot > start {
-                true -> {
-                    let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: (start + 1) as u32, generation: generation };
-                    definition.members = |spans|::PageHandleSpan { start: first, count: (slot - start) as u32 };
+            let verdict: |members|::Verdict = |members|::validate(scope, retired);
+            transition verdict {
+                |members|::Verdict::Mixed -> refused(stream, cursor, |expected|::DataError::Mixed),
+                |members|::Verdict::Valid -> {
+                    mutable definition: |decl|::DataDefinition = owner;
+                    definition.members = |facts|::row_span(scope.first as u32, slot as u32, generation);
+                    definition.retired = |facts|::row_span(scope.retired as u32, retired as u32, generation);
+                    DataResult::Parsed {
+                        item: DataItem::Definition { definition: definition },
+                        rest: |input|::cursor_advance(stream, cursor)
+                    }
                 },
-                false -> {}
-            };
-            DataResult::Parsed {
-                item: DataItem::Definition { definition: definition },
-                rest: |input|::cursor_advance(stream, cursor)
+                _ -> refused(stream, cursor, |expected|::DataError::Numbering { cases: scope.cases, payload: false, issue: verdict })
             }
         },
-        remaining == 0 || slot >= storage.data_members.length || code == DATA || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH -> DataResult::Incomplete,
+        remaining == 0 || code == DATA -> DataResult::Incomplete,
         _ -> {
-            transition parse_member(source, stream, cursor, generation, storage) {
-                MemberResult::Incomplete -> DataResult::Incomplete,
-                MemberResult::Refused { error } -> DataResult::Refused { error: error },
-                MemberResult::Parsed { entry, rest } -> {
-                    storage.data_members[slot] = entry;
-                    storage.data_member_count = slot + 1;
-                    let next: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
-                        true -> |input|::cursor_advance(stream, rest),
-                        false -> rest
-                    };
-                    parse_data_members(
-                        source,
-                        stream,
-                        next,
-                        generation,
-                        owner,
-                        start,
-                        fields || entry in |decl|::DataMember::Field,
-                        cases || entry in |decl|::DataMember::Variant,
-                        storage,
-                        remaining - 1
-                    )
+            transition take_head(source, stream, cursor, generation, false) {
+                Head::Refused { error } -> DataResult::Refused { error: error },
+                Head::Retired { identity, rest } -> {
+                    let next: |members|::Scope = |members|::record(storage, scope, identity, true, retired);
+                    transition {
+                        |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
+                            DataResult::Refused {
+                                error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
+                            },
+                        !retire(@mutable storage.retired_members, identity.value) -> DataResult::Incomplete,
+                        _ -> parse_data_members(source, stream, |input|::cursor_advance(stream, rest), generation, owner, next, storage, remaining - 1)
+                    }
+                },
+                Head::Named { identity, name, rest } -> {
+                    transition slot < storage.data_members.length {
+                        false -> DataResult::Incomplete,
+                        true -> {
+                            transition parse_member(source, stream, rest, generation, name, identity, storage) {
+                                MemberResult::Incomplete -> DataResult::Incomplete,
+                                MemberResult::Refused { error } -> DataResult::Refused { error: error },
+                                MemberResult::Parsed { entry, rest as tail } -> {
+                                    mutable next: |members|::Scope = |members|::record(storage, scope, identity, false, retired);
+                                    next.fields = scope.fields || entry in |decl|::DataMember::Field;
+                                    next.cases = scope.cases || entry in |decl|::DataMember::Variant;
+                                    storage.data_members[slot] = entry;
+                                    storage.data_member_count = slot + 1;
+                                    let after: |input|::ParserCursor = match |input|::cursor_code(stream, tail) == |input|::PUNCT_SEMICOLON {
+                                        true -> |input|::cursor_advance(stream, tail),
+                                        false -> tail
+                                    };
+                                    parse_data_members(source, stream, after, generation, owner, next, storage, remaining - 1)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -370,54 +491,55 @@ machine parse_data_members(
 machine parse_member(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
+    rest: |input|::ParserCursor,
     generation: u32,
+    member: |ids|::Identifier,
+    identity: |numbers|::OptU64,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> MemberResult {
-    transition |input|::take_identifier(stream, cursor, generation) {
-        |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
-        |input|::IdentifierResult::Taken { member, rest } -> {
-            let code: u8 = |input|::cursor_code(stream, rest);
-            let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-            let head: u64 = match |keywords|::lexeme_equals(word, "case") {
-                true -> |members|::MEMBER_WORD_CASE,
-                false -> |members|::MEMBER_WORD_OTHER
-            };
-            let following: u64 = match {
-                |tokens|::compact_is_identifier_for_parser(code) -> |members|::MEMBER_NEXT_NAME,
-                code == |input|::PUNCT_LEFT_BRACE -> |members|::MEMBER_NEXT_LEFT_BRACE,
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH -> |members|::MEMBER_NEXT_HASH,
-                _ -> |members|::MEMBER_NEXT_OTHER
-            };
-            let action: u64 = |members|::classify_data_member_introducer(head, following, false);
-            transition {
-                action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, table),
-                action == |members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER ->
-                    MemberResult::Refused {
-                        error: |expected|::data_error(stream, rest, |expected|::DataError::CaseHash)
-                    },
-                action == |members|::MEMBER_ACTION_REFUSE_CASE_BLOCK ->
-                    MemberResult::Refused {
-                        error: |expected|::data_error(stream, rest, |expected|::DataError::CaseBlock)
-                    },
-                _ -> {
-                    transition parse_field(source, stream, rest, generation, member, false, table) {
-                        FieldResult::Incomplete -> MemberResult::Incomplete,
-                        FieldResult::Refused { error } -> MemberResult::Refused { error: error },
-                        FieldResult::Parsed { field, rest as next } -> {
-                            let tail: u8 = |input|::cursor_code(stream, next);
-                            transition {
-                                tail == EQUAL ->
-                                    MemberResult::Refused {
-                                        error: |expected|::data_error(stream, next, |expected|::DataError::FieldDefault { field: member.source_span.span })
-                                    },
-                                tail == |input|::PUNCT_LEFT_PAREN || tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> MemberResult::Incomplete,
-                                _ -> MemberResult::Parsed {
-                                        entry: |decl|::DataMember::Field { value: field },
-                                        rest: next
-                                    }
+    let span: |spans|::SyntaxSpan = member.source_span.span;
+    let word: @[u8] = match span.start < span.end && span.end <= source.length {
+        true -> @source[span.start..span.end],
+        false -> @source[..0]
+    };
+    let code: u8 = |input|::cursor_code(stream, rest);
+    let head: u64 = match |keywords|::lexeme_equals(word, "case") {
+        true -> |members|::MEMBER_WORD_CASE,
+        false -> |members|::MEMBER_WORD_OTHER
+    };
+    let following: u64 = match {
+        |tokens|::compact_is_identifier_for_parser(code) -> |members|::MEMBER_NEXT_NAME,
+        code == |input|::PUNCT_LEFT_BRACE -> |members|::MEMBER_NEXT_LEFT_BRACE,
+        code == HASH -> |members|::MEMBER_NEXT_HASH,
+        _ -> |members|::MEMBER_NEXT_OTHER
+    };
+    let action: u64 = |members|::classify_data_member_introducer(head, following, false);
+    transition {
+        action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table),
+        action == |members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER ->
+            MemberResult::Refused {
+                error: |expected|::data_error(stream, rest, |expected|::DataError::CaseHash)
+            },
+        action == |members|::MEMBER_ACTION_REFUSE_CASE_BLOCK ->
+            MemberResult::Refused {
+                error: |expected|::data_error(stream, rest, |expected|::DataError::CaseBlock)
+            },
+        _ -> {
+            transition parse_field(source, stream, rest, generation, member, identity, false, table) {
+                FieldResult::Incomplete -> MemberResult::Incomplete,
+                FieldResult::Refused { error } -> MemberResult::Refused { error: error },
+                FieldResult::Parsed { field, rest as next } -> {
+                    let tail: u8 = |input|::cursor_code(stream, next);
+                    transition {
+                        tail == EQUAL ->
+                            MemberResult::Refused {
+                                error: |expected|::data_error(stream, next, |expected|::DataError::FieldDefault { field: member.source_span.span })
+                            },
+                        tail == |input|::PUNCT_LEFT_PAREN || tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> MemberResult::Incomplete,
+                        _ -> MemberResult::Parsed {
+                                entry: |decl|::DataMember::Field { value: field },
+                                rest: next
                             }
-                        }
                     }
                 }
             }
@@ -430,75 +552,112 @@ machine parse_case(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    identity: |numbers|::OptU64,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> MemberResult {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let first: u64 = table.payload_field_count;
-            let capacity: u64 = table.payload_fields.length;
+            let scope: |members|::Scope = |members|::Scope {
+                first: first,
+                retired: table.retired_payload_fields.count,
+                payload: true,
+                ..
+            };
             transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
-                false -> finish_case(source, stream, rest, member, |spans|::PageHandleSpan { .. }),
-                true -> payload_fields(source, stream, |input|::cursor_advance(stream, rest), generation, member, first, table, capacity)
+                false -> finish_case(source, stream, rest, member, identity, |spans|::PageHandleSpan { .. }, |spans|::PageHandleSpan { .. }),
+                true ->
+                    payload_fields(
+                        source,
+                        stream,
+                        |input|::cursor_advance(stream, rest),
+                        generation,
+                        member,
+                        identity,
+                        scope,
+                        table,
+                        |tokens|::COMPACT_MAX_TOKENS
+                    )
             }
         }
     }
 }
 
-// The payload page is independent of the enclosing data member range.
-// Only a closed payload publishes its range to the variant.
+// Fields are checked first, followed by tombstones in source order, as
+// in Rust's parse_case_payload_fields. A malformed separator wins first.
 machine payload_fields(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     name: |ids|::Identifier,
-    first: u64,
+    identity: |numbers|::OptU64,
+    scope: |members|::Scope,
     table: @mutable |trees|::SyntaxTreeTables,
     remaining: u64
 ) -> MemberResult
     terminates by remaining
 {
     let slot: u64 = table.payload_field_count;
+    let end: u64 = table.retired_payload_fields.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
-        first > slot || slot > table.payload_fields.length -> MemberResult::Incomplete,
+        scope.retired > end || end > table.retired_payload_fields.values.length -> MemberResult::Incomplete,
+        scope.first > slot || slot > table.payload_fields.length -> MemberResult::Incomplete,
         code == |input|::PUNCT_RIGHT_PAREN -> {
-            let fields: |spans|::PageHandleSpan = match first == slot {
-                true -> |spans|::PageHandleSpan { .. },
+            let complete: |members|::Scope = check_retired_payload(table, scope, scope.retired, end);
+            let verdict: |members|::Verdict = |members|::validate(complete, end);
+            transition verdict in |members|::Verdict::Valid {
                 false ->
-                    |spans|::PageHandleSpan {
-                        start: |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation },
-                        count: (slot - first) as u32
-                    }
-            };
-            finish_case(source, stream, after, name, fields)
+                    MemberResult::Refused {
+                        error: |expected|::data_error(stream, after, |expected|::DataError::Numbering { cases: false, payload: true, issue: verdict })
+                    },
+                true ->
+                    finish_case(
+                        source,
+                        stream,
+                        after,
+                        name,
+                        identity,
+                        |facts|::row_span(scope.first as u32, slot as u32, generation),
+                        |facts|::row_span(scope.retired as u32, end as u32, generation)
+                    )
+            }
         },
-        remaining == 0 || slot == table.payload_fields.length || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH -> MemberResult::Incomplete,
-        |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punct|::PUNCT_HASH && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "retired") ->
-            MemberResult::Incomplete,
+        remaining == 0 -> MemberResult::Incomplete,
         _ -> {
-            transition |input|::take_identifier(stream, cursor, generation) {
-                |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
-                |input|::IdentifierResult::Taken { member, rest } -> {
-                    transition parse_field(source, stream, rest, generation, member, true, table) {
+            transition take_head(source, stream, cursor, generation, true) {
+                Head::Refused { error } -> MemberResult::Refused { error: error },
+                Head::Retired { identity as number, rest } -> {
+                    let separator: u8 = |input|::cursor_code(stream, rest);
+                    transition {
+                        separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
+                            MemberResult::Refused {
+                                error: |expected|::token(stream, rest, |input|::PUNCT_RIGHT_PAREN)
+                            },
+                        !retire(@mutable table.retired_payload_fields, number.value) -> MemberResult::Incomplete,
+                        _ -> payload_fields(source, stream, after_separator(stream, rest), generation, name, identity, scope, table, remaining - 1)
+                    }
+                },
+                Head::Named { name as member, identity as number, rest } -> {
+                    transition parse_field(source, stream, rest, generation, member, number, true, table) {
                         FieldResult::Incomplete -> MemberResult::Incomplete,
                         FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                         FieldResult::Parsed { field, rest as next } -> {
                             let separator: u8 = |input|::cursor_code(stream, next);
-                            transition separator == |input|::PUNCT_COMMA || separator == |input|::PUNCT_RIGHT_PAREN {
-                                false -> MemberResult::Refused {
+                            transition {
+                                separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
+                                    MemberResult::Refused {
                                         error: |expected|::token(stream, next, |input|::PUNCT_RIGHT_PAREN)
                                     },
-                                true -> {
+                                slot >= table.payload_fields.length -> MemberResult::Incomplete,
+                                _ -> {
+                                    let updated: |members|::Scope = |members|::record(table, scope, number, false, scope.retired);
                                     table.payload_fields[slot] = field;
                                     table.payload_field_count = slot + 1;
-                                    let tail: |input|::ParserCursor = match separator == |input|::PUNCT_COMMA {
-                                        true -> |input|::cursor_advance(stream, next),
-                                        false -> next
-                                    };
-                                    payload_fields(source, stream, tail, generation, name, first, table, remaining - 1)
+                                    payload_fields(source, stream, after_separator(stream, next), generation, name, identity, updated, table, remaining - 1)
                                 }
                             }
                         }
@@ -509,12 +668,43 @@ machine payload_fields(
     }
 }
 
+machine after_separator(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> |input|::ParserCursor {
+    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_COMMA {
+        true -> |input|::cursor_advance(stream, cursor),
+        false -> cursor
+    }
+}
+
+machine check_retired_payload(
+    table: @|trees|::SyntaxTreeTables,
+    scope: |members|::Scope,
+    slot: u64,
+    end: u64
+) -> |members|::Scope
+    requires slot <= end
+    terminates by (end - slot)
+{
+    transition slot < end && slot < table.retired_payload_fields.values.length {
+        false -> scope,
+        true -> {
+            let identity: |numbers|::OptU64 = |numbers|::OptU64 { some: true, value: table.retired_payload_fields.values[slot] };
+            let updated: |members|::Scope = |members|::record(table, scope, identity, true, slot);
+            check_retired_payload(table, updated, slot + 1, end)
+        }
+    }
+}
+
 machine finish_case(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     rest: |input|::ParserCursor,
     name: |ids|::Identifier,
-    payload: |spans|::PageHandleSpan
+    identity: |numbers|::OptU64,
+    payload: |spans|::PageHandleSpan,
+    retired: |spans|::PageHandleSpan
 ) -> MemberResult {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
     transition |keywords|::lexeme_equals(word, "requires") {
@@ -522,7 +712,12 @@ machine finish_case(
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CasePredicate)
             },
         false -> MemberResult::Parsed {
-                entry: |decl|::DataMember::Variant { name: name, payload: payload },
+                entry: |decl|::DataMember::Variant {
+                    name: name,
+                    identity: identity,
+                    payload: payload,
+                    retired: retired
+                },
                 rest: rest
             }
     }
@@ -540,6 +735,7 @@ machine parse_field(
     cursor: |input|::ParserCursor,
     generation: u32,
     name: |ids|::Identifier,
+    identity: |numbers|::OptU64,
     payload: bool,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> FieldResult {
@@ -566,7 +762,12 @@ machine parse_field(
                         |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest as tail } ->
                             FieldResult::Parsed {
-                                field: |decl|::DataField { name: name, type_reference: handle, is_erased: erased },
+                                field: |decl|::DataField {
+                                    name: name,
+                                    type_reference: handle,
+                                    is_erased: erased,
+                                    identity: identity
+                                },
                                 rest: tail
                             }
                     }

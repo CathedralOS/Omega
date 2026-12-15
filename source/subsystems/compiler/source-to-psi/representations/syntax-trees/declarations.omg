@@ -1,6 +1,7 @@
 // declarations/mod.rs. The path indexes contiguous source-backed members
 // in the syntax tree's identifier path storage.
 use identifiers.omg as ids;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use relocation.omg as spans;
 
 public data PackageDeclaration [copy] {
@@ -78,6 +79,7 @@ public data TypeAliasDefinition [copy] {
 }
 
 public data DataDefinition [copy] {
+    retired: |spans|::PageHandleSpan;
     // Optional static machine selection on the expression page.
     cleanup_selection: |spans|::PageHandle;
     supply_mode: u8;
@@ -90,6 +92,7 @@ public data DataDefinition [copy] {
 }
 
 public data DataField [copy] {
+    identity: |numbers|::OptU64;
     name: |ids|::Identifier;
     type_reference: |spans|::PageHandle;
     is_erased: bool;
@@ -97,7 +100,7 @@ public data DataField [copy] {
 
 public data DataMember [copy] {
     case Field(value: DataField);
-    case Variant(name: |ids|::Identifier, payload: |spans|::PageHandleSpan);
+    case Variant(identity: |numbers|::OptU64, name: |ids|::Identifier, payload: |spans|::PageHandleSpan, retired: |spans|::PageHandleSpan);
 }
 
 public data CapabilityDefinition [copy] {

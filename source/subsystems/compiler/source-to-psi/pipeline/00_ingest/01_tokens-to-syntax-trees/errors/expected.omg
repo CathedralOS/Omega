@@ -9,6 +9,7 @@ use {source_parser_expressions}/parse.omg as expressions;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
+use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
 use {omega_source}/source.omg as src;
 use {omega_source}/utf8.omg;
 use {stage01_machines_and_math_bindings}/clauses.omg;
@@ -51,6 +52,10 @@ public data DataError [copy] {
     case MissingColon(field: |spans|::SyntaxSpan);
     case FieldDefault(field: |spans|::SyntaxSpan);
     case Mixed;
+    case IdentityOverflow;
+    case Numbering(cases: bool, payload: bool, issue: |members|::Verdict);
+    case Reserved;
+    case Version;
     case CasePredicate;
     case CaseBlock;
     case CaseHash;
@@ -105,6 +110,7 @@ data Reason [copy] {
     case RetiredProofPackage;
     case Pattern(issue: |fields|::Issue);
     case Domain(issue: DomainError);
+    case StableIdentity;
     case Data(issue: DataError);
     case TypeReference(issue: |refs|::TypeError);
     case Token(code: u8);
@@ -309,6 +315,13 @@ public machine domain_error(
     issue: DomainError
 ) -> ParseError {
     here(stream, cursor, Reason::Domain { issue: issue })
+}
+
+public machine expected_identity(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> ParseError {
+    here(stream, cursor, Reason::StableIdentity)
 }
 
 public machine data_error(
@@ -518,6 +531,7 @@ machine expected_name(
     reason: Reason
 ) -> @[u8] {
     match reason {
+        Reason::StableIdentity -> "stable identity",
         Reason::Identifier -> "identifier",
         Reason::Domain { issue } ->
             match issue {
@@ -797,6 +811,36 @@ machine data_message(
             |src|::append_bytes(out, 0, "a transparent type alias inherits its expansion's cleanup; it may assert only `copy` or `linear`"),
         DataError::AliasSome -> |src|::append_bytes(out, 0, "a transparent type alias cannot introduce a `some` binder"),
         DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
+        DataError::IdentityOverflow -> |src|::append_bytes(out, 0, "stable identity must be a nonnegative u64 value"),
+        DataError::Reserved -> |src|::append_bytes(out, 0, "`reserved` is retired: tombstone an identity number with `retired #N;`"),
+        DataError::Version -> |src|::append_bytes(out, 0, "data `version` blocks are removed; declare immutable version data types and a sum type instead"),
+        DataError::Numbering { cases, payload, issue as verdict } -> {
+            let scope: @[u8] = match {
+                payload -> "structured case-payload fields",
+                cases -> "sum cases",
+                _ -> "record fields"
+            };
+            transition verdict {
+                |members|::Verdict::Partial -> {
+                    let start: u64 = |src|::append_bytes(out, 0, "stable identities are all-or-nothing for ");
+                    let end: u64 = |src|::append_bytes(out, start, scope);
+                    |src|::append_bytes(out, end, ": number every member with `#N` or number none of them")
+                },
+                |members|::Verdict::NeedsNumbers -> {
+                    let start: u64 = |src|::append_bytes(out, 0, "`retired #N;` enters numbered mode for ");
+                    let end: u64 = |src|::append_bytes(out, start, scope);
+                    |src|::append_bytes(out, end, ": every live member also needs `#N`")
+                },
+                |members|::Verdict::Duplicate { number } -> {
+                    let start: u64 = |src|::append_bytes(out, 0, "stable identity #");
+                    let digits: u64 = |src|::append_u64_decimal(out, start, number);
+                    let middle: u64 = |src|::append_bytes(out, digits, " is declared more than once among ");
+                    let end: u64 = |src|::append_bytes(out, middle, scope);
+                    |src|::append_bytes(out, end, " and their retired identities")
+                },
+                _ -> 0
+            }
+        },
         DataError::Mixed ->
             |src|::append_bytes(
                 out,
@@ -906,6 +950,7 @@ public machine error_message(
                 DomainError::PolicyApplication -> |src|::append_bytes(out, 0, "access requires a complete policy application"),
                 DomainError::ExpectedEnd -> |src|::append_bytes(out, 0, "expected `;` to end the domain declaration or an `access` clause")
             },
+        Reason::StableIdentity -> expected_token(source, error, out),
         Reason::Data { issue } -> data_message(source, issue, out),
         Reason::Packed ->
             |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),

@@ -92,7 +92,8 @@ public machine test_stage02_direct_positive_and_negative_refusals()
         value: |syntax_decl|::DataField {
             name: make_ident(28u64, 33u64),
             type_reference: |syntax_spans|::PageHandle { arena_index: 1u32, generation: 1u32 },
-            is_erased: false
+            is_erased: false,
+            ..
         }
     };
     tables.data_member_count = 1u64;
