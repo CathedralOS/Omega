@@ -1594,3 +1594,197 @@ public machine test_fanout_moves_blocker_to_third_view()
     require_ok(|production|::place_homes(@views[..], @masks[..], @edges[0u64..1u64], @edges[0u64..0u64], @edges[1u64..4u64], true, @mutable homes[..]));
     require_ok(homes[0] == 2u64 && homes[1] == 0u64);
 }
+
+machine fill_bulk_retire_domains(
+    domains: @mutable [|rc|::RecolorDomain],
+    homes: @mutable [u16],
+    idx: u64
+)
+    requires idx <= domains.length && domains.length == homes.length && domains.length <= 128u64
+    terminates by domains.length - idx
+{
+    transition idx < domains.length {
+        true -> {
+            domains[idx] = |rc|::RecolorDomain {
+                leader_vreg: idx as u32,
+                members_start: 0u32,
+                members_len: 0u32,
+                candidates_mask: 3u64,
+                conflicts_start: 0u32,
+                conflicts_len: 0u32,
+                affinities_start: 0u32,
+                affinities_len: 0u32
+            };
+            homes[idx] = 1u16;
+            fill_bulk_retire_domains(domains, homes, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_recolor_fail_closed_views_peers_affinities_and_bulk_retire()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    let aliases: [u64; 2] = [1u64, 2u64];
+    let costs: [u8; 2] = [0u8, 3u8];
+    let empty_members: [u32; 0] = [];
+    let empty_affs: [|rc|::WeightedAffinity; 0] = [];
+    mutable ws: |rc|::ExchangeWorkspace;
+
+    // 1. Out-of-range view (64u16) fails closed as colliding in recolor_repair and is rejected by trial_load_colors_loop.
+    let repair_domains: [|rc|::RecolorDomain; 2] = [
+        |rc|::RecolorDomain {
+            leader_vreg: 0u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 1u64,
+            conflicts_start: 0u32,
+            conflicts_len: 1u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 1u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 1u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 0u32,
+            affinities_len: 0u32
+        }
+    ];
+    let conflict_to_1: [u32; 1] = [1u32];
+    mutable bad_view_homes: [u16; 2] = [|rc|::RECOLOR_VIEW_NONE, 64u16];
+    require_ok(!|rc|::recolor_repair(
+        2u64,
+        @repair_domains[..],
+        @empty_members[..],
+        @conflict_to_1[..],
+        @empty_affs[..],
+        @aliases[..],
+        @costs[..],
+        0u64,
+        @mutable bad_view_homes[..]
+    ));
+    require_ok(bad_view_homes[0u64] == |rc|::RECOLOR_VIEW_NONE);
+
+    // 2. OOB conflict peer in retire_check_conflicts_loop blocks preserved-view retirement; clean positive twin retires to view 0.
+    let oob_conflict: [u32; 1] = [99u32];
+    let retire_dom_bad: [|rc|::RecolorDomain; 1] = [|rc|::RecolorDomain { leader_vreg: 0u32, members_start: 0u32, members_len: 0u32, candidates_mask: 3u64, conflicts_start: 0u32, conflicts_len: 1u32, affinities_start: 0u32, affinities_len: 0u32 }];
+    mutable retire_homes_bad: [u16; 1] = [1u16];
+    |rc|::exchange_improve(
+        1u64,
+        @retire_dom_bad[..],
+        @empty_members[..],
+        @oob_conflict[..],
+        @empty_affs[..],
+        @aliases[..],
+        @costs[..],
+        @mutable retire_homes_bad[..],
+        @mutable ws
+    );
+    require_ok(retire_homes_bad[0u64] == 1u16);
+
+    let retire_dom_ok: [|rc|::RecolorDomain; 1] = [|rc|::RecolorDomain { leader_vreg: 0u32, members_start: 0u32, members_len: 0u32, candidates_mask: 3u64, conflicts_start: 0u32, conflicts_len: 0u32, affinities_start: 0u32, affinities_len: 0u32 }];
+    mutable retire_homes_ok: [u16; 1] = [1u16];
+    |rc|::exchange_improve(
+        1u64,
+        @retire_dom_ok[..],
+        @empty_members[..],
+        @oob_conflict[..],
+        @empty_affs[..],
+        @aliases[..],
+        @costs[..],
+        @mutable retire_homes_ok[..],
+        @mutable ws
+    );
+    require_ok(retire_homes_ok[0u64] == 0u16);
+
+    // 3. OOB conflict peer in trial_group_scan_blockers_loop rejects group coalescing move.
+    let grp_affs: [|rc|::WeightedAffinity; 2] = [
+        |rc|::WeightedAffinity {
+            partner_vreg: 1u32,
+            has_partner_domain: true,
+            partner_domain: 1u32,
+            weight: 1u16
+        },
+        |rc|::WeightedAffinity {
+            partner_vreg: 0u32,
+            has_partner_domain: true,
+            partner_domain: 0u32,
+            weight: 1u16
+        }
+    ];
+    let grp_doms_bad: [|rc|::RecolorDomain; 2] = [
+        |rc|::RecolorDomain {
+            leader_vreg: 0u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 3u64,
+            conflicts_start: 0u32,
+            conflicts_len: 1u32,
+            affinities_start: 0u32,
+            affinities_len: 1u32
+        },
+        |rc|::RecolorDomain {
+            leader_vreg: 1u32,
+            members_start: 0u32,
+            members_len: 0u32,
+            candidates_mask: 2u64,
+            conflicts_start: 0u32,
+            conflicts_len: 0u32,
+            affinities_start: 1u32,
+            affinities_len: 1u32
+        }
+    ];
+    let costs_zero: [u8; 2] = [0u8, 0u8];
+    mutable grp_homes_bad: [u16; 2] = [0u16, 1u16];
+    |rc|::exchange_refine_groups(
+        2u64,
+        @grp_doms_bad[..],
+        @empty_members[..],
+        @oob_conflict[..],
+        @grp_affs[..],
+        @aliases[..],
+        @costs_zero[..],
+        512u64,
+        @mutable grp_homes_bad[..],
+        @mutable ws
+    );
+    require_ok(grp_homes_bad[0u64] == 0u16 && grp_homes_bad[1u64] == 1u16);
+
+    // 4. Bulk preserved-view retirement skips when > 64 domains share a preserved view (no partial 64/65 move); 64 domains retire cleanly.
+    mutable doms_65: [|rc|::RecolorDomain; 65];
+    mutable homes_65: [u16; 65];
+    fill_bulk_retire_domains(@mutable doms_65[..], @mutable homes_65[..], 0u64);
+    let empty_conflicts: [u32; 0] = [];
+    |rc|::exchange_refine_groups(
+        65u64,
+        @doms_65[..],
+        @empty_members[..],
+        @empty_conflicts[..],
+        @empty_affs[..],
+        @aliases[..],
+        @costs[..],
+        4096u64,
+        @mutable homes_65[..],
+        @mutable ws
+    );
+    require_ok(homes_65[0u64] == 1u16 && homes_65[64u64] == 1u16);
+
+    |rc|::exchange_refine_groups(
+        64u64,
+        @doms_65[0u64..64u64],
+        @empty_members[..],
+        @empty_conflicts[..],
+        @empty_affs[..],
+        @aliases[..],
+        @costs[..],
+        4096u64,
+        @mutable homes_65[0u64..64u64],
+        @mutable ws
+    );
+    require_ok(homes_65[0u64] == 0u16 && homes_65[63u64] == 0u16);
+}
