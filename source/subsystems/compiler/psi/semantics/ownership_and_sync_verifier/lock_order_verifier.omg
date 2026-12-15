@@ -1,0 +1,358 @@
+// Pillar 2: Canonical Psi Lock-Order Deadlock-Freedom Verifier.
+//
+// Composes 8 canonical `psi/semantics/` lock-order subpackages to verify lock
+// path normalization and resource disjointness, exclusive acquisition and
+// worker protocol progress, purely-owned transfer and held-lock merging,
+// analyzer divergence and guaranteed signal writes, balanced call cleanup,
+// cycle-wait resolution, concurrent worker & interrupt preemption safety, and
+// global lock-order graph acyclicity.
+
+use {lock_order_types}/lock_order_types.omg;
+use {lock_order_checks}/lock_order_checks.omg;
+use {lock_order_transfer}/lock_order_transfer.omg;
+use {lock_order_analyzer_engine}/lock_order_analyzer_engine.omg as lock_engine;
+use {lock_order_analyzer_calls_cleanup}/lock_order_calls_cleanup.omg as lock_cleanup;
+use {lock_order_analyzer_helpers}/lock_order_analyzer_helpers.omg as lock_helpers;
+use {lock_order_execution_and_preemption}/lock_order_execution.omg as lock_preemption;
+use {lock_order_orchestration}/lock_order_orchestration.omg as lock_orchestration;
+use refusals.omg;
+
+public const LOCK_ORDER_SUBPACKAGE_COUNT: u64 = 8u64;
+
+public data LockOrderVerificationInput [copy] {
+    // 1. Lock path extension & resource disjointness (`lock_order_types`).
+    base_path_count: u64;
+    base_path: [|lock_order_types|::PathSeg; 4];
+    suffix_path_count: u64;
+    suffix_path: [|lock_order_types|::PathSeg; 4];
+    first_resource: |lock_order_types|::LockResourceSpec;
+    second_resource: |lock_order_types|::LockResourceSpec;
+    require_resources_disjoint: bool;
+    resource_region_count: u64;
+    resource_regions: [|lock_order_types|::LockResourceSpec; 4];
+    resource_seg_count: u64;
+    resource_segs: [|lock_order_types|::PathSeg; 8];
+
+    // 2. Exclusive acquisition & worker protocol progress (`lock_order_checks`).
+    acquisition_update_kind: u8;
+    acquisition_expected: u64;
+    acquisition_replacement: u64;
+    acquisition_while_cond: |lock_order_checks|::SpinCond;
+    protocol_worker_count: u64;
+    protocol_event_count: u64;
+    protocol_events: [|lock_order_checks|::ProtocolEventRow; 8];
+    initial_store_count: u64;
+    initial_stores: [|lock_order_checks|::InitialStoreRow; 4];
+
+    // 3. Purely-owned structural transfer & held-lock merge (`lock_order_transfer`).
+    owned_type_count: u64;
+    owned_types: [|lock_order_transfer|::OwnedType; 4];
+    owned_field_count: u64;
+    owned_fields: [|lock_order_transfer|::OwnedField; 8];
+    owned_root_type: u64;
+    existing_held_count: u64;
+    existing_held_locks: [|lock_order_transfer|::HeldLock; 4];
+    incoming_held_count: u64;
+    incoming_held_locks: [|lock_order_transfer|::HeldLock; 4];
+
+    // 4. Analyzer divergence & guaranteed write signal (`lock_order_analyzer_engine`).
+    contract_terminates: bool;
+    has_control_cycle: bool;
+    callee_may_diverge: bool;
+    has_unknown_call: bool;
+    has_nonformal_wait: bool;
+    write_initial_guaranteed: bool;
+    write_block_must_execute: bool;
+    write_preceded_by_later_rpo_wait: bool;
+    require_guaranteed_signal_write: bool;
+
+    // 5. Call cleanup soundness (`lock_order_analyzer_calls_cleanup`).
+    cleanup_prior_any_may_fail: bool;
+    cleanup_declared_may_crash: bool;
+    cleanup_has_binding: bool;
+    cleanup_matches_guard: bool;
+    cleanup_has_destructor_summary: bool;
+    cleanup_destructor_may_fail: bool;
+    cleanup_destructor_enables_interrupts: bool;
+    cleanup_destructor_has_lock_or_worker: bool;
+    cleanup_destructor_prepares_workers: bool;
+    cleanup_has_held_locks: bool;
+
+    // 6. Cycle wait resource classification (`lock_order_analyzer_helpers`).
+    cycle_wait_arg_present: bool;
+    cycle_wait_targets_resolved: bool;
+    cycle_wait_resource_kind: u64;
+    cycle_wait_all_observed_backed: bool;
+
+    // 7. Concurrent worker & interrupt preemption pair (`lock_order_execution_and_preemption`).
+    worker_serial: bool;
+    worker_summarized: bool;
+    worker_has_unresolved_binding: bool;
+    worker_has_cycle_wait_formals: bool;
+    worker_has_self_loop: bool;
+    worker_holds_on_return: bool;
+    worker_has_nonformal_or_unknown: bool;
+    worker_nested_count_after_push: u64;
+    worker_nested_has_local_arg: bool;
+    preemption_has_unresolved_binding: bool;
+    preemption_work_held_conflicts_handler_acquire: bool;
+    preemption_cross_context_blocking_write: bool;
+    preemption_has_handlers: bool;
+    preemption_work_unknown_while_holding: bool;
+
+    // 8. Global lock-order acyclicity, worker gates & cross-context writes (`lock_order_orchestration`).
+    worker_gate_state: |lock_orchestration|::WorkerCheckState;
+    order_edge_count: u64;
+    order_edges: [|lock_orchestration|::OrderEdge; 8];
+    waiter_event_count: u64;
+    waiter_events: [|lock_orchestration|::ProtoEvent; 4];
+    writer_event_count: u64;
+    writer_events: [|lock_orchestration|::ProtoEvent; 4];
+}
+
+public machine verify_lock_order_deadlock_freedom(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    // Stage 1: Lock path extension and resource disjointness (`lock_order_types`).
+    transition input.base_path_count > 4u64 || input.suffix_path_count > 4u64 || input.resource_region_count > 4u64 || input.resource_seg_count > 8u64 {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockResourceConflict
+            },
+        false -> {
+            mutable extended_buffer: [|lock_order_types|::PathSeg; 8];
+            let extended: |lock_order_types|::ExtendOut = |lock_order_types|::extend_lock_path(
+                @input.base_path[0u64..input.base_path_count],
+                @input.suffix_path[0u64..input.suffix_path_count],
+                @mutable extended_buffer[..]
+            );
+            let conflicts: bool = |lock_order_types|::resources_conflict(
+                input.first_resource,
+                input.second_resource,
+                @input.resource_regions[0u64..input.resource_region_count],
+                @input.resource_segs[0u64..input.resource_seg_count]
+            );
+            transition !extended.ok || (input.require_resources_disjoint && conflicts) {
+                true -> |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::LockResourceConflict
+                    },
+                false -> verify_acquisition_and_transfer(input)
+            }
+        }
+    }
+}
+
+machine verify_acquisition_and_transfer(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.protocol_event_count > 8u64 || input.initial_store_count > 4u64 || input.owned_type_count > 4u64 || input.owned_field_count > 8u64
+            || input.existing_held_count > 4u64 || input.incoming_held_count > 4u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockAcquisitionProtocolFailed { status: |lock_order_checks|::FAIL_UNPROVED }
+            },
+        false -> {
+            // Stage 2: Exclusive acquisition & worker protocol progress (`lock_order_checks`).
+            let exclusive_ok: bool = |lock_order_checks|::check_exclusive_acquisition(
+                input.acquisition_update_kind,
+                input.acquisition_expected,
+                input.acquisition_replacement,
+                input.acquisition_while_cond
+            );
+            let protocol_status: u8 = |lock_order_checks|::check_worker_protocols(
+                input.protocol_worker_count,
+                @input.protocol_events[0u64..input.protocol_event_count],
+                @input.initial_stores[0u64..input.initial_store_count]
+            );
+            transition !exclusive_ok || protocol_status != |lock_order_checks|::PROTO_OK {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::LockAcquisitionProtocolFailed { status: protocol_status }
+                    },
+                false -> {
+                    // Stage 3: Purely-owned structural transfer & held-lock merge (`lock_order_transfer`).
+                    let purely_owned: bool = |lock_order_transfer|::structural_type_is_purely_owned(
+                        @input.owned_types[0u64..input.owned_type_count],
+                        @input.owned_fields[0u64..input.owned_field_count],
+                        input.owned_root_type
+                    );
+                    mutable merged_held_locks: [|lock_order_transfer|::HeldLock; 8];
+                    let merge_outcome: |lock_order_transfer|::SetOpOut = |lock_order_transfer|::merge_held_locks_linear(
+                        @input.existing_held_locks[..],
+                        input.existing_held_count,
+                        @input.incoming_held_locks[..],
+                        input.incoming_held_count,
+                        @mutable merged_held_locks[..]
+                    );
+                    transition !purely_owned || merge_outcome.overflow {
+                        true -> |refusals|::PillarVerifyOutcome::Refused {
+                                reason: |refusals|::SemanticVerifyRefusal::LockTransferOwnershipFailed
+                            },
+                        false -> verify_analyzer_and_cleanup(input)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_analyzer_and_cleanup(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    // Stage 4: Analyzer divergence & guaranteed write signal (`lock_order_analyzer_engine`).
+    let may_diverge: bool = |lock_engine|::summary_may_diverge(
+        input.contract_terminates,
+        input.has_control_cycle,
+        input.callee_may_diverge,
+        input.has_unknown_call,
+        input.has_nonformal_wait
+    );
+    let signal_guaranteed: bool = |lock_engine|::write_signal_stays_guaranteed(
+        input.write_initial_guaranteed,
+        input.write_block_must_execute,
+        input.write_preceded_by_later_rpo_wait
+    );
+    transition may_diverge || (input.require_guaranteed_signal_write && !signal_guaranteed) {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockAnalyzerDivergenceDetected
+            },
+        false -> {
+            // Stage 5: Balanced call cleanup (`lock_order_analyzer_calls_cleanup`).
+            let cleanup_plan: |lock_cleanup|::CleanupStepOutcome = |lock_cleanup|::plan_cleanup_action(
+                input.cleanup_prior_any_may_fail,
+                input.cleanup_declared_may_crash,
+                input.cleanup_has_binding,
+                input.cleanup_matches_guard,
+                input.cleanup_has_destructor_summary,
+                input.cleanup_destructor_may_fail,
+                input.cleanup_destructor_enables_interrupts,
+                input.cleanup_destructor_has_lock_or_worker,
+                input.cleanup_destructor_prepares_workers,
+                input.cleanup_has_held_locks
+            );
+            let cleanup_unsafe: bool = cleanup_plan.mode == |lock_cleanup|::CLEANUP_MODE_UNKNOWN_DESTRUCTOR || cleanup_plan.marks_unresolved || cleanup_plan.unmasks_held;
+            transition cleanup_unsafe {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::LockCleanupUnbalanced { mode: cleanup_plan.mode }
+                    },
+                false -> {
+                    // Stage 6: Cycle wait resource classification (`lock_order_analyzer_helpers`).
+                    let wait_outcome: |lock_helpers|::CycleWaitOutcome = |lock_helpers|::classify_cycle_wait_resource(
+                        input.cycle_wait_arg_present,
+                        input.cycle_wait_targets_resolved,
+                        input.cycle_wait_resource_kind,
+                        input.cycle_wait_all_observed_backed
+                    );
+                    transition wait_outcome.unresolved {
+                        true -> |refusals|::PillarVerifyOutcome::Refused {
+                                reason: |refusals|::SemanticVerifyRefusal::LockWaitResourceUnresolved
+                            },
+                        false -> verify_preemption_and_orchestration(input)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_preemption_and_orchestration(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    // Stage 7: Concurrent worker & interrupt preemption pair (`lock_order_execution_and_preemption`).
+    let worker_status: u64 = |lock_preemption|::check_concurrent_worker_summary(
+        input.worker_serial,
+        input.worker_summarized,
+        input.worker_has_unresolved_binding,
+        input.worker_has_cycle_wait_formals,
+        input.worker_has_self_loop,
+        input.worker_holds_on_return,
+        input.worker_has_nonformal_or_unknown,
+        input.worker_nested_count_after_push,
+        input.worker_nested_has_local_arg
+    );
+    transition worker_status != |lock_preemption|::CHECK_OK {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockPreemptionOrWorkerDeadlock { status: worker_status }
+            },
+        false -> {
+            let preemption_status: u64 = |lock_preemption|::check_preemption_pair(
+                input.preemption_has_unresolved_binding,
+                input.preemption_work_held_conflicts_handler_acquire,
+                input.preemption_cross_context_blocking_write,
+                input.preemption_has_handlers,
+                input.preemption_work_unknown_while_holding
+            );
+            transition preemption_status != |lock_preemption|::CHECK_OK {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::LockPreemptionOrWorkerDeadlock { status: preemption_status }
+                    },
+                false -> verify_global_lock_order_graph(input)
+            }
+        }
+    }
+}
+
+machine verify_global_lock_order_graph(
+    input: @LockOrderVerificationInput
+) -> |refusals|::PillarVerifyOutcome {
+    transition input.order_edge_count > 8u64 || input.waiter_event_count > 4u64 || input.writer_event_count > 4u64 {
+        true ->
+            |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::LockOrderCycleDetected {
+                    kind: |lock_orchestration|::FAILURE_UNPROVED,
+                    machine_id: 0u64,
+                    operation_id: 0u64
+                }
+            },
+        false -> {
+            // Stage 8: Worker gates, lock-order acyclicity & cross-context writes (`lock_order_orchestration`).
+            let gate_failure: |lock_orchestration|::Failure = |lock_orchestration|::check_worker_gates(input.worker_gate_state);
+            transition gate_failure.kind != |lock_orchestration|::FAILURE_NONE {
+                true ->
+                    |refusals|::PillarVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::LockOrderCycleDetected {
+                            kind: gate_failure.kind,
+                            machine_id: gate_failure.machine_id,
+                            operation_id: gate_failure.operation_id
+                        }
+                    },
+                false -> {
+                    mutable reached_edges: [bool; 8];
+                    let cycle_failure: |lock_orchestration|::Failure = |lock_orchestration|::find_order_cycle(
+                        @input.order_edges[..],
+                        input.order_edge_count,
+                        @mutable reached_edges[..]
+                    );
+                    transition cycle_failure.kind != |lock_orchestration|::FAILURE_NONE {
+                        true ->
+                            |refusals|::PillarVerifyOutcome::Refused {
+                                reason: |refusals|::SemanticVerifyRefusal::LockOrderCycleDetected {
+                                    kind: cycle_failure.kind,
+                                    machine_id: cycle_failure.machine_id,
+                                    operation_id: cycle_failure.operation_id
+                                }
+                            },
+                        false -> {
+                            let cross_context_failure: |lock_orchestration|::Failure = |lock_orchestration|::check_cross_context_blocking_writes(
+                                @input.waiter_events[0u64..input.waiter_event_count],
+                                @input.writer_events[0u64..input.writer_event_count]
+                            );
+                            transition cross_context_failure.kind != |lock_orchestration|::FAILURE_NONE {
+                                true ->
+                                    |refusals|::PillarVerifyOutcome::Refused {
+                                        reason: |refusals|::SemanticVerifyRefusal::LockOrderCycleDetected {
+                                            kind: cross_context_failure.kind,
+                                            machine_id: cross_context_failure.machine_id,
+                                            operation_id: cross_context_failure.operation_id
+                                        }
+                                    },
+                                false -> |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages: LOCK_ORDER_SUBPACKAGE_COUNT }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

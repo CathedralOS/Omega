@@ -275,9 +275,13 @@ impl Packages<'_> {
             Some("source/subsystems/compiler/psi/verify") => {
                 dependency.starts_with("source/subsystems/compiler/psi/")
             }
-            // The dataflow, private-cells, and spin/termination verifier composes canonical
+            // The dataflow, private-cells, and spin/termination verifier and the
+            // ownership, lock-order, and synchronization verifier compose canonical
             // psi/semantics subpackages without pulling back the enclosing semantics umbrella.
-            Some("source/subsystems/compiler/psi/semantics/dataflow_and_cells_verifier") => {
+            Some(
+                "source/subsystems/compiler/psi/semantics/dataflow_and_cells_verifier"
+                | "source/subsystems/compiler/psi/semantics/ownership_and_sync_verifier",
+            ) => {
                 dependency != "source/subsystems/compiler/psi/semantics"
                     && under(dependency, &["source/subsystems/compiler/psi/semantics"])
             }
