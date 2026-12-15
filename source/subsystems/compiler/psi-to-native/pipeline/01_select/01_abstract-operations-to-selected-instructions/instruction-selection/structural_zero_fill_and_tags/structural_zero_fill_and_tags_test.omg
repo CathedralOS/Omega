@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -72,6 +71,8 @@ public machine test_tag_chunks_membership_and_indirect_results()
     // Extract little-endian chunk words from 0x112233445566 (2004318071u64 = 0x77777777).
     assert_true(|zt|::extract_tag_chunk_word(1122867u64, 0u64, 2u64) == 8755u64);
     assert_true(|zt|::extract_tag_chunk_word(1122867u64, 2u64, 1u64) == 17u64);
+    // Out-of-bounds span (start_byte + width_bytes > 8) fails closed to 0.
+    assert_true(|zt|::extract_tag_chunk_word(18446744073709551615u64, 6u64, 4u64) == 0u64);
 
     // Case membership encodings.
     assert_true(|zt|::plan_case_membership_cmp(|zt|::DISC_TAGGED, 5u64) == |zt|::CMP_OP_EQ_TAG);

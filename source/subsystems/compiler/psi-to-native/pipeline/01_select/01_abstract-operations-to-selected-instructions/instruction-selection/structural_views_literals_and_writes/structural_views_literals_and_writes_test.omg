@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -58,6 +57,11 @@ public machine test_element_view_write_and_byte_view_field_store()
     assert_true(w_proj.valid);
     assert_true(w_proj.pointer_mode == |sv|::VIEW_PTR_PROJECTED_BACKING);
     assert_true(w_proj.address_mode == |sv|::VIEW_ADDR_SCALED_STRIDE);
+
+    // Negative twins: alignment > u16::MAX, non-power-of-two scalar store width (3 bytes), and leaf past element size fail closed.
+    assert_true(!|sv|::plan_element_view_write(false, true, true, 16u64, 65536u64, true, true, 0u64, 4u64).valid);
+    assert_true(!|sv|::plan_element_view_write(false, true, true, 16u64, 8u64, true, true, 0u64, 3u64).valid);
+    assert_true(!|sv|::plan_element_view_write(false, true, true, 12u64, 8u64, true, true, 10u64, 4u64).valid);
 
     // Byte view field store: valid MutableBorrow field store -> extent_offset = desc + 8.
     let s_ok: |sv|::ByteViewFieldStorePlan = |sv|::plan_byte_view_field_store(false, true, |sv|::ACCESS_MUTABLE_BORROW, 1u64, 2u64, true, true, 24u64);
