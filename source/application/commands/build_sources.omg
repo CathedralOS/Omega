@@ -1,0 +1,216 @@
+use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
+use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+// The command owns the original parse (source 0, generation 1). Only the
+// additional selected files need fresh syntax pages. Keep the full selection
+// intact for name resolution and checking.
+use {compiler_build}/compiler_build.omg as build;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+
+const FILE_CAPACITY: u64 = 1 + |prelude|::PRELUDE_UNIT_COUNT;
+
+public data Workspace {
+    pool: [u8; 1048576];
+    source_length: u64;
+    files: [|custody|::SourceFile; FILE_CAPACITY];
+    selection: |sources|::SourceSelection;
+    prepared: |prelude|::PreparedSources;
+    typed_pages: [|typing|::TypedPage; 2];
+    entry_binding: |resolver|::ResolvedPage;
+    declaration_binding: [|resolver|::ResolvedPage; 1];
+    additional: [|batch|::ParsedSource; |prelude|::PRELUDE_UNIT_COUNT];
+}
+
+machine copy_into(
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
+)
+    requires source.length <= destination.length
+    requires index <= source.length
+    terminates by source.length - index
+{
+    transition index < source.length {
+        true -> {
+            destination[index] = source[index];
+            copy_into(destination, source, index + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine retain(
+    source: @[u8],
+    workspace: @mutable Workspace
+) -> bool {
+    workspace.source_length = 0;
+    workspace.prepared = |prelude|::PreparedSources { .. };
+    transition source.length == 0 || source.length > workspace.pool.length {
+        true -> false,
+        false -> {
+            copy_into(@mutable workspace.pool[..], source, 0);
+            workspace.source_length = source.length;
+            true
+        }
+    }
+}
+
+// A failed batch publishes no pages, including on a reused project.
+public machine prepare(
+    plan: @|planner|::ValidatedBuildPlan,
+    logical_path: @[u8],
+    workspace: @mutable Workspace
+) -> |batch|::BatchResult
+    crashes? Trap
+{
+    workspace.prepared = |prelude|::PreparedSources { .. };
+    let length: u64 = workspace.source_length;
+    transition {
+        plan.status != |planner|::PLAN_OK || !plan.stage_selection.has_build_root || plan.authored_entry.source_id != 0 -> |batch|::BatchResult::InvalidSource,
+        length == 0 || length > workspace.pool.length || logical_path.length == 0 -> |batch|::BatchResult::InvalidSource,
+        logical_path.length > workspace.pool.length - length -> |batch|::BatchResult::PageCapacity,
+        _ -> {
+            let used: u64 = length + logical_path.length;
+            copy_into(@mutable workspace.pool[length..used], logical_path, 0);
+            workspace.files[0] = |custody|::SourceFile {
+                path: |custody|::TextSpan { start: length, len: logical_path.length },
+                source: |custody|::TextSpan { start: 0, len: length },
+                origin: |custody|::SOURCE_ORIGIN_USER,
+                dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                ..
+            };
+            workspace.selection.kind = |sources|::SEL_EXPLICIT;
+            workspace.selection.flag_len = 1;
+            workspace.selection.flags[0] = true;
+            let prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
+                plan,
+                @mutable workspace.files[..],
+                1,
+                @mutable workspace.pool[..],
+                used,
+                @mutable workspace.selection
+            );
+            let count: u64 = prepared.file_count;
+            let byte_count: u64 = prepared.byte_count;
+            transition {
+                prepared.units.status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
+                prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > workspace.files.length || byte_count > workspace.pool.length ->
+                    |batch|::BatchResult::InvalidSource,
+                _ -> {
+                    mutable pending: |sources|::SourceSelection;
+                    pending.kind = |sources|::SEL_EXPLICIT;
+                    pending.flag_len = count;
+                    pending.flags = workspace.selection.flags;
+                    pending.flags[0] = false;
+                    let parsed: |batch|::BatchResult = |batch|::parse_selected(
+                        @workspace.files[..count],
+                        @workspace.pool[..byte_count],
+                        @pending,
+                        2u32,
+                        @mutable workspace.additional[..]
+                    );
+                    transition parsed {
+                        |batch|::BatchResult::Complete { count as added } -> {
+                            transition added == count - 1 {
+                                false -> |batch|::BatchResult::InvalidSource,
+                                true -> {
+                                    workspace.prepared = prepared;
+                                    |batch|::BatchResult::Complete { count: count }
+                                }
+                            }
+                        },
+                        _ -> parsed
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only the declaration page shares the entry module. Each named namespace
+// has its own roots and must never leak free machines into this scope.
+public machine resolve_entry(
+    roots: @|parser|::ParsedRootItems,
+    inputs: @mutable Workspace,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> |resolver|::ModuleResult {
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let units: |prelude|::PreludeSources = inputs.prepared.units;
+    let declarations: u64 = match units.count == 0 {
+        true -> 0,
+        false -> 1
+    };
+    transition {
+        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
+        units.has_alias || (units.count > 0 && units.source_ids[0] != 1) || declarations > inputs.additional.length ->
+            |resolver|::ModuleResult::InvalidPage { index: 1 },
+        _ ->
+            |resolver|::resolve_with_entry(
+                @inputs.pool[..length],
+                0,
+                roots,
+                @inputs.pool[..used],
+                @inputs.additional[..declarations],
+                @mutable inputs.entry_binding,
+                @mutable inputs.declaration_binding[..],
+                resolved
+            )
+    }
+}
+
+public machine type_entry(
+    roots: @|parser|::ParsedRootItems,
+    inputs: @mutable Workspace,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> |typing|::ModuleResult {
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let declarations: u64 = match inputs.prepared.units.count == 0 {
+        true -> 0,
+        false -> 1
+    };
+    transition {
+        length > used || used > inputs.pool.length || declarations > inputs.additional.length || declarations > inputs.declaration_binding.length ->
+            |typing|::ModuleResult::Capacity,
+        _ ->
+            |typing|::type_with_entry(
+                @inputs.pool[..length],
+                roots,
+                @inputs.entry_binding,
+                @inputs.pool[..used],
+                @inputs.additional[..declarations],
+                @inputs.declaration_binding[..declarations],
+                resolved,
+                typed,
+                @mutable inputs.typed_pages[..]
+            )
+    }
+}
+
+public machine select_entry(
+    plan: @|planner|::ValidatedBuildPlan,
+    inputs: @Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable
+) -> |execution|::BuildMachineSelectResult {
+    mutable candidates: [|execution|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
+    let count: u64 = |execution|::typed_machine_candidates(resolved, typed, @inputs.selection, @mutable candidates);
+    |execution|::select_unique_build_machine(
+        @candidates[..],
+        count,
+        plan.authored_entry.source_id,
+        plan.authored_entry.span_start,
+        plan.authored_entry.span_end
+    )
+}

@@ -170,49 +170,85 @@ public machine resolve_module_pages(
     transition pages.length <= bindings.length {
         false -> ModuleResult::Capacity,
         true -> {
-            let indexed: ModuleResult = visit(bytes, pages, bindings, resolved, true, 0);
+            let indexed: ModuleResult = visit(bytes, pages, bindings, resolved, true, false, 0);
             transition indexed in ModuleResult::Complete {
-                true -> visit(bytes, pages, bindings, resolved, false, 0),
+                true -> visit(bytes, pages, bindings, resolved, false, false, 0),
                 false -> indexed
             }
         }
     }
+}
 
-    machine visit(
-        bytes: @[u8],
-        pages: @[|batch|::ParsedSource],
-        bindings: @mutable [ResolvedPage],
-        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        indexing: bool,
-        index: u64
-    ) -> ModuleResult
-        requires index <= pages.length && pages.length <= bindings.length
-        terminates by pages.length - index
-    {
-        transition index < pages.length {
-            false -> ModuleResult::Complete,
-            true -> {
-                let id: u64 = pages[index].file.source_id.index;
-                let start: u64 = pages[index].file.source.start;
-                let len: u64 = pages[index].file.source.len;
-                let generation: u32 = pages[index].parsed.roots.tables.text.sources[0].generation;
-                transition {
-                    index > 0 && (bindings[index - 1].source_id >= id || bindings[index - 1].generation >= generation) ->
-                        ModuleResult::InvalidPage { index: index },
-                    start <= bytes.length -> {
-                        let tail: @[u8] = @bytes[start..bytes.length];
-                        let valid: bool = match len <= tail.length {
-                            true -> visit_page(@tail[0..len], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, indexing),
-                            false -> false
-                        };
-                        transition {
-                            !valid -> ModuleResult::InvalidPage { index: index },
-                            !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
-                            _ -> visit(bytes, pages, bindings, resolved, indexing, index + 1)
-                        }
-                    },
-                    _ -> ModuleResult::InvalidPage { index: index }
-                }
+// The command parsed the entry before planning. Keep its original roots and
+// generation while indexing the additional declarations in the same module.
+public machine resolve_with_entry(
+    entry: @[u8],
+    entry_id: u64,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> ModuleResult {
+    |stage02_resolve|::init_side_table(resolved);
+    transition {
+        additional.length > bindings.length -> ModuleResult::Capacity,
+        !visit_page(entry, entry_id, roots, entry_binding, resolved, true) -> ModuleResult::InvalidPage { index: 0 },
+        !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
+        additional.length > 0 && (additional[0].file.source_id.index <= entry_id || additional[0].parsed.roots.tables.text.sources[0].generation <= entry_binding.generation) ->
+            ModuleResult::InvalidPage { index: 1 },
+        _ -> {
+            let indexed: ModuleResult = visit(bytes, additional, bindings, resolved, true, true, 0);
+            transition {
+                !(indexed in ModuleResult::Complete) -> indexed,
+                !visit_page(entry, entry_id, roots, entry_binding, resolved, false) -> ModuleResult::InvalidPage { index: 0 },
+                !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
+                _ -> visit(bytes, additional, bindings, resolved, false, true, 0)
+            }
+        }
+    }
+}
+
+machine visit(
+    bytes: @[u8],
+    pages: @[|batch|::ParsedSource],
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    indexing: bool,
+    has_entry: bool,
+    index: u64
+) -> ModuleResult
+    requires index <= pages.length && pages.length <= bindings.length
+    terminates by pages.length - index
+{
+    transition index < pages.length {
+        false -> ModuleResult::Complete,
+        true -> {
+            let page_index: u64 = match has_entry {
+                true -> index + 1,
+                false -> index
+            };
+            let id: u64 = pages[index].file.source_id.index;
+            let start: u64 = pages[index].file.source.start;
+            let len: u64 = pages[index].file.source.len;
+            let generation: u32 = pages[index].parsed.roots.tables.text.sources[0].generation;
+            transition {
+                index > 0 && (bindings[index - 1].source_id >= id || bindings[index - 1].generation >= generation) ->
+                    ModuleResult::InvalidPage { index: page_index },
+                start <= bytes.length -> {
+                    let tail: @[u8] = @bytes[start..bytes.length];
+                    let valid: bool = match len <= tail.length {
+                        true -> visit_page(@tail[0..len], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, indexing),
+                        false -> false
+                    };
+                    transition {
+                        !valid -> ModuleResult::InvalidPage { index: page_index },
+                        !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
+                        _ -> visit(bytes, pages, bindings, resolved, indexing, has_entry, index + 1)
+                    }
+                },
+                _ -> ModuleResult::InvalidPage { index: page_index }
             }
         }
     }
