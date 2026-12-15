@@ -52,7 +52,15 @@ impl Options {
                     rest = remaining;
                 }
                 [flag, remaining @ ..] if flag == "--all-hosted" && targets.is_none() => {
-                    targets = Some(TargetProfile::hosted_targets().to_vec());
+                    use target::TargetPlatformFamily::{Linux, Macos, Windows};
+                    targets = Some(
+                        TargetProfile::ALL
+                            .into_iter()
+                            .filter(|profile| {
+                                matches!(profile.platform_family(), Linux | Macos | Windows)
+                            })
+                            .collect::<Vec<_>>(),
+                    );
                     rest = remaining;
                 }
                 [flag, name, remaining @ ..] if flag == "--profile" && profile.is_none() => {
@@ -387,7 +395,17 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(parsed.entries.len(), 2);
-        assert_eq!(parsed.targets, TargetProfile::hosted_targets());
+        assert_eq!(
+            parsed.targets,
+            [
+                TargetProfile::LinuxArm64,
+                TargetProfile::LinuxX64,
+                TargetProfile::MacosArm64,
+                TargetProfile::MacosX64,
+                TargetProfile::WindowsX64,
+                TargetProfile::WindowsArm64
+            ]
+        );
         assert_eq!(parsed.profile.as_deref(), Some("release"));
         assert_eq!(parsed.arguments, ["--target", "app"]);
         assert!(
