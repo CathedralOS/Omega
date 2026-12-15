@@ -1869,6 +1869,7 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     verdict.admitted = true;
     verdict.exact_arithmetic_proved[2] = true;
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(!bufs.workspace.input.structural_types[2].has_erased_lifetimes);
     require_ok(bufs.workspace.input.structural_type_count == 3 && bufs.workspace.input.structural_field_count == 2);
     require_ok(bufs.workspace.input.structural_params[0].structural_type == 3 && bufs.workspace.input.structural_params[0].access == |declaration|::ACCESS_MUTABLE_BORROW);
     require_ok(bufs.workspace.input.structural_types[0].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE && bufs.workspace.input.structural_types[0].target_access == |declaration|::ACCESS_SHARED_BORROW);
@@ -1883,7 +1884,8 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     program.fields[1].type_id = wrong;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
-    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_types[0].has_erased_lifetimes);
 
     machine shared(
         pool: @mutable |typed_table|::TypePool,
@@ -2427,6 +2429,7 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
     verdict.admitted = true;
     verdict.exact_arithmetic_proved[2] = true;
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(!bufs.workspace.input.structural_types[1].has_erased_lifetimes);
     require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_case_count == 2);
     require_ok(bufs.workspace.input.structural_cases[0].field_count == 0 && bufs.workspace.input.structural_cases[1].field_count == 1);
     require_ok(bufs.workspace.input.structural_fields[0].inline_carrier == 1);
@@ -2437,7 +2440,8 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
     resolved.stored_view_owner[(payload - 1) as u64] = 0;
     typed.sym_types[(payload - 1) as u64] = |typed_table|::TYPE_U64;
     program.fields[0].type_id = |typed_table|::TYPE_U64;
-    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_types[0].has_erased_lifetimes);
 
     // Replacing a choice in a borrowed record links the literal destination
     // to its case and the constructed sum to the selected record field.

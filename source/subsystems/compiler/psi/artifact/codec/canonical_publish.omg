@@ -237,6 +237,7 @@ public data PublishedStructuralTypeSpec [copy] {
     owns_linear_claim: bool;
     no_code_affine_cleanup: bool;
     descriptor_cleanup: bool;
+    has_erased_lifetimes: bool;
     shape_tag: u8;
     first_field: u64;
     field_count: u64;
@@ -939,6 +940,7 @@ public machine make_primitive_scalar_type_spec(
     out.owns_linear_claim = false;
     out.no_code_affine_cleanup = true;
     out.descriptor_cleanup = true;
+    out.has_erased_lifetimes = false;
     out.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
     out.primitive_scalar = scalar_spec_to_wire(spec);
     out
@@ -3806,7 +3808,8 @@ machine build_identities(
                             19u8 -> true,
                             _ -> false
                         };
-                        transition name_id != 0u32 && !dup && shape_ok {
+                        let lifetime_ok: bool = !spec.has_erased_lifetimes || is_record || spec.shape_tag == |stype|::TAG_SUM;
+                        transition name_id != 0u32 && !dup && shape_ok && lifetime_ok {
                             true -> walk_structural_types(input, scratch, type_index + 1u64, spec.id, next_records),
                             _ -> false
                         }
@@ -8079,7 +8082,7 @@ machine encode_semantic_module(
                     hdr.owns_linear_claim = spec.owns_linear_claim;
                     hdr.no_code_affine_cleanup = spec.no_code_affine_cleanup;
                     hdr.descriptor_cleanup = spec.descriptor_cleanup;
-                    hdr.has_erased_lifetimes = false;
+                    hdr.has_erased_lifetimes = spec.has_erased_lifetimes;
                     hdr.multiplicity = spec.multiplicity;
                     hdr.cleanup_declaration = 0u32;
                     hdr.cleanup_machine = 0u64;

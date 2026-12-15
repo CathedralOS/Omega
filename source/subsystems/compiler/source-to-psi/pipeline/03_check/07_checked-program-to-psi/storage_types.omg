@@ -431,11 +431,13 @@ machine visit(
     }
 }
 
-// One declaration supplies the binder across all cases. A payload may be
-// empty, but a lifetime without any witness needs an erased-lifetime declaration.
+// records.rs compares the declaration's regions with those used by its
+// fields across all alternatives. Here a single resolved binder is supported.
+// A nested application needs region evidence before it can prove erasure.
 data StoredLifetime {
     owner: u32;
     witnessed: bool;
+    nested_application: bool;
 }
 
 machine aggregate(
@@ -486,7 +488,8 @@ machine aggregate(
                             true -> owner,
                             false -> 0
                         },
-                        witnessed: false
+                        witnessed: false,
+                        nested_application: false
                     };
                     let result: Declaration = match cases.length == 0 {
                         true -> members(resolved, typed, owner, fields, map, input, @mutable spec, @mutable lifetime, 0),
@@ -501,8 +504,10 @@ machine aggregate(
                     };
                     transition {
                         !(result in Declaration::Ready) -> result,
-                        resolved.data_lifetime_count[index] != 0 && !lifetime.witnessed -> Declaration::Unsupported,
+                        resolved.data_lifetime_count[index] > 1 -> Declaration::Unsupported,
+                        lifetime.owner != 0 && !lifetime.witnessed && lifetime.nested_application -> Declaration::Unsupported,
                         _ -> {
+                            spec.has_erased_lifetimes = lifetime.owner != 0 && !lifetime.witnessed;
                             input.structural_types[slot] = spec;
                             input.structural_type_count = slot + 1;
                             result
@@ -648,6 +653,8 @@ machine members(
                             };
                             input.structural_field_count = at + 1;
                             lifetime.witnessed = lifetime.witnessed || view;
+                            let kind: u8 = |typed_table|::type_kind(@typed.pool, field.type_id);
+                            lifetime.nested_application = lifetime.nested_application || kind == |typed_table|::TY_KIND_GENERIC_INSTANCE || kind == |typed_table|::TY_KIND_ARRAY;
                             members(resolved, typed, owner, fields, map, input, spec, lifetime, offset + 1)
                         }
                     }
