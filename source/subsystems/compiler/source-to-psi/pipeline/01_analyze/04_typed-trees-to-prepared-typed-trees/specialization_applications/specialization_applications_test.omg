@@ -554,6 +554,33 @@ public machine test_bound_arguments_positional_and_reordered_matching()
     assert_equal_u32(r_dup.status as u32, |application_dispatch|::BOUND_ERR_DUPLICATE_BINDER as u32);
 }
 
+public machine test_forwarded_machine_binders_keep_positions_and_report_required_capacity()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let argument_symbols: [u32; 4] = [20, 0, 40, 20];
+    let machine_parameters: [u32; 3] = [20, 0, 20];
+    mutable forwarded: [|argument_and_overload_substitution|::ForwardedMachineBinder; 4];
+    let count: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(
+        @argument_symbols[..],
+        @machine_parameters[..],
+        @mutable forwarded[..]
+    );
+    assert_equal_u64(count, 2);
+    assert_equal_u32(forwarded[0].position, 0);
+    assert_equal_u32(forwarded[1].position, 3);
+    assert_equal_u32(forwarded[0].parameter_symbol, 20);
+    assert_equal_u32(forwarded[1].parameter_symbol, 20);
+    forwarded[1].position = 99;
+    let required: u64 = |argument_and_overload_substitution|::collect_forwarded_machine_binders(
+        @argument_symbols[..],
+        @machine_parameters[..],
+        @mutable forwarded[..1]
+    );
+    assert_equal_u64(required, 2);
+    assert_equal_u32(forwarded[1].position, 99);
+}
+
 public machine test_requirement_dispatch_skips_default_targets_and_uses_the_first_selection()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
@@ -931,7 +958,10 @@ public machine test_static_arguments_need_replacement_prefilter()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
 {
-    let params: [u32; 2] = [10u32, 20u32];
+    let missing_parameter: [u32; 1] = [0];
+    let missing_argument: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 1] = [|argument_and_overload_substitution|::StaticArgReplacementSpec { .. }];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@missing_argument[..], @missing_parameter[..]), false);
+    let parameters: [u32; 2] = [10u32, 20u32];
     let unchanged: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 2] = [
         |argument_and_overload_substitution|::StaticArgReplacementSpec {
             symbol: 99u32,
@@ -946,9 +976,9 @@ public machine test_static_arguments_need_replacement_prefilter()
             has_nested_application: false
         }
     ];
-    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@unchanged[..], @params[..]), false);
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@unchanged[..], @parameters[..]), false);
 
-    let matched_param: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 2] = [
+    let matched_parameter: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 2] = [
         |argument_and_overload_substitution|::StaticArgReplacementSpec {
             symbol: 99u32,
             has_authored_application: false,
@@ -962,10 +992,10 @@ public machine test_static_arguments_need_replacement_prefilter()
             has_nested_application: false
         }
     ];
-    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@matched_param[..], @params[..]), true);
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@matched_parameter[..], @parameters[..]), true);
 
-    let const_expr_arg: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 1] = [|argument_and_overload_substitution|::StaticArgReplacementSpec { symbol: 99u32, has_authored_application: false, is_const_expr_type_ref: true, has_nested_application: false }];
-    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@const_expr_arg[..], @params[..]), true);
+    let constant_expression_argument: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 1] = [|argument_and_overload_substitution|::StaticArgReplacementSpec { symbol: 99u32, has_authored_application: false, is_const_expr_type_ref: true, has_nested_application: false }];
+    assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@constant_expression_argument[..], @parameters[..]), true);
 }
 
 // 16. Tracked projection-worklist folding collects only Member/Indexed nodes once,

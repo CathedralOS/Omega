@@ -118,70 +118,64 @@ public machine plan_requirement_dispatch_selections(
     }
 }
 
-machine contains_u32_linear(
-    items: @[u32],
-    needle: u32,
-    cursor: u64
+machine contains_parameter(
+    parameters: @[u32],
+    symbol: u32,
+    parameter_index: u64
 ) -> bool
-    requires items.length <= 4096u64
-    requires cursor <= items.length
-    terminates by items.length - cursor
+    requires parameter_index <= parameters.length
+    terminates by parameters.length - parameter_index
 {
-    transition cursor == items.length {
-        true -> false,
-        false -> {
-            transition items[cursor] == needle {
-                true -> true,
-                false -> contains_u32_linear(items, needle, cursor + 1u64)
-            }
-        }
+    transition {
+        symbol == 0 || parameter_index == parameters.length -> false,
+        parameters[parameter_index] == symbol -> true,
+        _ -> contains_parameter(parameters, symbol, parameter_index + 1)
     }
 }
 
 machine collect_forwarded_loop(
-    arg_symbols: @[u32],
-    machine_param_symbols: @[u32],
-    cursor: u64,
-    out: @mutable [ForwardedMachineBinder],
-    out_len: u64
+    argument_symbols: @[u32],
+    machine_parameters: @[u32],
+    position: u64,
+    forwarded: @mutable [ForwardedMachineBinder],
+    forwarded_count: u64
 ) -> u64
-    requires arg_symbols.length <= 4096u64
-    requires machine_param_symbols.length <= 4096u64
-    requires out.length <= 1048576u64
-    requires cursor <= arg_symbols.length
-    requires out_len <= out.length
-    terminates by arg_symbols.length - cursor
+    requires argument_symbols.length <= 4294967295u64
+    requires forwarded_count <= position, position <= argument_symbols.length
+    terminates by argument_symbols.length - position
 {
-    transition cursor == arg_symbols.length {
-        true -> out_len,
-        false -> {
-            let sym: u32 = arg_symbols[cursor];
-            let is_mach: bool = contains_u32_linear(machine_param_symbols, sym, 0u64);
-            transition is_mach && out_len < out.length {
-                false -> collect_forwarded_loop(arg_symbols, machine_param_symbols, cursor + 1u64, out, out_len),
+    transition position < argument_symbols.length {
+        false -> forwarded_count,
+        true -> {
+            let symbol: u32 = argument_symbols[position];
+            transition contains_parameter(machine_parameters, symbol, 0) {
+                false -> collect_forwarded_loop(argument_symbols, machine_parameters, position + 1, forwarded, forwarded_count),
                 true -> {
-                    out[out_len] = ForwardedMachineBinder { position: cursor as u32, parameter_symbol: sym };
-                    collect_forwarded_loop(arg_symbols, machine_param_symbols, cursor + 1u64, out, out_len + 1u64)
+                    match forwarded_count < forwarded.length {
+                        true -> {
+                            forwarded[forwarded_count] = ForwardedMachineBinder { position: position as u32, parameter_symbol: symbol };
+                        },
+                        false -> {}
+                    };
+                    collect_forwarded_loop(argument_symbols, machine_parameters, position + 1, forwarded, forwarded_count + 1)
                 }
             }
         }
     }
 }
 
-// Mirrors `substitute_arguments` forwarded machine-binder scan with O(1) skip
-// when `machine_param_symbols` is empty.
+// Preserve the original argument positions, including repeated uses of a binder.
+// Return the full count so a caller with a short slice can size a retry.
 public machine collect_forwarded_machine_binders(
-    arg_symbols: @[u32],
-    machine_param_symbols: @[u32],
-    out: @mutable [ForwardedMachineBinder]
+    argument_symbols: @[u32],
+    machine_parameters: @[u32],
+    forwarded: @mutable [ForwardedMachineBinder]
 ) -> u64
-    requires arg_symbols.length <= 4096u64
-    requires machine_param_symbols.length <= 4096u64
-    requires out.length <= 1048576u64
+    requires argument_symbols.length <= 4294967295u64
 {
-    transition machine_param_symbols.length == 0u64 || arg_symbols.length == 0u64 {
-        true -> 0u64,
-        false -> collect_forwarded_loop(arg_symbols, machine_param_symbols, 0u64, out, 0u64)
+    transition machine_parameters.length == 0 {
+        true -> 0,
+        false -> collect_forwarded_loop(argument_symbols, machine_parameters, 0, forwarded, 0)
     }
 }
 
@@ -370,47 +364,36 @@ public data ProjectionFoldSummary [copy] {
     remaining_candidates: u64;
 }
 
-machine static_args_need_replacement_loop(
-    args: @[StaticArgReplacementSpec],
-    operand_params: @[u32],
-    cursor: u64
+machine static_arguments_need_replacement_loop(
+    arguments: @[StaticArgReplacementSpec],
+    parameters: @[u32],
+    argument_index: u64
 ) -> bool
-    requires args.length <= 4096u64
-    requires operand_params.length <= 4096u64
-    requires cursor <= args.length
-    terminates by args.length - cursor
+    requires argument_index <= arguments.length
+    terminates by arguments.length - argument_index
 {
-    transition cursor == args.length {
-        true -> false,
-        false -> {
-            let arg: StaticArgReplacementSpec = args[cursor];
-            let needs: bool = arg.has_authored_application || arg.is_const_expr_type_ref || arg.has_nested_application || contains_u32_linear(
-                operand_params,
-                arg.symbol,
-                0u64
-            );
-            transition needs {
+    transition argument_index < arguments.length {
+        false -> false,
+        true -> {
+            let argument: StaticArgReplacementSpec = arguments[argument_index];
+            transition argument.has_authored_application || argument.is_const_expr_type_ref || argument.has_nested_application || contains_parameter(
+                    parameters,
+                    argument.symbol,
+                    0
+                ) {
                 true -> true,
-                false -> static_args_need_replacement_loop(args, operand_params, cursor + 1u64)
+                false -> static_arguments_need_replacement_loop(arguments, parameters, argument_index + 1)
             }
         }
     }
 }
 
-// 1:1 port of Stage 04 `static_arguments_need_replacement` read-only pre-check:
-// returns false when no argument clears an authored application, matches a bound
-// operand parameter, carries a const-expression type ref, or nests an application.
+// Mirrors the Rust pre-check before copying a call's static arguments.
 public machine static_arguments_need_replacement(
-    args: @[StaticArgReplacementSpec],
-    operand_params: @[u32]
-) -> bool
-    requires args.length <= 4096u64
-    requires operand_params.length <= 4096u64
-{
-    transition args.length == 0u64 {
-        true -> false,
-        false -> static_args_need_replacement_loop(args, operand_params, 0u64)
-    }
+    arguments: @[StaticArgReplacementSpec],
+    parameters: @[u32]
+) -> bool {
+    static_arguments_need_replacement_loop(arguments, parameters, 0)
 }
 
 machine collect_projection_candidates_loop(

@@ -3299,6 +3299,72 @@ fn static_parameter_lookup_preserves_binding_order_and_generation() {
 }
 
 #[test]
+fn forwarded_machine_binders_keep_original_positions_and_ignore_invalid_symbols() {
+    use crate::source_state::CopiedCallableBody;
+    use typed_trees::static_operand_binding::Operand;
+
+    let mut program = TypedTrees::default();
+    let holder = SymbolHandle::from_parts(10, 1);
+    let parameter = SymbolHandle::from_parts(20, 1);
+    let unrelated = SymbolHandle::from_parts(20, 2);
+    let selected = SymbolHandle::from_parts(30, 1);
+    let machine_binding = |parameter, machine| Operand {
+        parameter,
+        identity: super::Identity::Declaration(machine),
+        argument: argument(machine, "transform"),
+        value: StaticMachineBindingValue::Machine(argument(machine, "transform")),
+        closed_value: None,
+    };
+    let operands = [
+        machine_binding(parameter, selected),
+        machine_binding(SymbolHandle::invalid(), holder),
+        machine_binding(parameter, holder),
+    ];
+    let arguments = [
+        argument(parameter, "Transform"),
+        StaticMachineArgument::default(),
+        argument(unrelated, "Unrelated"),
+        argument(parameter, "Transform"),
+    ];
+    let table = &mut program.expression_table;
+    let application = table.retain_static_machine_application(
+        parameter,
+        Identifier::generated("Transform"),
+        &arguments,
+    );
+    let first_expression = table.expression_count() + 1;
+    let call = table.insert(ExpressionNode::Call(Box::new(TableCallExpression {
+        target_symbol: parameter,
+        authored_machine_application: application,
+        machine_arguments: Box::new(arguments),
+        ..Default::default()
+    })));
+    let body = CopiedCallableBody {
+        first_expression,
+        expression_count: 1,
+        statements: Vec::new(),
+    };
+    let bindings = super::substitution::ParameterBindings::new(&operands);
+    super::substitution::substitute_arguments(&mut program, &body, holder, &bindings, &[]).unwrap();
+    let table = &program.expression_table;
+    let entry = table.static_machine_application(application);
+    assert_eq!(
+        entry.forwarded_machine_binders.as_ref(),
+        &[(0, parameter), (3, parameter)]
+    );
+    let call = table.call_node(call).unwrap();
+    assert_eq!(call.target_symbol, selected);
+    assert_eq!(call.static_machine_parameter, parameter);
+    assert_eq!(entry.registration_operation, selected);
+    let replaced = table.static_machine_application_arguments(application);
+    assert_eq!(replaced, call.machine_arguments.as_ref());
+    assert_eq!(replaced[0].symbol, selected);
+    assert!(!replaced[1].symbol.is_valid());
+    assert_eq!(replaced[2].symbol, unrelated);
+    assert_eq!(replaced[3].symbol, selected);
+}
+
+#[test]
 fn requirement_dispatch_respects_the_copied_range_and_first_valid_selection() {
     use super::requirements::Selection;
     use crate::source_state::{CopiedCallableBody, StaticRequirementDispatch};

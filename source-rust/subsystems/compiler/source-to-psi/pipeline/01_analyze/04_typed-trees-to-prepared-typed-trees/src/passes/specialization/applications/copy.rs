@@ -987,7 +987,7 @@ fn copy_declarations_with_region_binders(
     // name their original parameters.
     for (machine, _, body) in &copied {
         select_requirements(program, body, &selections);
-        substitute_arguments(program, body, machine.symbol, operands, &substitutions)?;
+        substitute_arguments(program, body, machine.symbol, &bindings, &substitutions)?;
     }
     let mut header_positions = Vec::with_capacity(copied.len());
     let mut bodies = Vec::with_capacity(copied.len());
