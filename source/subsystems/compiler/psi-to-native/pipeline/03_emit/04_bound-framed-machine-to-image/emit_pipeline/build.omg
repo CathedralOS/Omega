@@ -15,5 +15,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-elf" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-pe" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-macho" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/x86_peephole" }));
     _ = builder.tests.group::<|test|::EmitPipelineTests::run, |test|::with_emit_bufs>();
 }

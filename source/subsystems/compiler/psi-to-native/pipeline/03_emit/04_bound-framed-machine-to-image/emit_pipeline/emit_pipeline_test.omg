@@ -4628,3 +4628,86 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
     );
     require_ok(!bad_x64.admitted && bad_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 }
+
+public machine test_zero_materialization_respects_live_x86_flags(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // Zero before CMP may use XOR. The zero between CMP and JNE must
+    // preserve the unequal result, even when no instruction reads flags.
+    seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 5;
+    bufs.bound.blocks[0].instructions_len = 3;
+    bufs.bound.blocks[1].instructions_start = 3;
+    bufs.bound.blocks[2].instructions_start = 4;
+    bufs.bound.instructions[4] = bufs.bound.instructions[2];
+    bufs.bound.instructions[3] = bufs.bound.instructions[1];
+    bufs.bound.instructions[0].immediate_value = 0;
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 0,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 1,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.instructions[2] = bufs.bound.instructions[0];
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 2,
+        taken_target_block: 3,
+        fallthrough_target_block: 2,
+        ..
+    };
+    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(image.admitted && bufs.workspace.patch_count == 1);
+    require_ok(bufs.workspace.text_bytes[0] == 0x31 && bufs.workspace.text_bytes[1] == 0xc0);
+    require_ok(bufs.workspace.text_bytes[2] == 0x48 && bufs.workspace.text_bytes[3] == 0x83 && bufs.workspace.text_bytes[4] == 0xf8 && bufs.workspace.text_bytes[5] == 1);
+    require_ok(bufs.workspace.text_bytes[6] == 0xb8 && bufs.workspace.text_bytes[7] == 0 && bufs.workspace.text_bytes[8] == 0 && bufs.workspace.text_bytes[9] == 0
+        && bufs.workspace.text_bytes[10] == 0);
+    require_ok(bufs.workspace.text_bytes[11] == 0x0f && bufs.workspace.text_bytes[12] == 0x85);
+
+    // A later SETcc consumes the flags inside the block, even when the
+    // terminator returns a value. A folded self-subtract must use MOV too.
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 4;
+    bufs.bound.blocks[0].instructions_len = 4;
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 0,
+        source_right_preg: 0,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        destination_preg: 8,
+        source_left_preg: 0,
+        source_right_preg: 0,
+        ..
+    };
+    bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        destination_preg: 0,
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0].condition_preg = 0;
+    let pe: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(pe.admitted);
+    require_ok(bufs.workspace.text_bytes[8] == 0x41 && bufs.workspace.text_bytes[9] == 0xb8);
+}

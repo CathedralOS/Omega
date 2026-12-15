@@ -11,6 +11,7 @@ use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_target_x86_64}/form_effects.omg as x86_effects;
+use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
 use {backend_isa_x86_64}/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected;
 use {backend_isa_aarch64}/immediate_offset.omg as arm64_offset;
@@ -1677,6 +1678,7 @@ machine append_x86_lea_disp(
 }
 
 machine append_x86_mov_imm64(
+    flags_dead: bool,
     dst: u8,
     imm: u64,
     text_len: u64,
@@ -1687,7 +1689,12 @@ machine append_x86_mov_imm64(
     match text_len > MAX_TEXT_BYTES {
         true -> text_len,
         false -> {
-            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(dst, imm, imm == 0u64, @mutable workspace.instruction_scratch[..]);
+            let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
+                dst,
+                imm,
+                flags_dead && imm == 0u64,
+                @mutable workspace.instruction_scratch[..]
+            );
             match enc.ok && enc.next_len <= 64u64 {
                 true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, text_len, @mutable workspace.text_bytes),
                 false -> MAX_TEXT_BYTES + 1u64
@@ -2046,6 +2053,7 @@ machine encode_x86_trapping_shift(
 }
 
 machine encode_x86_64_instruction(
+    flags_dead: bool,
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: EncodeCursor,
@@ -2092,7 +2100,7 @@ machine encode_x86_64_instruction(
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                         dst,
                         inst.immediate_value,
-                        inst.immediate_value == 0u64,
+                        flags_dead && inst.immediate_value == 0u64,
                         @mutable workspace.instruction_scratch[..]
                     );
                     transition !enc.ok || enc.next_len > 64u64 {
@@ -2215,19 +2223,7 @@ machine encode_x86_64_instruction(
                             let is_self_copy: bool = lhs == rhs && !inst.writes_flags && (op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR);
                             match {
                                 is_self_zero -> {
-                                    // Zero-latency idiom `XOR dst32, dst32` (2B for RAX..RDI, 3B for R8..R15).
-                                    let low_dst: u8 = dst & 7u8;
-                                    let modrm: u8 = 192u8 | (low_dst << 3u8) | low_dst;
-                                    let next_len: u64 = match dst >= 8u8 {
-                                        true -> {
-                                            let seq: [u8; 3] = [69u8, 49u8, modrm];
-                                            append_text_slice(@seq[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
-                                        },
-                                        false -> {
-                                            let seq: [u8; 2] = [49u8, modrm];
-                                            append_text_slice(@seq[..], 2u64, cursor.text_len, @mutable workspace.text_bytes)
-                                        }
-                                    };
+                                    let next_len: u64 = append_x86_mov_imm64(flags_dead, dst, 0u64, cursor.text_len, workspace);
                                     match next_len > MAX_TEXT_BYTES {
                                         true ->
                                             EncodeCursor {
@@ -2389,7 +2385,7 @@ machine encode_x86_64_instruction(
                     );
                     let modrm: u8 = 192u8 | ((dst & 7u8) << 3u8) | (lhs & 7u8);
                     let next_len: u64 = match {
-                        !inst.writes_flags && imm_val == 0u64 -> append_x86_mov_imm64(dst, 0u64, cursor.text_len, workspace),
+                        !inst.writes_flags && imm_val == 0u64 -> append_x86_mov_imm64(flags_dead, dst, 0u64, cursor.text_len, workspace),
                         !inst.writes_flags && imm_val == 1u64 -> append_x86_copy_i64(dst, lhs, cursor.text_len, workspace),
                         !inst.writes_flags && imm_val == 2u64 && dst == lhs -> {
                             // 1-cycle 3-byte `ADD dst, dst` (REX.W 0x01 /r).
@@ -2458,7 +2454,7 @@ machine encode_x86_64_instruction(
                             append_text_slice(@seq[..], 7u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         _ -> {
-                            let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, cursor.text_len, workspace);
+                            let after_mov: u64 = append_x86_mov_imm64(flags_dead, 11u8, imm_val, cursor.text_len, workspace);
                             let after_copy: u64 = match after_mov > MAX_TEXT_BYTES {
                                 true -> after_mov,
                                 false -> append_x86_copy_i64(dst, lhs, after_mov, workspace)
@@ -2811,7 +2807,7 @@ machine encode_x86_64_instruction(
                             append_text_slice(@seq[..], 7u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         _ -> {
-                            let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, cursor.text_len, workspace);
+                            let after_mov: u64 = append_x86_mov_imm64(flags_dead, 11u8, imm_val, cursor.text_len, workspace);
                             match after_mov > MAX_TEXT_BYTES {
                                 true -> after_mov,
                                 false -> {
@@ -2999,7 +2995,7 @@ machine encode_x86_64_instruction(
                             append_text_slice(@seq[..], 7u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         _ -> {
-                            let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, cursor.text_len, workspace);
+                            let after_mov: u64 = append_x86_mov_imm64(flags_dead, 11u8, imm_val, cursor.text_len, workspace);
                             match after_mov > MAX_TEXT_BYTES {
                                 true -> after_mov,
                                 false -> {
@@ -3055,7 +3051,7 @@ machine encode_x86_64_instruction(
                     let is_and_mask_op: bool = (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && !inst.writes_flags;
                     let next_len: u64 = match {
                         is_zero_identity || (is_and_mask_op && imm_val == 18446744073709551615u64) -> append_x86_copy_i64(dst, lhs, cursor.text_len, workspace),
-                        is_and_mask_op && imm_val == 0u64 -> append_x86_mov_imm64(dst, 0u64, cursor.text_len, workspace),
+                        is_and_mask_op && imm_val == 0u64 -> append_x86_mov_imm64(flags_dead, dst, 0u64, cursor.text_len, workspace),
                         is_and_mask_op && imm_val == 255u64 -> {
                             // 3-operand `MOVZX dst32, lhs8` (3B for low regs, 4B with REX for SPL/BPL/SIL/DIL/R8..R15).
                             let modrm: u8 = 192u8 | ((dst & 7u8) << 3u8) | (lhs & 7u8);
@@ -3268,7 +3264,7 @@ machine encode_x86_64_instruction(
                                             append_text_slice(@seq[..], 7u64, after_copy, @mutable workspace.text_bytes)
                                         },
                                         _ -> {
-                                            let after_mov: u64 = append_x86_mov_imm64(11u8, imm_val, after_copy, workspace);
+                                            let after_mov: u64 = append_x86_mov_imm64(flags_dead, 11u8, imm_val, after_copy, workspace);
                                             match after_mov > MAX_TEXT_BYTES {
                                                 true -> after_mov,
                                                 false -> {
@@ -4300,11 +4296,9 @@ machine encode_aarch64_trapping_shift(
         false -> |arm64_scalar|::TRAP_OP_SHR
     };
     transition {
-        shape.psi_operation == 0u64 || !carrier_valid || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags
-                || inst.reads_flags -> bad_form,
-        lhs > 30u8 || rhs > 30u8 || dst > 30u8 || reserved(lhs) || reserved(rhs) || reserved(dst)
-                || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE
-                || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+        shape.psi_operation == 0u64 || !carrier_valid || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags ->
+            bad_form,
+        lhs > 30u8 || rhs > 30u8 || dst > 30u8 || reserved(lhs) || reserved(rhs) || reserved(dst) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
             EncodeCursor {
                 status: EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -6746,7 +6740,27 @@ public machine emit_bound_program_to_image(
                             encoded_count: cursor.encoded_count
                         },
                     false -> {
-                        let after_insts: EncodeCursor = encode_block_insts(prog, spill_slot_count, istart, 0u64, ilen, cursor, ws);
+                        mutable events: [u8; 64];
+                        match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                            true -> x86_flag_events(@prog.instructions[istart..istart + ilen], @mutable events[..ilen], 0),
+                            false -> {}
+                        };
+                        // A fused branch consumes the last compare directly.
+                        // A jump has no local proof about its successor.
+                        let term: u8 = prog.terminators[bslot].terminator_kind;
+                        let dead: bool = term != |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && term != |selected_ir|::SEL_TERM_JUMP;
+                        let after_insts: EncodeCursor = encode_block_insts(
+                            @events[..ilen],
+                            dead,
+                            |flags|::FlagsLivenessCursor { .. },
+                            prog,
+                            spill_slot_count,
+                            istart,
+                            0u64,
+                            ilen,
+                            cursor,
+                            ws
+                        );
                         transition after_insts.status != EMIT_OK {
                             true -> after_insts,
                             false -> {
@@ -6824,7 +6838,37 @@ public machine emit_bound_program_to_image(
         }
     }
 
+    // The Rust post-allocation zero idiom requires dead RFLAGS at the
+    // following instruction. Record only definite flag kills. A move or
+    // an elided operation must never hide a later consumer of the compare.
+    machine x86_flag_events(
+        rows: @[|bound_ir|::BoundInstructionEntry],
+        events: @mutable [u8],
+        index: u64
+    )
+        requires rows.length == events.length && index <= rows.length
+        terminates by rows.length - index
+    {
+        transition index == rows.length {
+            true -> {},
+            false -> {
+                let row: |bound_ir|::BoundInstructionEntry = rows[index];
+                let op: u8 = row.opcode;
+                events[index] = match {
+                    row.reads_flags || op == |selected_ir|::SEL_OP_MAT_BOOL || op == |selected_ir|::SEL_OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
+                    op == |selected_ir|::SEL_OP_CMP_RR || op == |selected_ir|::SEL_OP_CMP_RI || op == |selected_ir|::SEL_OP_CMP_ZERO || op == |selected_ir|::SEL_OP_TEST_RR || op == |selected_ir|::SEL_OP_TEST_RI ->
+                        |flags|::FLAG_EVENT_WRITE,
+                    _ -> |flags|::FLAG_EVENT_NONE
+                };
+                x86_flag_events(rows, events, index + 1)
+            }
+        }
+    }
+
     machine encode_block_insts(
+        events: @[u8],
+        flags_dead_at_end: bool,
+        flags_cursor: |flags|::FlagsLivenessCursor,
         prog: @|bound_ir|::BoundFramedMachineProgram,
         spill_slot_count: u64,
         istart: u64,
@@ -6833,7 +6877,7 @@ public machine emit_bound_program_to_image(
         cursor: EncodeCursor,
         ws: @mutable EmitPipelineWorkspace
     ) -> EncodeCursor
-        requires ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
+        requires events.length == ilen && ioffset <= ilen && istart <= |bound_ir|::MAX_BOUND_INSTRUCTIONS && ilen <= |bound_ir|::MAX_BOUND_INSTRUCTIONS - istart
         terminates by ilen - ioffset
     {
         transition ioffset >= ilen || cursor.status != EMIT_OK {
@@ -6896,8 +6940,13 @@ public machine emit_bound_program_to_image(
                             text_len: after_call_marshal,
                             encoded_count: cursor.encoded_count
                         };
+                        mutable next_flags: |flags|::FlagsLivenessCursor = flags_cursor;
                         let encoded_cursor: EncodeCursor = match is_x64 {
-                            true -> encode_x86_64_instruction(inst, islot, pre_cursor, ws),
+                            true -> {
+                                let live: |flags|::FlagsLivenessStep = |flags|::flags_dead_step(flags_cursor, events, ioffset + 1, flags_dead_at_end);
+                                next_flags = live.cursor;
+                                encode_x86_64_instruction(live.dead, inst, islot, pre_cursor, ws)
+                            },
                             false -> encode_aarch64_instruction(inst, islot, pre_cursor, ws)
                         };
                         transition encoded_cursor.status != EMIT_OK {
@@ -6922,7 +6971,7 @@ public machine emit_bound_program_to_image(
                                             encoded_count: encoded_cursor.encoded_count
                                         }
                                 };
-                                encode_block_insts(prog, spill_slot_count, istart, ioffset + 1u64, ilen, next_cursor, ws)
+                                encode_block_insts(events, flags_dead_at_end, next_flags, prog, spill_slot_count, istart, ioffset + 1u64, ilen, next_cursor, ws)
                             }
                         }
                     }
