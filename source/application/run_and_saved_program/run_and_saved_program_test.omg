@@ -1,3 +1,5 @@
+use host_cpu_features.omg as host_cpu;
+use {backend_target}/target_profile.omg as targets;
 use run_and_saved_program.omg as rsp;
 
 public trait RunAndSavedProgramTests {
@@ -191,4 +193,16 @@ public machine test_saved_program_route_and_budget_limit_twins()
     };
     assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::CompleteNonUnit, 0i32) == |rsp|::RUN_FAILURE_EXIT);
     assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::AwaitingEffect, 0i32) == |rsp|::RUN_FAILURE_EXIT);
+}
+
+public machine test_host_cpu_observations_require_an_exact_uncontained_target()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap
+{
+    let host: u8 = |targets|::PROFILE_LINUX_X64;
+    assert_true(|host_cpu|::admits_host_observations(host, host, false));
+    assert_true(!|host_cpu|::admits_host_observations(host, host, true));
+    assert_true(!|host_cpu|::admits_host_observations(host, |targets|::PROFILE_WINDOWS_X64, false));
+    assert_true(!|host_cpu|::admits_host_observations(host, |targets|::PROFILE_LINUX_ARM64, false));
+    assert_true(!|host_cpu|::admits_host_observations(|targets|::PROFILE_NONE, |targets|::PROFILE_NONE, false));
 }
