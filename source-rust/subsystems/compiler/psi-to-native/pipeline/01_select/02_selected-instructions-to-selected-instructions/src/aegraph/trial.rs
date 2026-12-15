@@ -3,6 +3,8 @@
 use super::{Architecture, SelectedInstruction, TargetCostModel, byte_cost};
 
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(test)]
+mod context;
 mod screen;
 pub use screen::GraphScreen;
 
