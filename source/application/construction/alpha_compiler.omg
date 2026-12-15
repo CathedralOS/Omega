@@ -2584,7 +2584,7 @@ machine compile_unit(
     |acor|::emit_r1(st, |acor|::OP_HALT, 0);
     compile_decls_units(st, 0);
     let elen: u64 = ((st.entry_end as + |numeric_policy|::Wrapping) - st.entry_start) as - |numeric_policy|::Wrapping;
-    st.entry_idx = |acor|::find_machine_in_loop(st, st.entry_scope, st.entry_start, elen, 0);
+    st.entry_idx = |acor|::find_machine_in(st, st.entry_scope, st.entry_start, elen);
     compile_code_units(st, 0);
     match st.err == 0 {
         true -> {
