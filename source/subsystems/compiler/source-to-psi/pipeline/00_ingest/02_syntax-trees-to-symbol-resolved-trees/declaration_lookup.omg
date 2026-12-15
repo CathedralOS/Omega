@@ -133,11 +133,16 @@ public machine declaration_path_name(
 // A cleanup selection and its operands name declarations. The hosted
 // table already stores an ordinary machine under its declaration name.
 public machine static_argument_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: @[|ids|::Identifier],
     owner: u32,
-    name: u32,
-    source_id: u64
-) -> u32 {
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> u32
+    requires members.length > 0
+{
+    let source_id: u64 = members[0].source_span.source_id;
+    let name: u32 = declaration_path_name(source, tables, members, resolved);
     let type_symbol: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticType);
     let type_kind: u8 = declaration_kind(resolved, type_symbol);
     transition type_kind == |rside|::KIND_GENERIC_PARAM {

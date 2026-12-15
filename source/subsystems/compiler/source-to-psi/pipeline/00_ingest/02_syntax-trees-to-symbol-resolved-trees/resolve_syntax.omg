@@ -1643,8 +1643,7 @@ machine resolve_static_argument(
                         false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         true -> {
                             let members: @[|ids|::Identifier] = @tables.expressions.path_members[start..end];
-                            let name: u32 = |declarations|::declaration_path_name(source, tables, members, resolved);
-                            let symbol: u32 = |declarations|::static_argument_symbol(resolved, owner, name, members[0].source_span.source_id);
+                            let symbol: u32 = |declarations|::static_argument_symbol(source, tables, members, owner, resolved);
                             resolved.static_syms[index - 1] = symbol;
                             enqueue_rows(stack, arguments, tables.expressions.static_count, WORK_STATIC_ARGUMENT, owner, resolved);
                         }
