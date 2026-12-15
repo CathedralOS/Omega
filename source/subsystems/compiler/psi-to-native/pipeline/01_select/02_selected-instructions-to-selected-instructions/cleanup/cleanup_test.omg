@@ -501,7 +501,7 @@ public machine test_dead_store_and_protected_liveness_worklists()
     func.blocks[2u64].structural_edge_read_mask = 4u64;
     func.blocks[3u64].successor_mask = 0u64;
 
-    mutable summaries: [|dls|::BlockGenKill; 8];
+    mutable summaries: [|dls|::BlockGenKill; 4];
     summaries[0u64] = |dls|::BlockGenKill { gen_mask: 0u64, not_kill_mask: 18446744073709551615u64 };
     summaries[1u64] = |dls|::BlockGenKill {
         gen_mask: 0u64,
@@ -510,9 +510,9 @@ public machine test_dead_store_and_protected_liveness_worklists()
     summaries[2u64] = |dls|::BlockGenKill { gen_mask: 3u64, not_kill_mask: 18446744073709551615u64 };
     summaries[3u64] = |dls|::BlockGenKill { gen_mask: 8u64, not_kill_mask: 18446744073709551615u64 };
 
-    mutable live_in: [u64; 8];
-    mutable live_out: [u64; 8];
-    |dls|::solve_dead_local_store_liveness_worklist(@func, @summaries, 4u64, @mutable live_in, @mutable live_out);
+    mutable live_in: [u64; 4];
+    mutable live_out: [u64; 4];
+    |dls|::solve_dead_local_store_liveness_worklist(@func, @summaries[..], @mutable live_in[..], @mutable live_out[..]);
     assert_eq_u64(live_out[0u64], 13u64);
     assert_eq_u64(live_out[1u64], 15u64);
     assert_eq_u64(live_out[2u64], 13u64);
@@ -523,13 +523,13 @@ public machine test_dead_store_and_protected_liveness_worklists()
     assert_eq_u64(live_in[3u64], 8u64);
 
     // Protected vreg liveness worklist with block-parameter masking on loop header 1.
-    let succ_masks: [u64; 8] = [2u64, 12u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let block_params: [u64; 8] = [0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let use_before_def: [u64; 8] = [0u64, 0u64, 3u64, 8u64, 0u64, 0u64, 0u64, 0u64];
-    let def_masks: [u64; 8] = [0u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable prot_in: [u64; 8];
-    mutable prot_out: [u64; 8] = [0u64, 0u64, 4u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    |dls|::solve_protected_vreg_liveness_worklist(@succ_masks, @block_params, @use_before_def, @def_masks, 4u64, @mutable prot_in, @mutable prot_out);
+    let succ_masks: [u64; 4] = [2u64, 12u64, 2u64, 0u64];
+    let block_params: [u64; 4] = [0u64, 1u64, 0u64, 0u64];
+    let use_before_def: [u64; 4] = [0u64, 0u64, 3u64, 8u64];
+    let def_masks: [u64; 4] = [0u64, 4u64, 0u64, 0u64];
+    mutable prot_in: [u64; 4];
+    mutable prot_out: [u64; 4] = [0u64, 0u64, 4u64, 0u64];
+    |dls|::solve_protected_vreg_liveness_worklist(@succ_masks[..], @block_params[..], @use_before_def[..], @def_masks[..], @mutable prot_in[..], @mutable prot_out[..]);
     assert_eq_u64(prot_out[0u64], 10u64);
     assert_eq_u64(prot_out[1u64], 15u64);
     assert_eq_u64(prot_out[2u64], 14u64);
@@ -538,6 +538,21 @@ public machine test_dead_store_and_protected_liveness_worklists()
     assert_eq_u64(prot_in[1u64], 11u64);
     assert_eq_u64(prot_in[2u64], 15u64);
     assert_eq_u64(prot_in[3u64], 8u64);
+
+    // 12-block chain beyond old MAX_CFG_BLOCKS = 8 propagates live bit 1 from block 11 back to block 0.
+    let chain12_succ: [u64; 12] = [
+        1u64 << 1u64, 1u64 << 2u64, 1u64 << 3u64, 1u64 << 4u64,
+        1u64 << 5u64, 1u64 << 6u64, 1u64 << 7u64, 1u64 << 8u64,
+        1u64 << 9u64, 1u64 << 10u64, 1u64 << 11u64, 0u64
+    ];
+    let zeros12: [u64; 12] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let uses12: [u64; 12] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 2u64];
+    mutable chain12_in: [u64; 12];
+    mutable chain12_out: [u64; 12];
+    |dls|::solve_protected_vreg_liveness_worklist(@chain12_succ[..], @zeros12[..], @uses12[..], @zeros12[..], @mutable chain12_in[..], @mutable chain12_out[..]);
+    assert_eq_u64(chain12_in[0u64], 2u64);
+    assert_eq_u64(chain12_out[10u64], 2u64);
+    assert_eq_u64(chain12_out[11u64], 0u64);
 }
 
 public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
@@ -640,28 +655,34 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     assert_eq_u64(oob_func.blocks[0u64].instruction_count, 1u64);
 
     // Direct worklist solvers also fail closed on OOB successor_mask and clear stale dead-store scratch.
-    mutable summaries_oob: [|dls|::BlockGenKill; 8];
-    summaries_oob[0u64] = |dls|::BlockGenKill { gen_mask: 0u64, not_kill_mask: all_ones };
-    mutable wl_in: [u64; 8] = [7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable wl_out: [u64; 8] = [7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob, 1u64, @mutable wl_in, @mutable wl_out);
+    let summaries_oob: [|dls|::BlockGenKill; 1] = [|dls|::BlockGenKill { gen_mask: 0u64, not_kill_mask: all_ones }];
+    mutable wl_in: [u64; 1] = [7u64];
+    mutable wl_out: [u64; 1] = [7u64];
+    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob[..], @mutable wl_in[..], @mutable wl_out[..]);
     assert_eq_u64(wl_out[0u64], all_ones);
     assert_eq_u64(wl_in[0u64], all_ones);
 
     // Valid single-block function clears stale bits in reused scratch.
     oob_func.blocks[0u64].successor_mask = 0u64;
-    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob, 1u64, @mutable wl_in, @mutable wl_out);
+    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob[..], @mutable wl_in[..], @mutable wl_out[..]);
     assert_eq_u64(wl_out[0u64], 0u64);
     assert_eq_u64(wl_in[0u64], 0u64);
 
-    // Protected worklist fails closed on OOB successor mask.
-    let bad_prot_succ: [u64; 8] = [4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let zeros8: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable prot_in2: [u64; 8];
-    mutable prot_out2: [u64; 8];
-    |dls|::solve_protected_vreg_liveness_worklist(@bad_prot_succ, @zeros8, @zeros8, @zeros8, 1u64, @mutable prot_in2, @mutable prot_out2);
+    // Protected worklist fails closed on OOB successor mask and >64 blocks.
+    let bad_prot_succ: [u64; 1] = [4u64];
+    let zeros1: [u64; 1] = [0u64];
+    mutable prot_in2: [u64; 1];
+    mutable prot_out2: [u64; 1];
+    |dls|::solve_protected_vreg_liveness_worklist(@bad_prot_succ[..], @zeros1[..], @zeros1[..], @zeros1[..], @mutable prot_in2[..], @mutable prot_out2[..]);
     assert_eq_u64(prot_out2[0u64], all_ones);
     assert_eq_u64(prot_in2[0u64], all_ones);
+
+    mutable succ65: [u64; 65];
+    mutable prot_in65: [u64; 65];
+    mutable prot_out65: [u64; 65];
+    |dls|::solve_protected_vreg_liveness_worklist(@succ65[..], @succ65[..], @succ65[..], @succ65[..], @mutable prot_in65[..], @mutable prot_out65[..]);
+    assert_eq_u64(prot_out65[0u64], all_ones);
+    assert_eq_u64(prot_in65[64u64], all_ones);
 
     // Overlapping tracked slots must refuse elimination.
     mutable overlap_func: |dls|::StoreCleanFunction;
