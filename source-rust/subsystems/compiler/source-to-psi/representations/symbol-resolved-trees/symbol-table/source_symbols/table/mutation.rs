@@ -199,6 +199,11 @@ impl SymbolTable {
         self.symbols.get(symbol)
     }
 
+    #[inline]
+    pub fn try_get(&self, symbol: SymbolHandle) -> Option<&Symbol> {
+        self.symbols.nodes().try_get(symbol)
+    }
+
     /*
         Record the inverse of an owning declaration row. Resolution establishes
         uniqueness before publication; a retained frontier may rejoin the same

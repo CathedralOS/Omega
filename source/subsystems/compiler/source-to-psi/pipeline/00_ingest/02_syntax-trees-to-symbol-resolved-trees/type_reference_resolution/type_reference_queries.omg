@@ -2,6 +2,9 @@
 // and cleanup entry-to-machine remapping.
 // Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/types/type_references/{queries.rs,assignment.rs}.
 
+use {symbol_table}/storage.omg as symbols;
+use {symbol_table}/resolved_syntax_side_table.omg as kinds;
+
 public const QUERY_ABSENT: u32 = 4294967295u32;
 
 public const TYPE_NODE_NAMED: u32 = 0u32;
@@ -17,11 +20,6 @@ public data TypeReferenceQueryNode [copy] {
     node_kind: u32;
     symbol: u32;
     inner_node: u32;
-}
-
-public data CleanupEntryMapRow [copy] {
-    entry_state_symbol: u32;
-    machine_symbol: u32;
 }
 
 // Iteratively unwrap AliasUse / Reference / Constrained / FixedArray / Slice shells
@@ -76,52 +74,39 @@ public machine select_call_target_for_carrier(
     }
 }
 
-// Remap a cleanup selection's entry state symbol to its owning machine symbol
-// via binary search over a sorted `CleanupEntryMapRow` table.
-public machine remap_cleanup_entry_to_machine(
-    entries: @[CleanupEntryMapRow],
-    selected_symbol: u32
-) -> u32 {
-    transition selected_symbol == QUERY_ABSENT || entries.length == 0u64 {
-        true -> selected_symbol,
-        false -> search_entry(entries, selected_symbol, 0u64, entries.length)
+// A machine's binders and fields precede its states. Only the first state
+// denotes its owner in a `dropped by` selection.
+public machine lookup_cleanup_machine(
+    table: @|symbols|::SymbolRowsTable,
+    selected: |symbols|::SymbolHandle
+) -> |symbols|::SymbolHandle {
+    mutable state: |symbols|::SymbolNode;
+    mutable owner: |symbols|::SymbolNode;
+    transition {
+        !|symbols|::sym_rows_get(table, selected, @mutable state) || state.kind != |kinds|::KIND_STATE -> selected,
+        !|symbols|::sym_rows_get(table, state.parent, @mutable owner) || owner.kind != |kinds|::KIND_MACHINE -> selected,
+        !|symbols|::sym_rows_contains_span(table, owner.children) -> selected,
+        _ -> first_state(table, owner.children.start.arena_index, owner.children.count, selected, state.parent)
     }
 
-    machine search_entry(
-        entries: @[CleanupEntryMapRow],
-        selected_symbol: u32,
-        low_index: u64,
-        remaining_span: u64
-    ) -> u32
-        requires low_index <= entries.length && remaining_span <= entries.length - low_index
-        terminates by remaining_span
+    machine first_state(
+        table: @|symbols|::SymbolRowsTable,
+        index: u32,
+        remaining: u32,
+        selected: |symbols|::SymbolHandle,
+        parent: |symbols|::SymbolHandle
+    ) -> |symbols|::SymbolHandle
+        terminates by remaining
     {
-        transition remaining_span == 0u64 {
-            true -> selected_symbol,
-            false -> {
-                let remaining_after_mid: u64 = remaining_span - 1u64;
-                let half_span: u64 = remaining_span / 2u64;
-                transition half_span <= remaining_after_mid && half_span <= entries.length - low_index {
-                    true -> {
-                        let middle: u64 = low_index + half_span;
-                        transition middle < entries.length {
-                            true -> {
-                                let row: CleanupEntryMapRow = entries[middle];
-                                match row.entry_state_symbol == selected_symbol {
-                                    true -> row.machine_symbol,
-                                    false ->
-                                        match row.entry_state_symbol < selected_symbol {
-                                            true -> search_entry(entries, selected_symbol, middle + 1u64, remaining_after_mid - half_span),
-                                            false -> search_entry(entries, selected_symbol, low_index, half_span)
-                                        }
-                                }
-                            },
-                            false -> selected_symbol
-                        }
-                    },
-                    false -> selected_symbol
-                }
-            }
+        transition {
+            remaining == 0 || index == 0 || (index as u64) > table.rows.length || index > selected.arena_index -> selected,
+            table.rows[(index - 1u32) as u64].kind == |kinds|::KIND_STATE ->
+                match index == selected.arena_index {
+                    true -> parent,
+                    false -> selected
+                },
+            index < selected.arena_index -> first_state(table, index + 1u32, remaining - 1u32, selected, parent),
+            _ -> selected
         }
     }
 }
