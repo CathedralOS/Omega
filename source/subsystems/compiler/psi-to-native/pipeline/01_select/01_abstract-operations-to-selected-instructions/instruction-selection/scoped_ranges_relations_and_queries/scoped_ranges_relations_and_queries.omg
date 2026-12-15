@@ -375,6 +375,22 @@ public machine checked_byte_comparison(
         }
     }
 
+    // When another read intervenes, it must have its own matching length
+    // observation and seal. Advance the caller's proof through that read.
+    // Do not substitute the later read's fact identity.
+    machine can_cross_read(
+        previous: CheckedAccessObservation,
+        read: CheckedAccessObservation,
+        source: CheckedByteView
+    ) -> bool {
+        match previous.kind {
+            CheckedAccessKind::SharedByteLength { view, offset } ->
+                same_byte_view(view, source) && previous.has_result && !previous.result_is_boolean && !previous.has_ownership && previous.result_value_id == read.length_value_id
+                    && previous.effect_output == read.effect_input && read.is_sealed_order && !read.has_ownership,
+            _ -> false
+        }
+    }
+
     machine visit(
         window: @[CheckedAccessObservation],
         cursor: u64,
@@ -383,7 +399,7 @@ public machine checked_byte_comparison(
         word_offset: u32,
         query: CheckedAccessObservation
     ) -> CheckedAccessResult
-        requires cursor <= window.length
+        requires 2 <= cursor && cursor <= window.length
         terminates by window.length - cursor
     {
         transition cursor < window.length {
@@ -394,20 +410,24 @@ public machine checked_byte_comparison(
                 },
             true -> {
                 let row: CheckedAccessObservation = window[cursor];
-                let step: CheckedAccessResult = observe_checked_access_instruction(state, row);
-                // A new access requires a new query rooted at its own seal.
-                let continues: bool = match row.kind {
-                    CheckedAccessKind::ByteRead { source } -> false,
-                    CheckedAccessKind::ByteWrite { destination } -> false,
-                    CheckedAccessKind::SealedIndexAccess -> false,
-                    _ -> step.next_state.has_active
+                mutable carrier: CheckedAccessObservation = row;
+                carrier.kind = match row.kind {
+                    CheckedAccessKind::ByteRead { source } ->
+                        match window[1].kind in CheckedAccessKind::ByteRead && can_cross_read(window[cursor - 1], row, source) {
+                            true -> CheckedAccessKind::PureEffectChainCarrier,
+                            false -> CheckedAccessKind::BarrierOrOther
+                        },
+                    CheckedAccessKind::ByteWrite { destination } -> CheckedAccessKind::BarrierOrOther,
+                    CheckedAccessKind::SealedIndexAccess -> CheckedAccessKind::BarrierOrOther,
+                    _ -> row.kind
                 };
+                let step: CheckedAccessResult = observe_checked_access_instruction(state, carrier);
                 let same_length: bool = match row.kind {
                     CheckedAccessKind::SharedByteLength { view, offset } -> same_byte_view(original, view) && word_offset == offset,
                     _ -> false
                 };
                 mutable next: CheckedAccessObservation = query;
-                transition continues {
+                transition step.next_state.has_active {
                     false -> no_checked_access_decision(checked_access_empty()),
                     true -> {
                         next.compare_left_value_id = match same_length && query.compare_left_value_id == row.result_value_id {

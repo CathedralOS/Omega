@@ -10,6 +10,7 @@
 //! tree maps.
 
 mod entry_lengths;
+mod widening;
 
 use abstract_operations::AbstractOperationPlan;
 use legalized_operations::{
@@ -455,11 +456,17 @@ pub(super) fn audit_snapshot(
     report.merge(&range_report);
 
     // 2. Audit Stage 04 (LegalizedOperationPlan) -> Stage 06 (SelectedInstructionPlan) exact tokens.
-    let (upstream_tokens, retained_proofs, definitions) =
-        collect_legalized_exact_tokens(terminal_module, legalized_plan, &lowered_machines, origins);
+    let (upstream_tokens, retained_proofs, definitions) = collect_legalized_exact_tokens(
+        terminal_module,
+        legalized_plan,
+        selected_plan,
+        &lowered_machines,
+        origins,
+    );
     let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
     let integer_constants = collect_integer_constants(legalized_plan, &lowered_machines);
-    let all_downstream_tokens = collect_selected_exact_tokens(selected_plan);
+    let all_downstream_tokens =
+        collect_selected_exact_tokens(selected_plan, &definitions, &integer_constants);
 
     let token_report = reconcile_selected_tokens_with_provenance(
         &upstream_tokens,
@@ -694,6 +701,7 @@ fn proof_key(record: &ExactOperationTokenRecord) -> ProofKey {
 /// identities, and only compare definitions whose original site was verified.
 #[derive(Clone, Copy)]
 struct ExactDefinition {
+    operation: OperationId,
     value: ValueId,
     scalar_type: semantic_vocabulary::ClosedScalarType,
     token: ExactOperationTokenRecord,
@@ -702,8 +710,9 @@ struct ExactDefinition {
 #[derive(Default)]
 struct OperandDefinitions {
     arithmetic: Vec<ExactDefinition>,
-    /// Typed SSA identities from a single edge, an initial field snapshot or
-    /// the same borrowed extent, keyed by machine, use and original value.
+    hoisted: Vec<(MachineId, selected_instructions::VirtualRegisterId, ValueId)>,
+    /// Typed SSA identities from a single edge, an initial field snapshot,
+    /// a borrowed extent or an exact integer conversion.
     forwarded: Vec<(MachineId, ValueId, ValueId)>,
 }
 
@@ -1946,6 +1955,7 @@ fn describe_unmatched_downstream_seal(
 fn collect_legalized_exact_tokens(
     module: &TerminalModule,
     legalized_plan: &LegalizedOperationPlan,
+    selected_plan: &SelectedInstructionPlan,
     lowered_machines: &[MachineId],
     origins: Option<&operation_evidence::fact_transport::NativeFactTransportTable>,
 ) -> (
@@ -1979,8 +1989,18 @@ fn collect_legalized_exact_tokens(
         if lowered_machines.binary_search(&function.machine).is_err() {
             continue;
         }
+        let start = definitions.forwarded.len();
         collect_single_edge_inputs(function, &mut definitions.forwarded);
+        definitions.forwarded[start..].sort_unstable_by_key(|row| row.1);
+        let widened = widening::collect(
+            function,
+            selected_plan,
+            &definitions.forwarded[start..],
+            &evidence,
+        );
+        definitions.forwarded.extend(widened);
         entry_lengths::collect(module, function, &mut definitions.forwarded);
+        entry_lengths::collect_hoisted(module, function, selected_plan, &mut definitions);
         // Adjacency within one block excludes intervening writes, calls and
         // predecessor changes. A snapshot captured here can outlive the record.
         for block in &function.blocks {
@@ -2060,6 +2080,7 @@ fn collect_legalized_exact_tokens(
                 retained_proofs.push(key);
                 if let Some(result) = instruction.result {
                     definitions.arithmetic.push(ExactDefinition {
+                        operation: instruction.operation,
                         value: result.value,
                         scalar_type: result.scalar_type,
                         token: *record,
@@ -2072,6 +2093,7 @@ fn collect_legalized_exact_tokens(
     definitions
         .arithmetic
         .sort_unstable_by_key(|row| (row.token.machine, row.value));
+    definitions.hoisted.sort_unstable();
     definitions.forwarded.sort_unstable();
     (tokens, retained_proofs, definitions)
 }
@@ -2102,7 +2124,7 @@ struct BackedNonExactFact {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SelectedExactTokenRecord {
     record: ExactOperationTokenRecord,
-    immediate: Option<i128>,
+    literals: [Option<i128>; 2],
 }
 
 fn integer_value_to_i128(value: IntegerValue) -> Option<i128> {
@@ -2310,30 +2332,8 @@ fn reconcile_selected_tokens_with_provenance(
                 continue;
             }
         }
-        // Reconcile signed negative-constant immediate folding emitted by instruction-selection
-        // (`x + (-c) -> ExactSubtractI64Immediate(x, c)`, `x - (-c) -> ExactAddI64Immediate(x, c)`).
         if let Some(source) = original
-            && source.operator != selected_token.record.operator
-            && selected_token.immediate.is_some()
-            && matches!(
-                selected_token.record.operator,
-                ExactArithmeticKind::Add | ExactArithmeticKind::Subtract
-            )
-            && let Some(flipped_operator) = match_negative_constant_immediate_flip(
-                std::slice::from_ref(source),
-                integer_constants,
-                &selected_token,
-            )
-        {
-            selected_token.record.operator = flipped_operator;
-        } else if let (Some(source), Some(immediate)) = (original, selected_token.immediate)
-            && selected_token.record.operator == source.operator
-            && !restore_literal_operand(
-                source,
-                &mut selected_token.record,
-                immediate,
-                integer_constants,
-            )
+            && !restore_operands(source, &mut selected_token, integer_constants)
         {
             report.exact_tokens_in += 1;
             report.exact_tokens_substituted += 1;
@@ -2343,8 +2343,9 @@ fn reconcile_selected_tokens_with_provenance(
                     stage_boundary: "stage04_to_stage06",
                     machine: source.machine,
                     detail: format!(
-                        "unverified immediate {immediate} on {:?} for {:?}",
-                        source.operator, source.obligation
+                        "unverified operands on {:?} for {:?}: expected {:?} and {:?}, found {:?} and {:?}, literals {:?}",
+                        source.operator, source.obligation, source.left_value, source.right_value,
+                        selected_token.record.left_value, selected_token.record.right_value, selected_token.literals
                     ),
                 });
             continue;
@@ -2538,78 +2539,53 @@ fn lookup_integer_constant(
     Some(integer_constants[position].2)
 }
 
-/// A folded immediate has no virtual register. Recover the omitted operand
-/// only from the literal attached to this proof's original instruction.
-fn restore_literal_operand(
+/// Account for both operands of every selected exact operation. A register
+/// without a source is never a wildcard. A literal can be an immediate or
+/// the value of a materialization used by this instruction.
+fn restore_operands(
     original: &ExactOperationTokenRecord,
-    selected: &mut ExactOperationTokenRecord,
-    immediate: i128,
+    selected: &mut SelectedExactTokenRecord,
     integer_constants: &[(MachineId, ValueId, i128)],
 ) -> bool {
-    let constant = |value: Option<ValueId>| {
-        value.and_then(|id| lookup_integer_constant(integer_constants, original.machine, id))
-    };
-    if constant(original.right_value) == Some(immediate) {
-        selected.right_value = original.right_value;
-        true
-    } else if original.operator.is_commutative() && constant(original.left_value) == Some(immediate)
+    use ExactArithmeticKind::{Add, Subtract};
+    let record = &mut selected.record;
+    let [left, mut right] = selected.literals;
+    // Selection may emit x - c for x + (-c), or x + c for x - (-c).
+    // Check the original negative literal before accepting the new opcode.
+    if matches!(
+        (original.operator, record.operator),
+        (Add, Subtract) | (Subtract, Add)
+    ) && let Some(positive) = right
+        && positive > 0
     {
-        selected.right_value = original.left_value;
-        true
-    } else {
-        false
+        right = Some(-positive);
+        record.operator = original.operator;
     }
-}
-
-fn match_negative_constant_immediate_flip(
-    upstream_tokens: &[ExactOperationTokenRecord],
-    integer_constants: &[(MachineId, ValueId, i128)],
-    downstream: &SelectedExactTokenRecord,
-) -> Option<ExactArithmeticKind> {
-    let downstream_immediate = downstream.immediate?;
-    let expected_upstream_operator = match downstream.record.operator {
-        ExactArithmeticKind::Add => ExactArithmeticKind::Subtract,
-        ExactArithmeticKind::Subtract => ExactArithmeticKind::Add,
-        _ => return None,
+    let resolve = |actual: Option<ValueId>,
+                   literal: Option<i128>,
+                   expected: Option<ValueId>,
+                   other: Option<ValueId>| {
+        let Some(number) = literal else { return actual };
+        let agrees = |value| {
+            lookup_integer_constant(integer_constants, original.machine, value) == Some(number)
+        };
+        expected
+            .filter(|&id| agrees(id))
+            .or_else(|| other.filter(|&id| original.operator.is_commutative() && agrees(id)))
     };
-    for upstream in upstream_tokens {
-        if upstream.machine != downstream.record.machine
-            || upstream.obligation != downstream.record.obligation
-            || upstream.accepted_fact != downstream.record.accepted_fact
-            || upstream.operator != expected_upstream_operator
-        {
-            continue;
-        }
-        let right_matches_negation = upstream.right_value.is_some_and(|right_id| {
-            lookup_integer_constant(integer_constants, upstream.machine, right_id).is_some_and(
-                |constant_value| {
-                    constant_value < 0 && constant_value.checked_neg() == Some(downstream_immediate)
-                },
-            )
-        });
-        let left_matches_negation = upstream.operator == ExactArithmeticKind::Add
-            && upstream.left_value.is_some_and(|left_id| {
-                lookup_integer_constant(integer_constants, upstream.machine, left_id).is_some_and(
-                    |constant_value| {
-                        constant_value < 0
-                            && constant_value.checked_neg() == Some(downstream_immediate)
-                    },
-                )
-            });
-        if right_matches_negation
-            && (downstream.record.left_value.is_none()
-                || downstream.record.left_value == upstream.left_value)
-        {
-            return Some(expected_upstream_operator);
-        }
-        if left_matches_negation
-            && (downstream.record.left_value.is_none()
-                || downstream.record.left_value == upstream.right_value)
-        {
-            return Some(expected_upstream_operator);
-        }
-    }
-    None
+    record.left_value = resolve(
+        record.left_value,
+        left,
+        original.left_value,
+        original.right_value,
+    );
+    record.right_value = resolve(
+        record.right_value,
+        right,
+        original.right_value,
+        original.left_value,
+    );
+    record.left_value.is_some() && record.right_value.is_some()
 }
 
 fn extract_selected_exact_instruction(
@@ -2741,25 +2717,163 @@ fn extract_selected_exact_instruction(
     }
 }
 
+/// Optimization can reuse a temporary for an exact result or materialize a
+/// constant outside the arithmetic instruction. Recover the producer only
+/// from a unique earlier definition in this block.
+fn temporary_producer<'a>(
+    function: &SelectedFunction,
+    block: &'a selected_instructions::SelectedBlock,
+    position: usize,
+    id: selected_instructions::VirtualRegisterId,
+) -> Option<(&'a selected_instructions::SelectedInstruction, ScalarType)> {
+    let register = function.virtual_register(id)?;
+    let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = register.origin else {
+        return None;
+    };
+    let at = block.instruction_index(instruction)?;
+    if at >= position {
+        return None;
+    }
+    let producer = &block.instructions[at];
+    if !producer.vreg_defs().eq([id])
+        || block.instructions[at + 1..position]
+            .iter()
+            .any(|later| later.vreg_defs().any(|def| def == id))
+    {
+        return None;
+    }
+    Some((producer, register.scalar_type))
+}
+
+fn temporary_exact_result(
+    definitions: &[&ExactDefinition],
+    machine: MachineId,
+    kind: SelectedInstructionKind,
+    scalar: ScalarType,
+) -> Option<ValueId> {
+    let (operator, obligation, accepted, _, _) = extract_selected_exact_instruction(kind)?;
+    let key = (machine, obligation, accepted.bytes());
+    let at = definitions.partition_point(|row| proof_key(&row.token) < key);
+    let definition = definitions.get(at)?;
+    (proof_key(&definition.token) == key
+        && definitions
+            .get(at + 1)
+            .is_none_or(|row| proof_key(&row.token) != key)
+        && definition.token.operator == operator
+        && definition.scalar_type.as_checking() == scalar)
+        .then_some(definition.value)
+}
+
+/// Strength reduction may leave x + (x << k) in a temporary. Recover an
+/// exact product only when the original operation and result are among the
+/// producer's origins and the two terms use the same typed word.
+fn shifted_product(
+    definitions: &[ExactDefinition],
+    constants: &[(MachineId, ValueId, i128)],
+    machine: MachineId,
+    provenance: &selected_instructions::SelectedInstructionProvenance,
+    scalar: ScalarType,
+    input: ValueId,
+    shift: u8,
+) -> Option<ValueId> {
+    let ScalarType::Integer(word) = scalar else {
+        return None;
+    };
+    if word.bits() != Some(64) || shift >= 64 {
+        return None;
+    }
+    let multiplier = 1 + (1_i128 << shift);
+    let matches_operands = |variable, literal: Option<ValueId>| {
+        variable == Some(input)
+            && literal.and_then(|value| lookup_integer_constant(constants, machine, value))
+                == Some(multiplier)
+    };
+    let start = definitions.partition_point(|row| row.token.machine < machine);
+    let mut products = definitions[start..]
+        .iter()
+        .take_while(|row| row.token.machine == machine)
+        .filter(|row| {
+            let token = row.token;
+            token.operator == ExactArithmeticKind::Multiply
+                && row.scalar_type.as_checking() == scalar
+                && provenance.values.contains(&row.value)
+                && provenance.operations.contains(&row.operation)
+                && (matches_operands(token.left_value, token.right_value)
+                    || matches_operands(token.right_value, token.left_value))
+        });
+    let product = products.next()?.value;
+    products.next().is_none().then_some(product)
+}
+
 fn collect_selected_exact_tokens(
     selected_plan: &SelectedInstructionPlan,
+    definitions: &OperandDefinitions,
+    constants: &[(MachineId, ValueId, i128)],
 ) -> Vec<SelectedExactTokenRecord> {
+    let mut exact: Vec<_> = definitions.arithmetic.iter().collect();
+    exact.sort_unstable_by_key(|row| proof_key(&row.token));
     let mut tokens = Vec::new();
     for function in selected_plan.functions.iter() {
-        let source_values = build_vreg_source_value_table(function);
+        let mut source_values = build_vreg_source_value_table(function);
+        let start = definitions
+            .hoisted
+            .partition_point(|row| row.0 < function.machine);
+        for &(_, register, value) in definitions.hoisted[start..]
+            .iter()
+            .take_while(|row| row.0 == function.machine)
+        {
+            if let Some(slot @ None) = source_values.get_mut(register.0 as usize) {
+                *slot = Some(value);
+            }
+        }
         for block in &function.blocks {
-            for instruction in &block.instructions {
+            for (position, instruction) in block.instructions.iter().enumerate() {
                 if let Some((operator, obligation, accepted_fact, is_immediate, immediate)) =
                     extract_selected_exact_instruction(instruction.kind)
                 {
                     let mut read_values = [None, None];
-                    let mut read_count = 0usize;
-                    for register_id in instruction.vreg_uses() {
-                        if read_count < 2 {
-                            read_values[read_count] =
-                                source_values.get(register_id.0 as usize).copied().flatten();
-                            read_count += 1;
+                    let mut literals = [None, None];
+                    for (slot, id) in instruction.vreg_uses().take(2).enumerate() {
+                        read_values[slot] = source_values.get(id.0 as usize).copied().flatten();
+                        if read_values[slot].is_none()
+                            && let Some((producer, scalar)) =
+                                temporary_producer(function, block, position, id)
+                        {
+                            if let SelectedInstructionKind::MaterializeI64 { value } = producer.kind
+                            {
+                                literals[slot] = integer_value_to_i128(value);
+                            } else if let SelectedInstructionKind::AddShiftedLeftI64 { shift } =
+                                producer.kind
+                            {
+                                let mut terms = producer.vreg_uses();
+                                if let Some(input) = terms.next()
+                                    && terms.eq([input])
+                                    && let Some(reg) = function.virtual_register(input)
+                                    && reg.scalar_type == scalar
+                                    && let Some(&Some(value)) = source_values.get(input.0 as usize)
+                                {
+                                    read_values[slot] = shifted_product(
+                                        &definitions.arithmetic,
+                                        constants,
+                                        function.machine,
+                                        &producer.provenance,
+                                        scalar,
+                                        value,
+                                        shift,
+                                    );
+                                }
+                            } else {
+                                read_values[slot] = temporary_exact_result(
+                                    &exact,
+                                    function.machine,
+                                    producer.kind,
+                                    scalar,
+                                );
+                            }
                         }
+                    }
+                    if is_immediate {
+                        literals[1] = immediate;
                     }
                     let (left_value, right_value) = if is_immediate {
                         (read_values[0], None)
@@ -2775,7 +2889,7 @@ fn collect_selected_exact_tokens(
                             left_value,
                             right_value,
                         },
-                        immediate,
+                        literals,
                     });
                 }
             }
@@ -3675,7 +3789,7 @@ mod tests {
                     right_value: None,
                     ..original
                 },
-                immediate: Some(literal),
+                literals: [None, Some(literal)],
             };
             reconcile_selected_tokens_with_provenance(
                 &[original],
@@ -3744,6 +3858,128 @@ mod tests {
     }
 
     #[test]
+    fn a_shifted_sum_requires_the_original_factor_and_multiplicand() {
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+        let value = |n| ValueId::new(n).unwrap();
+        let machine = MachineId::new(1).unwrap();
+        let op = OperationId::new(2).unwrap();
+        let product = ExactDefinition {
+            operation: op,
+            value: value(5),
+            scalar_type: ClosedScalarType::Integer(
+                ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            ),
+            token: ExactOperationTokenRecord {
+                machine,
+                operator: ExactArithmeticKind::Multiply,
+                obligation: ObligationId::new(2).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([1; 32]),
+                left_value: Some(value(1)),
+                right_value: Some(value(4)),
+            },
+        };
+        let check = |factor, input, shift, operation| {
+            let provenance = selected_instructions::SelectedInstructionProvenance::from_data(
+                selected_instructions::SelectedInstructionProvenanceData {
+                    operations: vec![operation],
+                    values: vec![product.value],
+                    ..Default::default()
+                },
+            );
+            shifted_product(
+                &[product],
+                &[(machine, value(4), factor)],
+                machine,
+                &provenance,
+                u64_scalar(),
+                input,
+                shift,
+            )
+        };
+        assert_eq!(check(3, value(1), 1, op), Some(value(5)));
+        assert_eq!(check(5, value(1), 2, op), Some(value(5)));
+        assert_eq!(check(3, value(1), 2, op), None);
+        assert_eq!(check(3, value(1), 64, op), None);
+        assert_eq!(check(3, value(2), 1, op), None);
+        assert_eq!(check(3, value(1), 1, OperationId::new(3).unwrap()), None);
+    }
+
+    #[test]
+    fn an_exact_temporary_needs_one_matching_typed_producer_and_two_known_inputs() {
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+        let machine = MachineId::new(1).unwrap();
+        let obligation = ObligationId::new(1).unwrap();
+        let accepted_fact = AcceptedObligationFactIdentity::from_bytes([3; 32]);
+        let token = ExactOperationTokenRecord {
+            machine,
+            operator: ExactArithmeticKind::Add,
+            obligation,
+            accepted_fact,
+            left_value: ValueId::new(1),
+            right_value: ValueId::new(2),
+        };
+        let definition = ExactDefinition {
+            operation: OperationId::new(1).unwrap(),
+            value: ValueId::new(3).unwrap(),
+            scalar_type: ClosedScalarType::Integer(
+                ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+            ),
+            token,
+        };
+        let add = SelectedInstructionKind::ExactAddI64 {
+            obligation,
+            accepted_fact,
+        };
+        let recover =
+            |rows: &[&ExactDefinition], kind, ty| temporary_exact_result(rows, machine, kind, ty);
+        assert_eq!(
+            recover(&[&definition], add, u64_scalar()),
+            Some(definition.value)
+        );
+        assert_eq!(recover(&[], add, u64_scalar()), None);
+        assert_eq!(
+            recover(&[&definition, &definition], add, u64_scalar()),
+            None
+        );
+        assert_eq!(recover(&[&definition], add, ScalarType::Boolean), None);
+        for kind in [
+            SelectedInstructionKind::ExactSubtractI64 {
+                obligation,
+                accepted_fact,
+            },
+            SelectedInstructionKind::ExactAddI64 {
+                obligation: ObligationId::new(2).unwrap(),
+                accepted_fact,
+            },
+            SelectedInstructionKind::ExactAddI64 {
+                obligation,
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([4; 32]),
+            },
+        ] {
+            assert_eq!(recover(&[&definition], kind, u64_scalar()), None);
+        }
+        // A matching opcode and proof with no producer for a scratch
+        // register cannot establish what value was read.
+        for (left_value, right_value) in [
+            (token.left_value, None),
+            (None, token.right_value),
+            (None, None),
+        ] {
+            let selected = SelectedExactTokenRecord {
+                record: ExactOperationTokenRecord {
+                    left_value,
+                    right_value,
+                    ..token
+                },
+                literals: [None, None],
+            };
+            let report = reconcile_selected_exact_tokens(&[token], &[], &[], vec![selected], true);
+            assert_eq!(report.silent_substitution_count(), 1, "{report:?}");
+            assert!(report.denominators_conserved());
+        }
+    }
+
+    #[test]
     fn sharing_a_result_requires_the_same_typed_expression_and_two_proof_identities() {
         use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
         let ty = |bits| {
@@ -3759,11 +3995,13 @@ mod tests {
             right_value: Some(value(2)),
         };
         let first = ExactDefinition {
+            operation: OperationId::new(1).unwrap(),
             value: value(3),
             scalar_type: ty(64),
             token: token(1, 1),
         };
         let second = ExactDefinition {
+            operation: OperationId::new(2).unwrap(),
             value: value(4),
             scalar_type: ty(64),
             token: token(2, 2),
@@ -4425,7 +4663,7 @@ mod tests {
                 left_value: left,
                 right_value: right,
             },
-            immediate: None,
+            literals: [None, None],
         };
 
         // 1. Valid WrappingDivide(v1, v2) -> ExactDivideU64(v1, v2) passes cleanly.
@@ -4704,7 +4942,7 @@ mod tests {
                 left_value: Some(operand_value),
                 right_value: None,
             },
-            immediate: Some(5),
+            literals: [None, Some(5)],
         };
         let valid_sub_report = reconcile_selected_exact_tokens(
             &[upstream_add],
@@ -4727,7 +4965,7 @@ mod tests {
                 left_value: Some(operand_value),
                 right_value: None,
             },
-            immediate: Some(5),
+            literals: [None, Some(5)],
         };
         let valid_add_report = reconcile_selected_exact_tokens(
             &[upstream_subtract],
@@ -4742,7 +4980,7 @@ mod tests {
 
         // 3. Unnegated ExactSubtractI64Immediate(v_x, -5) MUST be rejected as SilentSubstitution.
         let unnegated_flip = SelectedExactTokenRecord {
-            immediate: Some(-5),
+            literals: [None, Some(-5)],
             ..valid_flip_sub
         };
         let unnegated_report = reconcile_selected_exact_tokens(
@@ -4758,7 +4996,7 @@ mod tests {
 
         // 4. Wrong immediate ExactSubtractI64Immediate(v_x, 999) MUST be rejected as SilentSubstitution.
         let wrong_immediate_flip = SelectedExactTokenRecord {
-            immediate: Some(999),
+            literals: [None, Some(999)],
             ..valid_flip_sub
         };
         let wrong_immediate_report = reconcile_selected_exact_tokens(
@@ -4772,10 +5010,10 @@ mod tests {
         assert!(wrong_immediate_report.denominators_conserved());
         assert_eq!(wrong_immediate_report.silent_substitution_count(), 1);
 
-        // 5. Binary scratch ExactSubtractI64(v_x, scratch) (right_value: None, immediate: None)
+        // 5. Binary scratch ExactSubtractI64(v_x, scratch) with no recorded literal
         //    MUST be rejected as SilentSubstitution.
         let binary_scratch = SelectedExactTokenRecord {
-            immediate: None,
+            literals: [None, None],
             ..valid_flip_sub
         };
         let binary_scratch_report = reconcile_selected_exact_tokens(

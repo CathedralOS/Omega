@@ -235,6 +235,54 @@ public machine test_checked_byte_comparison()
     assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
 }
 
+public machine test_paired_read_bounds()
+    satisfies ScopedRangesRelationsAndQueriesTests::run
+    crashes? Trap
+{
+    let left: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
+    let right: |core|::CheckedByteView = |core|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
+    let first: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: left, offset: 8u32 }, 0, 1, 3u32);
+    let read: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::ByteRead { source: left }, 1, 2, 4u32);
+    let other: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: right, offset: 8u32 }, 2, 3, 5u32);
+    mutable later: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::ByteRead { source: right }, 3, 4, 6u32);
+    later.length_value_id = 5u32;
+    later.fact_identity = 73u64;
+    let repeated: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: left, offset: 8u32 }, 4, 5, 7u32);
+    let compare: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::Unsigned64Compare, 5, 6, 8u32);
+    mutable steps: [|core|::CheckedAccessObservation; 5] = [first, read, other, later, repeated];
+    let early: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    assert_true(early.decided && early.answer && early.fact_identity == 71u64);
+    assert_true(!|core|::checked_byte_comparison(@steps[2..], compare).decided);
+    steps[4].kind = |core|::CheckedAccessKind::SharedByteLength { view: right, offset: 8u32 };
+    let late: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[2..], compare);
+    assert_true(late.decided && late.answer && late.fact_identity == 73u64);
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3].index_value_id = 2u32;
+    assert_true(!|core|::checked_byte_comparison(@steps[2..], compare).decided);
+    steps[4] = repeated;
+    let distinct: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    assert_true(distinct.decided && distinct.answer && distinct.fact_identity == 71u64);
+    steps[3].is_sealed_order = false;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = later;
+    steps[3].has_ownership = true;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = later;
+    steps[3].length_value_id = 3u32;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = later;
+    steps[3].effect_input = 91;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = later;
+    steps[3].kind = |core|::CheckedAccessKind::ByteRead { source: left };
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3].kind = |core|::CheckedAccessKind::ByteWrite { destination: right };
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = later;
+    steps[1].kind = |core|::CheckedAccessKind::ByteWrite { destination: left };
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+}
+
 public machine test_comparison_facts_and_queries()
     satisfies ScopedRangesRelationsAndQueriesTests::run
     crashes? Trap

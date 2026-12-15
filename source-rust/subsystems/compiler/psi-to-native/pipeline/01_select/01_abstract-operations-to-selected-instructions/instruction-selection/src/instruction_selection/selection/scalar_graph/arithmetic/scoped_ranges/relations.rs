@@ -9,15 +9,29 @@ use operation_evidence::value_ranges::{ProvedValueRanges, SealedIndexOrder, Valu
 use optimization_core::AcceptedObligationFactIdentity;
 use semantic_vocabulary::{MachineId, ValueId};
 
-/// Only the most recent sealed access can justify a comparison. Keep its
-/// original SSA length even when selection observes a different descriptor.
-/// A new block, an unrecognized effect or another access closes the proof.
+/// An order is tied to one checked operation. Its original length is
+/// usable directly. Only a later shared observation of its descriptor
+/// can supply another name for the length.
+#[derive(Clone, Copy)]
+struct CheckedBound<'a> {
+    index: ValueId,
+    length: ValueId,
+    identity: AcceptedObligationFactIdentity,
+    position: usize,
+    descriptor: Option<&'a LegalizedScalarInstructionKind>,
+    shared_read: bool,
+}
+
+/// Keep one access inline. Overlapping shared reads share an effect chain,
+/// but never each other's index, descriptor or proof. Store each observation
+/// once, even when several reads used the same descriptor.
 #[derive(Default)]
 pub(super) struct CheckedAccess<'a> {
-    active: Option<(ValueId, ValueId, u64, AcceptedObligationFactIdentity)>,
-    maximum: Option<ValueId>,
-    descriptor: Option<&'a LegalizedScalarInstructionKind>,
-    repeated: Vec<ValueId>,
+    active: Option<CheckedBound<'a>>,
+    earlier: Vec<CheckedBound<'a>>,
+    lengths: Vec<(ValueId, usize, &'a LegalizedScalarInstructionKind)>,
+    maximum: Option<(usize, ValueId)>,
+    effect: u64,
 }
 
 fn shared_length(instruction: &LegalizedScalarInstruction) -> Option<ValueId> {
@@ -76,12 +90,54 @@ fn checked_descriptor<'a>(
 }
 
 impl<'a> CheckedAccess<'a> {
+    fn close(&mut self) {
+        if self.active.take().is_some() {
+            self.earlier.clear();
+            self.lengths.clear();
+            self.maximum = None;
+        }
+    }
+
+    fn witness(&self, index: ValueId, upper: ValueId) -> Option<AcceptedObligationFactIdentity> {
+        let end = self.earlier.partition_point(|row| row.index <= index);
+        let mut reads = self
+            .active
+            .iter()
+            .filter(|bound| bound.index == index)
+            .chain(
+                self.earlier[..end]
+                    .iter()
+                    .rev()
+                    .take_while(|row| row.index == index),
+            );
+        // Prefer the exact SSA pair when the same length is also a fresh
+        // observation for another read. Otherwise use the newest match.
+        if let Some(exact) = reads.clone().find(|bound| bound.length == upper) {
+            return Some(exact.identity);
+        }
+        if let Some((position, maximum)) = self.maximum
+            && maximum == upper
+        {
+            return reads
+                .find(|bound| bound.position < position)
+                .map(|bound| bound.identity);
+        }
+        let at = self
+            .lengths
+            .binary_search_by_key(&upper, |row| row.0)
+            .ok()?;
+        let (_, position, descriptor) = self.lengths[at];
+        reads
+            .find(|bound| bound.position < position && bound.descriptor == Some(descriptor))
+            .map(|bound| bound.identity)
+    }
+
     pub(super) fn observe(
         &mut self,
         machine: MachineId,
         orders: &[SealedIndexOrder],
         preceding: &'a [LegalizedScalarInstruction],
-        instruction: &LegalizedScalarInstruction,
+        instruction: &'a LegalizedScalarInstruction,
     ) -> Option<(ValueId, bool, AcceptedObligationFactIdentity)> {
         use LegalizedScalarInstructionKind as Kind;
         let (index, length, obligation, accepted_fact) = match instruction.kind {
@@ -118,25 +174,20 @@ impl<'a> CheckedAccess<'a> {
             | Kind::Constant(_)
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. } => {
-                let (index, length, effect, identity) = self.active?;
-                // Even a pure observation can settle work and advance the
-                // effect token. Require an uninterrupted chain.
-                if instruction.effect.input != effect || !instruction.ownership.is_empty() {
-                    self.active = None;
+                self.active?;
+                if instruction.effect.input != self.effect || !instruction.ownership.is_empty() {
+                    self.close();
                     return None;
                 }
-                self.active = Some((index, length, instruction.effect.output, identity));
+                self.effect = instruction.effect.output;
                 if matches!(instruction.kind, Kind::ByteSequenceLength { .. }) {
                     let Some(fresh) = shared_length(instruction) else {
-                        self.active = None;
+                        self.close();
                         return None;
                     };
-                    // A shared observation preserves the active descriptor.
-                    // Only a matching one also names its length.
-                    if self.descriptor == Some(&instruction.kind)
-                        && let Err(at) = self.repeated.binary_search(&fresh)
-                    {
-                        self.repeated.insert(at, fresh);
+                    if let Err(at) = self.lengths.binary_search_by_key(&fresh, |row| row.0) {
+                        self.lengths
+                            .insert(at, (fresh, preceding.len(), &instruction.kind));
                     }
                     return None;
                 }
@@ -144,7 +195,7 @@ impl<'a> CheckedAccess<'a> {
                     instruction.kind
                     && literal == u128::from(u64::MAX)
                 {
-                    self.maximum = Some(instruction.result?.value);
+                    self.maximum = Some((preceding.len(), instruction.result?.value));
                     return None;
                 }
                 let Kind::Compare {
@@ -166,19 +217,10 @@ impl<'a> CheckedAccess<'a> {
                 {
                     return None;
                 }
-                // A strict bound by a u64 also proves the index is below
-                // that type's maximum. Check every name of the same length.
-                let above_index = |value| {
-                    value == length
-                        || Some(value) == self.maximum
-                        || self.repeated.binary_search(&value).is_ok()
-                };
-                let possible = if left == index && above_index(right) {
-                    ValueOrder::LESS
-                } else if right == index && above_index(left) {
-                    ValueOrder::LESS.reversed()
+                let (possible, identity) = if let Some(proof) = self.witness(left, right) {
+                    (ValueOrder::LESS, proof)
                 } else {
-                    return None;
+                    (ValueOrder::LESS.reversed(), self.witness(right, left)?)
                 };
                 return Some((
                     instruction.result?.value,
@@ -187,27 +229,46 @@ impl<'a> CheckedAccess<'a> {
                 ));
             }
             _ => {
-                self.active = None;
+                self.close();
                 return None;
             }
         };
-        self.maximum = None;
-        self.repeated.clear();
-        self.active = (!orders.is_empty()
-            && orders
-                .binary_search(&SealedIndexOrder {
-                    machine,
-                    operation: instruction.operation,
-                    obligation,
-                    accepted_fact: accepted_fact.bytes(),
-                    index,
-                    length,
-                })
-                .is_ok())
-        .then_some((index, length, instruction.effect.output, accepted_fact));
-        self.descriptor = self
-            .active
-            .and_then(|_| checked_descriptor(preceding, instruction, length));
+        let order = SealedIndexOrder {
+            machine,
+            operation: instruction.operation,
+            obligation,
+            accepted_fact: accepted_fact.bytes(),
+            index,
+            length,
+        };
+        if orders.binary_search(&order).is_err() {
+            self.close();
+            return None;
+        }
+        let descriptor = checked_descriptor(preceding, instruction, length);
+        let shared_read =
+            descriptor.is_some() && matches!(instruction.kind, Kind::ByteSequenceRead { .. });
+        if let Some(previous) = self.active
+            && previous.shared_read
+            && shared_read
+            && self.effect == instruction.effect.input
+        {
+            let at = self
+                .earlier
+                .partition_point(|row| row.index <= previous.index);
+            self.earlier.insert(at, previous);
+        } else {
+            self.close();
+        }
+        self.active = Some(CheckedBound {
+            index,
+            length,
+            identity: accepted_fact,
+            position: preceding.len(),
+            descriptor,
+            shared_read,
+        });
+        self.effect = instruction.effect.output;
         None
     }
 }

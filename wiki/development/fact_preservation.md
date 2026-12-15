@@ -21,6 +21,8 @@ This ledger records individual native code experiments. The [transport inventory
 | [13](https://github.com/CathedralOS/Omega/pull/17674) | The pair 9 and 255 stays inside [9, 255] under a swap. Replace 255 with 256 and odd trip counts expose bit eight. | Prove a common interval from independent arrivals and all the internal copies, then publish both results together. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. The control stayed at 5 / 14. | `heat_grid` returned 45. |
 | [14](https://github.com/CathedralOS/Omega/pull/17674) | A write to a borrowed slice can change a byte and keep its length fixed. | Reconcile the two length reads feeding the exact subtraction in the loop rank. Change the target place and require rejection. | The original 66 encoded instructions and the entire image were unchanged. | `euclid_gcd` and `fibonacci_golden` returned 12 and 161. |
 | [15](https://github.com/CathedralOS/Omega/pull/17674) | A checked byte access establishes the index bound for that view. A prefix ending at the same index excludes it. | Preserve the seal through widening and other shared length observations. Keep the two lengths distinct even at one address. | The read helper fell from 9 instructions / 24 bytes to 5 / 15. The write helper fell from 9 / 26 to 5 / 17. Both controls kept their bytes. | `masked_pattern_search` exited zero. |
+| [16](https://github.com/CathedralOS/Omega/pull/17674) | Two shared byte reads prove independent bounds. Index 2 is valid in a three-byte view and outside its two-byte prefix. | Retain both orders and pick the seal for the requested index and length. | Both helpers using the earlier read fell from 10 instructions / 28 bytes to 6 / 19. The later and crossed checks kept their bytes. | `masked_pattern_search` exited zero. |
+| [17](https://github.com/CathedralOS/Omega/pull/17674) | Widening two words before addition must preserve the carry. A third word of the same type cannot stand in for either operand. | Check register origins, exact casts, materialized literals and temporaries independently of the selected operator. | The validator accepts the widened sum and rejects a substituted register. The full sweep retained its executable bytes. | `fixed_limb_bignum` printed its expected result and exited zero. |
 
 ## Run 1. Guarded masks
 
@@ -436,13 +438,122 @@ The Rust selector collects the matching SSA values during a block walk. The Omeg
 
 All three registered tests in this package and the five in [scoped_ranges](../../source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges/build.omg) passed on Linux x86-64 with the same results in native execution and Psi. The new test supplies its own observations. The CLI rejected a separate request for `TargetOperationCorrespondence` on the source package because it produces no target operations. The six-target checks above apply to the executable fixture. Compiling the package with the Rust compiler cannot establish agreement with a self-hosted compiler.
 
-### Next question
+### The question for run 16
 
-An intervening access ends the current proof. What survives if two independent shared byte reads have separate seals and the later comparison needs the first one? Pass the same index into both reads, then change just the second index. Check which seal justified the comparison, including the operation and obligation. A shorter helper alone would miss a substituted identity.
+In run 15 an intervening access ended the current proof. What survives if two independent shared byte reads have separate seals and the later comparison needs the first one? Pass the same index into both reads, then change just the second index. Check which seal justified the comparison, including the operation and obligation. A shorter helper alone would miss a substituted identity.
+
+## Run 16. Two checked reads
+
+### Which read proved the bound
+
+The [paired read fixture](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/paired_reads/main.omg) reads `left[first]` and `right[second]` and returns their XOR if a bound holds. In one call, the views start at the same address. The inputs are [5, 6, 8], the prefix of length 2, and indices 2 and 1. The two valid bounds give 14. Comparing the first index with the second length must give zero. A fourth helper uses the same index with two different arrays.
+
+On `3a7c76e4e67` the original audit passed. In the first helper the checked operations were 2 and 5 with obligations 1 and 2. The comparison at operation 8 used the first index and a fresh length from operation 7. The selector had replaced the first proof with the second. A test asking for the identity of the first proof got no decision.
+
+### Keeping the subjects separate
+
+The [selector](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/scoped_ranges/relations.rs) keeps the latest access and indexes earlier shared reads by the SSA index. It records each new length once, including the descriptor and position. An exact index and length pair takes precedence. For another observation of the length, the most recent matching read must precede that observation. Check the place, access, path, runtime indices, length offset and effect links. The second read needs its own matching seal. A write starts a new proof. An unknown operation, an ownership change, a missing seal or a broken effect link closes the earlier proof.
+
+The tests reuse just the index, then just the descriptor, and reverse the operands. Exchanging the two accepted identities in a real plan produces two substitutions even though the total stays balanced. The [Omega query](../../source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries/scoped_ranges_relations_and_queries.omg) also follows the original proof across an independently sealed shared read. Its new test failed on native and Psi before the change. All four registered queries now agree on Linux x86-64. This tests the package with the Rust compiler.
+
+### Effects on the executable
+
+Both loads are still necessary. The redundant comparison and the path returning zero disappear in `first_bound` and `same_index`.
+
+| Helper | Linux x86-64 instructions / bytes | Linux Arm64 instructions / bytes |
+| --- | ---: | ---: |
+| First bound | 10 / 28 → 6 / 19 | 9 / 36 → 6 / 24 |
+| Second bound | 6 / 19 unchanged | 6 / 24 unchanged |
+| Crossed bound | 10 / 28 unchanged | 9 / 36 unchanged |
+| Same index | 10 / 28 → 6 / 19 | 9 / 36 → 6 / 24 |
+
+The selected x86-64 instruction count fell from 251 to 241 and the encoded count from 228 to 220. Arm64 went from 248 to 238 and from 222 to 216. Alignment kept the x86-64 image at 5,064 bytes. The Arm64 image shrank from 4,784 to 4,768 bytes. The second and crossed bodies matched the baseline byte for byte on each architecture. The [paired read sweep](#replay-the-paired-read-sweep) checked 8,421,376 legal triples per architecture. The [masked search](../../samples/programs/collections/masked_pattern_search/main.omg) checks several bytes in its result. It has no matching repeated bound. Its x86-64 executable kept the same bytes, returned zero and produced no output.
+
+### Compilation cost for the paired reads
+
+Both compilers built the same `paired_reads` fixture. Each row shows the median for `3a7c76e4e67` followed by the median for the patch, across six pairs of cold Linux x86-64 builds with validation off. The order alternated, starting with the baseline on CPUs 1 and 2 and the patch on CPU 1. The combined column uses the sum of selection and optimization within each build.
+
+| CPU affinity | Selection (ms) | Optimization (ms) | Combined (ms) | Wall time (s) | Process CPU (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 and 2 | 42.08 → 38.50 | 43.49 → 37.38 | 90.93 → 75.88 | 23.24 → 23.30 | 27.10 → 26.83 |
+| 1 | 52.01 → 38.26 | 37.30 → 37.16 | 92.20 → 84.44 | 23.38 → 21.90 | 21.93 → 21.10 |
+
+On two CPUs, the combined stages took less time in 3 of 6 pairs. The median paired change was +13.73 ms with the baseline first and −21.07 ms with the patch first. Median product resolution before native work changed from 15.85 to 14.69 seconds. On one CPU, the combined stages took less time in 3 of 6 pairs. The median paired change was +1.06 ms with the baseline first and −15.62 ms with the patch first. Median product resolution before native work changed from 12.87 to 12.67 seconds.
+
+Each build used its own cache. The Build and product frontends each recorded one miss, one store and no restore. All 24 executables exited zero and matched the corresponding validated image. The transport suite ran concurrently on separate CPUs for part of the experiment. The paired change reversed with run order on both CPU sets. Shared machine load and variation before selection make the timing comparison inconclusive.
+
+## Run 17. Wide addition and carry
+
+### Two losses in the same application
+
+On `3a7c76e4e67` the [fixed limb arithmetic example](../../samples/programs/arithmetic/fixed_limb_bignum/main.omg) ran correctly, but the audit reported four substitutions at selection. One addition expected values 36 and 38 and got 26 and 27. Selection had reused the normalized words that fed two unsigned widenings. The [smaller test](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/widened_sum/main.omg) adds two widened inputs and applies XOR with a third. At 4,294,967,295 plus 1 with salt 7 the answer is 4,294,967,303. Adding in the original width loses the carry.
+
+After verifying those widenings, two failures remained at address normalization. One addition now expected 40 and 39 and got an unnamed temporary and 5. In an isolated copy of `bignum_add`, the temporary was the result of the preceding exact addition. The other input was the carry, supplied through a single edge. Neither addition had changed its mathematical inputs.
+
+### What establishes operand identity
+
+* The [conversion audit](../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/fact_transport/widening.rs) checks the source and destination types, the selected carrier and its definition site. It follows at most one unambiguous edge into a widening. It declines conversion aliases for a machine requiring entry normalization.
+* The optimizer also reused the result of an exact cast in the sweep. The verifier checks the operation, obligation and accepted identity in the same machine against independently verified evidence. A mask alone cannot justify the cast.
+* The [object verifier](../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/fact_transport.rs) checks the defining instruction of a temporary earlier in the same block, excludes intervening definitions and matches the arithmetic result by proof, operator and type. It compares literals against the original operands, whether they occur in an instruction or a temporary. The sweep materialized 4,294,967,295 separately on x86-64.
+* A regression with the correct operation and seal but no source for one register passed before the stricter check. The selected arithmetic audit now rejects one or two missing operands. Changing an addend to the live third word also produces a substitution. The tests vary the producer, width, obligation and accepted identity and include a duplicate producer.
+
+### What the stricter audit exposed
+
+Treating an unknown operand as a failure caught two more transformations. The first full run with that rule passed 108 tests and failed two. Both failures involved [the same arithmetic workload](../../tools/bench/workloads/generics_heavy/main.omg). The weighted mix and the linear step compute products by 3 and 5. Address normalization replaced each product by an addition of a word and a shifted copy of that word. The [verifier](../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/fact_transport.rs) checks that the two inputs really are the same register and that the original verified product has the same typed input, result and operation. The original multiplier has to equal `1 + (1 << shift)`. A different register, shift or operation fails the check.
+
+The [search sample](../../samples/programs/collections/masked_pattern_search/main.omg) exposed the second transformation at selection. The two lengths used in a subtraction and an addition are both at offset 8. One counts bytes and the other counts pattern elements. Selection moved both loads into the entry block, giving them temporary registers with no source value. The [entry checks](../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/fact_transport/entry_lengths.rs) verify the structural parameter, descriptor type, access, instruction, result width and memory record. They check for intervening definitions of the base or result. Only observations of the same fixed shared descriptor get the same name. Replacing the load's base while preserving the record now fails. The published search program agrees with the interpreter.
+
+### Application and sweep
+
+The x86-64 application now passes all three validators. It matches the [expected output](../../samples/programs/arithmetic/fixed_limb_bignum/expected_stdout.txt), produces no stderr and exits zero. The image matches the original build with the other two validators. The [carry sweep](#replay-the-carry-sweep) checks 65,536 input pairs in both orders and a small sum on each Linux architecture. The sweep images also match their baselines. This repair changes verification. It gives no evidence of a speedup.
+
+Both new fixtures passed all three validators for Linux, macOS and Windows on x86-64 and Arm64. Native and interpreted tests agreed on Linux x86-64. The Linux Arm64 programs ran under QEMU. The other four targets were checked at emission.
+
+### A masked index at a call
+
+Where does a computed index lose the implication `index < size ≤ bytes.length`? The paired sweep initially failed to prove its call contracts when it used only `second < size` as the guard. A smaller example fails even when there is no subslice.
+
+In a temporary copy of `paired_reads`, replace the read helpers with the following code. Keep the trait, `main`, `done` and `wrong`. In `check`, keep the original three bytes and test `observe(@bytes[..], 2, 1) == 6`.
+
+```omega
+machine fetch(
+    view: @[u8],
+    index: u64
+) -> u8
+    requires index < view.length
+{
+    transition {
+        _ -> view[index]
+    }
+}
+
+machine observe(
+    bytes: @[u8],
+    size: u64,
+    trial: u64
+) -> u8
+    requires size <= bytes.length
+{
+    let index: u64 = trial;
+    let value: u8 = match index < size {
+        true -> {
+            fetch(bytes, index)
+        },
+        false -> 0
+    };
+    transition { _ -> value }
+}
+```
+
+A local copy and `trial + 0` pass all three validators on Linux x86-64 and return the expected byte. Replace the initializer of `index` with `trial & 255`. The checker fails to prove `index < bytes.length` at the call to `fetch`. Comparing the masked index directly with `bytes.length` passes. Compare the two terms and the facts available at the call. The [transitive order test](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/tests.rs) uses three plain values. In [`relation_steps`](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/proofs/prove/ordering/comparison.rs), the search starts from a value ID. Check whether the masked local is still a value at that point and whether [`premise_order`](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/proofs/prove/ordering/premise_order/premise_order.rs) can represent the same relation. The refusal alone does not identify the failing proof rule.
+
+The prefix version creates `let prefix: @[u8] = @bytes[..size];` in the true arm and passes it to `fetch`. Both the masked version of that call and the direct expression `prefix[index]` fail. A shifted size with a plain index also fails. Creating the prefix before the guard and using `index < prefix.length` passes. For the negative control require `1 <= size` and take `@bytes[1..size]`. At size 2 and index 1 the new slice has length 1 and the checker correctly rejects the access.
+
+Use identical inputs for the positive controls. In an earlier probe, removing the mask on 513 while expecting the byte at index 1 made the program trap. The unmasked index correctly took the zero branch. With trial 1 the expected byte stays the same in both cases.
 
 ## Live fact accounting
 
-A comparison of two endpoints can miss a fact that disappears during a rewrite and returns before allocation. With `--validator FactTransportAccounting`, the Rust compiler retains the actual selection output and the plans after SIMD normalization, addressing, structural rewrites and selected optimization. It checks the accepted site, proof identity, contract clause and scope through allocation and the physical program read back from the encoder. The audit also checks exact operations at each distinct selected plan. A shared arithmetic result needs matching typed SSA definitions and both original proofs. A read immediately after record construction can use the scalar initializer of the same field. A block parameter can use the value supplied by its unique incoming edge. The verifier checks a folded immediate against the literal from the original operation.
+A comparison of two endpoints can miss a fact that disappears during a rewrite and returns before allocation. With `--validator FactTransportAccounting`, the Rust compiler retains the actual selection output and the plans after SIMD normalization, addressing, structural rewrites and selected optimization. It checks the accepted site, proof identity, contract clause and scope through allocation and the physical program read back from the encoder. The audit also checks exact operations at each distinct selected plan. A shared arithmetic result needs matching typed SSA definitions and both original proofs. A read immediately after record construction can use the scalar initializer of the same field. A block parameter can use the value supplied by its unique incoming edge. The verifier checks a folded immediate or a materialized literal against the original operation. For conversions and temporaries it reconstructs the identity of each operand as described in run 17.
 
 These counts come from the Linux x86-64 [fact transport tests](../../source-rust/subsystems/compiler/tests/fact_transport/). Each row counts the final inventory once. An exact token and the obligation associated with it are separate records. Provenance identifies the original check even if a rewrite removed its opcode. It grants no new permission to use the proof.
 
@@ -463,16 +574,19 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | `rotating_range` | 41 | 0 | 27 | 0 | 68 |
 | `view_extent` | 29 | 0 | 21 | 0 | 50 |
 | `distinct_views` | 39 | 0 | 39 | 0 | 78 |
-| **Total** | **908** | **37** | **919** | **0** | **1,864** |
+| `paired_reads` | 42 | 0 | 39 | 0 | 81 |
+| `widened_sum` | 31 | 3 | 23 | 0 | 57 |
+| `masked_pattern_search` | 60 | 2 | 40 | 0 | 102 |
+| **Total** | **1,041** | **42** | **1,021** | **0** | **2,104** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These fifteen workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These eighteen workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
 timeout 2400 mbx test --locked -p compiler --test fact_transport -- --nocapture --test-threads=2 </dev/null
 ```
 
-The live native tests require complete accounting even in a normal test run. The separate comparison with the Omega-written compiler left ten seals unresolved during runs 13–15 because no self-hosted binary was available. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. Export both variables before running the suite. The differential compares individual seal fingerprints with multiplicity.
+The live native tests require complete accounting even in a normal test run. The separate comparison with the Omega-written compiler left ten seals unresolved during runs 13–17 because no self-hosted binary was available. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. Export both variables before running the suite. The differential compares individual seal fingerprints with multiplicity.
 
 ### Why ten seals remain unresolved
 
@@ -489,7 +603,7 @@ timeout 240 "$OMEGA_SELF_HOST_BIN" --emit-psi "$out/floor.psi" --target linux_x8
 
 ## Reproduction
 
-From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10, `case_name=mixed_argument` for run 11, `case_name=carried_range` for run 12, `case_name=rotating_range` for run 13, `case_name=view_extent` for run 14 or `case_name=distinct_views` for run 15. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
+From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10, `case_name=mixed_argument` for run 11, `case_name=carried_range` for run 12, `case_name=rotating_range` for run 13, `case_name=view_extent` for run 14, `case_name=distinct_views` for run 15, `case_name=paired_reads` for run 16 or `case_name=widened_sum` for run 17. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -634,3 +748,56 @@ In a temporary copy of `distinct_views`, keep `check` and its helpers. Replace t
 ```
 
 The expected byte comes directly from the index. The two resets to 5 ensure one successful store cannot hide a missing store in the other helper. There are 257 prefix lengths and 256 valid indices in the whole view. Each combination calls all four helpers. Use the published entry to execute the loop, check for exit zero with empty output, and keep the original fixture for timing and code size.
+
+### Replay the paired read sweep
+
+Make a temporary copy of `paired_reads`. Keep `check` and its helpers. In `main`, call `check()` and declare two arrays of 256 bytes. Initialize `data` in descending order from 255 through 0 and `other` in ascending order from 0 through 255. Use this entry transition and loop, then the same `finish`, `done` and `wrong` helpers as the countdown sweep.
+
+```omega
+    transition {
+        _ -> visit(@data[..], @other[..], 16842751)
+    }
+    machine visit(bytes: @[u8], other: @[u8], trial: u64)
+        crashes? Trap
+        requires bytes.length == 256 && other.length == 256 && trial <= 16842751
+        terminates by trial
+    {
+        let size: u64 = trial >> 16;
+        let first: u64 = trial & 255;
+        let second: u64 = (trial >> 8) & 255;
+        let prefix: @[u8] = @bytes[..size];
+        let parallel: @[u8] = @other[..size];
+        let ok: bool = match second < prefix.length && second < parallel.length {
+            false -> second >= size,
+            true -> {
+                let expected: u64 = first ^ second;
+                let early: u64 = first_bound(bytes, prefix, first, second);
+                let late: u64 = second_bound(bytes, prefix, first, second);
+                let control: u64 = crossed(bytes, prefix, first, second);
+                let shared: u64 = same_index(bytes, parallel, second);
+                second < size && early == expected && late == expected && shared == 255
+                    && ((first < size && control == expected) || (first >= size && control == 0))
+            }
+        };
+        transition ok && trial > 0 {
+            true -> visit(bytes, other, trial - 1),
+            false -> finish(ok)
+        }
+    }
+```
+
+The loop visits 257 lengths and all 256 × 256 pairs of indices. The second index must lie inside both shorter views. Exactly 256 × (0 + 1 + … + 256) triples reach the four helpers. Check the skipped inputs against `size` too. The expected XOR of two descending bytes is the XOR of the indices. A descending and an ascending byte at one index give 255.
+
+### Replay the carry sweep
+
+The committed `widened_sum` entry starts at trial 257 to keep interpreter runs short. In a temporary copy replace the initial call `visit(257)` with `visit(65535)`. The high byte gives the distance from the maximum unsigned 32-bit word and the low byte gives the second addend. Check addition in both orders against the 64-bit expression `(4294967295 + delta) - distance`. The third call adds the two small words. XOR each result with the trial number to keep the spare input live.
+
+For both sweeps, build the copy with the three validators in [Reproduction](#reproduction). Execute the published program and require exit zero with empty streams. To check the application with the same compiler and output directory, run the following commands.
+
+```sh
+sample=samples/programs/arithmetic/fixed_limb_bignum
+timeout 620 "$compiler" build --target linux_x86_64 --validator FactTransportAccounting --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$out/bignum" "$sample/build.omg" </dev/null &&
+    timeout 20 "$out/bignum/omega-program" </dev/null >"$out/actual" 2>"$out/errors" &&
+    test ! -s "$out/errors" &&
+    cmp "$sample/expected_stdout.txt" "$out/actual"
+```

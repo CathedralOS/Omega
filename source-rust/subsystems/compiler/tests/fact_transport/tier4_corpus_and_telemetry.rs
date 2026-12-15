@@ -436,12 +436,112 @@ fn tier4_native_fact_transport_distinct_views() {
     assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
     assert!(rejected.denominators_conserved());
 
+    check_byte_comparisons(
+        &bundle,
+        &retained,
+        &[
+            ("full_check", "prefix_check"),
+            ("write_here", "write_other"),
+        ],
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_paired_reads() {
+    let (bundle, retained) =
+        verify_live_workload("paired_reads", &fact_probe_manifest("paired_reads"));
+    let root = retained.archive.root().expect("retained reads");
+    let current = root.target_operations.target_for_correspondence();
+    let module = current.lowering_facts().module();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            module,
+            current.optimized().plan(),
+            current.execution_plan().plan(),
+            plan,
+            true,
+        )
+    };
+    let mut selected = (*root.selection.selected).clone();
+    let mut ranges = selected.contracts.proved_value_ranges().clone();
+    let mut orders = Vec::new();
+    for machine in &module.machines {
+        let proofs = ranges.sealed_index_orders(machine.id);
+        orders.extend_from_slice(proofs);
+        if machine_has_name(module, machine, "first_bound")
+            || machine_has_name(module, machine, "same_index")
+        {
+            let [first, second] = proofs else {
+                panic!("expected the two live reads, got {proofs:?}");
+            };
+            assert_ne!(first.operation, second.operation);
+            assert_ne!(first.obligation, second.obligation);
+            assert_ne!(first.length, second.length);
+            assert_ne!(first.accepted_fact, second.accepted_fact);
+            assert_eq!(
+                first.index == second.index,
+                machine_has_name(module, machine, "same_index")
+            );
+        }
+    }
+    // Two real seals, one index. Swap only the accepted identities. Counts,
+    // operands, obligations, operation IDs and both load instructions remain.
+    let same = module
+        .machines
+        .iter()
+        .find(|machine| machine_has_name(module, machine, "same_index"))
+        .unwrap()
+        .id;
+    let mut shared = orders.iter_mut().filter(|order| order.machine == same);
+    let first = shared.next().unwrap();
+    let second = shared.next().unwrap();
+    std::mem::swap(&mut first.accepted_fact, &mut second.accepted_fact);
+    let original = audit(root.selection.selected.as_ref());
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+    ranges.set_sealed_index_orders(orders);
+    selected.contracts = std::sync::Arc::new(
+        (*selected.contracts)
+            .clone()
+            .with_proved_value_ranges(ranges),
+    );
+    let swapped = audit(&selected);
+    assert_eq!(
+        swapped.sealed_index_orders_in,
+        original.sealed_index_orders_in
+    );
+    assert_eq!(swapped.sealed_index_orders_substituted, 2, "{swapped:?}");
+    assert!(swapped.denominators_conserved());
+    check_byte_comparisons(
+        &bundle,
+        &retained,
+        &[
+            ("first_bound", "crossed"),
+            ("second_bound", "crossed"),
+            ("same_index", "crossed"),
+        ],
+    );
+}
+
+fn check_byte_comparisons(
+    bundle: &ProjectBuildBundle,
+    retained: &RetainedNativeAuditBody,
+    cases: &[(&str, &str)],
+) {
+    let module = bundle.psi.semantic_module();
+    let machine = |name: &str| {
+        module
+            .machines
+            .iter()
+            .find(|m| machine_has_name(module, m, name))
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .id
+    };
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
         TargetProfile::LinuxArm64,
         &OptimizationSelections::default(),
     );
-    for body in [&retained, &arm] {
+    for body in [retained, &arm] {
         let selection = &body.archive.root().unwrap().selection;
         for plan in [
             &selection.after_addressing,
@@ -456,10 +556,7 @@ fn tier4_native_fact_transport_distinct_views() {
                     .map(|block| block.instructions.len() + 1)
                     .sum::<usize>()
             };
-            for (same, other) in [
-                ("full_check", "prefix_check"),
-                ("write_here", "write_other"),
-            ] {
+            for &(same, other) in cases {
                 let bounded = work(same);
                 let control = work(other);
                 assert!(
@@ -470,7 +567,159 @@ fn tier4_native_fact_transport_distinct_views() {
             }
         }
     }
-    let result = run_psi_artifact(&bundle.psi, false).expect("run distinct views");
+    let result = run_psi_artifact(&bundle.psi, false).expect("run byte comparisons");
+    assert_eq!(result.0, 0);
+    assert!(result.1.is_empty() && result.2.is_empty());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        crate::harness::run_native_executable(&bundle.native_bytes),
+        result
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_hoisted_lengths() {
+    let manifest = repo_root().join("samples/programs/collections/masked_pattern_search/build.omg");
+    let (bundle, retained) = verify_live_workload("masked_pattern_search", &manifest);
+    let root = retained.archive.root().expect("retained search body");
+    let current = root.target_operations.target_for_correspondence();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            current.lowering_facts().module(),
+            current.optimized().plan(),
+            current.execution_plan().plan(),
+            plan,
+            true,
+        )
+    };
+    let mut selected = (*root.selection.selected).clone();
+    let original = audit(root.selection.selected.as_ref());
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+
+    // Byte and pattern lengths occupy the same word in different descriptors.
+    // Keep the recorded access and its type but load from the other base.
+    let mut changed = 0;
+    for function in selected.functions.iter_mut() {
+        let entry = function.block(function.entry_block).unwrap();
+        let mut lengths = Vec::new();
+        for access in &function.memory_accesses {
+            if access.byte_offset == 8
+                && access.byte_count == 8
+                && let Some(load) = entry.instruction(access.instruction)
+                && load.vreg_uses().count() == 1
+                && load.vreg_defs().count() == 1
+                && load.provenance.operations.is_empty()
+            {
+                lengths.push((load.id, access.place, load.vreg_uses().next().unwrap()));
+            }
+        }
+        let [(first, first_place, base), (_, second_place, other)] = lengths.as_slice() else {
+            continue;
+        };
+        if first_place == second_place || base == other {
+            continue;
+        }
+        let entry_id = function.entry_block;
+        let load = function
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == entry_id)
+            .unwrap()
+            .instructions
+            .iter_mut()
+            .find(|row| row.id == *first)
+            .unwrap();
+        load.operands
+            .iter_mut()
+            .find(|op| op.access.reads())
+            .unwrap()
+            .virtual_register = *other;
+        changed += 1;
+    }
+    assert!(changed > 0, "expected two hoisted descriptor lengths");
+    let rejected = audit(&selected);
+    assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
+    assert!(rejected.denominators_conserved());
+    let result = run_psi_artifact(&bundle.psi, false).expect("run pattern search");
+    assert_eq!(result.0, 0);
+    assert!(result.1.is_empty() && result.2.is_empty());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        crate::harness::run_native_executable(&bundle.native_bytes),
+        result
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_widened_sum() {
+    use operation_evidence::provenance::ValueDefinitionSite;
+
+    let (bundle, retained) =
+        verify_live_workload("widened_sum", &fact_probe_manifest("widened_sum"));
+    let module = bundle.psi.semantic_module();
+    let sum = module
+        .machines
+        .iter()
+        .find(|owner| machine_has_name(module, owner, "sum_words"))
+        .unwrap()
+        .id;
+    let arm = emit_retained_native_body_for_audit(
+        bundle.psi.clone(),
+        TargetProfile::LinuxArm64,
+        &OptimizationSelections::default(),
+    );
+    for body in [&retained, &arm] {
+        let root = body.archive.root().expect("widened sum");
+        let current = root.target_operations.target_for_correspondence();
+        let audit = |plan| {
+            published_object_verification::fact_transport::audit_fact_transport_snapshot(
+                current.lowering_facts().module(),
+                current.optimized().plan(),
+                current.execution_plan().plan(),
+                plan,
+                true,
+            )
+        };
+        let mut selected = (*root.selection.selected).clone();
+        let original = audit(root.selection.selected.as_ref());
+        assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+        assert!(original.exact_tokens_equivalent_inputs > 0, "{original:?}");
+        // Exchange only the first input. The third word has the right type
+        // and is also live. It does not define either of the two addends.
+        let function = selected
+            .functions
+            .iter_mut()
+            .find(|f| f.machine == sum)
+            .unwrap();
+        let spare = function
+            .virtual_registers
+            .iter()
+            .find(|register| {
+                register.origin.is_entry_defined()
+                    && register.definition_site == Some(ValueDefinitionSite::FunctionParameter(2))
+            })
+            .unwrap()
+            .id;
+        let add = function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find(|instruction| {
+                !instruction.provenance.obligations.is_empty()
+                    && instruction.vreg_uses().count() == 2
+            })
+            .expect("exact addition");
+        assert!(add.vreg_uses().all(|id| id != spare));
+        add.operands
+            .iter_mut()
+            .find(|operand| operand.access.reads())
+            .unwrap()
+            .virtual_register = spare;
+        let changed = audit(&selected);
+        assert_eq!(changed.exact_tokens_substituted, 1, "{changed:?}");
+        assert!(changed.denominators_conserved());
+    }
+    let result = run_psi_artifact(&bundle.psi, false).expect("run widened sum");
     assert_eq!(result.0, 0);
     assert!(result.1.is_empty() && result.2.is_empty());
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
