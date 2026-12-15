@@ -124,6 +124,35 @@ Its loads and stores take borrows of fixed arrays. The element type and count
 determine exactly how much memory each operation accesses.
 [Fixed-width SIMD values](../../wiki/spec/language/simd.md)
 
+## Interning byte keys and indexing dense rows
+
+Import `{omega}/language/core/collections/interner.omg` and
+`{omega}/language/core/collections/dense.omg`. Use a distinct marker type
+for each ID space. Both collections use fixed inline storage and reach no services.
+
+1. Call `initialize` on an `Interner<Tag, Capacity, Bytes>` with a caller-supplied
+   `u64` seed. This clears the index in O(Capacity). Reset discards all IDs
+   and may reuse their numbers. It does not erase old key bytes.
+2. Feed `intern` byte slices in canonical input order. On `Inserted { id }` the
+   pool has copied the bytes and assigned the next zero-based ID. On
+   `Found { id }` reuse the existing row. On `Full` the pool
+   remains unchanged because the slot or byte limit was reached. Existing keys remain available. Use `lookup`
+   for a read-only search and `resolve` to borrow the bytes for a live ID.
+3. Start a zero-initialized `Table<Tag, Capacity>` alongside the pool.
+   Append one `u64` row per new ID. Prove spare capacity for `append` and a
+   live index for `get` and `set`. All three take worst-case O(1) time.
+   Tags distinguish domains. Callers must keep IDs with their originating
+   pool and avoid changing the backing fields directly.
+
+Seeded FNV-1a with linear probing suits trusted inputs. Hashing takes time
+linear in key length. A search can visit every bucket and compare key bytes
+at each occupied slot. Leave spare slots to reduce clustering. The seed
+provides no protection against deliberately chosen collisions.
+
+The [replay tests](../../tests/fixtures/collections/run/interner/replay.omg)
+stage worker results by source position before assigning IDs. Run them with
+`omega build --compare-tests tests/fixtures/collections/run/interner/build.omg`.
+
 ## Allocation and growing collections
 
 See [collection design](../../wiki/development/collections.md) for operation costs,

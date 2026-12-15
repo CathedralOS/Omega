@@ -1,0 +1,8 @@
+use replay.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interner_checks" };
+    _ = builder.tests.group::<|replay|::Checks::run>();
+}

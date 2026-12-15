@@ -1,0 +1,326 @@
+use {omega}/language/core/types/option.omg;
+use {omega}/language/core/collections/interner.omg;
+use {omega}/language/core/collections/dense.omg;
+
+public trait Checks {
+    machine run()
+        crashes? Trap;
+}
+
+data Symbol {}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine inserted(
+    result: |interner|::Result<Symbol>
+) -> |dense|::Id<Symbol>
+    crashes? Trap
+{
+    transition result {
+        |interner|::Result::Inserted { id } -> id,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine existing(
+    result: |interner|::Result<Symbol>
+) -> |dense|::Id<Symbol>
+    crashes? Trap
+{
+    transition result {
+        |interner|::Result::Found { id } -> id,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine full(
+    result: |interner|::Result<Symbol>
+)
+    crashes? Trap
+{
+    transition result {
+        |interner|::Result::Full -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect_oak(
+    resolved: |option|::Optional<@[u8]>
+)
+    crashes? Trap
+{
+    transition resolved {
+        |option|::Optional::Some { value } -> {
+            check(value.length == 3u64 && value[0] == 111u8 && value[1] == 97u8 && value[2] == 107u8);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect_ash(
+    found: |option|::Optional<|dense|::Id<Symbol>>
+)
+    crashes? Trap
+{
+    transition found {
+        |option|::Optional::Some { value } -> {
+            check(value.index == 1u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Replay worker completions into slots identified by source position.
+// All six permutations must produce the same IDs and bytes.
+data Batch {
+    names: [[u8; 3]; 3];
+}
+
+machine complete(
+    batch: @mutable Batch,
+    ordinal: u64
+)
+    requires ordinal < 3u64
+{
+    match ordinal == 1u64 {
+        true -> {
+            batch.names[ordinal] = [97u8, 115u8, 104u8];
+        },
+        _ -> {
+            batch.names[ordinal] = [111u8, 97u8, 107u8];
+        }
+    }
+}
+
+machine scenario<const Capacity: u64>(
+    pool: @mutable |interner|::Interner<Symbol, Capacity, 9>,
+    seed: u64,
+    first: u64,
+    second: u64,
+    third: u64
+)
+    requires first < 3u64, second < 3u64, third < 3u64
+    crashes? Trap
+{
+    mutable batch: Batch;
+    complete(@mutable batch, first);
+    complete(@mutable batch, second);
+    complete(@mutable batch, third);
+    |interner|::initialize::<Symbol, Capacity, 9>(pool, seed);
+    let oak: |dense|::Id<Symbol> = inserted(|interner|::intern::<Symbol, Capacity, 9>(pool, @batch.names[0][..]));
+    let ash: |dense|::Id<Symbol> = inserted(|interner|::intern::<Symbol, Capacity, 9>(pool, @batch.names[1][..]));
+    let repeat: |dense|::Id<Symbol> = existing(|interner|::intern::<Symbol, Capacity, 9>(pool, @batch.names[2][..]));
+    check(oak.index == 0u64 && ash.index == 1u64 && repeat.index == 0u64);
+    check(pool.count == 2u64 && pool.used == 6u64);
+    check(pool.keys[0] == 111u8 && pool.keys[1] == 97u8 && pool.keys[2] == 107u8);
+    check(pool.keys[3] == 97u8 && pool.keys[4] == 115u8 && pool.keys[5] == 104u8);
+    expect_oak(|interner|::resolve::<Symbol, Capacity, 9>(pool, repeat));
+    expect_ash(|interner|::lookup::<Symbol, Capacity, 9>(pool, @batch.names[1][..]));
+    verify_rows(oak, ash, repeat);
+}
+
+machine verify_rows(
+    oak: |dense|::Id<Symbol>,
+    ash: |dense|::Id<Symbol>,
+    repeat: |dense|::Id<Symbol>
+)
+    crashes? Trap
+{
+    mutable table: |dense|::Table<Symbol, 2>;
+    let first: |dense|::Id<Symbol> = |dense|::append(@mutable table, 17u64);
+    check(first.index == oak.index);
+    match table.count < table.rows.length {
+        true -> {
+            let second: |dense|::Id<Symbol> = |dense|::append(@mutable table, 42u64);
+            check(second.index == ash.index);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match repeat.index < table.count && ash.index < table.count && table.count <= table.rows.length {
+        true -> {
+            check(|dense|::get(@table, repeat) == 17u64);
+            check(|dense|::get(@table, ash) == 42u64);
+            |dense|::set(@mutable table, repeat, 99u64);
+            check(table.rows[0] == 99u64 && table.rows[1] == 42u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine schedules<const Capacity: u64>(
+    pool: @mutable |interner|::Interner<Symbol, Capacity, 9>,
+    seed: u64
+)
+    crashes? Trap
+{
+    scenario::<Capacity>(pool, seed, 0u64, 1u64, 2u64);
+    scenario::<Capacity>(pool, seed, 0u64, 2u64, 1u64);
+    scenario::<Capacity>(pool, seed, 1u64, 0u64, 2u64);
+    scenario::<Capacity>(pool, seed, 1u64, 2u64, 0u64);
+    scenario::<Capacity>(pool, seed, 2u64, 0u64, 1u64);
+    scenario::<Capacity>(pool, seed, 2u64, 1u64, 0u64);
+}
+
+machine replay()
+    satisfies Checks::run
+    crashes? Trap
+{
+    matrix();
+}
+machine matrix()
+    crashes? Trap
+{
+    mutable small: |interner|::Interner<Symbol, 2, 9>;
+    mutable large: |interner|::Interner<Symbol, 7, 9>;
+    schedules(@mutable small, 0u64);
+    check(small.buckets[0] == 1u64);
+    schedules(@mutable small, 1u64);
+    check(small.buckets[0] == 2u64);
+    schedules(@mutable large, 0u64);
+    schedules(@mutable large, 1u64);
+}
+
+machine absent(
+    found: |option|::Optional<|dense|::Id<Symbol>>
+)
+    crashes? Trap
+{
+    transition found {
+        |option|::Optional::None -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine invalid(
+    resolved: |option|::Optional<@[u8]>
+)
+    crashes? Trap
+{
+    transition resolved {
+        |option|::Optional::None -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine collisions()
+    satisfies Checks::run
+    crashes? Trap
+{
+    wraparound();
+}
+machine wraparound()
+    crashes? Trap
+{
+    // Both single-byte keys hash to slot 1 with seed zero. The second wraps.
+    mutable pool: |interner|::Interner<Symbol, 2, 4>;
+    |interner|::initialize(@mutable pool, 0u64);
+    mutable key: [u8; 1] = [0u8];
+    let first: |dense|::Id<Symbol> = inserted(|interner|::intern(@mutable pool, @key[..]));
+    key[0] = 2u8;
+    let second: |dense|::Id<Symbol> = inserted(|interner|::intern(@mutable pool, @key[..]));
+    check(first.index == 0u64 && second.index == 1u64);
+    check(pool.buckets[1] == 1u64 && pool.buckets[0] == 2u64);
+    key[0] = 4u8;
+    full(|interner|::intern(@mutable pool, @key[..]));
+    absent(|interner|::lookup(@pool, @key[..]));
+    check(pool.count == 2u64 && pool.used == 2u64);
+    check(pool.keys[0] == 0u8 && pool.keys[1] == 2u8);
+    key[0] = 2u8;
+    check(existing(|interner|::intern(@mutable pool, @key[..])).index == 1u64);
+    |interner|::initialize(@mutable pool, 1u64);
+    invalid(|interner|::resolve(@pool, first));
+    absent(|interner|::lookup(@pool, @key[..]));
+}
+
+machine byte_capacity()
+    satisfies Checks::run
+    crashes? Trap
+{
+    exact_fit();
+}
+machine exact_fit()
+    crashes? Trap
+{
+    mutable pool: |interner|::Interner<Symbol, 4, 2>;
+    |interner|::initialize(@mutable pool, 18446744073709551615u64);
+    let key: [u8; 3] = [0u8, 255u8, 42u8];
+    full(|interner|::intern(@mutable pool, @key[..]));
+    check(pool.count == 0u64 && pool.used == 0u64);
+    check(inserted(|interner|::intern(@mutable pool, @key[0..2])).index == 0u64);
+    full(|interner|::intern(@mutable pool, @key[0..1]));
+    check(inserted(|interner|::intern(@mutable pool, @key[0..0])).index == 1u64);
+    check(existing(|interner|::intern(@mutable pool, @key[0..0])).index == 1u64);
+    check(existing(|interner|::intern(@mutable pool, @key[0..2])).index == 0u64);
+    check(pool.count == 2u64 && pool.used == 2u64);
+}
+
+machine zero_capacity()
+    satisfies Checks::run
+    crashes? Trap
+{
+    no_slots();
+}
+machine no_slots()
+    crashes? Trap
+{
+    mutable pool: |interner|::Interner<Symbol, 0, 0>;
+    let key: [u8; 1] = [0u8];
+    |interner|::initialize(@mutable pool, 0u64);
+    full(|interner|::intern(@mutable pool, @key[0..0]));
+    absent(|interner|::lookup(@pool, @key[..]));
+    check(pool.count == 0u64 && pool.used == 0u64);
+}
+
+machine empty_key()
+    satisfies Checks::run
+    crashes? Trap
+{
+    no_bytes();
+}
+machine no_bytes()
+    crashes? Trap
+{
+    mutable pool: |interner|::Interner<Symbol, 1, 0>;
+    let key: [u8; 1] = [1u8];
+    |interner|::initialize(@mutable pool, 0u64);
+    full(|interner|::intern(@mutable pool, @key[..]));
+    let empty: |dense|::Id<Symbol> = inserted(|interner|::intern(@mutable pool, @key[0..0]));
+    let resolved: |option|::Optional<@[u8]> = |interner|::resolve(@pool, empty);
+    transition resolved {
+        |option|::Optional::<@[u8]>::Some { value } -> {
+            check(value.length == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
