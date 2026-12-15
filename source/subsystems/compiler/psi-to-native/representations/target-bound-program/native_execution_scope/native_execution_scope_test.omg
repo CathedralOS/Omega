@@ -101,11 +101,13 @@ public machine test_admit_and_cohort_roots()
     extra[0] = 20;
     require_true(|nes|::with_cohort_extra_roots(@src_with_ec, 777, @extra, 1, @machines, 2).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
 
-    // 5. Shared library root admitted; unknown root kind rejected; oversized cohort counts and failed source rejected
+    // 5. Shared library root admitted; oversized shared_extra_count and unknown root kind rejected; oversized cohort counts and failed source rejected
     mutable shlib: |nes|::NativeRoot;
     shlib.kind = |nes|::ROOT_SHARED_LIBRARY;
     shlib.target_profile = 1;
     require_true(|nes|::admit_scope_source(777, 888, @shlib, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_OK);
+    shlib.shared_extra_count = |nes|::MAX_ROOTS + 1;
+    require_true(|nes|::admit_scope_source(777, 888, @shlib, 500, 500, 600, 700, true, false, 0).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
 
     mutable bad_root: |nes|::NativeRoot;
     bad_root.kind = 99;
@@ -183,10 +185,16 @@ public machine test_bind_target_reach_and_queries()
     require_true(child_scope.status == |nes|::NES_OK && !child_scope.program_entry && child_scope.selected_provider_closure == 9999);
     require_true(!|nes|::permits_extended_arguments(@child_scope, 20));
 
-    // 3. Prepared worker refusals: wrong artifact, unreached boundary, unreached machine, duplicate preparation
+    // 3. Prepared worker refusals: wrong artifact, cross-artifact input forgery, unreached boundary, unreached machine, duplicate preparation
     mutable bad_art: |nes|::BindTargetReachInput = inp;
     bad_art.workers[0].artifact_id = 111;
     require_true(|nes|::bind_target_reach(@src, @bad_art).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
+
+    mutable forged_art: |nes|::BindTargetReachInput = inp;
+    forged_art.artifact_id = 111;
+    forged_art.workers[0].artifact_id = 111;
+    forged_art.workers[1].artifact_id = 111;
+    require_true(|nes|::bind_target_reach(@src, @forged_art).status == |nes|::NES_ERR_ARTIFACT_MISMATCH);
 
     mutable bad_b: |nes|::BindTargetReachInput = inp;
     bad_b.workers[0].preparation_boundary = 999;
@@ -200,7 +208,7 @@ public machine test_bind_target_reach_and_queries()
     dup_w.workers[1].preparation_boundary = 200;
     require_true(|nes|::bind_target_reach(@src, @dup_w).status == |nes|::NES_ERR_PREPARED_WORKER_INVALID);
 
-    // 4. Invalid source, oversized counts, unsorted binary-search tables, and duplicate assembly plans fail closed
+    // 4. Invalid source, oversized counts, unsorted/duplicate binary-search tables, and duplicate assembly plans fail closed
     mutable failed_src: |nes|::NativeScopeSource = src;
     failed_src.status = |nes|::NES_ERR_ARTIFACT_MISMATCH;
     require_true(|nes|::bind_target_reach(@failed_src, @inp).status == |nes|::NES_ERR_INVALID_SOURCE);
@@ -214,14 +222,24 @@ public machine test_bind_target_reach_and_queries()
     unsorted_inp.emitted_machines[2] = 10;
     require_true(|nes|::bind_target_reach(@src, @unsorted_inp).status == |nes|::NES_ERR_UNSORTED_INPUT);
 
+    mutable dup_em_inp: |nes|::BindTargetReachInput = inp;
+    dup_em_inp.emitted_machines[1] = 10;
+    require_true(|nes|::bind_target_reach(@src, @dup_em_inp).status == |nes|::NES_ERR_UNSORTED_INPUT);
+
     mutable dup_ret_inp: |nes|::BindTargetReachInput = inp;
     dup_ret_inp.asm_returns[1].machine_id = 30;
     require_true(|nes|::bind_target_reach(@src, @dup_ret_inp).status == |nes|::NES_ERR_DUPLICATE_PLAN);
 
-    // 5. require_source_input & require_source checks
+    // 5. require_source_input & require_source checks (including non-OK scope/source refusal)
     require_true(|nes|::require_source_input(@scope, 777, 10, 1, 500, 600) == |nes|::NES_OK);
     require_true(|nes|::require_source_input(@scope, 777, 10, 1, 501, 600) == |nes|::NES_ERR_SOURCE_INPUT_DRIFT);
     require_true(|nes|::require_source(@scope, @src) == |nes|::NES_OK);
+
+    mutable err_scope: |nes|::NativeExecutionScope;
+    err_scope.status = |nes|::NES_ERR_INVALID_SOURCE;
+    require_true(|nes|::require_source_input(@err_scope, 0, 0, 0, 0, 0) == |nes|::NES_ERR_INVALID_SOURCE);
+    require_true(|nes|::require_source(@err_scope, @src) == |nes|::NES_ERR_INVALID_SOURCE);
+    require_true(|nes|::require_source(@scope, @failed_src) == |nes|::NES_ERR_INVALID_SOURCE);
 
     mutable other_src: |nes|::NativeScopeSource = src;
     other_src.root.target_profile = 2;
