@@ -431,10 +431,13 @@ machine read_row(
     row: @mutable Row
 ) -> Result {
     let count: u64 = captures.count as u64;
-    let tuple: bool = |input|::leading_paren_group_has_top_level_comma(stream, head);
-    let list: bool = match count == 0 {
-        true -> tuple,
-        false -> |input|::cursor_code(stream, head) == |input|::PUNCT_LEFT_PAREN
+    // A single subject owns the entire positional record. Only the
+    // enclosing tuple consumes its parentheses as component delimiters.
+    let list: bool = match {
+        count == 0 -> |input|::leading_paren_group_has_top_level_comma(stream, head),
+        |input|::cursor_code(stream, head) != |input|::PUNCT_LEFT_PAREN -> false,
+        count == 1 -> !|expressions|::starts_positional_arm(stream, head),
+        _ -> true
     };
     let first: |input|::ParserCursor = match list {
         true -> |input|::cursor_advance(stream, head),
@@ -448,8 +451,6 @@ machine read_row(
             row.count = 1;
             Result::Parsed { rest: head }
         },
-        // A positional record pattern needs a capture and binding rewrite.
-        count == 1 && list && (tuple || |input|::cursor_code(stream, first) == |input|::PUNCT_RIGHT_PAREN) -> Result::Incomplete,
         _ -> {
             let parts: Result = components(source, stream, first, generation, tables, parser, captures, list, row, 129);
             transition parts {
@@ -548,6 +549,35 @@ machine introduce(
                 false -> false,
                 true -> introduce(bindings, index + 1, scope)
             }
+        }
+    }
+}
+
+machine positional_component(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    table: @mutable |values|::ExpressionTable,
+    scope: @mutable |arms|::Pending,
+    capture: |spans|::PageHandle,
+    tuple: bool,
+    row: @mutable Row
+) -> |expressions|::ExpressionResult {
+    mutable frame: |arms|::Frame = |arms|::Frame { binding_base: scope.bound, .. };
+    mutable pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { .. };
+    let parsed: |expressions|::ExpressionResult = |expressions|::read_positional_pattern(source, stream, table, cursor, capture.generation, @mutable pattern);
+    let offset: u64 = row.count;
+    transition {
+        !(parsed in |expressions|::ExpressionResult::Parsed) -> parsed,
+        offset >= row.fields.length -> |expressions|::ExpressionResult::Incomplete,
+        !|named_fields|::bind_component(source, table, scope, @mutable frame, pattern, capture) -> |expressions|::ExpressionResult::Incomplete,
+        tuple && !defer_bindings(scope, frame.binding_base, row) -> |expressions|::ExpressionResult::Incomplete,
+        _ -> {
+            row.fields[offset] = |flow|::DispatchPattern {
+                capture: capture,
+                pattern: |values|::MatchPattern::Destructure { pattern: pattern }
+            };
+            parsed
         }
     }
 }
@@ -712,11 +742,11 @@ machine collect(
         index == end -> true,
         index >= scope.bindings.length || slot >= row.bindings.length -> false,
         _ -> {
-            let src: u64 = scope.bindings.length - index - 1;
+            let binding_index: u64 = scope.bindings.length - index - 1;
             row.bindings[slot] = |rows|::BindingSubjectEntry {
-                name: scope.bindings[src].binding,
-                subject: scope.bindings[src].subject_expression,
-                member_id: scope.bindings[src].member_id
+                name: scope.bindings[binding_index].binding,
+                subject: scope.bindings[binding_index].subject_expression,
+                member_id: scope.bindings[binding_index].member_id
             };
             row.bound = slot + 1;
             collect(scope, index + 1, end, row)
@@ -776,6 +806,17 @@ machine components(
                 |rows|::BareDecomposition::None ->
                     match {
                         wildcard -> |expressions|::ExpressionResult::Parsed { handle: |spans|::PageHandle { .. }, rest: after },
+                        capture.arena_index != 0 && code == |input|::PUNCT_LEFT_PAREN && (count == 1 || |expressions|::starts_positional_arm(stream, cursor)) ->
+                            positional_component(
+                                source,
+                                stream,
+                                cursor,
+                                @mutable tables.expressions,
+                                @mutable parser.expressions.matches,
+                                capture,
+                                count > 1,
+                                row
+                            ),
                         capture.arena_index != 0 && (code == |input|::PUNCT_PIPE || (|tokens|::compact_is_identifier_for_parser(code) && (next == |input|::PUNCT_COLON_COLON || next == |input|::PUNCT_LEFT_BRACE))) ->
                             named_or_value(source, stream, cursor, generation, tables, parser, capture, count > 1, row),
                         _ -> header_operand(source, stream, cursor, generation, tables, parser)
@@ -865,16 +906,16 @@ machine finish_arm(
                     }
                 },
                 |construction|::TransitionArmResult::Ready { arm } -> {
-                    let n: u32 = arm.patterns.count;
-                    transition n <= 4294967295u32 - used && |construction|::copy_patterns(
+                    let pattern_count: u32 = arm.patterns.count;
+                    transition pattern_count <= 4294967295u32 - used && |construction|::copy_patterns(
                             @row.fields[..count],
                             @mutable page.patterns[..],
                             used as u64,
-                            n as u64
+                            pattern_count as u64
                         ) {
                         false -> Result::Incomplete,
                         true -> {
-                            page.used.patterns = used + n;
+                            page.used.patterns = used + pattern_count;
                             page.arms[capacity - (index as u64) - 1] = arm;
                             page.used.pending_arms = index + 1u32;
                             transition guarded {

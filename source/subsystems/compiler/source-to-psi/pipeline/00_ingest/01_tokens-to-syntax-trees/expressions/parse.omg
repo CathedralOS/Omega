@@ -2062,28 +2062,24 @@ machine match_arms(
     }
 }
 
-machine starts_positional_arm(
+public machine starts_positional_arm(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool {
     cursor.pos < cursor.end && cursor.end <= stream.kinds.length && |positional|::starts_positional_arm(@stream.kinds[cursor.pos..cursor.end])
 }
 
-// A positional pattern has no head. Keep its reserved slot even for (),
-// whose field span is empty just like a whole-row wildcard's.
-machine positional_pattern(
+// Match and transition rows use the same headless record decomposition.
+// Only the field span is published here. Each row owns its capture.
+public machine read_positional_pattern(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
-    stack: @mutable ExpressionStack,
-    depth: u64,
-    frame: |arms|::Frame,
     opening: |input|::ParserCursor,
-    offset: u32
-) -> Step {
-    let slot: u64 = (frame.row_start as u64) + (offset as u64);
+    generation: u32,
+    pattern: @mutable |values|::TableDestructurePattern
+) -> ExpressionResult {
     let first: u32 = table.match_field_count;
-    let generation: u32 = frame.subjects.start.generation;
     let parsed: |positional|::PositionalPatternResult = |positional|::append_positional_pattern(
         stream,
         source,
@@ -2096,25 +2092,50 @@ machine positional_pattern(
     mutable rest: |input|::ParserCursor = opening;
     rest.pos = parsed.next_pos;
     transition {
-        parsed.status == |positional|::POS_ERR_TOO_MANY_COMPONENTS -> Step::Stop { result: ExpressionResult::Incomplete },
-        parsed.status != |positional|::POS_OK -> refuse(ExpressionError::PositionalPattern { status: parsed.status }, rest),
-        slot == 0 || slot - 1 >= table.patterns.length || offset >= frame.subjects.count || parsed.row_len > 4294967295u64 - (first as u64) ->
-            Step::Stop { result: ExpressionResult::Incomplete },
+        parsed.status == |positional|::POS_ERR_TOO_MANY_COMPONENTS || parsed.row_len > 4294967295u64 - (first as u64) -> ExpressionResult::Incomplete,
+        parsed.status != |positional|::POS_OK -> ExpressionResult::Refused {
+                error: ExpressionError::PositionalPattern { status: parsed.status },
+                site: rest
+            },
         _ -> {
-            table.patterns[slot - 1] = |values|::MatchPattern::Destructure {
-                pattern: |values|::TableDestructurePattern {
-                    fields: |values|::appended_span(first, generation, parsed.row_len),
-                    has_rest: parsed.has_rest,
-                    ..
-                }
-            };
-            mutable next: |arms|::Frame = frame;
-            transition {
-                frame.subjects.count > 1 -> tuple_components(source, stream, table, stack, depth, frame, rest, offset + 1u32),
-                !|named_fields|::bind_row(source, table, @mutable stack.matches, @mutable next, 0) -> Step::Stop { result: ExpressionResult::Incomplete },
-                _ -> match_after_pattern(stream, stack, depth, next, rest)
-            }
+            pattern.fields = |values|::appended_span(first, generation, parsed.row_len);
+            pattern.has_rest = parsed.has_rest;
+            ExpressionResult::Parsed { handle: |rel|::PageHandle { .. }, rest: rest }
         }
+    }
+}
+
+// Keep a slot even for (), whose field span is empty.
+machine positional_pattern(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    table: @mutable |values|::ExpressionTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    frame: |arms|::Frame,
+    opening: |input|::ParserCursor,
+    offset: u32
+) -> Step {
+    let slot: u64 = (frame.row_start as u64) + (offset as u64);
+    mutable pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { .. };
+    let result: ExpressionResult = read_positional_pattern(source, stream, table, opening, frame.subjects.start.generation, @mutable pattern);
+    transition result {
+        ExpressionResult::Parsed { rest,.. } -> {
+            mutable next: |arms|::Frame = frame;
+            transition slot > 0 && slot - 1 < table.patterns.length && offset < frame.subjects.count {
+                false -> Step::Stop { result: ExpressionResult::Incomplete },
+                true -> {
+                    table.patterns[slot - 1] = |values|::MatchPattern::Destructure { pattern: pattern };
+                    transition {
+                        frame.subjects.count > 1 -> tuple_components(source, stream, table, stack, depth, frame, rest, offset + 1u32),
+                        !|named_fields|::bind_row(source, table, @mutable stack.matches, @mutable next, 0) ->
+                            Step::Stop { result: ExpressionResult::Incomplete },
+                        _ -> match_after_pattern(stream, stack, depth, next, rest)
+                    }
+                }
+            }
+        },
+        _ -> Step::Stop { result: result }
     }
 }
 

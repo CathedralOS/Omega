@@ -771,6 +771,139 @@ fn tuple_transition_bindings_end_before_the_wildcard_target() {
     ));
 }
 
+fn assert_positional_projection(
+    trees: &syntax_trees::SyntaxTrees,
+    read: syntax_trees::expression::ExpressionHandle,
+    subject: &syntax_trees::statement::DispatchPattern,
+    position: u32,
+) {
+    let ExpressionNode::Member(member) = trees.expressions.expression(read) else {
+        panic!("expected a positional projection");
+    };
+    assert_eq!(member.position, Some(position));
+    assert_eq!(member.member.as_str(trees), "");
+    let ExpressionNode::SavedSubject(saved) = trees.expressions.expression(member.receiver) else {
+        panic!("expected a saved subject");
+    };
+    assert_eq!(saved.capture, subject.capture);
+    assert!(!saved.pattern_head.is_valid());
+}
+
+#[test]
+fn positional_transition_keeps_the_guard_on_the_single_pattern() {
+    use syntax_trees::expression::MatchPattern;
+    use syntax_trees::statement::TransitionGuardNode;
+
+    let trees = crate::tests::parse_source(
+        "machine choose() { transition packet { (_, payload, ..) if payload -> payload, () -> 0, (limit) -> 1, _ -> payload } }",
+    );
+    let machine = crate::tests::root_machine(&trees, "machine root item");
+    let state = crate::tests::entry_state(&trees, machine);
+    let dispatch = crate::tests::dispatch(&trees, trees.items.statements(state.statements)[0]);
+    let [selected, empty, grouped, fallback] = dispatch.arms.as_ref() else {
+        panic!("expected four arms");
+    };
+    let MatchPattern::Destructure(pattern) = selected.patterns[0].pattern else {
+        panic!("expected a positional record");
+    };
+    assert!(pattern.has_rest && !pattern.head.is_valid());
+    assert_eq!(pattern.fields.len(), 3);
+    assert!(matches!(selected.guard, TransitionGuardNode::Always));
+    let target = |handle| {
+        trees
+            .statements
+            .transition_target(handle)
+            .expression()
+            .expect("value target")
+    };
+    for read in [pattern.guard, target(selected.target)] {
+        assert_positional_projection(&trees, read, &selected.patterns[0], 1);
+    }
+    assert!(
+        matches!(empty.patterns[0].pattern, MatchPattern::Destructure(record) if record.fields.is_empty())
+    );
+    assert!(matches!(
+        grouped.patterns[0].pattern,
+        MatchPattern::Value(_)
+    ));
+    assert!(fallback.patterns.is_empty());
+    assert!(matches!(
+        trees.expressions.expression(target(fallback.target)),
+        ExpressionNode::Name { .. }
+    ));
+}
+
+#[test]
+fn positional_transition_tuple_defers_bindings_until_the_guard() {
+    use syntax_trees::expression::{MatchFieldAction, MatchPattern};
+    use syntax_trees::statement::TransitionGuardNode;
+
+    let trees = crate::tests::parse_source(
+        "machine choose() { transition (packet, state) { ((_, payload), (ready,)) if ready -> payload, ((payload,), Status { code: payload }) -> payload, _ -> payload } }",
+    );
+    let machine = crate::tests::root_machine(&trees, "machine root item");
+    let state = crate::tests::entry_state(&trees, machine);
+    let dispatch = crate::tests::dispatch(&trees, trees.items.statements(state.statements)[0]);
+    let [pair, mixed, fallback] = dispatch.arms.as_ref() else {
+        panic!("expected three arms");
+    };
+    let TransitionGuardNode::When(guard) = pair.guard else {
+        panic!("expected a tuple guard");
+    };
+    let target = |handle| {
+        trees
+            .statements
+            .transition_target(handle)
+            .expression()
+            .expect("value target")
+    };
+    for (read, column, position) in [
+        (guard, 1, 0),
+        (target(pair.target), 0, 1),
+        (target(mixed.target), 0, 0),
+    ] {
+        assert_positional_projection(&trees, read, &pair.patterns[column], position);
+    }
+    let MatchPattern::Destructure(status) = mixed.patterns[1].pattern else {
+        panic!("expected a named record");
+    };
+    let MatchFieldAction::Equal(expected) = trees.expressions.match_fields(status.fields)[0].action
+    else {
+        panic!("expected a field equality");
+    };
+    for read in [expected, target(fallback.target)] {
+        assert!(matches!(
+            trees.expressions.expression(read),
+            ExpressionNode::Name { .. }
+        ));
+    }
+}
+
+#[test]
+fn positional_transition_refuses_invalid_components_and_duplicate_bindings() {
+    for (row, diagnostic) in [
+        (
+            "packet { (item, item) -> 0 }",
+            "pattern binding `item` is introduced more than once in this pattern",
+        ),
+        (
+            "(packet, state) { ((item,), Status { code as item }) -> 0 }",
+            "tuple destructure binding `item` is introduced by more than one subject; rename one binding with `as`",
+        ),
+        (
+            "packet { (.., item) -> 0 }",
+            "`..` waives the remaining components, so it is the last thing in a positional pattern",
+        ),
+        (
+            "(packet, state) { ((item,), (1,)) -> 0 }",
+            "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value",
+        ),
+    ] {
+        let error = crate::tests::parse_error(&format!("machine choose() {{ transition {row} }}"));
+        crate::tests::expect_error(&error, diagnostic);
+    }
+}
+
 #[test]
 fn tuple_transition_keeps_its_guard_on_the_row() {
     use syntax_trees::expression::MatchPattern;
