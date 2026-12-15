@@ -170,6 +170,16 @@ machine scalar() -> u8 { 3u8 }
             "Shape",
         ),
         (
+            "match shape { Shape::Flat { radius } -> radius, _ -> 0u8 }",
+            TypingRefusalKind::PatternFieldNotFound,
+            "radius",
+        ),
+        (
+            "match shape { Shape::Round { missing as _ } -> 1u8, _ -> 0u8 }",
+            TypingRefusalKind::PatternFieldNotFound,
+            "missing",
+        ),
+        (
             "let { missing, .. } = pair; missing",
             TypingRefusalKind::PatternFieldNotFound,
             "missing",
