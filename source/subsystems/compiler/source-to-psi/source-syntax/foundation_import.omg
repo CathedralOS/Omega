@@ -1,9 +1,23 @@
 // source_symbols.rs::recognize_bundled_core_file authenticates source
 // custody before asking bundled_declarations to compare the installed bytes.
 use {bundled_declarations}/bundled_declarations.omg as bundled;
+use {bundled_declarations}/hardware.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {source_admission}/custody.omg;
 use {wire}/digest_encoder.omg as dde;
+
+// A file alias is local to its importer. Only an authenticated bundled
+// hardware declaration may contribute an architecture to a nominal path.
+public machine isa_file(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> u8 {
+    match {
+        is_core(bytes, file, |core_files|::BF_CORE_X86_64) -> |core_files|::BF_CORE_X86_64,
+        is_core(bytes, file, |core_files|::BF_CORE_AARCH64) -> |core_files|::BF_CORE_AARCH64,
+        _ -> 0
+    }
+}
 
 public machine is_foundation(
     bytes: @[u8],
@@ -115,6 +129,8 @@ public machine is_core(
                 ];
                 |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 1231, digest)
             },
+            |core_files|::BF_CORE_X86_64 -> |bundled|::recognize_core_file(relative, source, |hardware|::x86_64_bytes()),
+            |core_files|::BF_CORE_AARCH64 -> |bundled|::recognize_core_file(relative, source, |hardware|::aarch64_bytes()),
             |core_files|::BF_CORE_EXTERNAL_BINDING -> {
                 // source_content_digest of source/library/core/process/external_binding.omg.
                 let digest: [u8; 32] = [
@@ -267,7 +283,8 @@ public machine is_core(
                 ];
                 |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 70937, digest)
             },
-            _ -> |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes())
+            |core_files|::BF_CORE_FOUNDATION -> |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes()),
+            _ -> |core_files|::BundledFileResult { found: false, file: 0u8 }
         };
         file.found && file.file == expected
     }
