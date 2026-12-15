@@ -1869,65 +1869,90 @@ public data DominatorTreeEuler [copy] {
     tout: [u64; 16];
 }
 
-public machine build_dominator_euler_from_idom(
+public machine build_dominator_euler_from_idom_into(
     block_count: u64,
     entry_block: u64,
-    idom: @[u64]
-) -> DominatorTreeEuler {
-    mutable tree: DominatorTreeEuler;
-    tree.block_count = 0u64;
-    zero_tree_arrays(@mutable tree.reachable, @mutable tree.tin, @mutable tree.tout, 0u64);
-    match block_count <= EULER_MAX_BLOCKS && entry_block < block_count && idom.length >= block_count {
-        false -> tree,
+    idom: @[u64],
+    reachable: @mutable [bool],
+    tin: @mutable [u64],
+    tout: @mutable [u64],
+    child_offsets: @mutable [u64],
+    child_cursors: @mutable [u64],
+    child_targets: @mutable [u64],
+    stack_nodes: @mutable [u64],
+    stack_cursors: @mutable [u64]
+) -> bool {
+    zero_bool_slice(reachable, 0u64);
+    zero_u64_slice(tin, 0u64);
+    zero_u64_slice(tout, 0u64);
+    let scratch_ok: bool = block_count <= 4611686018427387903u64
+        && entry_block < block_count
+        && block_count <= idom.length
+        && block_count <= reachable.length
+        && block_count <= tin.length
+        && block_count <= tout.length
+        && block_count < child_offsets.length
+        && block_count <= child_cursors.length
+        && block_count <= child_targets.length
+        && block_count <= stack_nodes.length
+        && block_count <= stack_cursors.length;
+    match scratch_ok {
+        false -> false,
         true -> {
-            tree.block_count = block_count;
-            mark_reachable(idom, block_count, @mutable tree.reachable, 0u64);
-            mutable child_offsets: [u64; 17];
-            zero_offsets(@mutable child_offsets, block_count + 1u64, 0u64);
-            count_children(idom, block_count, entry_block, @mutable child_offsets, 0u64);
-            mutable child_cursors: [u64; 16];
-            prefix_sum_children(@mutable child_offsets, @mutable child_cursors, block_count, 0u64);
-            mutable child_targets: [u64; 16];
-            scatter_children(idom, block_count, entry_block, @mutable child_cursors, @mutable child_targets, 0u64);
+            mark_reachable(idom, block_count, reachable, 0u64);
+            zero_offsets(child_offsets, block_count + 1u64, 0u64);
+            count_children(idom, block_count, entry_block, child_offsets, 0u64);
+            prefix_sum_children(child_offsets, child_cursors, block_count, 0u64);
+            scatter_children(idom, block_count, entry_block, child_cursors, child_targets, 0u64);
 
-            mutable stack_nodes: [u64; 16];
-            mutable stack_cursors: [u64; 16];
-            tree.tin[entry_block] = 1u64;
+            tin[entry_block] = 1u64;
             stack_nodes[0u64] = entry_block;
             stack_cursors[0u64] = child_offsets[entry_block];
             let step_budget: u64 = block_count * 4u64;
             euler_dfs(
                 block_count,
-                @child_offsets,
-                @child_targets,
-                @mutable stack_nodes,
-                @mutable stack_cursors,
+                @child_offsets[..],
+                @child_targets[..],
+                stack_nodes,
+                stack_cursors,
                 1u64,
                 2u64,
-                @mutable tree.tin,
-                @mutable tree.tout,
+                tin,
+                tout,
                 step_budget
             );
-            tree
+            true
         }
     }
 
-    machine zero_tree_arrays(
-        reachable: @mutable [bool; 16],
-        tin: @mutable [u64; 16],
-        tout: @mutable [u64; 16],
+    machine zero_bool_slice(
+        buf: @mutable [bool],
         slot_index: u64
     )
-        requires slot_index <= EULER_MAX_BLOCKS
-        terminates by EULER_MAX_BLOCKS - slot_index
+        requires slot_index <= buf.length
+        terminates by buf.length - slot_index
     {
-        transition slot_index < EULER_MAX_BLOCKS {
+        transition slot_index < buf.length {
             false -> {},
             true -> {
-                reachable[slot_index] = false;
-                tin[slot_index] = 0u64;
-                tout[slot_index] = 0u64;
-                zero_tree_arrays(reachable, tin, tout, slot_index + 1u64)
+                buf[slot_index] = false;
+                zero_bool_slice(buf, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_u64_slice(
+        buf: @mutable [u64],
+        slot_index: u64
+    )
+        requires slot_index <= buf.length
+        terminates by buf.length - slot_index
+    {
+        transition slot_index < buf.length {
+            false -> {},
+            true -> {
+                buf[slot_index] = 0u64;
+                zero_u64_slice(buf, slot_index + 1u64)
             }
         }
     }
@@ -1935,10 +1960,10 @@ public machine build_dominator_euler_from_idom(
     machine mark_reachable(
         idom: @[u64],
         block_count: u64,
-        reachable: @mutable [bool; 16],
+        reachable: @mutable [bool],
         block_index: u64
     )
-        requires block_count <= EULER_MAX_BLOCKS && block_count <= idom.length && block_index <= block_count
+        requires block_count <= idom.length && block_count <= reachable.length && block_index <= block_count
         terminates by block_count - block_index
     {
         transition block_index < block_count {
@@ -1951,11 +1976,11 @@ public machine build_dominator_euler_from_idom(
     }
 
     machine zero_offsets(
-        offsets: @mutable [u64; 17],
+        offsets: @mutable [u64],
         limit_count: u64,
         slot_index: u64
     )
-        requires limit_count <= 17u64 && slot_index <= limit_count
+        requires limit_count <= offsets.length && slot_index <= limit_count
         terminates by limit_count - slot_index
     {
         transition slot_index < limit_count {
@@ -1971,10 +1996,10 @@ public machine build_dominator_euler_from_idom(
         idom: @[u64],
         block_count: u64,
         entry_block: u64,
-        child_offsets: @mutable [u64; 17],
+        child_offsets: @mutable [u64],
         block_index: u64
     )
-        requires block_count <= EULER_MAX_BLOCKS && block_count <= idom.length && block_index <= block_count
+        requires block_count <= idom.length && block_count < child_offsets.length && block_index <= block_count
         terminates by block_count - block_index
     {
         transition block_index < block_count {
@@ -1984,7 +2009,7 @@ public machine build_dominator_euler_from_idom(
                 match block_index != entry_block && parent_index < block_count {
                     true -> {
                         let offset_slot: u64 = parent_index + 1u64;
-                        match child_offsets[offset_slot] < EULER_MAX_BLOCKS {
+                        match offset_slot < child_offsets.length && child_offsets[offset_slot] < block_count {
                             true -> {
                                 child_offsets[offset_slot] = child_offsets[offset_slot] + 1u64;
                             },
@@ -1999,12 +2024,12 @@ public machine build_dominator_euler_from_idom(
     }
 
     machine prefix_sum_children(
-        offsets: @mutable [u64; 17],
-        cursors: @mutable [u64; 16],
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
         block_count: u64,
         block_index: u64
     )
-        requires block_count <= EULER_MAX_BLOCKS && block_index <= block_count
+        requires block_count < offsets.length && block_count <= cursors.length && block_index <= block_count
         terminates by block_count - block_index
     {
         transition block_index < block_count {
@@ -2013,12 +2038,12 @@ public machine build_dominator_euler_from_idom(
                 let running_total: u64 = offsets[block_index];
                 cursors[block_index] = running_total;
                 let degree: u64 = offsets[block_index + 1u64];
-                match running_total <= EULER_MAX_BLOCKS && degree <= EULER_MAX_BLOCKS - running_total {
+                match running_total <= block_count && degree <= block_count - running_total {
                     true -> {
                         offsets[block_index + 1u64] = running_total + degree;
                     },
                     false -> {
-                        offsets[block_index + 1u64] = EULER_MAX_BLOCKS;
+                        offsets[block_index + 1u64] = block_count;
                     }
                 };
                 prefix_sum_children(offsets, cursors, block_count, block_index + 1u64)
@@ -2030,21 +2055,21 @@ public machine build_dominator_euler_from_idom(
         idom: @[u64],
         block_count: u64,
         entry_block: u64,
-        cursors: @mutable [u64; 16],
-        targets: @mutable [u64; 16],
+        cursors: @mutable [u64],
+        targets: @mutable [u64],
         block_index: u64
     )
-        requires block_count <= EULER_MAX_BLOCKS && block_count <= idom.length && block_index <= block_count
+        requires block_count <= idom.length && block_count <= cursors.length && block_count <= targets.length && block_index <= block_count
         terminates by block_count - block_index
     {
         transition block_index < block_count {
             false -> {},
             true -> {
                 let parent_index: u64 = idom[block_index];
-                match block_index != entry_block && parent_index < block_count {
+                match block_index != entry_block && parent_index < block_count && parent_index < cursors.length {
                     true -> {
                         let write_slot: u64 = cursors[parent_index];
-                        match write_slot < EULER_MAX_BLOCKS {
+                        match write_slot < block_count && write_slot < targets.length {
                             true -> {
                                 targets[write_slot] = block_index;
                                 cursors[parent_index] = write_slot + 1u64;
@@ -2061,18 +2086,23 @@ public machine build_dominator_euler_from_idom(
 
     machine euler_dfs(
         block_count: u64,
-        child_offsets: @[u64; 17],
-        child_targets: @[u64; 16],
-        stack_nodes: @mutable [u64; 16],
-        stack_cursors: @mutable [u64; 16],
+        child_offsets: @[u64],
+        child_targets: @[u64],
+        stack_nodes: @mutable [u64],
+        stack_cursors: @mutable [u64],
         stack_depth: u64,
         timer: u64,
-        tin: @mutable [u64; 16],
-        tout: @mutable [u64; 16],
+        tin: @mutable [u64],
+        tout: @mutable [u64],
         budget: u64
     )
-        requires block_count <= EULER_MAX_BLOCKS && stack_depth <= EULER_MAX_BLOCKS
-        requires timer <= 1024u64 && budget <= 64u64
+        requires block_count < child_offsets.length
+            && block_count <= child_targets.length
+            && block_count <= stack_nodes.length
+            && block_count <= stack_cursors.length
+            && block_count <= tin.length
+            && block_count <= tout.length
+            && stack_depth <= block_count
         terminates by budget
     {
         transition stack_depth == 0u64 || budget == 0u64 {
@@ -2081,15 +2111,17 @@ public machine build_dominator_euler_from_idom(
                 let top_index: u64 = stack_depth - 1u64;
                 let node_index: u64 = stack_nodes[top_index];
                 let cursor_index: u64 = stack_cursors[top_index];
-                match node_index < block_count {
+                match node_index < block_count && node_index + 1u64 < child_offsets.length && node_index < tout.length {
                     false -> euler_dfs(block_count, child_offsets, child_targets, stack_nodes, stack_cursors, top_index, timer, tin, tout, budget - 1u64),
                     true -> {
                         let child_end: u64 = child_offsets[node_index + 1u64];
-                        match cursor_index < child_end && cursor_index < EULER_MAX_BLOCKS && stack_depth < EULER_MAX_BLOCKS {
+                        match cursor_index < child_end && cursor_index < child_targets.length && stack_depth < block_count && stack_depth < stack_nodes.length
+                                && stack_depth < stack_cursors.length {
                             true -> {
                                 let child_index: u64 = child_targets[cursor_index];
                                 stack_cursors[top_index] = cursor_index + 1u64;
-                                match child_index < block_count && tin[child_index] == 0u64 && timer < 1024u64 {
+                                match child_index < block_count && child_index < tin.length && child_index < child_offsets.length
+                                        && tin[child_index] == 0u64 && timer < 18446744073709551615u64 {
                                     true -> {
                                         tin[child_index] = timer;
                                         stack_nodes[stack_depth] = child_index;
@@ -2124,7 +2156,7 @@ public machine build_dominator_euler_from_idom(
                             },
                             false -> {
                                 tout[node_index] = timer;
-                                let next_timer: u64 = match timer < 1024u64 {
+                                let next_timer: u64 = match timer < 18446744073709551615u64 {
                                     true -> timer + 1u64,
                                     false -> timer
                                 };
@@ -2149,13 +2181,62 @@ public machine build_dominator_euler_from_idom(
     }
 }
 
+public machine build_dominator_euler_from_idom(
+    block_count: u64,
+    entry_block: u64,
+    idom: @[u64]
+) -> DominatorTreeEuler {
+    mutable tree: DominatorTreeEuler;
+    tree.block_count = 0u64;
+    mutable child_offsets: [u64; 17];
+    mutable child_cursors: [u64; 16];
+    mutable child_targets: [u64; 16];
+    mutable stack_nodes: [u64; 16];
+    mutable stack_cursors: [u64; 16];
+    let built: bool = build_dominator_euler_from_idom_into(
+        block_count,
+        entry_block,
+        idom,
+        @mutable tree.reachable[..],
+        @mutable tree.tin[..],
+        @mutable tree.tout[..],
+        @mutable child_offsets[..],
+        @mutable child_cursors[..],
+        @mutable child_targets[..],
+        @mutable stack_nodes[..],
+        @mutable stack_cursors[..]
+    );
+    match built {
+        true -> {
+            tree.block_count = block_count;
+            tree
+        },
+        false -> tree
+    }
+}
+
+public machine euler_slices_dominates(
+    block_count: u64,
+    reachable: @[bool],
+    tin: @[u64],
+    tout: @[u64],
+    dominator: u64,
+    node: u64
+) -> bool {
+    match dominator < block_count && node < block_count && dominator < reachable.length && node < reachable.length
+            && dominator < tin.length && node < tin.length && dominator < tout.length && node < tout.length {
+        false -> false,
+        true -> reachable[dominator] && reachable[node] && tin[dominator] <= tin[node] && tout[node] <= tout[dominator]
+    }
+}
+
 public machine euler_dominates(
     tree: @DominatorTreeEuler,
     dominator: u64,
     node: u64
 ) -> bool {
-    match dominator < tree.block_count && node < tree.block_count && tree.block_count <= EULER_MAX_BLOCKS {
+    match tree.block_count <= EULER_MAX_BLOCKS {
         false -> false,
-        true -> tree.reachable[dominator] && tree.reachable[node] && tree.tin[dominator] <= tree.tin[node] && tree.tout[node] <= tree.tout[dominator]
+        true -> euler_slices_dominates(tree.block_count, @tree.reachable[..], @tree.tin[..], @tree.tout[..], dominator, node)
     }
 }
