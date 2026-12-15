@@ -1,0 +1,191 @@
+// Application bridge for build/evaluation/activation/activation.rs::instantiate.
+// The caller selects and authorizes a compiled Build before supplying its
+// bound machine and fingerprint. The saved program path stays separate.
+use {build_evaluation_activation}/arguments.omg;
+use {build_evaluation_activation}/proof_policy.omg as policy;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/storage.omg;
+use {omega_interpreter}/values.omg;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/module_inspection.omg as inspection;
+use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as records;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_publication_records}/published_entry.omg as publication;
+use {wire}/record_views.omg as views;
+
+public data Invocation [copy] {
+    case InvalidPublication;
+    case InvalidReceiver;
+    case MissingArguments;
+    case InvalidArgument(index: u64);
+    case Capacity;
+    case Dispatch(receiver_type: u64, result: |engine|::RecordInvocation);
+}
+
+// Read the type from the selected contract. Source symbols and Psi type IDs
+// use different namespaces. The interpreter checks the full contract, loan
+// and fingerprint again before executing any instruction.
+machine receiver_type(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    selected: u64
+) -> u64 {
+    let found: |storage|::IndexLookupResult = |storage|::find_machine_index(machines, selected);
+    transition {
+        !found.found || found.index >= machines.length -> 0,
+        machines[found.index].contract.structural_parameter_count != 1 -> 0,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader {
+                offset: machines[found.index].contract.structural_parameters_start
+            };
+            let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+            let place: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            let position: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+            let record: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            transition {
+                count.status != |codec|::CODEC_OK || count.value != 1 || place.status != |codec|::CODEC_OK -> 0,
+                position.status != |codec|::CODEC_OK || position.value != 0 || record.status != |codec|::CODEC_OK -> 0,
+                _ -> record.value
+            }
+        }
+    }
+}
+
+machine initial_contents(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
+    receiver: u64,
+    tokens: @[@[u8]],
+    spans: @mutable [|views|::FieldSpan],
+    bytes: @mutable [u8],
+    fields: @mutable |engine|::RecordInputs
+) -> |arguments|::InitialValues {
+    transition |policy|::default_proof_policy_override(semantic, identities, types, receiver) {
+        |policy|::ProofPolicyOverride::Invalid -> |arguments|::InitialValues::InvalidReceiver,
+        |policy|::ProofPolicyOverride::Absent -> sequence(semantic, identities, types, receiver, tokens, spans, bytes),
+        |policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, value } -> {
+            fields.has_scalar = true;
+            fields.scalar = |storage|::ScalarFieldOverride {
+                argument_index: argument_index,
+                parent: |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, parent_identity as u64),
+                field_id: field_id,
+                value: |values|::u64_val(value)
+            };
+            sequence(semantic, identities, types, receiver, tokens, spans, bytes)
+        }
+    }
+
+    // Even without tokens the receiver may need an empty view descriptor.
+    machine sequence(
+        source: @[u8],
+        names: @[|prefix|::IdentitySlot],
+        rows: @[|records|::StructuralRow],
+        owner: u64,
+        args: @[@[u8]],
+        elements: @mutable [|views|::FieldSpan],
+        backing: @mutable [u8]
+    ) -> |arguments|::InitialValues {
+        let retained: |arguments|::InitialValues = |arguments|::initial_values(source, names, rows, owner, args, elements, backing);
+        transition retained {
+            |arguments|::InitialValues::Absent ->
+                match |records|::find_field(source, names, rows, owner, "arguments") {
+                    |records|::NamedField::Absent -> |arguments|::InitialValues::Elements { argument_index: 0, field_id: 0, length: 0, byte_count: 0 },
+                    |records|::NamedField::Found { value } ->
+                        |arguments|::InitialValues::Elements {
+                            argument_index: 0,
+                            field_id: value.header.field_id,
+                            length: 0,
+                            byte_count: 0
+                        },
+                    _ -> |arguments|::InitialValues::InvalidReceiver
+                },
+            _ -> retained
+        }
+    }
+}
+
+public machine invoke_compiled_build(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    selected: u64,
+    tokens: @[@[u8]],
+    spans: @mutable [|views|::FieldSpan],
+    bytes: @mutable [u8],
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState
+) -> Invocation
+    terminates?
+{
+    match |inspection|::read(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
+        |inspection|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let size: u64 = summary.sections.semantic_len;
+            let count: u64 = summary.counts.machine_count;
+            let types: u64 = summary.counts.structural_type_count;
+            let names: u64 = summary.identity_count;
+            let bound: bool = match summary.entry {
+                |prefix|::CallableEntry::Machine { id } -> id == selected && id != 0,
+                _ -> false
+            };
+            transition {
+                !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication,
+                count > tables.machines.length || types > tables.structural_types.length || names > identities.length -> Invocation::InvalidPublication,
+                _ -> {
+                    let semantic: @[u8] = @artifact[start..start + size];
+                    let receiver: u64 = receiver_type(semantic, @tables.machines[..count], selected);
+                    mutable fields: |engine|::RecordInputs = |engine|::RecordInputs { .. };
+                    let supplied: |arguments|::InitialValues = initial_contents(
+                        semantic,
+                        @identities[..names],
+                        @tables.structural_types[..types],
+                        receiver,
+                        tokens,
+                        spans,
+                        bytes,
+                        @mutable fields
+                    );
+                    transition supplied {
+                        |arguments|::InitialValues::MissingField -> Invocation::MissingArguments,
+                        |arguments|::InitialValues::InvalidArgument { index } -> Invocation::InvalidArgument { index: index },
+                        |arguments|::InitialValues::Capacity -> Invocation::Capacity,
+                        |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
+                            fields.sequence_field_id = field_id;
+                            transition {
+                                receiver == 0 || argument_index != 0 || length != tokens.length -> Invocation::InvalidReceiver,
+                                length > spans.length || byte_count > bytes.length -> Invocation::Capacity,
+                                _ -> {
+                                    let result: |engine|::RecordInvocation = |engine|::execute_record_with_contents(
+                                        artifact,
+                                        fingerprint,
+                                        selected,
+                                        receiver,
+                                        fields,
+                                        @spans[..length],
+                                        @bytes[..byte_count],
+                                        work_budget,
+                                        identities,
+                                        declaration_scratch,
+                                        metadata,
+                                        tables,
+                                        vm
+                                    );
+                                    Invocation::Dispatch { receiver_type: receiver, result: result }
+                                }
+                            }
+                        },
+                        _ -> Invocation::InvalidReceiver
+                    }
+                }
+            }
+        },
+        _ -> Invocation::InvalidPublication
+    }
+}
