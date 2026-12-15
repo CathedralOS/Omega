@@ -1,5 +1,6 @@
 // Close the checked declarations, machine bodies, and direct calls of a named scalar program.
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/operation_evidence.omg as evidence;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/scalar_module_declarations.omg as scope;
@@ -50,6 +51,19 @@ public machine read_with_arguments(
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
 ) -> Inspection {
+    read_program(bytes, limits, "", parameters, operations, arguments)
+}
+
+// The regular reader requires scalar closure over every machine. Native
+// target selection can narrow that set only through a validated contract.
+public machine read_program(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    target: @[u8],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
+) -> Inspection {
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable declaration_scratch: [u8; 65536];
     mutable metadata: |publication|::PublishedEntryMetadata;
@@ -71,7 +85,7 @@ public machine read_with_arguments(
                     transition {
                         size > 8192 - count - count || (size == 0 && layout.seal_count != 0) ->
                             Inspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                        _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], size, @metadata, parameters, operations, arguments)
+                        _ -> close_scalar(@bytes[start..start + len], layout, @mutable ids[..], size, @metadata, target, parameters, operations, arguments)
                     }
                 }
             }
@@ -86,6 +100,7 @@ machine close_scalar(
     ids: @mutable [|prefix|::IdentitySlot],
     size: u64,
     metadata: @|publication|::PublishedEntryMetadata,
+    target: @[u8],
     parameters: @mutable [|scalar|::ScalarValue],
     operations: @mutable [|scalar|::ScalarOperation],
     arguments: @mutable [u64]
@@ -109,6 +124,11 @@ machine close_scalar(
     mutable scalar_types: [|scalar|::ScalarType; 4096];
     mutable graph: |scope|::ScalarGraph;
     mutable summary: ScalarProgram;
+    let selected: bool = target.length > 0 && module.counts.program_entry_contract_count > 0;
+    let root: u64 = match selected && module.status == |codec|::CODEC_OK {
+        true -> |contracts|::entry_for_target(bytes, @tables.program_entry_contracts[..], module.counts.program_entry_contract_count, target),
+        false -> 0
+    };
     |scalar|::reset_blocks(@mutable summary.blocks);
     transition {
         module.status != |codec|::CODEC_OK -> Inspection::UnsupportedShape,
@@ -119,13 +139,12 @@ machine close_scalar(
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
         layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-        // Unique execution sites still require type and goal equality checks.
-        layout.seal_count != 0 -> Inspection::UnsupportedShape,
         !|mod_insp|::validate_declaration_references(bytes, identities, @module.counts, @tables) ->
             Inspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-        !|scope|::scalar_shape(@module.counts) -> Inspection::UnsupportedShape,
+        selected && (root == 0 || !matches_entry(layout.entry, root)) -> Inspection::UnsupportedShape,
+        !selected && layout.seal_count != 0 -> Inspection::UnsupportedShape,
         !|scope|::scalar_types(bytes, identities, @mutable scalar_types[..]) -> Inspection::UnsupportedShape,
-        !|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, module.counts.machine_count, @mutable graph) ->
+        !|scope|::bind_graph(bytes, layout.next_semantic_table, identities, @mutable types[..], @tables, @module.counts, root, @ids[count..count + size], @mutable graph) ->
             Inspection::UnsupportedShape,
         graph.count > summary.machines.length -> Inspection::UnsupportedShape,
         _ -> {
@@ -144,6 +163,16 @@ machine close_scalar(
     }
 }
 
+machine matches_entry(
+    entry: |prefix|::CallableEntry,
+    root: u64
+) -> bool {
+    match entry {
+        |prefix|::CallableEntry::Machine { id } -> id == root,
+        _ -> false
+    }
+}
+
 // The linked scalar graph admits only internal operations and unranked
 // returns, branches and jumps. Only the selected signature contributes rows.
 public machine observation_profile(
@@ -155,16 +184,31 @@ public machine observation_profile(
         |prefix|::CallableEntry::Machine { id } -> selected(program, id, parameters, output),
         _ -> 0
     }
+    machine find_entry(
+        program: @ScalarProgram,
+        id: u64,
+        index: u64
+    ) -> u64
+        requires index <= program.machines.length
+        terminates by program.machines.length - index
+    {
+        transition {
+            index >= program.count || index >= program.machines.length || program.machines[index].id == id -> index,
+            _ -> find_entry(program, id, index + 1)
+        }
+    }
+
     machine selected(
         program: @ScalarProgram,
         id: u64,
         parameters: @[|scalar|::ScalarValue],
         output: @mutable [u8]
     ) -> u64 {
+        let index: u64 = find_entry(program, id, 0);
         transition {
-            id == 0 || id > program.count || program.count > program.machines.length -> 0,
+            id == 0 || index >= program.count || index >= program.machines.length || program.count > program.machines.length -> 0,
             _ -> {
-                let entry: MachineSummary = program.machines[id - 1];
+                let entry: MachineSummary = program.machines[index];
                 let first: u64 = entry.first_parameter;
                 let count: u64 = entry.body.parameter_count;
                 mutable sites: [|profile|::ObservationCrashSite; 512];

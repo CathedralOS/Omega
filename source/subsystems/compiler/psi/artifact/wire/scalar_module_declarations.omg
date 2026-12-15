@@ -445,18 +445,29 @@ public data ScalarGraph {
 public machine scalar_shape(
     c: @|catalog|::ModuleSectionCounts
 ) -> bool {
-    c.structural_type_count == 0 && c.structural_referent_count == 0 && c.structural_domain_count == 0 && c.qualification_change_count == 0 && c.qualification_establishment_count == 0
-        && c.service_count == 0 && c.service_parent_count == 0 && c.concrete_reach_count == 0 && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0
-        && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0 && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0
-        && c.boundary_machine_count == 0 && c.calling_signature_count == 0 && c.calling_abi_signature_count == 0 && c.calling_policy_request_count == 0
-        && c.service_schema_count == 0 && c.program_entry_contract_count == 0 && c.provider_selection_count == 0 && c.provider_export_count == 0
-        && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count && c.external_provider_count == 0 && c.provider_candidate_count == 0
-        && c.provider_instance_requirements_count == 0 && c.callable_contract_count == 0 && c.callable_descriptor_count == 0 && c.machine_envelope_count == c.machine_count
-        && c.boundary_envelope_count == 0 && c.declaration_envelope_count == 0 && c.float_meaning_projection_count == 0 && c.float_meaning_equality_count == 0
-        && c.proposition_declaration_count == 0 && c.scalar_predicate_count == 0 && c.proposition_application_count == 0 && c.evidence_term_count == 0
-        && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0 && c.closed_conformance_count == 0
-        && c.suspension_call_plan_declared_count == 0 && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.scalar_block_invariant_count == 0
-        && c.operation_crash_contract_count == 0 && c.declaration_contract_count == 0 && c.target_layout_application_count == 0 && c.native_layout_record_count == 0
+    admissible_tables(c, false)
+}
+
+// A target-bound body may share its catalog with installed declarations.
+// The closed module validates those tables. Executable requests, external
+// calls, synchronization and indirect dispatch remain outside this profile.
+machine admissible_tables(
+    c: @|catalog|::ModuleSectionCounts,
+    selected: bool
+) -> bool {
+    let declarations: bool = c.structural_type_count == 0 && c.structural_referent_count == 0 && c.structural_domain_count == 0 && c.qualification_change_count == 0
+        && c.service_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0 && c.calling_policy_request_count == 0 && c.service_schema_count == 0
+        && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0 && c.closed_conformance_count == 0
+        && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count == 0;
+    (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
+        && c.concrete_reach_count == 0 && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0 && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0
+        && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0 && c.boundary_machine_count == 0 && c.calling_signature_count == 0
+        && c.provider_selection_count == 0 && c.provider_export_count == 0 && c.opaque_representation_count == 0 && c.unoptimized_behavior_count == c.machine_count
+        && c.external_provider_count == 0 && c.provider_candidate_count == 0 && c.provider_instance_requirements_count == 0 && c.callable_contract_count == 0
+        && c.callable_descriptor_count == 0 && c.machine_envelope_count == c.machine_count && c.boundary_envelope_count == 0 && c.float_meaning_projection_count == 0
+        && c.float_meaning_equality_count == 0 && c.proposition_declaration_count == 0 && c.proposition_application_count == 0 && c.evidence_term_count == 0
+        && c.evidence_contract_lane_count == 0 && c.proof_output_call_count == 0 && c.proof_recursive_component_catalog_count == 0 && c.suspension_call_plan_declared_count == 0
+        && c.suspension_call_site_count == 0 && c.suspension_call_plan_count == 0 && c.operation_crash_contract_count == 0 && c.target_layout_application_count == 0
         && c.boundary_demand_count == 0 && c.callback_application_count == 0 && c.installed_interrupt_count == 0 && c.boundary_candidate_count == 0
         && c.task_activation_demand_count == 0 && c.package_schema_count == 0 && c.package_opening_count == 0 && c.package_site_count == 0 && c.assembly_linear_disposal_count == 0
 }
@@ -469,17 +480,160 @@ public machine bind_graph(
     identities: @[|prefix|::IdentitySlot],
     parameters: @mutable [u32],
     tables: @|catalog|::ModuleCatalogTables,
-    count: u64,
+    counts: @|catalog|::ModuleSectionCounts,
+    root: u64,
+    evidence: @[|prefix|::IdentitySlot],
     graph: @mutable ScalarGraph
 ) -> bool {
+    let count: u64 = counts.machine_count;
     mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
     transition {
-        count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
+        !admissible_tables(counts, root != 0) || count > graph.rows.length || tables.proof_scope_end > bytes.length -> false,
         !decode_declaration_graph(@bytes[0..tables.proof_scope_end], @mutable p, identities, parameters, graph) -> false,
-        // Keep the owner on each row for inspection to match to a checked
-        // folded call. The roster itself cannot establish progress.
-        graph.count != count || p.offset != tables.proof_scope_end || graph.has_entry_requirements -> false,
+        graph.count != count || p.offset != tables.proof_scope_end -> false,
+        root != 0 && !select_closure(graph, root, evidence) -> false,
+        graph.has_entry_requirements -> false,
         _ -> bind_machines(bytes, tables, graph, 0)
+    }
+}
+
+// Retain original wire IDs. Traversal follows the proof roster and every
+// retained edge must subsequently match both behavior and executable bytes.
+data Selection {
+    count: u64;
+    queue: [u64; 128];
+    seen: [bool; 128];
+}
+
+machine enqueue(
+    selection: @mutable Selection,
+    id: u64,
+    count: u64
+) -> bool {
+    let next: u64 = selection.count;
+    transition {
+        id == 0 || id > count || id > selection.seen.length -> false,
+        selection.seen[id - 1] -> true,
+        next >= selection.queue.length -> false,
+        _ -> {
+            selection.queue[next] = id - 1;
+            selection.seen[id - 1] = true;
+            selection.count = next + 1;
+            true
+        }
+    }
+}
+
+machine visit(
+    selection: @mutable Selection,
+    graph: @ScalarGraph,
+    index: u64
+) -> bool
+    requires index <= selection.queue.length
+    terminates by selection.queue.length - index
+{
+    transition {
+        index == selection.count -> true,
+        index >= selection.queue.length -> false,
+        _ -> {
+            let slot: u64 = selection.queue[index];
+            transition {
+                slot >= graph.rows.length || slot >= graph.count -> false,
+                _ -> {
+                    let row: GraphMachine = graph.rows[slot];
+                    let start: u64 = row.first_call;
+                    let size: u64 = row.call_count;
+                    transition {
+                        row.entry_requires || row.decl.machine != slot + 1 || start > graph.call_count || size > graph.call_count - start -> false,
+                        !append_calls(selection, graph, start, size) -> false,
+                        _ -> visit(selection, graph, index + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_calls(
+        selection: @mutable Selection,
+        graph: @ScalarGraph,
+        site: u64,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 -> true,
+            site >= graph.sites.length -> false,
+            !enqueue(selection, graph.sites[site].callee, graph.count) -> false,
+            _ -> append_calls(selection, graph, site + 1, left - 1)
+        }
+    }
+}
+
+public machine select_closure(
+    graph: @mutable ScalarGraph,
+    root: u64,
+    evidence: @[|prefix|::IdentitySlot]
+) -> bool {
+    mutable selection: Selection = Selection { .. };
+    transition {
+        graph.count > graph.rows.length || !enqueue(@mutable selection, root, graph.count) -> false,
+        !visit(@mutable selection, graph, 0) || !seals_outside(@selection, evidence, 0) -> false,
+        _ -> {
+            graph.has_entry_requirements = false;
+            compact(graph, @selection, 0, 0, 0);
+            graph.count == selection.count
+        }
+    }
+
+    // A site match establishes location, not goal equality. Never lower a
+    // selected body that depends on an unchecked evidence seal.
+    machine seals_outside(
+        selection: @Selection,
+        evidence: @[|prefix|::IdentitySlot],
+        index: u64
+    ) -> bool
+        requires index <= evidence.length
+        terminates by evidence.length - index
+    {
+        transition index < evidence.length {
+            false -> true,
+            true -> {
+                let owner: u64 = evidence[index].start;
+                transition {
+                    owner > selection.seen.length -> false,
+                    owner > 0 && selection.seen[owner - 1] -> false,
+                    _ -> seals_outside(selection, evidence, index + 1)
+                }
+            }
+        }
+    }
+
+    machine compact(
+        graph: @mutable ScalarGraph,
+        selection: @Selection,
+        index: u64,
+        used: u64,
+        owners: u64
+    )
+        requires index <= 128, used <= index, owners <= used
+        terminates by 128 - index
+    {
+        transition {
+            index >= graph.count || index == 128 -> {
+                graph.count = used;
+                graph.obligation_owner_count = owners as u32;
+            },
+            !selection.seen[index] -> compact(graph, selection, index + 1, used, owners),
+            _ -> {
+                let row: GraphMachine = graph.rows[index];
+                graph.rows[used] = row;
+                transition row.owns_obligations {
+                    true -> compact(graph, selection, index + 1, used + 1, owners + 1),
+                    false -> compact(graph, selection, index + 1, used + 1, owners)
+                }
+            }
+        }
     }
 }
 
@@ -604,10 +758,21 @@ public machine machine_index(
     graph: @ScalarGraph,
     id: u64
 ) -> u64 {
-    transition {
-        id == 0 || id > graph.count || id > graph.rows.length -> graph.count,
-        graph.rows[id - 1].decl.machine != id -> graph.count,
-        _ -> (id - 1)
+    lookup(graph, id, 0)
+
+    machine lookup(
+        graph: @ScalarGraph,
+        id: u64,
+        index: u64
+    ) -> u64
+        requires index <= graph.rows.length
+        terminates by graph.rows.length - index
+    {
+        transition {
+            index >= graph.count || index >= graph.rows.length || graph.rows[index].decl.machine > id -> graph.count,
+            graph.rows[index].decl.machine == id -> index,
+            _ -> lookup(graph, id, index + 1)
+        }
     }
 }
 
@@ -772,33 +937,44 @@ machine bind_machines(
     graph: @mutable ScalarGraph,
     index: u64
 ) -> bool
-    requires index <= graph.count
-    terminates by graph.count - index
+    requires index <= graph.rows.length
+    terminates by graph.rows.length - index
 {
     transition {
         index == graph.count -> true,
-        index >= graph.rows.length || index >= tables.unoptimized_behavior.length || index >= tables.machine_envelopes.length || index >= tables.machines.length ->
-            false,
+        index >= graph.rows.length -> false,
         _ -> {
             let row: GraphMachine = graph.rows[index];
-            let behavior: |providers|::UnoptimizedBehaviorRow = tables.unoptimized_behavior[index];
-            let envelope: |ccat|::OptionalEnvelopeRow = tables.machine_envelopes[index];
-            let start: u64 = tables.machines[index].start;
-            let end: u64 = tables.machines[index].end;
-            mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
-            transition {
-                row.decl.machine != tables.machines[index].body.machine_id || start >= end || end > bytes.length -> false,
-                !envelope.present || envelope.owner_id != row.decl.machine || envelope.envelope.service_reach_count != 0 || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || envelope.envelope.termination_premise_count != 0 ->
-                    false,
-                behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count || behavior.end > bytes.length -> false,
-                row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
-                !behavior_rows(@bytes[0..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, 0, behavior.operation_count) || p.offset != behavior.end ->
-                    false,
-                _ -> {
-                    graph.rows[index].decl.machine_start = start;
-                    graph.rows[index].decl.envelope_terminates = envelope.envelope.terminates;
-                    graph.rows[index].decl.machine_end = end;
-                    bind_machines(bytes, tables, graph, index + 1)
+            let owner: u64 = row.decl.
+            machine;
+            let slot: u64 = match owner > 0 {
+                true -> owner - 1,
+                false -> tables.machines.length
+            };
+            transition slot < tables.unoptimized_behavior.length && slot < tables.machine_envelopes.length && slot < tables.machines.length {
+                false -> false,
+                true -> {
+                    let behavior: |providers|::UnoptimizedBehaviorRow = tables.unoptimized_behavior[slot];
+                    let envelope: |ccat|::OptionalEnvelopeRow = tables.machine_envelopes[slot];
+                    let start: u64 = tables.machines[slot].start;
+                    let end: u64 = tables.machines[slot].end;
+                    mutable p: |cursor|::Cursor = |cursor|::Cursor { offset: behavior.operations_start };
+                    transition {
+                        row.decl.machine != tables.machines[slot].body.machine_id || start >= end || end > bytes.length -> false,
+                        !envelope.present || envelope.owner_id != row.decl.machine || envelope.envelope.service_reach_count != 0 || envelope.envelope.invocation_count != 0 || envelope.envelope.suspends || envelope.envelope.blocks || envelope.envelope.termination_premise_count != 0 ->
+                            false,
+                        behavior.machine_id != row.decl.machine || behavior.operation_count < row.call_count -> false,
+                        row.first_call > graph.sites.length || row.call_count > graph.sites.length - row.first_call -> false,
+                        behavior.end > bytes.length -> false,
+                        !behavior_rows(@bytes[..behavior.end], @mutable p, graph, row.first_call, row.first_call + row.call_count, 0, behavior.operation_count) || p.offset != behavior.end ->
+                            false,
+                        _ -> {
+                            graph.rows[index].decl.machine_start = start;
+                            graph.rows[index].decl.envelope_terminates = envelope.envelope.terminates;
+                            graph.rows[index].decl.machine_end = end;
+                            bind_machines(bytes, tables, graph, index + 1)
+                        }
+                    }
                 }
             }
         }
