@@ -13,6 +13,27 @@ use {wire}/record_views.omg as views;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
+use {psi_artifact_codec}/canonical_publish.omg as publisher;
+
+// Resolve the physical owner of this slot. The projection that supplied
+// schema_index owns the service surface and the separate calling policy.
+public machine append_installed_target(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    bytes: @[u8],
+    generation: u32,
+    workspace: @mutable |frontend|::Workspace,
+    schema_index: u64,
+    input: @mutable |publisher|::CanonicalPublishInput
+) -> bool
+    crashes? Trap
+{
+    match select_installed_entry(slot, sources, bytes, generation, workspace) {
+        |frontend|::Selection::Selected { physical_source_digest,.. } ->
+            |publisher|::append_program_entry(input, |targets|::profile_target_name(slot.owner), schema_index, physical_source_digest),
+        _ -> false
+    }
+}
 
 public machine select_installed_entry(
     slot: |targets|::EntrySlotInfo,
