@@ -233,6 +233,8 @@ public data PublishedStructuralTypeSpec [copy] {
     id: u64;
     name_start: u64;
     name_len: u64;
+    // A complete application coordinate must not be wrapped in named(name(...)).
+    has_type_coordinate: bool;
     multiplicity: u8;
     owns_linear_claim: bool;
     no_code_affine_cleanup: bool;
@@ -2513,9 +2515,17 @@ public machine nominal_array_type(
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
-                    |identity|::append(@mutable text[..], @mutable writer, "array(named(name(");
+                    let prefix: @[u8] = match row.has_type_coordinate {
+                        true -> "array(",
+                        false -> "array(named(name("
+                    };
+                    let suffix: @[u8] = match row.has_type_coordinate {
+                        true -> ",literal(",
+                        false -> ")),literal("
+                    };
+                    |identity|::append(@mutable text[..], @mutable writer, prefix);
                     |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
-                    |identity|::append(@mutable text[..], @mutable writer, ")),literal(");
+                    |identity|::append(@mutable text[..], @mutable writer, suffix);
                     |identity|::decimal(@mutable text[..], @mutable writer, length);
                     |identity|::append(@mutable text[..], @mutable writer, "))");
                     let used: u64 = writer.length;
@@ -3303,7 +3313,7 @@ machine mixed_parameter_coordinates(
                                                 _ -> {}
                                             };
                                             // Primitive and array storage already carry a type coordinate.
-                                            let named: bool = ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                                            let named: bool = !ts.has_type_coordinate && ts.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR && ts.shape_tag != |stype|::TAG_FIXED_ARRAY;
                                             match named {
                                                 true -> |identity|::append(output, writer, "named(name("),
                                                 false -> {}
