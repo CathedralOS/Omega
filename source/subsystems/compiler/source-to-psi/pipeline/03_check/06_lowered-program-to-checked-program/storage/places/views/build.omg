@@ -11,7 +11,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage06_storage_views" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation" }));
     _ = builder.tests.group::<|test_mod|::StorageViewsAndStructureTests::run>();
     _ = builder.tests.group::<|backing_and_writes_test|::BackingAndWritesTests::run>();
     _ = builder.tests.group::<|byte_views_and_predicates_test|::ByteViewsAndPredicatesTests::run>();
