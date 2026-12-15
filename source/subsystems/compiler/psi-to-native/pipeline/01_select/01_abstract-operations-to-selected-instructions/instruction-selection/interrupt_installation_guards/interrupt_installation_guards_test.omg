@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -35,6 +34,10 @@ public machine test_roster_layout_and_simultaneous_pairs()
     assert_true(!|ig|::is_strictly_increasing(@unordered[..]));
     assert_true(|ig|::binary_search_placement(@ordered[..], 4u64));
     assert_true(!|ig|::binary_search_placement(@ordered[..], 5u64));
+    // Unsorted/duplicate placement slices fail closed in binary search and pair relation checks.
+    assert_true(!|ig|::binary_search_placement(@unordered[..], 4u64));
+    let pair_unsorted: |ig|::PairRelationResult = |ig|::validate_simultaneous_pair_relation(1u64, 4u64, true, true, true, @unordered[..]);
+    assert_true(!pair_unsorted.valid);
 
     let entries: [|ig|::GuardPlacementEntry; 2] = [
         |ig|::GuardPlacementEntry {
@@ -77,6 +80,11 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
     assert_true(pf_ok.valid && pf_ok.vector == 14u64);
     let pf_bad: |ig|::ArrivalFrameResult = |ig|::validate_arrival_frame_agreement(14u64 * 16u64, |ig|::PROTOCOL_ACKNOWLEDGEMENT, |ig|::FRAME_NO_ERROR_CODE);
     assert_true(!pf_bad.valid);
+    // Unaligned gate offset, out-of-range vector (> 255), unknown protocol, and unknown frame_kind fail closed.
+    assert_true(!|ig|::validate_arrival_frame_agreement(14u64 * 16u64 + 8u64, |ig|::PROTOCOL_ACKNOWLEDGEMENT, |ig|::FRAME_ERROR_CODE).valid);
+    assert_true(!|ig|::validate_arrival_frame_agreement(256u64 * 16u64, |ig|::PROTOCOL_OTHER, |ig|::FRAME_OPAQUE_FATAL).valid);
+    assert_true(!|ig|::validate_arrival_frame_agreement(14u64 * 16u64, 99u64, |ig|::FRAME_ERROR_CODE).valid);
+    assert_true(!|ig|::validate_arrival_frame_agreement(14u64 * 16u64, |ig|::PROTOCOL_OTHER, 99u64).valid);
 
     assert_true(|ig|::validate_stack_requirement(4096u64, 64u64, 16u64));
     assert_true(!|ig|::validate_stack_requirement(32u64, 64u64, 16u64));
@@ -98,6 +106,10 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
         0u64
     );
     assert_true(st_ok.valid && st_ok.root_word == 8128u64);
+
+    // Alignment < 16 and inverted root interval [4096..0) fail closed.
+    assert_true(!|ig|::validate_runtime_stack_bounds(1u64, 4096u64, 512u64, 8192u64, 8u64, 4096u64, 64u64, false, 0u64, 0u64, true, 0u64).valid);
+    assert_true(!|ig|::validate_runtime_stack_bounds(1u64, 4096u64, 512u64, 8192u64, 16u64, 4096u64, 64u64, true, 4096u64, 0u64, true, 0u64).valid);
 
     // Mismatched prior_root rejected; IST=0 rejected.
     let st_mismatch: |ig|::RuntimeStackCheckResult = |ig|::validate_runtime_stack_bounds(
