@@ -24,53 +24,80 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/callable-encoding/reach_and_proof_declarations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/declaration-encoding/order_and_domains" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/declaration-encoding/term_tables_and_access" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/assembly_exit" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/atomic_operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/block_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/boundary_application_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/byte_sequences" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/call_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/call_operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/callable_contracts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/calling_signatures" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/canonical_order" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/case_path_foundations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/block_wire/assembly_exit" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/block_wire/atomic_operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/block_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/module_wire/calls/boundary_application_wire" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/storage_foundations/byte_sequences" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/calls/call_foundations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/block_wire/call_operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/calls/callable_contracts" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/declarations/declaration_foundations/calling_signatures" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/semantic_module/canonical_order" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/case_path_foundations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/contract_forms" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/element_views" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/external_provider_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/identity_formations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/machine_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/machine_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/module_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/native_layouts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/obligation_evidence" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/opaque_representations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/operation_validation" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/proof_params_and_borrows" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/proof_scope_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/provider_candidate_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/scalar_applications" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/scalar_boundary_contracts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/scalar_condition_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/scalar_fields" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/scalar_observations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/scalar_predicate_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/service_schema_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/storage_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/storage_operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_field_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_fields" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_place_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_result_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_signature_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_transfers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_type_foundations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/structural_type_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/suspension_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/terminator_wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/theorem_citations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/unoptimized_behavior" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/value_foundations" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/storage_foundations/element_views" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/semantic_module/external_provider_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/verification/identity_formations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/machine_foundations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/semantic_module/machine_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/module_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/declarations/native_layouts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/verification/obligation_evidence" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/declarations/declaration_foundations/opaque_representations" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/operation_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/module_wire/proofs/proof_params_and_borrows" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/module_wire/proofs/proof_scope_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/semantic_module/provider_candidate_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/scalars/scalar_applications" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/scalars/scalar_boundary_contracts" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/module_wire/scalars/scalar_condition_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/scalars/scalar_fields" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/scalars/scalar_observations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/module_wire/scalars/scalar_predicate_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/service_schema_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/storage_foundations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/block_wire/storage_operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/structural_wire/structural_field_wire" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/storage_foundations/structural_fields" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/structural_wire/structural_place_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/structural_wire/structural_result_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/structural_wire/structural_signature_wire" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/machines/storage_foundations/structural_transfers" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/declarations/structural_type_foundations" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/structural_wire/structural_type_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/module_wire/calls/suspension_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/codecs/block_wire/terminator_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/verification/theorem_citations" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/declarations/unoptimized_behavior" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "artifact/wire/foundation_validation/scalars/value_foundations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution-inputs/entry-memory" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution-inputs/providers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution-inputs/scalar-applications" }));

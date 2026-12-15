@@ -2,8 +2,8 @@
 // obligation sites of a published or unpublished PSIART v3/v4 artifact.
 use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/operation_evidence.omg as evidence;
-use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
-use {psi_artifact_wire}/declaration_foundations/declaration_foundations.omg as declarations;
+use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/declaration_foundations.omg as declarations;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;

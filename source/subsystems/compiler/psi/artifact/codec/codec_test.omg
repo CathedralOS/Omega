@@ -33,7 +33,7 @@ use entry_signatures.omg;
 use canonical_publish.omg as canon;
 use tests/fixtures/entry/program.omg as entry_fixture;
 use calling_policy_requests.omg as policies;
-use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/operation_evidence.omg as oevd;
 
 public data CodecTestBufs {
