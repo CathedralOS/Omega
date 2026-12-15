@@ -59,6 +59,8 @@ public const ERR_CLEANUP_INVALID: u8 = 9u8;
 public const ERR_ABI_COUNT_MISMATCH: u8 = 10u8;
 public const ERR_OWNED_ARG_INVALID: u8 = 11u8;
 public const ERR_LIFECYCLE_INVALID: u8 = 12u8;
+public const ERR_EDGE_CAPACITY_EXCEEDED: u8 = 13u8;
+public const ERR_INVALID_ACCESS: u8 = 14u8;
 
 // ---------------------------------------------------------------------------
 // 1. CFG construction with strictly-sorted block IDs + binary search
@@ -82,41 +84,45 @@ public data CfgAdjacency [copy] {
 }
 
 machine check_strictly_sorted_blocks_loop(
-    blocks: @[BlockTermSpec; 16],
-    count: u64,
+    blocks: @[BlockTermSpec],
     idx: u64
 ) -> bool
-    requires count <= MAX_BLOCKS
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= blocks.length
+    terminates by blocks.length - idx
 {
-    match idx + 1u64 >= count {
-        true -> true,
-        _ ->
-            match blocks[idx].block_id >= blocks[idx + 1u64].block_id {
-                true -> false,
-                _ -> check_strictly_sorted_blocks_loop(blocks, count, idx + 1u64)
+    transition idx < blocks.length {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            match next < blocks.length {
+                false -> true,
+                true ->
+                    match blocks[idx].block_id >= blocks[next].block_id {
+                        true -> false,
+                        _ -> check_strictly_sorted_blocks_loop(blocks, next)
+                    }
             }
+        }
     }
 }
 
 machine bsearch_block_loop(
-    blocks: @[BlockTermSpec; 16],
+    blocks: @[BlockTermSpec],
     target_id: u64,
     lo: u64,
     span: u64
 ) -> u64
-    requires lo <= MAX_BLOCKS
-    requires span <= MAX_BLOCKS - lo
+    requires lo <= blocks.length
+    requires span <= blocks.length - lo
     terminates by span
 {
     match span == 0u64 {
-        true -> MAX_BLOCKS,
+        true -> blocks.length,
         _ -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            match half <= span_m1 && half < MAX_BLOCKS - lo {
-                false -> MAX_BLOCKS,
+            match half <= span_m1 && half < blocks.length - lo {
+                false -> blocks.length,
                 true -> {
                     let mid: u64 = lo + half;
                     let mid_id: u64 = blocks[mid].block_id;
@@ -135,12 +141,12 @@ machine bsearch_block_loop(
 }
 
 machine contains_edge_loop(
-    edges: @[u64; 8],
+    edges: @[u64],
     count: u64,
     target_pos: u64,
     idx: u64
 ) -> bool
-    requires count <= MAX_EDGES_PER_BLOCK
+    requires count <= edges.length
     requires idx <= count
     terminates by count - idx
 {
@@ -154,57 +160,56 @@ machine contains_edge_loop(
     }
 }
 
+machine row_contains_edge(
+    row: @[u64; 8],
+    count: u64,
+    target_pos: u64
+) -> bool
+    requires count <= MAX_EDGES_PER_BLOCK
+{
+    contains_edge_loop(@row[..], count, target_pos, 0u64)
+}
+
 machine add_block_edges_loop(
-    blocks: @[BlockTermSpec; 16],
-    block_count: u64,
+    blocks: @[BlockTermSpec],
     src_pos: u64,
-    target_count: u64,
+    targets: @[u64],
     tidx: u64,
     out: @mutable CfgAdjacency
 ) -> u8
-    requires block_count <= MAX_BLOCKS
-    requires src_pos < block_count
-    requires target_count <= MAX_EDGES_PER_BLOCK
-    requires tidx <= target_count
-    terminates by target_count - tidx
+    requires blocks.length <= MAX_BLOCKS
+    requires src_pos < blocks.length
+    requires tidx <= targets.length
+    terminates by targets.length - tidx
 {
-    match tidx == target_count {
+    match tidx == targets.length {
         true -> ERR_OK,
         _ -> {
-            let tid: u64 = blocks[src_pos].targets[tidx];
-            let tpos: u64 = bsearch_block_loop(blocks, tid, 0u64, block_count);
-            match tpos >= block_count {
+            let tid: u64 = targets[tidx];
+            let tpos: u64 = bsearch_block_loop(blocks, tid, 0u64, blocks.length);
+            match tpos >= blocks.length {
                 true -> ERR_UNKNOWN_TARGET,
                 _ -> {
                     let oc: u64 = out.out_counts[src_pos];
                     match oc <= MAX_EDGES_PER_BLOCK {
-                        true -> {
-                            match !contains_edge_loop(@out.outgoing[src_pos], oc, tpos, 0u64) {
-                                true -> {
-                                    match oc < MAX_EDGES_PER_BLOCK {
+                        false -> ERR_EDGE_CAPACITY_EXCEEDED,
+                        true ->
+                            match row_contains_edge(@out.outgoing[src_pos], oc, tpos) {
+                                true -> add_block_edges_loop(blocks, src_pos, targets, tidx + 1u64, out),
+                                false -> {
+                                    let ic: u64 = out.in_counts[tpos];
+                                    match oc < MAX_EDGES_PER_BLOCK && ic < MAX_EDGES_PER_BLOCK {
+                                        false -> ERR_EDGE_CAPACITY_EXCEEDED,
                                         true -> {
                                             out.outgoing[src_pos][oc] = tpos;
                                             out.out_counts[src_pos] = oc + 1u64;
-                                        },
-                                        _ -> {
-                                        }
-                                    };
-                                    let ic: u64 = out.in_counts[tpos];
-                                    match ic < MAX_EDGES_PER_BLOCK {
-                                        true -> {
                                             out.incoming[tpos][ic] = src_pos;
                                             out.in_counts[tpos] = ic + 1u64;
-                                        },
-                                        _ -> {
+                                            add_block_edges_loop(blocks, src_pos, targets, tidx + 1u64, out)
                                         }
-                                    };
-                                },
-                                _ -> {
+                                    }
                                 }
-                            };
-                            add_block_edges_loop(blocks, block_count, src_pos, target_count, tidx + 1u64, out)
-                        },
-                        _ -> ERR_INVALID_TERMINATOR
+                            }
                     }
                 }
             }
@@ -213,20 +218,19 @@ machine add_block_edges_loop(
 }
 
 machine build_cfg_blocks_loop(
-    blocks: @[BlockTermSpec; 16],
-    count: u64,
+    blocks: @[BlockTermSpec],
     entry_block_id: u64,
     pos: u64,
     found_entry: u64,
     out: @mutable CfgAdjacency
 ) -> u8
-    requires count <= MAX_BLOCKS
-    requires pos <= count
-    terminates by count - pos
+    requires blocks.length <= MAX_BLOCKS
+    requires pos <= blocks.length
+    terminates by blocks.length - pos
 {
-    match pos == count {
+    match pos == blocks.length {
         true ->
-            match found_entry >= count {
+            match found_entry >= blocks.length {
                 true -> ERR_MISSING_ENTRY,
                 _ -> {
                     out.entry_position = found_entry;
@@ -254,10 +258,10 @@ machine build_cfg_blocks_loop(
                     match !expected_ok {
                         true -> ERR_INVALID_TERMINATOR,
                         _ -> {
-                            let err: u8 = add_block_edges_loop(blocks, count, pos, b.target_count, 0u64, out);
+                            let err: u8 = add_block_edges_loop(blocks, pos, @b.targets[0u64..b.target_count], 0u64, out);
                             match err != ERR_OK {
                                 true -> err,
-                                _ -> build_cfg_blocks_loop(blocks, count, entry_block_id, pos + 1u64, next_entry, out)
+                                _ -> build_cfg_blocks_loop(blocks, entry_block_id, pos + 1u64, next_entry, out)
                             }
                         }
                     }
@@ -268,29 +272,33 @@ machine build_cfg_blocks_loop(
 }
 
 public machine build_cfg_adjacency(
-    blocks: @[BlockTermSpec; 16],
-    count: u64,
+    blocks: @[BlockTermSpec],
     entry_block_id: u64
-) -> CfgAdjacency
-    requires count <= MAX_BLOCKS
-{
+) -> CfgAdjacency {
     mutable out: CfgAdjacency;
-    match count == 0u64 {
+    match blocks.length == 0u64 {
         true -> {
             out.error = ERR_EMPTY_BLOCKS;
             out
         },
         _ ->
-            match !check_strictly_sorted_blocks_loop(blocks, count, 0u64) {
+            match blocks.length > MAX_BLOCKS {
                 true -> {
-                    out.error = ERR_UNSORTED_BLOCKS;
+                    out.error = ERR_EDGE_CAPACITY_EXCEEDED;
                     out
                 },
-                _ -> {
-                    let err: u8 = build_cfg_blocks_loop(blocks, count, entry_block_id, 0u64, MAX_BLOCKS, @mutable out);
-                    out.error = err;
-                    out
-                }
+                _ ->
+                    match !check_strictly_sorted_blocks_loop(blocks, 0u64) {
+                        true -> {
+                            out.error = ERR_UNSORTED_BLOCKS;
+                            out
+                        },
+                        _ -> {
+                            let err: u8 = build_cfg_blocks_loop(blocks, entry_block_id, 0u64, MAX_BLOCKS, @mutable out);
+                            out.error = err;
+                            out
+                        }
+                    }
             }
     }
 }
@@ -310,13 +318,20 @@ public data ClassifiedBlockParams [copy] {
     owned_count: u64;
 }
 
+public data ClassifiedBlockParamsSummary [copy] {
+    error: u8;
+    join_count: u64;
+    view_count: u64;
+    owned_count: u64;
+}
+
 machine contains_u64_loop(
-    arr: @[u64; 16],
+    arr: @[u64],
     count: u64,
     needle: u64,
     idx: u64
 ) -> bool
-    requires count <= MAX_PARAMS
+    requires count <= arr.length
     requires idx <= count
     terminates by count - idx
 {
@@ -330,63 +345,83 @@ machine contains_u64_loop(
     }
 }
 
-machine classify_params_loop(
-    params: @[BlockParamSpec; 16],
-    count: u64,
+machine classify_params_into_loop(
+    params: @[BlockParamSpec],
     idx: u64,
     joins: u64,
     views: u64,
-    owned_count: u64,
-    out: @mutable ClassifiedBlockParams
-) -> u8
-    requires count <= MAX_PARAMS
-    requires idx <= count
+    owned_places: @mutable [u64],
+    owned_count: u64
+) -> ClassifiedBlockParamsSummary
+    requires idx <= params.length
     requires joins <= idx
     requires views <= idx
-    requires owned_count <= MAX_PARAMS
-    terminates by count - idx
+    requires owned_count <= owned_places.length
+    ensures result.owned_count <= owned_places.length
+    terminates by params.length - idx
 {
-    match idx == count {
+    transition idx < params.length {
+        false -> ClassifiedBlockParamsSummary {
+                error: ERR_OK,
+                join_count: joins,
+                view_count: views,
+                owned_count: owned_count
+            },
         true -> {
-            out.join_count = joins;
-            out.view_count = views;
-            out.owned_count = owned_count;
-            ERR_OK
-        },
-        _ -> {
             let p: BlockParamSpec = params[idx];
-            match p.access == ACCESS_OWNED {
-                true ->
-                    match contains_u64_loop(@out.owned_places, owned_count, p.place, 0u64) {
-                        true -> ERR_DUPLICATE_OWNED_HOME,
-                        _ ->
-                            match owned_count < MAX_PARAMS {
-                                true -> {
-                                    out.owned_places[owned_count] = p.place;
-                                    classify_params_loop(params, count, idx + 1u64, joins, views, owned_count + 1u64, out)
-                                },
-                                _ -> ERR_DUPLICATE_OWNED_HOME
-                            }
+            match p.access > ACCESS_WRITE_ONLY_BORROW {
+                true -> ClassifiedBlockParamsSummary {
+                        error: ERR_INVALID_ACCESS,
+                        join_count: joins,
+                        view_count: views,
+                        owned_count: owned_count
                     },
                 _ ->
-                    match p.is_address_join {
-                        true -> classify_params_loop(params, count, idx + 1u64, joins + 1u64, views, owned_count, out),
-                        _ -> classify_params_loop(params, count, idx + 1u64, joins, views + 1u64, owned_count, out)
+                    match p.access == ACCESS_OWNED {
+                        true -> {
+                            let owned_cap: u64 = owned_places.length;
+                            match contains_u64_loop(owned_places, owned_count, p.place, 0u64) || owned_count >= owned_cap {
+                                true -> ClassifiedBlockParamsSummary {
+                                        error: ERR_DUPLICATE_OWNED_HOME,
+                                        join_count: joins,
+                                        view_count: views,
+                                        owned_count: owned_count
+                                    },
+                                _ -> {
+                                    owned_places[owned_count] = p.place;
+                                    classify_params_into_loop(params, idx + 1u64, joins, views, owned_places, owned_count + 1u64)
+                                }
+                            }
+                        },
+                        _ ->
+                            match p.is_address_join {
+                                true -> classify_params_into_loop(params, idx + 1u64, joins + 1u64, views, owned_places, owned_count),
+                                _ -> classify_params_into_loop(params, idx + 1u64, joins, views + 1u64, owned_places, owned_count)
+                            }
                     }
             }
         }
     }
 }
 
-public machine classify_block_structural_params(
-    params: @[BlockParamSpec; 16],
-    count: u64
-) -> ClassifiedBlockParams
-    requires count <= MAX_PARAMS
+public machine classify_block_structural_params_into(
+    params: @[BlockParamSpec],
+    owned_places: @mutable [u64]
+) -> ClassifiedBlockParamsSummary
+    ensures result.owned_count <= owned_places.length
 {
+    classify_params_into_loop(params, 0u64, 0u64, 0u64, owned_places, 0u64)
+}
+
+public machine classify_block_structural_params(
+    params: @[BlockParamSpec]
+) -> ClassifiedBlockParams {
     mutable out: ClassifiedBlockParams;
-    let err: u8 = classify_params_loop(params, count, 0u64, 0u64, 0u64, 0u64, @mutable out);
-    out.error = err;
+    let summary: ClassifiedBlockParamsSummary = classify_block_structural_params_into(params, @mutable out.owned_places[..]);
+    out.error = summary.error;
+    out.join_count = summary.join_count;
+    out.view_count = summary.view_count;
+    out.owned_count = summary.owned_count;
     out
 }
 
@@ -396,30 +431,35 @@ public machine classify_block_structural_params(
 // ---------------------------------------------------------------------------
 
 machine is_strictly_sorted_u64_loop(
-    arr: @[u64; 16],
-    count: u64,
+    arr: @[u64],
     idx: u64
 ) -> bool
-    requires count <= MAX_QUALS
-    requires idx <= count
-    terminates by count - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match idx + 1u64 >= count {
-        true -> true,
-        _ ->
-            match arr[idx] >= arr[idx + 1u64] {
-                true -> false,
-                _ -> is_strictly_sorted_u64_loop(arr, count, idx + 1u64)
+    transition idx < arr.length {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            match next < arr.length {
+                false -> true,
+                true ->
+                    match arr[idx] >= arr[next] {
+                        true -> false,
+                        _ -> is_strictly_sorted_u64_loop(arr, next)
+                    }
             }
+        }
     }
 }
 
 machine slices_eq_u64_loop(
-    a: @[u64; 16],
-    b: @[u64; 16],
+    a: @[u64],
+    b: @[u64],
     remaining: u64
 ) -> bool
-    requires remaining <= MAX_QUALS
+    requires remaining <= a.length
+    requires remaining <= b.length
     terminates by remaining
 {
     match remaining == 0u64 {
@@ -435,10 +475,10 @@ machine slices_eq_u64_loop(
 }
 
 machine sift_u64(
-    arr: @mutable [u64; 16],
+    arr: @mutable [u64],
     pos: u64
 ) -> u8
-    requires pos < MAX_QUALS
+    requires pos < arr.length
     terminates by pos
 {
     match pos == 0u64 {
@@ -457,11 +497,11 @@ machine sift_u64(
 }
 
 machine sort_u64_loop(
-    arr: @mutable [u64; 16],
+    arr: @mutable [u64],
     count: u64,
     idx: u64
 ) -> u8
-    requires count <= MAX_QUALS
+    requires count <= arr.length
     requires idx <= count
     terminates by count - idx
 {
@@ -475,136 +515,130 @@ machine sort_u64_loop(
 }
 
 machine dedup_u64_loop(
-    arr: @mutable [u64; 16],
+    arr: @mutable [u64],
     count: u64,
     read_idx: u64,
     write_idx: u64
 ) -> u64
-    requires count <= MAX_QUALS
+    requires count <= arr.length
     requires read_idx <= count
-    requires write_idx <= MAX_QUALS
+    requires write_idx <= read_idx
+    ensures result <= count
     terminates by count - read_idx
 {
-    match read_idx == count {
-        true -> write_idx,
-        _ -> {
+    transition read_idx < count {
+        false -> write_idx,
+        true -> {
             let val: u64 = arr[read_idx];
             match write_idx > 0u64 && arr[write_idx - 1u64] == val {
                 true -> dedup_u64_loop(arr, count, read_idx + 1u64, write_idx),
-                _ ->
-                    match write_idx < MAX_QUALS {
-                        true -> {
-                            arr[write_idx] = val;
-                            dedup_u64_loop(arr, count, read_idx + 1u64, write_idx + 1u64)
-                        },
-                        _ -> write_idx
-                    }
+                _ -> {
+                    arr[write_idx] = val;
+                    dedup_u64_loop(arr, count, read_idx + 1u64, write_idx + 1u64)
+                }
             }
         }
     }
 }
 
 machine copy_u64_loop(
-    src: @[u64; 16],
-    count: u64,
-    dst: @mutable [u64; 16],
+    src: @[u64],
+    dst: @mutable [u64],
     dst_offset: u64,
     idx: u64
 ) -> u8
-    requires count <= MAX_QUALS
-    requires dst_offset <= MAX_QUALS
-    requires idx <= count
-    terminates by count - idx
+    requires dst_offset <= dst.length
+    requires src.length <= dst.length - dst_offset
+    requires idx <= src.length
+    terminates by src.length - idx
 {
-    match idx == count {
+    match idx == src.length {
         true -> 0u8,
-        _ ->
-            match dst_offset + idx < MAX_QUALS {
-                true -> {
-                    dst[dst_offset + idx] = src[idx];
-                    copy_u64_loop(src, count, dst, dst_offset, idx + 1u64)
-                },
-                _ -> 0u8
-            }
+        _ -> {
+            dst[dst_offset + idx] = src[idx];
+            copy_u64_loop(src, dst, dst_offset, idx + 1u64)
+        }
     }
 }
 
-// Mirrors `calls.rs::result_qualifications_match` with O(1) empty fast path
-// and zero-sort fast path when strictly sorted and equal.
-public machine result_qualifications_match(
-    callee_quals: @[u64; 16],
-    callee_count: u64,
-    minted: @[u64; 16],
-    minted_count: u64,
-    actual: @[u64; 16],
-    actual_count: u64
-) -> bool
-    requires callee_count <= MAX_QUALS
-    requires minted_count <= MAX_QUALS
-    requires actual_count <= MAX_QUALS
-    requires minted_count <= MAX_QUALS - callee_count
-{
+// Mirrors `calls.rs::result_qualifications_match` with O(1) empty fast path,
+// zero-sort fast path when strictly sorted and equal, and caller-provided scratch.
+public machine result_qualifications_match_with_scratch(
+    callee_quals: @[u64],
+    minted: @[u64],
+    actual: @[u64],
+    exp_buf: @mutable [u64],
+    act_buf: @mutable [u64]
+) -> bool {
+    let callee_count: u64 = callee_quals.length;
+    let minted_count: u64 = minted.length;
+    let actual_count: u64 = actual.length;
     match minted_count == 0u64 && callee_count == 0u64 {
         true -> actual_count == 0u64,
         _ ->
-            match (minted_count == 0u64 && callee_count == actual_count && slices_eq_u64_loop(callee_quals, actual, actual_count) && is_strictly_sorted_u64_loop(
-                    actual,
-                    actual_count,
-                    0u64
-                )) {
+            match (minted_count == 0u64 && callee_count == actual_count && slices_eq_u64_loop(callee_quals, actual, actual_count)
+                    && is_strictly_sorted_u64_loop(actual, 0u64)) {
                 true -> true,
-                _ -> {
-                    mutable exp_buf: [u64; 16];
-                    _ = copy_u64_loop(callee_quals, callee_count, @mutable exp_buf, 0u64, 0u64);
-                    _ = copy_u64_loop(minted, minted_count, @mutable exp_buf, callee_count, 0u64);
-                    let exp_total: u64 = callee_count + minted_count;
-                    match exp_total > 1u64 {
+                _ ->
+                    match callee_count <= exp_buf.length && minted_count <= exp_buf.length - callee_count && actual_count <= act_buf.length {
+                        false -> false,
                         true -> {
-                            _ = sort_u64_loop(@mutable exp_buf, exp_total, 1u64);
-                        },
-                        _ -> {
-                        }
-                    };
-                    let exp_len: u64 = dedup_u64_loop(@mutable exp_buf, exp_total, 0u64, 0u64);
+                            _ = copy_u64_loop(callee_quals, exp_buf, 0u64, 0u64);
+                            _ = copy_u64_loop(minted, exp_buf, callee_count, 0u64);
+                            let exp_total: u64 = callee_count + minted_count;
+                            match exp_total > 1u64 {
+                                true -> {
+                                    _ = sort_u64_loop(exp_buf, exp_total, 1u64);
+                                },
+                                _ -> {
+                                }
+                            };
+                            let exp_len: u64 = dedup_u64_loop(exp_buf, exp_total, 0u64, 0u64);
 
-                    mutable act_buf: [u64; 16];
-                    _ = copy_u64_loop(actual, actual_count, @mutable act_buf, 0u64, 0u64);
-                    match actual_count > 1u64 {
-                        true -> {
-                            _ = sort_u64_loop(@mutable act_buf, actual_count, 1u64);
-                        },
-                        _ -> {
-                        }
-                    };
-                    let act_len: u64 = dedup_u64_loop(@mutable act_buf, actual_count, 0u64, 0u64);
+                            _ = copy_u64_loop(actual, act_buf, 0u64, 0u64);
+                            match actual_count > 1u64 {
+                                true -> {
+                                    _ = sort_u64_loop(act_buf, actual_count, 1u64);
+                                },
+                                _ -> {
+                                }
+                            };
+                            let act_len: u64 = dedup_u64_loop(act_buf, actual_count, 0u64, 0u64);
 
-                    match act_len == actual_count && act_len == exp_len && act_len <= MAX_QUALS {
-                        true -> slices_eq_u64_loop(@exp_buf, @act_buf, act_len),
-                        _ -> false
+                            match act_len == actual_count && act_len == exp_len && act_len <= exp_buf.length && act_len <= act_buf.length {
+                                true -> slices_eq_u64_loop(exp_buf, act_buf, act_len),
+                                _ -> false
+                            }
+                        }
                     }
-                }
             }
     }
 }
 
+public machine result_qualifications_match(
+    callee_quals: @[u64],
+    minted: @[u64],
+    actual: @[u64]
+) -> bool {
+    mutable exp_buf: [u64; 16];
+    mutable act_buf: [u64; 16];
+    result_qualifications_match_with_scratch(callee_quals, minted, actual, @mutable exp_buf[..], @mutable act_buf[..])
+}
+
 machine dynamic_access_scan_loop(
-    formal_types: @[u64; 16],
-    formal_count: u64,
-    access_carriers: @[u64; 16],
-    access_count: u64,
+    formal_types: @[u64],
+    access_carriers: @[u64],
     idx: u64
 ) -> u8
-    requires formal_count <= MAX_PARAMS
-    requires access_count <= MAX_ACCESS_VIEWS
-    requires idx <= formal_count
-    terminates by formal_count - idx
+    requires idx <= formal_types.length
+    terminates by formal_types.length - idx
 {
-    match idx == formal_count {
+    match idx == formal_types.length {
         true -> ERR_OK,
         _ ->
-            match contains_u64_loop(access_carriers, access_count, formal_types[idx], 0u64) {
+            match contains_u64_loop(access_carriers, access_carriers.length, formal_types[idx], 0u64) {
                 true -> ERR_DYNAMIC_ACCESS_CALL,
-                _ -> dynamic_access_scan_loop(formal_types, formal_count, access_carriers, access_count, idx + 1u64)
+                _ -> dynamic_access_scan_loop(formal_types, access_carriers, idx + 1u64)
             }
     }
 }
@@ -612,17 +646,12 @@ machine dynamic_access_scan_loop(
 // Mirrors `calls.rs::lower_call` dynamic callable access-view guard with empty fast path.
 public machine validate_dynamic_access_call(
     is_direct_machine: bool,
-    formal_types: @[u64; 16],
-    formal_count: u64,
-    access_carriers: @[u64; 16],
-    access_count: u64
-) -> u8
-    requires formal_count <= MAX_PARAMS
-    requires access_count <= MAX_ACCESS_VIEWS
-{
-    match is_direct_machine || access_count == 0u64 {
+    formal_types: @[u64],
+    access_carriers: @[u64]
+) -> u8 {
+    match is_direct_machine || access_carriers.length == 0u64 {
         true -> ERR_OK,
-        _ -> dynamic_access_scan_loop(formal_types, formal_count, access_carriers, access_count, 0u64)
+        _ -> dynamic_access_scan_loop(formal_types, access_carriers, 0u64)
     }
 }
 
@@ -653,16 +682,13 @@ public machine validate_cleanup_call(
     }
 }
 
-// Mirrors `call_signature.rs::prepare` total parameter count check without concat.
+// Mirrors `call_signature.rs::prepare` total parameter count check without concat or overflow.
 public machine check_call_signature_plan_arity(
     scalar_count: u64,
     structural_count: u64,
     plan_param_count: u64
-) -> u8
-    requires scalar_count <= MAX_PARAMS
-    requires structural_count <= MAX_PARAMS
-{
-    match plan_param_count == scalar_count + structural_count {
+) -> u8 {
+    match scalar_count <= plan_param_count && plan_param_count - scalar_count == structural_count {
         true -> ERR_OK,
         _ -> ERR_ABI_COUNT_MISMATCH
     }
