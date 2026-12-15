@@ -321,7 +321,7 @@ public machine plan_provider_invocation(
         result_source: RESULT_SOURCE_NONE
     };
     transition {
-        args.length != formal_count || slot_kind == SLOT_ACCESS_ORIGINS -> invalid,
+        args.length != formal_count || slot_kind > SLOT_BORROWED_STORAGE || write_effect > WRITE_EFFECT_OPAQUE -> invalid,
         has_result_regions && !has_result_place -> invalid,
         _ -> {
             let arguments: ArgScanResult = scan_provider_args_loop(args, 0u64, write_effect, false);
@@ -568,23 +568,30 @@ public machine classify_prepare_result_sum(
     classify_prepare_cases_loop(case_ids, fields, 0u64, false, 0u32, 0u32, 0u32, false, 0u32, 0u32, 0u32)
 }
 
+data ParamOrderScanResult [copy] {
+    ok: bool;
+    structural_count: u64;
+}
+
 machine count_structural_param_order_loop(
     param_order: @[u8],
     idx: u64,
     acc: u64
-) -> u64
+) -> ParamOrderScanResult
     requires idx <= param_order.length
     requires acc <= idx
     terminates by param_order.length - idx
 {
     transition idx < param_order.length {
         true -> {
-            transition param_order[idx] == PARAM_STRUCTURAL {
-                true -> count_structural_param_order_loop(param_order, idx + 1u64, acc + 1u64),
-                false -> count_structural_param_order_loop(param_order, idx + 1u64, acc)
+            let tag: u8 = param_order[idx];
+            transition {
+                tag == PARAM_STRUCTURAL -> count_structural_param_order_loop(param_order, idx + 1u64, acc + 1u64),
+                tag == PARAM_SCALAR -> count_structural_param_order_loop(param_order, idx + 1u64, acc),
+                _ -> ParamOrderScanResult { ok: false, structural_count: 0u64 }
             }
         },
-        false -> acc
+        false -> ParamOrderScanResult { ok: true, structural_count: acc }
     }
 }
 
@@ -618,8 +625,9 @@ public machine validate_prepare_invocation(
     formal_count: u64,
     args: @[PrepareArgRow]
 ) -> PrepareHeaderResult {
-    let basic_ok: bool = is_prepare_exec && slot_kind != SLOT_ACCESS_ORIGINS && result_matches_expected && args.length == formal_count && param_order.length == 2u64
-        && count_structural_param_order_loop(param_order, 0u64, 0u64) == formal_count && check_prepare_args_loop(args, 0u64);
+    let order_scan: ParamOrderScanResult = count_structural_param_order_loop(param_order, 0u64, 0u64);
+    let basic_ok: bool = is_prepare_exec && slot_kind <= SLOT_BORROWED_STORAGE && result_matches_expected && args.length == formal_count && param_order.length == 2u64
+        && order_scan.ok && order_scan.structural_count == formal_count && check_prepare_args_loop(args, 0u64);
     transition basic_ok {
         false -> PrepareHeaderResult {
                 ok: false,
