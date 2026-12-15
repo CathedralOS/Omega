@@ -212,6 +212,7 @@ machine field_layout(
     transition {
         index >= locals.count && index >= locals.total -> true,
         index >= 64 -> false,
+        index < locals.count && locals.slots[index].first >= 64 -> false,
         _ -> {
             match index < locals.count {
                 true -> {
@@ -239,9 +240,9 @@ public machine local_field_type(
         place == 0 || place > layout.first.length -> unknown_type(),
         _ -> {
             let start: u64 = layout.first[place - 1] as u64;
-            transition start < layout.fields.length && position < layout.fields.length - start {
-                true -> layout.fields[start + position],
-                false -> unknown_type()
+            transition {
+                start >= layout.fields.length || position >= layout.fields.length - start -> unknown_type(),
+                _ -> layout.fields[start + position]
             }
         }
     }
