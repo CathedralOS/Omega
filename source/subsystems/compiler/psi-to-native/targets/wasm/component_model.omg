@@ -274,7 +274,7 @@ public machine alloc_alias_index(
                         _ ->
                             match sort.sort_kind == COMP_SORT_CORE {
                                 true -> alloc_core_sort_index(spaces, sort.core_sort),
-                                _ -> IndexAllocResult { ok: true, allocated_index: 0u32, spaces: spaces }
+                                _ -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: spaces }
                             }
                     }
             }
@@ -377,7 +377,7 @@ public machine alloc_alias_index(
                                             _ ->
                                                 match core_sort == CORE_SORT_INSTANCE {
                                                     true -> alloc_core_instance_index(cur_spaces),
-                                                    _ -> IndexAllocResult { ok: true, allocated_index: 0u32, spaces: cur_spaces }
+                                                    _ -> IndexAllocResult { ok: false, allocated_index: 0u32, spaces: cur_spaces }
                                                 }
                                         }
                                 }
@@ -385,6 +385,12 @@ public machine alloc_alias_index(
                 }
         }
     }
+}
+
+machine is_valid_core_sort(
+    core_sort: u8
+) -> bool {
+    (core_sort <= CORE_SORT_GLOBAL) || ((core_sort >= CORE_SORT_TYPE) && (core_sort <= CORE_SORT_INSTANCE))
 }
 
 machine push_byte(
@@ -475,10 +481,18 @@ public machine encode_extern_name(
     name_kind: u8,
     name_bytes: @[u8]
 ) -> |leb|::EncodeResult {
-    let kind_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, name_kind);
-    match kind_res.status != |leb|::CODEC_OK {
-        true -> kind_res,
-        _ -> |leb|::encode_name_bytes(out_bytes, kind_res.next_cursor, name_bytes)
+    match (name_kind != EXTERN_NAME_KEBAB) && (name_kind != EXTERN_NAME_INTERFACE) {
+        true -> |leb|::EncodeResult {
+                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let kind_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, name_kind);
+            match kind_res.status != |leb|::CODEC_OK {
+                true -> kind_res,
+                _ -> |leb|::encode_name_bytes(out_bytes, kind_res.next_cursor, name_bytes)
+            }
+        }
     }
 }
 
@@ -488,7 +502,14 @@ public machine encode_component_val_type(
     val_type: ComponentValType
 ) -> |leb|::EncodeResult {
     match val_type.is_primitive {
-        true -> push_byte(out_bytes, start_cursor, val_type.prim_byte),
+        true ->
+            match component_prim_is_valid(val_type.prim_byte) {
+                false -> |leb|::EncodeResult {
+                        status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                        next_cursor: start_cursor
+                    },
+                _ -> push_byte(out_bytes, start_cursor, val_type.prim_byte)
+            },
         _ -> |leb|::encode_i64_bits(out_bytes, start_cursor, val_type.type_index as u64)
     }
 }
@@ -498,10 +519,18 @@ public machine encode_component_sort(
     start_cursor: u64,
     sort: ComponentSort
 ) -> |leb|::EncodeResult {
-    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, sort.sort_kind);
-    match (tag_res.status != |leb|::CODEC_OK) || (sort.sort_kind != COMP_SORT_CORE) {
-        true -> tag_res,
-        _ -> push_byte(out_bytes, tag_res.next_cursor, sort.core_sort)
+    match (sort.sort_kind > COMP_SORT_INSTANCE) || ((sort.sort_kind == COMP_SORT_CORE) && !is_valid_core_sort(sort.core_sort)) {
+        true -> |leb|::EncodeResult {
+                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, sort.sort_kind);
+            match (tag_res.status != |leb|::CODEC_OK) || (sort.sort_kind != COMP_SORT_CORE) {
+                true -> tag_res,
+                _ -> push_byte(out_bytes, tag_res.next_cursor, sort.core_sort)
+            }
+        }
     }
 }
 
@@ -526,26 +555,40 @@ public machine encode_extern_desc(
         },
         _ ->
             match desc.desc_kind == EXTERN_DESC_TYPE {
-                true -> {
-                    let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x03u8);
-                    match b0.status != |leb|::CODEC_OK {
-                        true -> b0,
+                true ->
+                    match (desc.type_bound_kind != TYPE_BOUND_EQ) && (desc.type_bound_kind != TYPE_BOUND_SUB_RESOURCE) {
+                        true -> |leb|::EncodeResult {
+                                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                                next_cursor: start_cursor
+                            },
                         _ -> {
-                            let b1: |leb|::EncodeResult = push_byte(out_bytes, b0.next_cursor, desc.type_bound_kind);
-                            match (b1.status != |leb|::CODEC_OK) || (desc.type_bound_kind != TYPE_BOUND_EQ) {
-                                true -> b1,
-                                _ -> |leb|::encode_u32(out_bytes, b1.next_cursor, desc.target_index)
+                            let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, 0x03u8);
+                            match b0.status != |leb|::CODEC_OK {
+                                true -> b0,
+                                _ -> {
+                                    let b1: |leb|::EncodeResult = push_byte(out_bytes, b0.next_cursor, desc.type_bound_kind);
+                                    match (b1.status != |leb|::CODEC_OK) || (desc.type_bound_kind != TYPE_BOUND_EQ) {
+                                        true -> b1,
+                                        _ -> |leb|::encode_u32(out_bytes, b1.next_cursor, desc.target_index)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                _ ->
+                    match (desc.desc_kind == EXTERN_DESC_FUNC) || (desc.desc_kind == EXTERN_DESC_COMPONENT) || (desc.desc_kind == EXTERN_DESC_INSTANCE) {
+                        false -> |leb|::EncodeResult {
+                                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                                next_cursor: start_cursor
+                            },
+                        _ -> {
+                            let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, desc.desc_kind);
+                            match b0.status != |leb|::CODEC_OK {
+                                true -> b0,
+                                _ -> |leb|::encode_u32(out_bytes, b0.next_cursor, desc.target_index)
                             }
                         }
                     }
-                },
-                _ -> {
-                    let b0: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, desc.desc_kind);
-                    match b0.status != |leb|::CODEC_OK {
-                        true -> b0,
-                        _ -> |leb|::encode_u32(out_bytes, b0.next_cursor, desc.target_index)
-                    }
-                }
             }
     }
 }
@@ -555,14 +598,22 @@ public machine encode_canon_opt(
     start_cursor: u64,
     opt: ComponentCanonOpt
 ) -> |leb|::EncodeResult {
-    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, opt.opt_kind);
-    match tag_res.status != |leb|::CODEC_OK {
-        true -> tag_res,
-        _ ->
-            match opt.opt_kind >= CANON_OPT_MEMORY {
-                true -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, opt.item_index),
-                _ -> tag_res
+    match opt.opt_kind > CANON_OPT_POST_RETURN {
+        true -> |leb|::EncodeResult {
+                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, opt.opt_kind);
+            match tag_res.status != |leb|::CODEC_OK {
+                true -> tag_res,
+                _ ->
+                    match opt.opt_kind >= CANON_OPT_MEMORY {
+                        true -> |leb|::encode_u32(out_bytes, tag_res.next_cursor, opt.item_index),
+                        _ -> tag_res
+                    }
             }
+        }
     }
 }
 
@@ -682,18 +733,26 @@ public machine encode_component_alias_export(
     instance_index: u32,
     export_name: @[u8]
 ) -> |leb|::EncodeResult {
-    let sort_res: |leb|::EncodeResult = encode_component_sort(out_bytes, start_cursor, sort);
-    match sort_res.status != |leb|::CODEC_OK {
-        true -> sort_res,
+    match (target_kind != ALIAS_TARGET_EXPORT) && (target_kind != ALIAS_TARGET_CORE_EXPORT) {
+        true -> |leb|::EncodeResult {
+                status: |mc|::CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
         _ -> {
-            let kind_res: |leb|::EncodeResult = push_byte(out_bytes, sort_res.next_cursor, target_kind);
-            match kind_res.status != |leb|::CODEC_OK {
-                true -> kind_res,
+            let sort_res: |leb|::EncodeResult = encode_component_sort(out_bytes, start_cursor, sort);
+            match sort_res.status != |leb|::CODEC_OK {
+                true -> sort_res,
                 _ -> {
-                    let inst_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, kind_res.next_cursor, instance_index);
-                    match inst_res.status != |leb|::CODEC_OK {
-                        true -> inst_res,
-                        _ -> |leb|::encode_name_bytes(out_bytes, inst_res.next_cursor, export_name)
+                    let kind_res: |leb|::EncodeResult = push_byte(out_bytes, sort_res.next_cursor, target_kind);
+                    match kind_res.status != |leb|::CODEC_OK {
+                        true -> kind_res,
+                        _ -> {
+                            let inst_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, kind_res.next_cursor, instance_index);
+                            match inst_res.status != |leb|::CODEC_OK {
+                                true -> inst_res,
+                                _ -> |leb|::encode_name_bytes(out_bytes, inst_res.next_cursor, export_name)
+                            }
+                        }
                     }
                 }
             }

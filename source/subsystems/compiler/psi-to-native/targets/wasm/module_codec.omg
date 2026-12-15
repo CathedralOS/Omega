@@ -286,15 +286,36 @@ public machine encode_wasm_limits(
     }
 }
 
+machine is_valid_ref_type(
+    ref_type: u8
+) -> bool {
+    (ref_type == VALTYPE_FUNCREF) || (ref_type == VALTYPE_EXTERNREF)
+}
+
+machine is_valid_val_type(
+    val_type: u8
+) -> bool {
+    (val_type == |am|::VALTYPE_I32) || (val_type == |am|::VALTYPE_I64) || (val_type == VALTYPE_F32) || (val_type == VALTYPE_F64) || (val_type == VALTYPE_V128)
+        || is_valid_ref_type(val_type)
+}
+
 public machine encode_wasm_table_type(
     out_bytes: @mutable [u8],
     start_cursor: u64,
     table_type: WasmTableType
 ) -> |leb|::EncodeResult {
-    let elem_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, table_type.elem_type);
-    match elem_res.status != |leb|::CODEC_OK {
-        true -> elem_res,
-        _ -> encode_wasm_limits(out_bytes, elem_res.next_cursor, table_type.limits)
+    match !is_valid_ref_type(table_type.elem_type) || table_type.limits.is_shared || table_type.limits.is_memory64 {
+        true -> |leb|::EncodeResult {
+                status: CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
+        _ -> {
+            let elem_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, table_type.elem_type);
+            match elem_res.status != |leb|::CODEC_OK {
+                true -> elem_res,
+                _ -> encode_wasm_limits(out_bytes, elem_res.next_cursor, table_type.limits)
+            }
+        }
     }
 }
 
@@ -303,15 +324,23 @@ public machine encode_wasm_global_type(
     start_cursor: u64,
     global_type: WasmGlobalType
 ) -> |leb|::EncodeResult {
-    let val_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, global_type.val_type);
-    match val_res.status != |leb|::CODEC_OK {
-        true -> val_res,
+    match !is_valid_val_type(global_type.val_type) {
+        true -> |leb|::EncodeResult {
+                status: CODEC_ERR_INVALID_ENCODING,
+                next_cursor: start_cursor
+            },
         _ -> {
-            let mut_byte: u8 = match global_type.is_mutable {
-                true -> 0x01u8,
-                _ -> 0x00u8
-            };
-            push_byte(out_bytes, val_res.next_cursor, mut_byte)
+            let val_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, global_type.val_type);
+            match val_res.status != |leb|::CODEC_OK {
+                true -> val_res,
+                _ -> {
+                    let mut_byte: u8 = match global_type.is_mutable {
+                        true -> 0x01u8,
+                        _ -> 0x00u8
+                    };
+                    push_byte(out_bytes, val_res.next_cursor, mut_byte)
+                }
+            }
         }
     }
 }
@@ -363,8 +392,8 @@ machine encode_single_const_op(
     start_cursor: u64,
     op: WasmConstOp
 ) -> |leb|::EncodeResult {
-    let known: bool = (op.opcode == CONST_OP_I32_CONST) || (op.opcode == CONST_OP_I64_CONST) || (op.opcode == CONST_OP_REF_NULL) || (op.opcode == CONST_OP_GLOBAL_GET)
-        || (op.opcode == CONST_OP_REF_FUNC);
+    let known: bool = (op.opcode == CONST_OP_I32_CONST) || (op.opcode == CONST_OP_I64_CONST) || ((op.opcode == CONST_OP_REF_NULL) && is_valid_ref_type(op.ref_type))
+        || (op.opcode == CONST_OP_GLOBAL_GET) || (op.opcode == CONST_OP_REF_FUNC);
     match !known {
         true -> |leb|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
@@ -610,18 +639,25 @@ public machine encode_wasm_op(
                         },
                         _ ->
                             match (op.kind == |am|::OP_BLOCK) || (op.kind == |am|::OP_IF) || (op.kind == |am|::OP_LOOP) {
-                                true -> {
-                                    let tag_byte: u8 = match op.kind {
-                                        |am|::OP_BLOCK -> 0x02u8,
-                                        |am|::OP_IF -> 0x04u8,
-                                        _ -> 0x03u8
-                                    };
-                                    let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, tag_byte);
-                                    match tag_res.status != |leb|::CODEC_OK {
-                                        true -> tag_res,
-                                        _ -> push_byte(out_bytes, tag_res.next_cursor, op.block_type)
-                                    }
-                                },
+                                true ->
+                                    match (op.block_type != |am|::BLOCK_EMPTY) && !is_valid_val_type(op.block_type) {
+                                        true -> |leb|::EncodeResult {
+                                                status: CODEC_ERR_INVALID_ENCODING,
+                                                next_cursor: start_cursor
+                                            },
+                                        _ -> {
+                                            let tag_byte: u8 = match op.kind {
+                                                |am|::OP_BLOCK -> 0x02u8,
+                                                |am|::OP_IF -> 0x04u8,
+                                                _ -> 0x03u8
+                                            };
+                                            let tag_res: |leb|::EncodeResult = push_byte(out_bytes, start_cursor, tag_byte);
+                                            match tag_res.status != |leb|::CODEC_OK {
+                                                true -> tag_res,
+                                                _ -> push_byte(out_bytes, tag_res.next_cursor, op.block_type)
+                                            }
+                                        }
+                                    },
                                 _ ->
                                     match op.kind == |am|::OP_I32_CONST {
                                         true -> {
@@ -1156,18 +1192,23 @@ public machine encode_export_section(
                         },
                     _ -> {
                         let exp: WasmExportDesc = exps[export_index];
-                        let name_res: |leb|::EncodeResult = encode_name_span(sec_buf, sec_cursor, pool, exp.name_start, exp.name_len);
-                        match name_res.status != |leb|::CODEC_OK {
-                            true -> name_res,
+                        match exp.kind > EXPORT_KIND_GLOBAL {
+                            true -> |leb|::EncodeResult { status: CODEC_ERR_INVALID_ENCODING, next_cursor: sec_cursor },
                             _ -> {
-                                let kind_res: |leb|::EncodeResult = push_byte(sec_buf, name_res.next_cursor, exp.kind);
-                                match kind_res.status != |leb|::CODEC_OK {
-                                    true -> kind_res,
+                                let name_res: |leb|::EncodeResult = encode_name_span(sec_buf, sec_cursor, pool, exp.name_start, exp.name_len);
+                                match name_res.status != |leb|::CODEC_OK {
+                                    true -> name_res,
                                     _ -> {
-                                        let idx_res: |leb|::EncodeResult = |leb|::encode_u32(sec_buf, kind_res.next_cursor, exp.item_index);
-                                        match idx_res.status != |leb|::CODEC_OK {
-                                            true -> idx_res,
-                                            _ -> step(sec_buf, idx_res.next_cursor, exps, pool, export_index + 1u64, remaining - 1u64)
+                                        let kind_res: |leb|::EncodeResult = push_byte(sec_buf, name_res.next_cursor, exp.kind);
+                                        match kind_res.status != |leb|::CODEC_OK {
+                                            true -> kind_res,
+                                            _ -> {
+                                                let idx_res: |leb|::EncodeResult = |leb|::encode_u32(sec_buf, kind_res.next_cursor, exp.item_index);
+                                                match idx_res.status != |leb|::CODEC_OK {
+                                                    true -> idx_res,
+                                                    _ -> step(sec_buf, idx_res.next_cursor, exps, pool, export_index + 1u64, remaining - 1u64)
+                                                }
+                                            }
                                         }
                                     }
                                 }

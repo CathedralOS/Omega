@@ -1808,4 +1808,97 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
     require_ok(!ovf_scr.ok);
     let ok_scr: |lss|::FrameAllocScratchResult = |lss|::frame_alloc_scratch(12u64, 8u64, 8u64);
     require_ok(ok_scr.ok && ok_scr.offset == 16u64 && ok_scr.next_cursor == 24u64);
+
+    // 6. Core module codec fails closed on invalid table/global/ref.null/block/export tags.
+    let valid_lim: |mc|::WasmLimits = |mc|::WasmLimits {
+        min: 1u64,
+        max: 4u64,
+        has_max: true,
+        is_memory64: false,
+        is_shared: false
+    };
+    let bad_tbl_elem: |mc|::WasmTableType = |mc|::WasmTableType { elem_type: |am|::VALTYPE_I32, limits: valid_lim };
+    require_ok(|mc|::encode_wasm_table_type(@mutable bufs.bytes_buf[..], 0u64, bad_tbl_elem).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    let shared_lim: |mc|::WasmLimits = |mc|::WasmLimits {
+        min: 1u64,
+        max: 4u64,
+        has_max: true,
+        is_memory64: false,
+        is_shared: true
+    };
+    let bad_tbl_shared: |mc|::WasmTableType = |mc|::WasmTableType { elem_type: |mc|::VALTYPE_FUNCREF, limits: shared_lim };
+    require_ok(|mc|::encode_wasm_table_type(@mutable bufs.bytes_buf[..], 0u64, bad_tbl_shared).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    let mem64_lim: |mc|::WasmLimits = |mc|::WasmLimits {
+        min: 1u64,
+        max: 4u64,
+        has_max: true,
+        is_memory64: true,
+        is_shared: false
+    };
+    let bad_tbl_64: |mc|::WasmTableType = |mc|::WasmTableType { elem_type: |mc|::VALTYPE_FUNCREF, limits: mem64_lim };
+    require_ok(|mc|::encode_wasm_table_type(@mutable bufs.bytes_buf[..], 0u64, bad_tbl_64).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    let bad_glob: |mc|::WasmGlobalType = |mc|::WasmGlobalType { val_type: 0x00u8, is_mutable: false };
+    require_ok(|mc|::encode_wasm_global_type(@mutable bufs.bytes_buf[..], 0u64, bad_glob).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    let bad_ref_null: [|mc|::WasmConstOp; 1] = [|mc|::WasmConstOp { imm_u64: 0u64, imm_u32: 0u32, opcode: |mc|::CONST_OP_REF_NULL, ref_type: 0x7Fu8 }];
+    require_ok(|mc|::encode_wasm_const_expr(@mutable bufs.bytes_buf[..], 0u64, @bad_ref_null[..], 1u64).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    let bad_blk: |am|::WasmOp = |am|::wasm_op_block(|am|::OP_BLOCK, 0x55u8);
+    require_ok(|mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, bad_blk).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    let exp_names: [u8; 1] = [0x66u8];
+    let bad_exp: [|mc|::WasmExportDesc; 1] = [|mc|::WasmExportDesc { name_start: 0u64, name_len: 1u64, kind: 4u8, item_index: 0u32 }];
+    require_ok(|mc|::encode_export_section(@mutable bufs.module_bytes[..], 0u64, @mutable bufs.section_scratch[..], @bad_exp[..], 1u64, @exp_names[..]).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    // 7. Component model index allocators and encoders fail closed on invalid tags.
+    let spaces0: |cm|::ComponentIndexSpaces = |cm|::component_index_spaces_new();
+    require_ok(!|cm|::alloc_alias_index(spaces0, |cm|::ComponentSort { sort_kind: 9u8, core_sort: 0u8 }).ok);
+    require_ok(!|cm|::alloc_alias_index(spaces0, |cm|::ComponentSort { sort_kind: |cm|::COMP_SORT_CORE, core_sort: 0x99u8 }).ok);
+    require_ok(|cm|::encode_extern_name(@mutable bufs.bytes_buf[..], 0u64, 2u8, @exp_names[..]).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    require_ok(|cm|::encode_component_val_type(
+        @mutable bufs.bytes_buf[..],
+        0u64,
+        |cm|::ComponentValType { is_primitive: true, prim_byte: 0x00u8, type_index: 0u32 }
+    ).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    require_ok(|cm|::encode_component_sort(@mutable bufs.bytes_buf[..], 0u64, |cm|::ComponentSort { sort_kind: 6u8, core_sort: 0u8 }).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    require_ok(|cm|::encode_component_sort(@mutable bufs.bytes_buf[..], 0u64, |cm|::ComponentSort { sort_kind: |cm|::COMP_SORT_CORE, core_sort: 0x04u8 }).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    require_ok(|cm|::encode_extern_desc(
+        @mutable bufs.bytes_buf[..],
+        0u64,
+        |cm|::ComponentExternDesc { desc_kind: 2u8, target_index: 0u32, type_bound_kind: 0u8 }
+    ).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    require_ok(|cm|::encode_extern_desc(
+        @mutable bufs.bytes_buf[..],
+        0u64,
+        |cm|::ComponentExternDesc {
+            desc_kind: |cm|::EXTERN_DESC_TYPE,
+            target_index: 0u32,
+            type_bound_kind: 2u8
+        }
+    ).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    require_ok(|cm|::encode_canon_opt(@mutable bufs.bytes_buf[..], 0u64, |cm|::ComponentCanonOpt { opt_kind: 6u8, item_index: 0u32 }).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+    require_ok(|cm|::encode_component_alias_export(
+        @mutable bufs.bytes_buf[..],
+        0u64,
+        |cm|::ComponentSort { sort_kind: |cm|::COMP_SORT_FUNC, core_sort: 0u8 },
+        |cm|::ALIAS_TARGET_OUTER,
+        0u32,
+        @exp_names[..]
+    ).status == |mc|::CODEC_ERR_INVALID_ENCODING);
+
+    // 8. Stack validator rejects invalid control frame kind and WIT renderer rejects unknown wit_kind.
+    let init_st: |vb|::StackCheckerState = |vb|::StackCheckerState { status: |vb|::VALIDATE_OK, val_depth: 0u64, ctrl_depth: 0u64 };
+    let bad_ctrl: |vb|::StackCheckerState = |vb|::stack_push_frame(
+        @mutable bufs.val_stack[..],
+        @mutable bufs.ctrl_stack[..],
+        init_st,
+        5u8,
+        false,
+        0u8,
+        false,
+        0u8
+    );
+    require_ok(bad_ctrl.status == |vb|::VALIDATE_ERR_INVALID_CONTROL_KIND);
+    require_ok(|wkr|::write_wit_type_syntax(15u8, @exp_names[..], @mutable bufs.bytes_buf[..], 0u64).status == |mc|::CODEC_ERR_INVALID_ENCODING);
 }
