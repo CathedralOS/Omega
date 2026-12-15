@@ -7,5 +7,8 @@ machine build(
     builder.product = BuildProduct::Package { name: "selected_aegraph_bridge" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/interfaces/boundary-machines" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/machines/operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/machines/core" }));
     _ = builder.tests.group::<|test|::AegraphBridgeTests::run, |test|::with_bufs>();
 }

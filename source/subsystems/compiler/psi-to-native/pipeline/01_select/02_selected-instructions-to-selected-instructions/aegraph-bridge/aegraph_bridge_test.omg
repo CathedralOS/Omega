@@ -13,6 +13,9 @@ use replay_audit.omg as ra;
 use shared_literal_group.omg as slg;
 use copy_transfer_replay.omg as ctr;
 use algebra_values.omg as av;
+use {psi_interfaces_boundary_machines}/boundary_machines.omg as boundary_result;
+use {psi_machine_operations}/operation_result.omg;
+use {psi_machines_core}/terminator.omg as psi_exit;
 use packed_isolated_replay.omg as pir;
 use packed_regions_replay.omg as prr;
 use correspondence_checks.omg as cc;
@@ -6605,9 +6608,55 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
             source_value_op: 0u64
         }
     ];
-    let expected_return: |ba|::ForeignReturnContract = |ba|::ForeignReturnContract { has_result: true, value_id: 8u64, scalar_type_tag: 64u32 };
+    let empty_structural: |operation_result|::StructuralOperationResult = |operation_result|::StructuralOperationResult {
+        place: 0u32,
+        structural_type: 0u32,
+        multiplicity: 0u8,
+        qualifications_len: 0u64,
+        projected_qualifications_len: 0u64,
+        claims_len: 0u64
+    };
+    let expected_return: |ba|::ForeignReturnContract = |ba|::ForeignReturnContract {
+        declaration: |boundary_result|::BoundaryMachineResult::Scalar { scalar_type: 64u32, domain_id: 0u64 },
+        operation: |operation_result|::OperationResult {
+            kind: |operation_result|::RESULT_SCALAR,
+            scalar_value_id: 8u64,
+            scalar_type: 64u8,
+            structural: empty_structural
+        },
+        terminator: |psi_exit|::TerminatorData {
+            kind: |psi_exit|::TERM_RETURN,
+            single_edge: 0u32,
+            has_source_place: false,
+            source_place: 0u32,
+            call_arg_start: 0u64,
+            call_arg_len: 0u64,
+            single_cleanup_start: 0u64,
+            single_cleanup_len: 0u64,
+            succ_start: 0u64,
+            succ_len: 0u64
+        },
+        returned_value: 8u64
+    };
     let ok: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]);
     require_true(ok.status == |ba|::BIND_STATUS_OK && ok.has_result && ok.value_id == 8u64 && ok.scalar_type_tag == 64u32);
+    mutable changed: |ba|::ForeignReturnContract = expected_return;
+    changed.declaration = |boundary_result|::BoundaryMachineResult::Scalar { scalar_type: 320u32, domain_id: 0u64 };
+    require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    changed.declaration = |boundary_result|::BoundaryMachineResult::Unit;
+    require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    changed = expected_return;
+    changed.returned_value = 7u64;
+    require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    changed = expected_return;
+    changed.terminator.kind = |psi_exit|::TERM_CRASH;
+    require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
+    changed = expected_return;
+    changed.terminator.succ_len = 1u64;
+    require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_BAD_TERMINATOR);
+    changed = expected_return;
+    changed.terminator.single_cleanup_len = 1u64;
+    require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_BAD_TERMINATOR);
 
     // Consistent copies still have to return the original value and type.
     mutable coordinated: [|ba|::RegisterOriginMeta; 2] = origins_ok;
@@ -6623,7 +6672,16 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
     require_true(|ba|::verify_foreign_result_chain(expected_return, 2u64, 0u64, @sites_ok[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_REQUIRES_ONE_BLOCK);
 
     // A missing scalar write is not evidence of a void return.
-    let expected_void: |ba|::ForeignReturnContract = |ba|::ForeignReturnContract { has_result: false, value_id: 0u64, scalar_type_tag: 0u32 };
+    mutable expected_void: |ba|::ForeignReturnContract = expected_return;
+    expected_void.declaration = |boundary_result|::BoundaryMachineResult::Unit;
+    expected_void.operation = |operation_result|::OperationResult {
+        kind: |operation_result|::RESULT_UNIT,
+        scalar_value_id: 0u64,
+        scalar_type: 0u8,
+        structural: empty_structural
+    };
+    expected_void.terminator.kind = |psi_exit|::TERM_RETURN_UNIT;
+    expected_void.returned_value = 0u64;
     mutable missing_write: [|ba|::BindingSite; 3] = sites_ok;
     missing_write[0u64].write_count = 0u8;
     require_true(|ba|::verify_foreign_result_chain(expected_return, 1u64, 0u64, @missing_write[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
@@ -6637,6 +6695,9 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
     direct[1u64].read_count = 0u8;
     let void_res: |ba|::ForeignResultCheck = |ba|::verify_foreign_result_chain(expected_void, 1u64, 0u64, @direct[..], @regs_ok[..], @origins_ok[..]);
     require_true(void_res.status == |ba|::BIND_STATUS_OK && !void_res.has_result);
+    changed = expected_void;
+    changed.operation.kind = |operation_result|::RESULT_STRUCTURAL;
+    require_true(|ba|::verify_foreign_result_chain(changed, 1u64, 0u64, @direct[..], @regs_ok[..], @origins_ok[..]).status == |ba|::BIND_STATUS_FOREIGN_CHANGED_RESULT);
 
     // Redirected return (terminator reads r0 instead of r1) rejected.
     mutable redir_sites: [|ba|::BindingSite; 3] = sites_ok;
