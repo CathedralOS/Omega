@@ -81,6 +81,25 @@ public machine test_structural_case_dispatch_and_payload_transport(
     require_true(|sc|::case_edge_push_payload(@mutable bufs.edge, binding));
     require_true(bufs.edge.payload_len == 1u64);
     require_true(bufs.edge.payloads[0u64].transport.parameter_vreg == 12u32);
+
+    // Unknown dispatch source kind and unknown payload transport kind fail closed.
+    let bad_source: |sc|::SelectedCaseDispatchSource = |sc|::SelectedCaseDispatchSource {
+        kind: 99u8,
+        local_slot: 3u32,
+        has_local_place: true,
+        place_id: 42u64,
+        pointer_vreg: 0u32,
+        byte_size: 8u32
+    };
+    require_true(!|sc|::dispatch_source_place(bad_source).present);
+    let bad_binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
+        field_id: 10u64,
+        byte_offset: 8u32,
+        byte_size: 8u32,
+        transport: |sc|::SelectedCasePayloadTransport { kind: 99u8, argument_vreg: 11u32, parameter_vreg: 12u32 }
+    };
+    require_true(!|sc|::case_edge_push_payload(@mutable bufs.edge, bad_binding));
+    require_true(bufs.edge.payload_len == 1u64);
 }
 
 public machine test_selected_functions_dense_ids_and_paged_sharing(
@@ -157,8 +176,14 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
     require_true(bufs.cur_tbl.pages[0u64].page_storage_id == orig_page_id);
     require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 0u64);
 
-    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 11u64, 999u64));
+    // Changing machine_id with the same storage_id must detach and update machine_id.
+    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 22u64, orig_slot_id));
     require_true(bufs.cur_tbl.pages[0u64].page_storage_id != orig_page_id);
+    require_true(bufs.cur_tbl.pages[0u64].entries[1u64].machine_id == 22u64);
+
+    let detached_page_id: u64 = bufs.cur_tbl.pages[0u64].page_storage_id;
+    require_true(|sf|::functions_table_replace_shared(@mutable bufs.cur_tbl, 1u64, 11u64, 999u64));
+    require_true(bufs.cur_tbl.pages[0u64].page_storage_id != detached_page_id);
     require_true(|sf|::functions_table_count_changed_since(@bufs.cur_tbl, @bufs.base_tbl) == 1u64);
 
     // Block instruction lookup: O(1) contiguous relative-offset fast path and non-contiguous fallback.
