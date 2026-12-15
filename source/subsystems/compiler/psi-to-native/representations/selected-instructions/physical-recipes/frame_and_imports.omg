@@ -48,32 +48,44 @@ public machine find_frame_function_effects(
     functions: @[PlannedFrameFunction],
     machine_id: u64
 ) -> FrameEffectsLookup {
-    find_frame_effects_loop(functions, machine_id, 0u64)
+    find_frame_effects_loop(functions, machine_id, 0u64, 0u64, FrameEffectsLookup { found: false, used_state_mask: 0u8, clobbered_state_mask: 0u8 })
 }
 
 machine find_frame_effects_loop(
     functions: @[PlannedFrameFunction],
     machine_id: u64,
-    i: u64
+    i: u64,
+    matches: u64,
+    found: FrameEffectsLookup
 ) -> FrameEffectsLookup
-    requires i <= functions.length
+    requires i <= functions.length && matches <= i
     terminates by functions.length - i
 {
     match i < functions.length {
-        false -> FrameEffectsLookup {
-                found: false,
-                used_state_mask: 0u8,
-                clobbered_state_mask: 0u8
+        false ->
+            match matches == 1u64 {
+                true -> found,
+                _ -> FrameEffectsLookup {
+                        found: false,
+                        used_state_mask: 0u8,
+                        clobbered_state_mask: 0u8
+                    }
             },
         _ ->
             match functions[i].machine_id == machine_id {
                 true ->
-                    FrameEffectsLookup {
-                        found: true,
-                        used_state_mask: functions[i].used_state_mask,
-                        clobbered_state_mask: functions[i].clobbered_state_mask
-                    },
-                _ -> find_frame_effects_loop(functions, machine_id, i + 1u64)
+                    find_frame_effects_loop(
+                        functions,
+                        machine_id,
+                        i + 1u64,
+                        matches + 1u64,
+                        FrameEffectsLookup {
+                            found: true,
+                            used_state_mask: functions[i].used_state_mask,
+                            clobbered_state_mask: functions[i].clobbered_state_mask
+                        }
+                    ),
+                _ -> find_frame_effects_loop(functions, machine_id, i + 1u64, matches, found)
             }
     }
 }
@@ -135,8 +147,7 @@ machine windows_steps_loop(
             mutable next: |pam_ad|::AdapterEffects = acc;
             match steps[i].kind == WIN_STEP_INSTRUCTION {
                 true -> |pam_ad|::adapter_operation_record_effects(steps[i].instruction, arch, @mutable next),
-                _ -> {
-                }
+                _ -> {}
             };
             windows_steps_loop(steps, arch, next, i + 1u64)
         }
