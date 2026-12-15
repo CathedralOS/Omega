@@ -4,7 +4,7 @@ use constant_branch.omg as cbr;
 public data TestBufs {
     units: [u16; 8];
     flag_universe: [u16; 2];
-    events: [|cb|::ReachingCompare; 2];
+    events: [|cb|::ReachingCompare; 3];
 }
 
 public trait ConstantConditionTests {
@@ -29,8 +29,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -134,8 +133,34 @@ public machine test_constant_boolean_admission_and_rejections(
     };
 
     // Valid fold: (-5 < 0) -> MaterializeI64(1)
-    let ok: |cb|::ConstantBooleanAdmission = |cb|::admit_constant_boolean(cons, @bufs.units[..], @bufs.flag_universe[..], @bufs.events[..], prod, 12u64, 100u64);
+    let ok: |cb|::ConstantBooleanAdmission = |cb|::admit_constant_boolean(
+        cons,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[0u64..2u64],
+        prod,
+        12u64,
+        100u64
+    );
     require_true(ok.status == |cb|::CB_OK && ok.decided_value == 1u64 && ok.materialization_id == 77u32);
+
+    // Duplicate event entry for flag unit 10 (even when first entry matches) -> UNSUPPORTED_USE
+    bufs.events[2u64] = |cb|::ReachingCompare {
+        unit: 10u16,
+        has_single_event: false,
+        event_block: 0u32,
+        event_position: 9u32
+    };
+    let rej_dup: |cb|::ConstantBooleanAdmission = |cb|::admit_constant_boolean(
+        cons,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[0u64..3u64],
+        prod,
+        12u64,
+        100u64
+    );
+    require_true(rej_dup.status == |cb|::CB_ERR_UNSUPPORTED_USE);
 
     // Conflicting reaching event for second flag unit -> UNSUPPORTED_USE
     bufs.events[1u64].event_position = 1u32;
@@ -143,7 +168,7 @@ public machine test_constant_boolean_admission_and_rejections(
         cons,
         @bufs.units[..],
         @bufs.flag_universe[..],
-        @bufs.events[..],
+        @bufs.events[0u64..2u64],
         prod,
         12u64,
         100u64
@@ -168,7 +193,7 @@ public machine test_constant_boolean_admission_and_rejections(
         cons,
         @bufs.units[..],
         @bufs.flag_universe[..],
-        @bufs.events[..],
+        @bufs.events[0u64..2u64],
         bad_lit_prod,
         12u64,
         100u64
@@ -180,7 +205,7 @@ public machine test_constant_boolean_admission_and_rejections(
         cons,
         @bufs.units[..],
         @bufs.flag_universe[..],
-        @bufs.events[..],
+        @bufs.events[0u64..2u64],
         prod,
         120u64,
         100u64
@@ -258,8 +283,34 @@ public machine test_constant_branch_admission_and_unit_sets(
         effects_admitted: true
     };
 
-    let ok: |cbr|::ConstantBranchAdmission = |cbr|::admit_constant_branch(br, @bufs.units[..], @bufs.flag_universe[..], @bufs.events[..], prod, 15u64, 100u64);
+    let ok: |cbr|::ConstantBranchAdmission = |cbr|::admit_constant_branch(
+        br,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[0u64..2u64],
+        prod,
+        15u64,
+        100u64
+    );
     require_true(ok.status == |cb|::CB_OK && ok.decided_target_block == 42u32);
+
+    // Duplicate event entry for flag unit 10 -> UNSUPPORTED_USE
+    bufs.events[2u64] = |cb|::ReachingCompare {
+        unit: 10u16,
+        has_single_event: false,
+        event_block: 1u32,
+        event_position: 5u32
+    };
+    let rej_dup: |cbr|::ConstantBranchAdmission = |cbr|::admit_constant_branch(
+        br,
+        @bufs.units[..],
+        @bufs.flag_universe[..],
+        @bufs.events[0u64..3u64],
+        prod,
+        15u64,
+        100u64
+    );
+    require_true(rej_dup.status == |cb|::CB_ERR_UNSUPPORTED_USE);
 
     // Mismatched jump clobber set (replace 20 with 22) -> CONSTRAINT_MISMATCH
     bufs.units[6u64] = 22u16;
@@ -267,7 +318,7 @@ public machine test_constant_branch_admission_and_unit_sets(
         br,
         @bufs.units[..],
         @bufs.flag_universe[..],
-        @bufs.events[..],
+        @bufs.events[0u64..2u64],
         prod,
         15u64,
         100u64
@@ -303,7 +354,7 @@ public machine test_constant_branch_admission_and_unit_sets(
         br_missing_plain,
         @bufs.units[..],
         @bufs.flag_universe[..],
-        @bufs.events[..],
+        @bufs.events[0u64..2u64],
         prod,
         15u64,
         100u64
