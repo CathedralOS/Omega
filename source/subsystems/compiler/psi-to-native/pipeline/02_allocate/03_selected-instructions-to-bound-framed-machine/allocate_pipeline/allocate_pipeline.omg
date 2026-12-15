@@ -23,20 +23,19 @@ const FRAME_ALIGN_BYTES: u64 = 16u64;
 // moves into the same block parameter. Calls have up to four arguments.
 data SelectedDomains {
     domain_count: u64;
-    interference_len: u64;
     copies_len: u64;
-    domain_masks: [u64; 1024];
+    domain_masks: [u64; 128];
     views: [|exact|::ViewSpec; 16];
-    interference: [|exact|::SolverEdge; 4096];
+    copy_peer: [u64; 128];
     copies: [|exact|::SolverEdge; 1024];
 }
 
 data VregAllocationState {
     problem: SelectedDomains;
-    homes: [u64; 1024];
+    homes: [u64; 128];
     planned: bool;
     domain_of: [u64; 1025];
-    vregs: [u64; 1024];
+    vregs: [u64; 128];
     graph: ControlFlow;
     return_vreg: u64;
     saved_views: u64;
@@ -125,7 +124,6 @@ machine init_vreg_state(
     state: @mutable VregAllocationState
 ) {
     state.problem.domain_count = 0u64;
-    state.problem.interference_len = 0u64;
     state.problem.copies_len = 0u64;
     state.saved_views = 0u64;
     state.graph.edge_count = 0u64;
@@ -305,6 +303,7 @@ machine record_definition(
                 true -> {
                     state.domain_of[vreg] = index;
                     state.vregs[index] = vreg;
+                    state.problem.copy_peer[index] = index;
                     state.graph.conflicts[index * 2u64] = 0u64;
                     state.graph.conflicts[index * 2u64 + 1u64] = 0u64;
                     match parameter {
@@ -354,25 +353,31 @@ machine initialize_views(
     }
 }
 
+data ConflictEdges {
+    count: u64;
+    rows: [|exact|::SolverEdge; 4096];
+}
+
 machine connect_previous(
-    state: @mutable VregAllocationState,
+    graph: @ControlFlow,
+    edges: @mutable ConflictEdges,
     domain: u64,
     peer: u64
 ) -> bool
-    requires peer <= domain && domain < 1024u64
+    requires peer <= domain && domain < 128u64
     terminates by domain - peer
 {
     transition peer < domain {
         false -> true,
         true -> {
-            let slot: u64 = state.problem.interference_len;
+            let slot: u64 = edges.count;
             transition {
-                !conflicts(@state.graph, domain, peer) -> connect_previous(state, domain, peer + 1u64),
+                !conflicts(graph, domain, peer) -> connect_previous(graph, edges, domain, peer + 1u64),
                 slot >= 4096u64 -> false,
                 _ -> {
-                    state.problem.interference[slot] = |exact|::SolverEdge { left_domain: peer, right_domain: domain };
-                    state.problem.interference_len = slot + 1u64;
-                    connect_previous(state, domain, peer + 1u64)
+                    edges.rows[slot] = |exact|::SolverEdge { left_domain: peer, right_domain: domain };
+                    edges.count = slot + 1u64;
+                    connect_previous(graph, edges, domain, peer + 1u64)
                 }
             }
         }
@@ -383,10 +388,10 @@ machine build_domains(
     state: @mutable VregAllocationState,
     domain: u64
 ) -> bool
-    requires domain <= 1024u64
-    terminates by 1024u64 - domain
+    requires domain <= 128u64
+    terminates by 128u64 - domain
 {
-    transition domain < state.problem.domain_count && domain < 1024u64 {
+    transition domain < state.problem.domain_count && domain < 128u64 {
         false -> true,
         true -> {
             let vreg: u64 = state.vregs[domain];
@@ -404,7 +409,7 @@ machine build_domains(
                     }
                     ;
                     state.problem.domain_masks[domain] = mask;
-                    transition mask != 0u64 && connect_previous(state, domain, 0u64) {
+                    transition mask != 0u64 {
                         true -> build_domains(state, domain + 1u64),
                         false -> false
                     }
@@ -432,35 +437,161 @@ machine build_domains(
     }
 }
 
+// Scalar pool slots have disjoint register units. Keep the domains already
+// assigned to each slot and the union of their outgoing conflict rows.
+// A new domain must be compatible in both directions, even when a block
+// appears before its predecessor in layout order.
+data VolatileSlots {
+    occupants: [u64; 32];
+    blocked: [u64; 32];
+}
+
+machine choose_volatile(
+    slots: @VolatileSlots,
+    choices: u64,
+    domain: u64,
+    low: u64,
+    high: u64,
+    slot: u64
+) -> u64
+    requires domain < 128u64 && slot <= MAX_PHYS_POOL
+    terminates by MAX_PHYS_POOL - slot
+{
+    transition slot < MAX_PHYS_POOL {
+        false -> MAX_PHYS_POOL,
+        true -> {
+            let row: u64 = slot * 2u64;
+            transition (choices & (1u64 << slot)) != 0u64 && (slots.occupants[row] & low) == 0u64 && (slots.occupants[row + 1u64] & high) == 0u64
+                    && (slots.blocked[row + (domain >> 6u64)] & (1u64 << (domain & 63u64))) == 0u64 {
+                true -> slot,
+                false -> choose_volatile(slots, choices, domain, low, high, slot + 1u64)
+            }
+        }
+    }
+}
+
+machine assign_volatile(
+    state: @mutable VregAllocationState,
+    slots: @mutable VolatileSlots,
+    domain: u64
+) -> bool
+    requires domain <= 128u64
+    terminates by 128u64 - domain
+{
+    transition domain < state.problem.domain_count && domain < 128u64 {
+        false -> true,
+        true -> {
+            let available: u64 = state.problem.domain_masks[domain] & (~state.saved_views);
+            let peer: u64 = state.problem.copy_peer[domain];
+            let choices: u64 = match peer < domain {
+                true -> available & (1u64 <<% state.homes[peer]),
+                false -> available
+            };
+            let low: u64 = state.graph.conflicts[domain * 2u64];
+            let high: u64 = state.graph.conflicts[domain * 2u64 + 1u64];
+            let slot: u64 = choose_volatile(slots, choices, domain, low, high, 0u64);
+            transition slot < MAX_PHYS_POOL {
+                false -> false,
+                true -> {
+                    let row: u64 = slot * 2u64;
+                    let word: u64 = row + (domain >> 6u64);
+                    slots.occupants[word] = slots.occupants[word] | (1u64 << (domain & 63u64));
+                    slots.blocked[row] = slots.blocked[row] | low;
+                    slots.blocked[row + 1u64] = slots.blocked[row + 1u64] | high;
+                    state.homes[domain] = slot;
+                    assign_volatile(state, slots, domain + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// One earlier peer guides the choice. Check every copy, including all
+// incoming edges at joins, before accepting the zero-cost assignment.
+machine copies_coalesced(
+    state: @VregAllocationState,
+    remaining: u64
+) -> bool
+    requires remaining <= 1024u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        false -> true,
+        true -> {
+            let edge: |exact|::SolverEdge = state.problem.copies[remaining - 1u64];
+            let left: u64 = edge.left_domain;
+            let right: u64 = edge.right_domain;
+            transition left < 128u64 && right < 128u64 && left < state.problem.domain_count && right < state.problem.domain_count && state.homes[left] == state.homes[right] {
+                false -> false,
+                true -> copies_coalesced(state, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Only materialize the general solver's edge list when the assignment
+// needs a saved register, a broken copy, or pressure repair.
+machine place_with_exchanges(
+    state: @mutable VregAllocationState
+) -> bool {
+    mutable edges: ConflictEdges;
+    edges.count = 0u64;
+    let count: u64 = state.problem.domain_count;
+    transition count <= 128u64 && collect_edges(@state.graph, @mutable edges, count, 0u64) {
+        false -> false,
+        true -> {
+            let conflicts: u64 = edges.count;
+            let copies: u64 = state.problem.copies_len;
+            let views: u64 = state.pool_len;
+            transition conflicts <= 4096u64 && copies <= 1024u64 && views <= MAX_PHYS_POOL {
+                false -> false,
+                true ->
+                    |production|::place_homes(
+                        @state.problem.views[0u64..views],
+                        @state.problem.domain_masks[0u64..count],
+                        @edges.rows[0u64..conflicts],
+                        @edges.rows[0u64..0u64],
+                        @state.problem.copies[0u64..copies],
+                        false,
+                        @mutable state.homes[0u64..count]
+                    )
+            }
+        }
+    }
+
+    machine collect_edges(
+        graph: @ControlFlow,
+        edges: @mutable ConflictEdges,
+        count: u64,
+        domain: u64
+    ) -> bool
+        requires count <= 128u64 && domain <= count
+        terminates by count - domain
+    {
+        transition domain < count {
+            false -> true,
+            true -> {
+                transition connect_previous(graph, edges, domain, 0u64) {
+                    false -> false,
+                    true -> collect_edges(graph, edges, count, domain + 1u64)
+                }
+            }
+        }
+    }
+}
+
 machine plan_registers(
     state: @mutable VregAllocationState
 ) -> bool {
     let count: u64 = state.problem.domain_count;
-    transition count > 1024u64 || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
+    transition count > 128u64 || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
         true -> false,
         false -> {
             initialize_views(state, 0u64);
-            transition build_domains(state, 0u64) {
-                false -> false,
-                true -> {
-                    let conflicts: u64 = state.problem.interference_len;
-                    let copies: u64 = state.problem.copies_len;
-                    let views: u64 = state.pool_len;
-                    transition conflicts <= 4096u64 && copies <= 1024u64 && views <= MAX_PHYS_POOL {
-                        false -> false,
-                        true ->
-                            |production|::place_homes(
-                                @state.problem.views[0u64..views],
-                                @state.problem.domain_masks[0u64..count],
-                                @state.problem.interference[0u64..conflicts],
-                                @state.problem.interference[0u64..0u64],
-                                @state.problem.copies[0u64..copies],
-                                false,
-                                @mutable state.homes[0u64..count]
-                            )
-                    }
-                }
-            }
+            mutable slots: VolatileSlots;
+            let copies: u64 = state.problem.copies_len;
+            build_domains(state, 0u64) && copies <= 1024u64 && ((assign_volatile(state, @mutable slots, 0u64) && copies_coalesced(state, copies))
+                || place_with_exchanges(state))
         }
     }
 }
@@ -477,7 +608,7 @@ machine prefer_return_register(
         false -> {},
         true -> {
             let domain: u64 = state.domain_of[result];
-            match domain < state.problem.domain_count && domain < 1024u64 {
+            match domain < state.problem.domain_count && domain < 128u64 {
                 false -> {},
                 true -> {
                     let slot: u64 = state.homes[domain];
@@ -692,6 +823,14 @@ machine scan_reverse(
                                         true -> {
                                             state.problem.copies[vote] = |exact|::SolverEdge { left_domain: peer, right_domain: domain };
                                             state.problem.copies_len = vote + 1u64;
+                                            match peer < domain {
+                                                true -> {
+                                                    state.problem.copy_peer[domain] = peer;
+                                                },
+                                                false -> {
+                                                    state.problem.copy_peer[peer] = domain;
+                                                }
+                                            };
                                         },
                                         false -> {}
                                     };
@@ -878,7 +1017,7 @@ machine allocate_destination_vreg(
                             ;
                             let domain: u64 = state.domain_of[vreg_id];
                             let free_slot: u64 = match
-                            state.planned && domain < 1024u64 {
+                            state.planned && domain < 128u64 {
                                 true -> state.homes[domain], false -> find_free_pool_slot(state, 0u64, limit, domain)
                             }
                             ;
