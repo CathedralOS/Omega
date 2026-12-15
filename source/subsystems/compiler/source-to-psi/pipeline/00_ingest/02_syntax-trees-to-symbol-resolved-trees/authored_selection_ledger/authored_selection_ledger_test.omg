@@ -559,3 +559,69 @@ public machine test_call_candidate_short_circuit_and_static_argument_scan_gate()
     assert_equal_bool(resolved_args.should_scan_static_arguments, true);
     assert_equal_bool(resolved_args.defer_call_arguments, false);
 }
+
+public machine test_rejects_group_and_trait_closure_capacity_truncation()
+    satisfies Stage02AuthoredSelectionLedgerTests::run
+    crashes? Trap
+{
+    let custody: [|selection_reconciliation_and_groups|::SymbolCustodyRow; 1] = [|selection_reconciliation_and_groups|::SymbolCustodyRow { symbol_kind: 3u32, has_declaration_source: true, declaration_source_id: 1u32 }];
+    let target: |selection_reconciliation_and_groups|::CandidateTargetValue = |selection_reconciliation_and_groups|::CandidateTargetValue {
+        target_kind: |selection_reconciliation_and_groups|::TARGET_KIND_RESOLVED,
+        symbol_or_late_binding: 0u32
+    };
+    let candidates: [|selection_reconciliation_and_groups|::ExpressionCandidateRow; 2] = [
+        |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+            expression_id: 10u32,
+            source_span_key: 1u64,
+            exposure: 0u32,
+            selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+            compiler_partition: 0u32,
+            operator_question: 0u32,
+            top_level_static_position: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+            target: target
+        },
+        |selection_reconciliation_and_groups|::ExpressionCandidateRow {
+            expression_id: 20u32,
+            source_span_key: 2u64,
+            exposure: 0u32,
+            selection_kind: |selection_reconciliation_and_groups|::SELECTION_KIND_CALL,
+            compiler_partition: 0u32,
+            operator_question: 0u32,
+            top_level_static_position: |selection_reconciliation_and_groups|::LEDGER_ABSENT,
+            target: target
+        }
+    ];
+    mutable tiny_groups: [|selection_reconciliation_and_groups|::GroupedOccurrenceRow; 1];
+    let g_res: |selection_reconciliation_and_groups|::GroupingResult = |selection_reconciliation_and_groups|::group_expression_candidates(
+        @custody[..],
+        @candidates[..],
+        @mutable tiny_groups[..]
+    );
+    assert_equal_u32(g_res.status, |selection_reconciliation_and_groups|::GROUP_STATUS_CAPACITY_EXCEEDED);
+    assert_equal_u32(g_res.failing_expression_id, 20u32);
+
+    // Trait closure with scratch too small (capacity 1 for 2 distinct members) fails closed instead of hiding ambiguity.
+    let traits: [|selection_reconciliation_and_groups|::TraitClosureNode; 1] = [|selection_reconciliation_and_groups|::TraitClosureNode { trait_symbol: 100u32, member_start: 0u32, member_count: 2u32, refines_trait_index: |selection_reconciliation_and_groups|::LEDGER_ABSENT, parent_edge_start: 0u32, parent_edge_count: 0u32 }];
+    let trait_members: [|selection_reconciliation_and_groups|::TraitClosureMemberRow; 2] = [
+        |selection_reconciliation_and_groups|::TraitClosureMemberRow { member_symbol: 1u32, member_name_hash: 500u64 },
+        |selection_reconciliation_and_groups|::TraitClosureMemberRow { member_symbol: 2u32, member_name_hash: 500u64 }
+    ];
+    let parent_edges: [u32; 0] = [];
+    mutable visited_traits: [u64; 1];
+    mutable seen_members: [u64; 1];
+    mutable work_stack: [u32; 4];
+    mutable tiny_closure: [|selection_reconciliation_and_groups|::ClosureMemberEntry; 1];
+    mutable fields: [|selection_reconciliation_and_groups|::OperationRecordFieldRow; 1] = [|selection_reconciliation_and_groups|::OperationRecordFieldRow { existing_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT, has_qualifier: false, qualifier_trait_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT, field_name_hash: 500u64, resolved_field_symbol: |selection_reconciliation_and_groups|::LEDGER_ABSENT }];
+    let f_res: |selection_reconciliation_and_groups|::FieldResolutionSummary = |selection_reconciliation_and_groups|::resolve_trait_operation_record_fields(
+        0u32,
+        @traits[..],
+        @trait_members[..],
+        @parent_edges[..],
+        @mutable visited_traits[..],
+        @mutable seen_members[..],
+        @mutable work_stack[..],
+        @mutable tiny_closure[..],
+        @mutable fields[..]
+    );
+    assert_equal_u32(f_res.status, |selection_reconciliation_and_groups|::FIELD_RESOLVE_CLOSURE_CAPACITY);
+}
