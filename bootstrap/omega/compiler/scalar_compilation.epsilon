@@ -11258,6 +11258,7 @@ machine OmegaScalarCompiler::prove_place_bound(
             OmegaEntryBoundKind::SignedRange{has_min, has_max} -> signed_range_bound(index, bound, has_min, has_max)
             OmegaEntryBoundKind::StrictOrder -> strict_upper_operand(index, bound)
             OmegaEntryBoundKind::InclusiveOrder -> inclusive_upper_operand(index, bound)
+            OmegaEntryBoundKind::EqualOrder -> equal_ceiling(index, bound)
             OmegaEntryBoundKind::ScaledOrder{scale} -> scaled_ceiling(index, bound, scale)
             OmegaEntryBoundKind::OffsetOrder{shift} -> offset_ceiling(index, bound, shift)
             OmegaEntryBoundKind::SumCeiling -> sum_ceiling_upper(index, bound)
@@ -11366,6 +11367,22 @@ machine OmegaScalarCompiler::prove_place_bound(
         transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
             (bound.field < 0) && (root == bound.root) && (field < 0) && (offset == bound.offset) &&
             (self.entry_order_ceiling(state_index, bound, maximum, strict) == 1) {
+            true -> return 1
+            _ -> contract(index + 1)
+        }
+    }
+    machine equal_ceiling(index: i32, bound: OmegaEntryBound) {
+        transition (minimum <= 0) && (maximum >= 0) && (omega_unsigned_width(kind) > 0) &&
+            (field < 0) && (bound.field < 0) && (bound.right_field < 0) {
+            true -> equal_ceiling_dir(index, bound)
+            _ -> contract(index + 1)
+        }
+    }
+    machine equal_ceiling_dir(index: i32, bound: OmegaEntryBound) {
+        transition ((bound.root == root) && (bound.offset == offset) &&
+                (self.entry_order_ceiling(state_index, bound, maximum, 0) == 1)) ||
+            ((bound.right == root) && (bound.right_offset == offset) &&
+                (self.entry_word_ceiling(state_index, before, bound.root, bound.offset, maximum, 0) == 1)) {
             true -> return 1
             _ -> contract(index + 1)
         }

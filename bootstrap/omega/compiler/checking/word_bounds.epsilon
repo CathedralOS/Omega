@@ -327,12 +327,31 @@ machine OmegaScalarCompiler::prove_word_place(
     machine bound(index: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::UnsignedCeiling -> check(index, row)
+            OmegaEntryBoundKind::InclusiveOrder -> check_order(index, row)
+            OmegaEntryBoundKind::StrictOrder -> check_order(index, row)
+            OmegaEntryBoundKind::EqualOrder -> check_eq(index, row)
             _ -> next(index + 1)
         }
     }
     machine check(index: i32, row: OmegaEntryBound) {
         transition (row.root == root) && (row.offset == offset) &&
             (omega_word_at_most(row.maximum, row.ceiling_high, maximum, cap_high) == 1) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+    machine check_order(index: i32, row: OmegaEntryBound) {
+        transition (row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
+            (self.entry_word_ceiling(state_index, before, row.right, row.right_offset, maximum, cap_high) == 1) {
+            true -> return 1
+            _ -> next(index + 1)
+        }
+    }
+    machine check_eq(index: i32, row: OmegaEntryBound) {
+        transition (((row.root == root) && (row.offset == offset) && (row.field == field) && (row.right_field < 0) &&
+                (self.entry_word_ceiling(state_index, before, row.right, row.right_offset, maximum, cap_high) == 1)) ||
+            ((row.right == root) && (row.right_offset == offset) && (row.right_field == field) && (row.field < 0) &&
+                (self.entry_word_ceiling(state_index, before, row.root, row.offset, maximum, cap_high) == 1))) {
             true -> return 1
             _ -> next(index + 1)
         }
