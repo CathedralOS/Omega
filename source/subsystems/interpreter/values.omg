@@ -838,6 +838,36 @@ public machine int_divrem(
     }
 }
 
+// Return a representative congruent to the count modulo width. The
+// caller reduces it once more before narrowing to the shift amount.
+machine shift_count_residue(
+    count: ScalarVal,
+    width: u64
+) -> u64
+    requires width > 0u64 && width <= 128u64
+{
+    // A power-of-two width divides the limb radix, so neither the high
+    // limb nor sign extension can change the remainder.
+    transition count.hi == 0u64 || (width & (width - 1u64)) == 0u64 {
+        true -> count.lo,
+        false -> {
+            let negative: bool = is_negative_val(count);
+            let magnitude: U128Pair = match negative {
+                true -> u128_neg(count.lo, count.hi),
+                false -> U128Pair { lo: count.lo, hi: count.hi }
+            };
+            // Reduce both limbs before combining. Width is at most 128,
+            // so the product and sum fit comfortably in one limb.
+            let radix: u64 = (18446744073709551615u64 % width) +% 1u64;
+            let reduced: u64 = ((magnitude.hi % width) *% radix) +% (magnitude.lo % width);
+            match negative {
+                true -> width - (reduced % width),
+                false -> reduced
+            }
+        }
+    }
+}
+
 public machine int_shift(
     val: ScalarVal,
     count: ScalarVal,
@@ -853,7 +883,7 @@ public machine int_shift(
         true -> ArithResult { status: ARITH_TRAP, val: zero_val() },
         false -> {
             let eff64: u64 = match wrapping_mode {
-                true -> count.lo % ew64,
+                true -> shift_count_residue(count, ew64) % ew64,
                 false -> count.lo
             };
             let eff_shift: u16 = eff64 as u16;
