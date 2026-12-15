@@ -44,6 +44,21 @@ a renamed machine and a twin missing the third `Build::bind` argument. Check
 the stage that refused each one. A later publication error can conceal an
 accepted malformed binding. A profile mask cannot select a machine.
 
+When valid Build files repeatedly fail name lookup, keep one compiled CLI.
+Run the same project with just the product assignment, then add a single
+binding to a local machine, then use the imported machine. Compare the first
+failing source location on run and build. The local case removes the import
+from the question. A failure in the installed declarations needs its own
+file ID and span. Never attribute that offset to the authored file.
+
+Check name storage separately from visibility. The original 4 KiB table
+could not hold the installed declarations. After [the capacity change](https://github.com/CathedralOS/Omega/pull/17173),
+a product assignment passed resolution while a local binding still failed.
+Trace the call in resolve_syntax.omg and the designated operands in the Rust
+call_and_product_selections/build_selections.rs. Preserve their exact owner,
+target and occurrence. The planner's syntax checks cannot authorize a call.
+Compile a focused test for this handoff before rebuilding the hosted CLI.
+
 For a missing prepared domain theory on `Run`, reduce the application to
 `size_of::<|run|::Run<Workspace in Other::Storage, Workspace>>()`. Keep
 the workspace fixed. Compare a domain owned by Workspace and a generic

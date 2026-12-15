@@ -84,6 +84,24 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
         @mutable bindings[..],
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::InvalidPage);
+    // The retained entry occupies page zero even when a later range is invalid.
+    match |resolve_batch|::resolve_with_entry(
+            @bytes[2..47],
+            1,
+            @pages[0].parsed.roots,
+            @bytes[..47],
+            @pages[1..],
+            @mutable entry_binding,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::InvalidPage { index } -> {
+            check(index == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
     // Resolving only the entry still refuses the missing type.
     |envelope|::resolve_parsed_file(@bytes[2..47], @pages[0].parsed.roots, @mutable symbols);
     check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);

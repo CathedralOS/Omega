@@ -1,3 +1,6 @@
+use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
 use commands/build_sources.omg;
@@ -301,6 +304,8 @@ public data BuildInputResult [copy] {
     case Capacity;
     case ParseFailed;
     case Resolution(result: |resolver|::ModuleResult);
+    case Typing(result: |typing|::ModuleResult);
+    case Selection(entry: |execution|::BuildMachineSelectResult);
 }
 
 public machine prepare_build(
@@ -315,14 +320,70 @@ public machine prepare_build(
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { .. } -> BuildInputResult::ParseFailed,
-        |batch|::BatchResult::Complete { .. } ->
-            BuildInputResult::Resolution {
-                result: |build_sources|::resolve_entry(@frontend_workspace.parsed.roots, inputs, @mutable frontend_workspace.resolved)
+        |batch|::BatchResult::Complete { .. } -> {
+            let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(
+                @frontend_workspace.parsed.roots,
+                inputs,
+                @mutable frontend_workspace.resolved
+            );
+            transition resolved in |resolver|::ModuleResult::Complete {
+                false -> BuildInputResult::Resolution { result: resolved },
+                true -> {
+                    let typed: |typing|::ModuleResult = |build_sources|::type_entry(
+                        @frontend_workspace.parsed.roots,
+                        inputs,
+                        @mutable frontend_workspace.resolved,
+                        @mutable frontend_workspace.typed
+                    );
+                    transition typed in |typing|::ModuleResult::Complete {
+                        false -> BuildInputResult::Typing { result: typed },
+                        true ->
+                            BuildInputResult::Selection {
+                                entry: |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed)
+                            }
+                    }
+                }
             }
+        }
     }
 }
 
-public machine build_input_error(
+public machine report_build_input_error(
+    command: SourceCommand,
+    path: @[u8],
+    outcome: BuildInputResult,
+    inputs: @|build_sources|::Workspace
+)
+    reaches |process|::StandardError
+{
+    let start: u64 = match outcome {
+        BuildInputResult::Resolution { result } ->
+            match result {
+                |resolver|::ModuleResult::Refused { source_id, refusal } ->
+                    match source_id == 0 {
+                        true -> refusal.span_start,
+                        false -> inputs.source_length
+                    },
+                _ -> inputs.source_length
+            },
+        BuildInputResult::Typing { result } ->
+            match result {
+                |typing|::ModuleResult::Refused { source_id, refusal } ->
+                    match source_id == 0 {
+                        true -> refusal.span_start,
+                        false -> inputs.source_length
+                    },
+                _ -> inputs.source_length
+            },
+        _ -> inputs.source_length
+    };
+    transition start < inputs.source_length && inputs.source_length <= inputs.pool.length {
+        true -> report_source_error(command, path, @inputs.pool[..inputs.source_length], start, build_input_error(outcome)),
+        false -> source_error(command, "", path, "", ": ", build_input_error(outcome))
+    }
+}
+
+machine build_input_error(
     outcome: BuildInputResult
 ) -> @[u8] {
     transition outcome {
@@ -343,7 +404,27 @@ public machine build_input_error(
                         _ -> "could not resolve names in the installed Build declarations"
                     }
                 },
-                |resolver|::ModuleResult::Complete -> "type checking the selected Build files together is unavailable"
+                |resolver|::ModuleResult::Complete -> "incomplete Build typing request"
+            }
+        },
+        BuildInputResult::Typing { result } -> {
+            transition result {
+                |typing|::ModuleResult::Refused { source_id, refusal } -> {
+                    transition {
+                        refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE && source_id != 0 -> "undeclared type in installed Build declarations",
+                        source_id == 0 -> "type error in the authored Build",
+                        _ -> "type error in installed Build declarations"
+                    }
+                },
+                |typing|::ModuleResult::Capacity -> "Build type table is full",
+                _ -> "invalid Build typing inputs"
+            }
+        },
+        BuildInputResult::Selection { entry } -> {
+            transition {
+                entry.status == |execution|::ADMIT_ERR_AMBIGUOUS -> "multiple typed machines match the Build entry",
+                entry.status != |execution|::ADMIT_OK -> "no typed machine matches the Build entry",
+                _ -> "execution of the selected Build machine is unavailable"
             }
         }
     }
@@ -376,9 +457,9 @@ public machine plan_target(
             failure(|planner|::plan_status_message(plan.status))
         },
         plan.stage_selection.has_build_root -> {
-            |err|::ErrorConsole::write(display_path);
-            |err|::ErrorConsole::write(": ");
-            failure(build_input_error(prepare_build(@plan, logical_path, @mutable project.build_inputs, @mutable project.workspace)))
+            let outcome: BuildInputResult = prepare_build(@plan, logical_path, @mutable project.build_inputs, @mutable project.workspace);
+            report_build_input_error(SourceCommand::Build { verbose: false }, display_path, outcome, @project.build_inputs);
+            false
         },
         request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),

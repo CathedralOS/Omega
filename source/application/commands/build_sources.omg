@@ -1,3 +1,6 @@
+use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
 use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -20,6 +23,7 @@ public data Workspace {
     files: [|custody|::SourceFile; FILE_CAPACITY];
     selection: |sources|::SourceSelection;
     prepared: |prelude|::PreparedSources;
+    typed_pages: [|typing|::TypedPage; 2];
     entry_binding: |resolver|::ResolvedPage;
     declaration_binding: [|resolver|::ResolvedPage; 1];
     additional: [|batch|::ParsedSource; |prelude|::PRELUDE_UNIT_COUNT];
@@ -162,4 +166,51 @@ public machine resolve_entry(
                 resolved
             )
     }
+}
+
+public machine type_entry(
+    roots: @|parser|::ParsedRootItems,
+    inputs: @mutable Workspace,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> |typing|::ModuleResult {
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
+    let declarations: u64 = match inputs.prepared.units.count == 0 {
+        true -> 0,
+        false -> 1
+    };
+    transition {
+        length > used || used > inputs.pool.length || declarations > inputs.additional.length || declarations > inputs.declaration_binding.length ->
+            |typing|::ModuleResult::Capacity,
+        _ ->
+            |typing|::type_with_entry(
+                @inputs.pool[..length],
+                roots,
+                @inputs.entry_binding,
+                @inputs.pool[..used],
+                @inputs.additional[..declarations],
+                @inputs.declaration_binding[..declarations],
+                resolved,
+                typed,
+                @mutable inputs.typed_pages[..]
+            )
+    }
+}
+
+public machine select_entry(
+    plan: @|planner|::ValidatedBuildPlan,
+    inputs: @Workspace,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable
+) -> |execution|::BuildMachineSelectResult {
+    mutable candidates: [|execution|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
+    let count: u64 = |execution|::typed_machine_candidates(resolved, typed, @inputs.selection, @mutable candidates);
+    |execution|::select_unique_build_machine(
+        @candidates[..],
+        count,
+        plan.authored_entry.source_id,
+        plan.authored_entry.span_start,
+        plan.authored_entry.span_end
+    )
 }
