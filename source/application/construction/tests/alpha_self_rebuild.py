@@ -522,6 +522,11 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
         "u64", "zero", "u32-nested", "two-files", "helper-descent",
         "different-argument-decreases", "signed-carrier", "equal-self", "zero-step",
         "wrong-subject", "wrong-view", "stalled-subcycle",
+        "max-distance-word", "max-distance-wide", "max-distance-unsuffixed",
+        "max-distance-forward", "max-distance-helper",
+        "max-distance-same", "max-distance-stall", "max-distance-decrement",
+        "max-distance-wrong", "max-distance-wronghigh", "max-distance-near",
+        "max-distance-extra", "max-distance-multiple",
     }
     cases.extend((246 if row[0] == "wrong-view" else 247, row)
                  for row in fixture_rows(directory / "natural_rank_cycles") if row[0] in direct_ranks)
@@ -534,6 +539,23 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
             else:
                 assert result.returncode == 0 and result.stdout, (name, compiler)
                 assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+
+    for measure, step, status in (
+        ("(4294967295u32 - pos) * 1", "pos + 1", 0),
+        ("(4294967295u32 - pos) * 2", "pos + 1", 247),
+        ("1 * (4294967295u32 - pos)", "pos", 247),
+        ("(4294967295u32 - pos) + 0", "pos + 1", 0),
+        ("0 + (4294967295u32 - pos)", "pos + 0", 247),
+        ("4294967295u32 - pos", "pos - 1", 247),
+    ):
+        source = f"""
+machine walk(pos: u32, end: u32) -> u8 terminates by {measure} {{
+    transition pos < end {{ true -> walk({step}, end), _ -> 42 }}
+}}
+machine main() -> u8 {{ walk(4294967293, 4294967295) }}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
 
     for measure, argument, status in (
         ("n", "(n)", 247),

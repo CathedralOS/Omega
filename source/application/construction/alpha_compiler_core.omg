@@ -344,8 +344,9 @@ public data CompilerState {
     direct_arm: bool;
     frame_size: u64;
     cur_fn: u64;
-    // MAX_VARS when the current signature has no plain unsigned rank.
+    // MAX_VARS when the current signature has no tracked argument.
     rank_slot: u64;
+    rank_increasing: bool;
     cur_scope: u64;
     cur_body_addr: u64;
     cur_has_ret: u64;
@@ -2862,15 +2863,15 @@ public machine termination_clause(
     }
 }
 
-// Parameters are the only variables in scope here. For a single-name
-// measure, remember its argument position until this body is complete.
-// Scaled and distance measures still need their own transfer checks.
+// Only parameters are in scope here. Track the position and direction
+// of a plain counter or a decimal unsigned maximum minus a counter.
 machine simple_rank(
     st: @mutable CompilerState
 ) {
     rank_token(st, PKT_CAP, MAX_OPS);
     transition {
         st.tok_kind == TK_LBRACE -> set_err(st, ERR_PARSING),
+        st.tok_kind == TK_INT -> literal_rank(st),
         st.tok_kind == TK_IDENT -> {
             let slot: u64 = find_var(st, st.tok_start, st.tok_len);
             rank_token(st, PKT_CAP, MAX_OPS);
@@ -2893,6 +2894,88 @@ machine simple_rank(
     }
 }
 
+// Small bounds use a separate proof in Epsilon. Beyond i32, the only
+// valid bound is the unsigned carrier maximum at scale 1 and offset 0.
+machine literal_rank(
+    st: @mutable CompilerState
+) {
+    let first: u64 = st.tok_val;
+    rank_token(st, PKT_CAP, MAX_OPS);
+    transition st.tok_kind == TK_STAR || (st.tok_kind == TK_PLUS && first == 0) {
+        true -> {
+            let adding: bool = st.tok_kind == TK_PLUS;
+            rank_token(st, PKT_CAP, MAX_OPS);
+            transition st.tok_kind == TK_INT {
+                true -> {
+                    let bound: u64 = st.tok_val;
+                    rank_token(st, PKT_CAP, MAX_OPS);
+                    transition adding {
+                        true -> distance_rank(st, bound, 1),
+                        _ -> distance_rank(st, bound, first)
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> distance_rank(st, first, 1)
+    }
+}
+
+machine distance_rank(
+    st: @mutable CompilerState,
+    bound: u64,
+    scale: u64
+) {
+    let suffix: u64 = scalar_type(st);
+    match suffix != 0 {
+        true -> rank_token(st, PKT_CAP, MAX_OPS),
+        _ -> {}
+    };
+    transition st.tok_kind == TK_MINUS && (bound != normalized_limb(bound) || bound > 2147483647) {
+        true -> {
+            rank_token(st, PKT_CAP, MAX_OPS);
+            let slot: u64 = find_var(st, st.tok_start, st.tok_len);
+            transition st.tok_kind == TK_IDENT && slot < MAX_VARS {
+                true -> maximum_rank(st, slot, bound, suffix, scale),
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine maximum_rank(
+    st: @mutable CompilerState,
+    slot: u64,
+    bound: u64,
+    suffix: u64,
+    scale: u64
+)
+    requires slot < MAX_VARS
+{
+    let kind: u64 = st.v_kind[slot];
+    let full: bool = (kind == SCALAR_U32 && bound == 4294967295) || (kind == SCALAR_U64 && bound == 18446744073709551615);
+    rank_token(st, PKT_CAP, MAX_OPS);
+    match st.tok_kind == TK_PLUS || st.tok_kind == TK_STAR {
+        true -> {
+            let scaling: bool = st.tok_kind == TK_STAR;
+            rank_token(st, PKT_CAP, MAX_OPS);
+            match st.tok_kind == TK_INT && ((scaling && st.tok_val != 1) || (!scaling && st.tok_val != 0)) {
+                true -> set_err(st, ERR_CHECKING),
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+    match full && scale == 1 && (suffix == 0 || suffix == kind) && st.v_access[slot] == OWNED {
+        true -> {
+            st.rank_slot = slot;
+            st.rank_increasing = true;
+        },
+        _ -> set_err(st, ERR_CHECKING)
+    };
+}
+
 // Ignore grouping around a measure or argument. For an argument, stop at
 // the original delimiter even when it is another closing parenthesis.
 machine rank_token(
@@ -2910,7 +2993,7 @@ machine rank_token(
 }
 
 // Re-read only a direct self-call's ranked argument. The unsigned
-// measure cannot decrease by adding a literal or subtracting zero.
+// counter must move in the direction required by its measure.
 // Check the full argument so a prefix alone cannot trigger a refusal.
 public machine rank_argument(
     st: @mutable CompilerState,
@@ -2927,9 +3010,9 @@ public machine rank_argument(
             rank_token(st, end, MAX_OPS);
             match st.tok_kind == TK_PLUS || st.tok_kind == TK_MINUS {
                 true -> {
-                    let adding: bool = st.tok_kind == TK_PLUS;
+                    let wrong: bool = (st.tok_kind == TK_PLUS) != st.rank_increasing;
                     rank_token(st, end, MAX_OPS);
-                    match st.tok_kind == TK_INT && (adding || st.tok_val == 0) {
+                    match st.tok_kind == TK_INT && (wrong || st.tok_val == 0) {
                         true -> rank_token(st, end, MAX_OPS),
                         _ -> {}
                     };
