@@ -3007,9 +3007,9 @@ machine exec_op_payload(
         // 77: MoveStructuralField
         77u8 -> exec_move_struct_field(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 78, 118, 157: StoreStructuralField
-        78u8 -> exec_store_struct_field(r, semantic, stypes, vm),
-        118u8 -> exec_store_struct_field(r, semantic, stypes, vm),
-        157u8 -> exec_store_struct_field(r, semantic, stypes, vm),
+        78u8 -> exec_store_struct_field(r, semantic, stypes, vm, false),
+        118u8 -> exec_store_struct_field(r, semantic, stypes, vm, true),
+        157u8 -> exec_store_struct_field(r, semantic, stypes, vm, true),
         // 79, 98: EstablishElementView / EstablishMutableElementView
         79u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_SHARED_BORROW),
         98u8 -> exec_establish_elem_view(r, semantic, stypes, vm, has_pres, pres_id, |tags|::ACCESS_MUTABLE_BORROW),
@@ -4893,7 +4893,8 @@ machine exec_store_struct_field(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
-    vm: @mutable |st|::InterpreterState
+    vm: @mutable |st|::InterpreterState,
+    replace: bool
 ) -> OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
@@ -4910,10 +4911,10 @@ machine exec_store_struct_field(
         false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
     };
     let sa: StructArgRead = match fid.status == |codec|::CODEC_OK {
-        true -> eval_structural_argument(r, semantic, stypes, vm),
+        true -> eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_OWNED),
         false -> StructArgRead { status: fid.status, binding: |st|::empty_place() }
     };
-    transition sa.status == |codec|::CODEC_OK && pl.found {
+    transition sa.status == |codec|::CODEC_OK && pl.found && pl.binding.access != |tags|::ACCESS_SHARED_BORROW {
         false -> yield_op(RunEvent::Malformed { code: 88u8 }),
         true -> {
             let rebind_handle: bool = pr.path.len == 0u8 && fid.value == 0u64 && pl.binding.path.len == 0u8 && (is_handle_type(stypes, pl.binding.type_id)
@@ -4925,17 +4926,14 @@ machine exec_store_struct_field(
                         false -> yield_op(RunEvent::Malformed { code: 89u8 })
                     },
                 false -> {
-                    let p1: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
-                    let dst_p: |st|::PathKey = match fid.value == 0u64 {
-                        true -> p1,
-                        false -> |st|::path_append(p1, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, fid.value))
+                    let parent: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0);
+                    let target: |st|::PathKey = match fid.value == 0 {
+                        true -> parent,
+                        false -> |st|::path_append(parent, |st|::SEG_KIND_FIELD, |st|::resolve_field_identity(vm, fid.value))
                     };
-                    let c1: bool = |st|::copy_subtree_cells(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, dst_p);
-                    let c2: bool = match c1 {
-                        true -> |st|::copy_subtree_cases(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, dst_p),
-                        false -> false
-                    };
-                    match c2 {
+                    let depth: u64 = (pl.binding.path.len as u64) + (pr.path.len as u64);
+                    let complete: bool = (parent.len as u64) == depth && (fid.value == 0 || target.len > parent.len);
+                    match complete && |st|::store_payload(vm, sa.binding.root_id, sa.binding.path, pl.binding.root_id, target, replace) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 89u8 })
                     }
@@ -5364,7 +5362,8 @@ machine exec_struct_leaf_copy(
                 type_id: 0u64
             }
     };
-    transition pr.status == |codec|::CODEC_OK && pl.found && has_pres {
+    let depth: u64 = (pl.binding.path.len as u64) + (pr.path.len as u64);
+    transition pr.status == |codec|::CODEC_OK && pl.found && has_pres && depth <= |st|::MAX_PATH_DEPTH {
         false -> yield_op(RunEvent::Malformed { code: 147u8 }),
         true -> {
             // The descriptor is a value in its own right. Retain its
@@ -5422,12 +5421,8 @@ machine exec_struct_leaf_copy(
                         cap: copy_len,
                         path: |st|::empty_path()
                     };
-                    let c1: bool = |st|::copy_subtree_cells(vm, pl.binding.root_id, src_p, rid, |st|::empty_path());
-                    let c2: bool = match c1 {
-                        true -> |st|::copy_subtree_cases(vm, pl.binding.root_id, src_p, rid, |st|::empty_path()),
-                        false -> false
-                    };
-                    match c2 && |st|::frame_set_place(vm, pres_id, b) {
+                    let copied: bool = |st|::copy_payload(vm, pl.binding.root_id, src_p, rid, |st|::empty_path());
+                    match copied && |st|::frame_set_place(vm, pres_id, b) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 148u8 })
                     }
