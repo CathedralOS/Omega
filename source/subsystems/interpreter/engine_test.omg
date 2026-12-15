@@ -2342,9 +2342,30 @@ public machine test_packed_record_layout(
     bufs.vm.field_map_count = 0u64;
     bufs.vm.cell_count = 0u64;
     // u8, u8, u16 has no padding and permits a u16 spanning two fields.
-    require_ok(|st|::register_field_map(@mutable bufs.vm, 31u64, 91u64, 9u32, 0u64, 1u64));
-    require_ok(|st|::register_field_map(@mutable bufs.vm, 31u64, 77u64, 2u32, 0u64, 1u64));
-    require_ok(|st|::register_field_map(@mutable bufs.vm, 31u64, 65u64, 5u32, 0u64, 2u64));
+    require_ok(|st|::register_field_map(
+        @mutable bufs.vm,
+        31u64,
+        91u64,
+        9u32,
+        0u64,
+        |st|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 1u8)
+    ));
+    require_ok(|st|::register_field_map(
+        @mutable bufs.vm,
+        31u64,
+        77u64,
+        2u32,
+        0u64,
+        |st|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 1u8)
+    ));
+    require_ok(|st|::register_field_map(
+        @mutable bufs.vm,
+        31u64,
+        65u64,
+        5u32,
+        0u64,
+        |st|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 2u8)
+    ));
     mutable view: |st|::PlaceBinding = |st|::empty_place();
     view.kind = |st|::PLACE_ELEM_VIEW;
     view.root_id = 1u64;
