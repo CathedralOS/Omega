@@ -797,8 +797,12 @@ machine emit_literal(
             true -> {
                 let symbol: u64 = resolved.type_syms[handle - 1] as u64;
                 let ty: u32 = typed.sym_types[slot];
+                let builtin: bool = match symbol > 0 && symbol <= resolved.symbol_kind.length {
+                    true -> resolved.symbol_kind[symbol - 1] == |rside|::KIND_BUILTIN_TYPE,
+                    false -> false
+                };
                 transition {
-                    symbol == 0 || symbol > resolved.symbol_kind.length || resolved.symbol_kind[symbol - 1] != |rside|::KIND_BUILTIN_TYPE -> |lpir|::VALUE_NONE,
+                    !builtin -> |lpir|::VALUE_NONE,
                     ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
                     |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
                     |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
