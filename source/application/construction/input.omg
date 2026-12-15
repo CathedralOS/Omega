@@ -2,15 +2,15 @@ use {omega}/language/core/process/process_exit.omg;
 
 // Closed source-set packet storage. All byte intervals are half-open within
 // `bytes[0..buffer_length]`. Keep this aggregate arena in sync with PKT_CAP.
-// A single authored unit has a 192 KiB limit.
+// A single authored unit has a 256 KiB limit.
 public const MAX_PACKAGES: u32 = 64;
 public const MAX_EDGES: u32 = 256;
 public const MAX_UNITS: u32 = 512;
 public const MAX_BUILD_UNITS: u32 = 512;
 public const MAX_ROW_WORDS: u64 = 6464;
 // The packet header uses u32 lengths and array accesses use u64 indices.
-public const MAX_BUFFER_LENGTH: u32 = 393216;
-public const MAX_BUFFER_BYTES: u64 = 393216;
+public const MAX_BUFFER_LENGTH: u32 = 524288;
+public const MAX_BUFFER_BYTES: u64 = 524288;
 public const MAX_STREAM_BYTES: u32 = 8388608;
 
 public const STATUS_UNSUPPORTED_EXECUTION: i32 = 246;
@@ -30,7 +30,7 @@ public data ConstructionInput {
     // Three Product tables (64*3 + 256*4 + 512*5 = 3776), up to 64 two-word
     // Build entry selections (128), and up to 512 five-word Build file rows (2560).
     rows: [u32; 6464];
-    bytes: [u8; 393216];
+    bytes: [u8; 524288];
 }
 
 public machine malformed()
