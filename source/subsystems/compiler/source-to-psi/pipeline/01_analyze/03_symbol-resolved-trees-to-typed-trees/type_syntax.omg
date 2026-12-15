@@ -4327,7 +4327,7 @@ public machine type_machine_body(
                     _ -> type_declaration_expression(source, tables, resolved, parameters, bounds, @mutable stack, typed)
                 };
                 let owner: u64 = machine_sym as u64;
-                transition {
+                match {
                     !|tside|::is_ok(typed) -> {},
                     owner == 0 || owner > typed.ranking_expression_custody.length || owner > resolved.ranking_views.length ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -4340,7 +4340,7 @@ public machine type_machine_body(
                             rank_range: bounds
                         };
                     }
-                }
+                };
             }
         };
         type_preconditions(source, tables, resolved, parameters, clauses, declaration.clauses, 0, typed);
