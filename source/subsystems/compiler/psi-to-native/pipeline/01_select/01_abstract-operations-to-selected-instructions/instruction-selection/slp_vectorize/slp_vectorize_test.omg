@@ -118,6 +118,8 @@ public machine test_slp_op_classification_and_offset_rules()
     require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 4u32) == |slp|::PACKED_ADD_U32X4);
     require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_ADD, 8u32) == |slp|::PACKED_ADD_U64X2);
     require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_MUL, 8u32) == |slp|::PACKED_NONE);
+    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_XOR, 4u32) == |slp|::PACKED_BIT_XOR_U64X2);
+    require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_XOR, 3u32) == |slp|::PACKED_NONE);
     require_true(|slp|::slp_packed_kind(|slp|::SLP_OP_FLOAT_MUL, 4u32) == |slp|::PACKED_MUL_F32X4);
 
     require_true(|slp|::slp_encodable_offset(0u32));
@@ -236,7 +238,17 @@ public machine test_slp_implicit_unit_set_and_sorted_settlements()
     require_true(!|slp|::slp_implicit_unit_set_contains(@unit_set, 65u32));
     require_true(!|slp|::slp_implicit_unit_set_contains(@unit_set, 250u32));
 
+    // Corrupt unsorted overflow table fails closed (contains -> true, insert -> false without mutating).
+    unit_set.overflow_units[0u64] = 300u32;
+    unit_set.overflow_units[2u64] = 128u32;
+    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 250u32));
+    require_true(!|slp|::slp_implicit_unit_set_insert(@mutable unit_set, 250u32));
+    require_true(unit_set.overflow_count == 3u64);
+    unit_set.overflow_count = 99u64;
+    require_true(|slp|::slp_implicit_unit_set_contains(@unit_set, 250u32));
+
     let settlement_blocks: [u32; 4] = [2u32, 7u32, 11u32, 29u32];
+    let unsorted_settlements: [u32; 3] = [11u32, 2u32, 7u32];
     require_true(|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 2u32));
     require_true(|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 11u32));
     require_true(|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 29u32));
@@ -244,4 +256,6 @@ public machine test_slp_implicit_unit_set_and_sorted_settlements()
     require_true(!|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 10u32));
     require_true(!|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[..], 30u32));
     require_true(!|slp|::slp_block_has_boundary_settlement_sorted(@settlement_blocks[0u64..0u64], 2u32));
+    // Unsorted settlement_blocks conservatively returns true.
+    require_true(|slp|::slp_block_has_boundary_settlement_sorted(@unsorted_settlements[..], 99u32));
 }
