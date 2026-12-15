@@ -306,6 +306,32 @@ public machine test_checked_application_batch_and_entry_refusals(
     ) in |application|::Outcome::UnsupportedEntry);
 }
 
+public machine test_checked_mixed_order_reaches_both_native_architectures(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine below(value: i8, limit: u64) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 0i8; value = value -% 1i8; transition below(value, 18446744073709551615u64) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    let x86: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let arm: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_ARM64);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        x86,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        arm,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+}
+
 public machine test_checked_signed_order_after_wrapping_update(
     buffers: @mutable SourceToNativeTestBuffers
 )
