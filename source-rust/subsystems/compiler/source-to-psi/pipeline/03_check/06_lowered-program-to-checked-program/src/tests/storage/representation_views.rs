@@ -243,9 +243,14 @@ machine entry() crashes? Trap {
 
 #[test]
 fn call_contracts_observe_the_bits_of_a_known_float() {
-    for (float, integer, raw, argument) in [
-        ("f32", "u32", "0x3f800000", "$(@value as @u32)"),
-        ("f64", "u64", "0x3ff0000000000000", "observed"),
+    for (float, integer, raw, call) in [
+        ("f32", "u32", "0x3f800000", "check($(@value as @u32));"),
+        (
+            "f64",
+            "u64",
+            "0x3ff0000000000000",
+            "let observed: u64 = $(@value as @u64); check(observed);",
+        ),
     ] {
         let program = |bits: &str| {
             format!(
@@ -253,8 +258,7 @@ fn call_contracts_observe_the_bits_of_a_known_float() {
 machine check(bits: {integer}) requires bits == {bits}{integer} {{}}
 machine main() {{
     let value: {float} = 1.0{float};
-    let observed: {integer} = $(@value as @{integer});
-    check({argument});
+    {call}
 }}
 "#
             )

@@ -345,6 +345,78 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     require_true(op_count == 2u64 && bufs.operand_buf[0u64] == s_min.node_index && bufs.operand_buf[1u64] == s_neg1.node_index);
 }
 
+public machine test_float_bits_fold_during_value_substitution(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    check_projection(buffers, |scalars|::IEEE_FMT_BINARY32, 0x80000000u64);
+    check_projection(buffers, |scalars|::IEEE_FMT_BINARY64, 0xfff8000000000042u64);
+}
+
+machine check_projection(
+    buffers: @mutable PropositionsTestBufs,
+    format: u8,
+    bits: u64
+)
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    reset_scalar_arena(@mutable buffers.scalars_b);
+    let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
+        @mutable buffers.scalars_a,
+        1u64,
+        |scalar_terms|::scalar_type_ieee_float(format)
+    );
+    require_true(source.status == |scalar_terms|::SCALAR_OK);
+    let projection: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(@mutable buffers.scalars_a, format, source.node_index);
+    require_true(projection.status == |scalar_terms|::SCALAR_OK);
+    let index: u64 = require_index(projection.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    // The projection stays open when cloning the source.
+    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
+        @buffers.scalars_a,
+        @mutable buffers.scalars_b,
+        @mutable buffers.expr_scratch,
+        false,
+        1u64,
+        0u16
+    ) == |scalar_terms|::SCALAR_OK);
+    require_true(buffers.scalars_b.nodes[index].kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS);
+    reset_scalar_arena(@mutable buffers.scalars_b);
+    let other_format: u8 = match format == |scalars|::IEEE_FMT_BINARY32 {
+        true -> |scalars|::IEEE_FMT_BINARY64,
+        false -> |scalars|::IEEE_FMT_BINARY32
+    };
+    let other: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_b, other_format, 0u64);
+    require_true(other.status == |scalar_terms|::SCALAR_OK);
+    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
+        @buffers.scalars_a,
+        @mutable buffers.scalars_b,
+        @mutable buffers.expr_scratch,
+        true,
+        1u64,
+        other.node_index
+    ) == |scalar_terms|::SCALAR_ERR_MISMATCHED_SCALAR_TYPES);
+    reset_scalar_arena(@mutable buffers.scalars_b);
+    let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_b, format, bits);
+    require_true(literal.status == |scalar_terms|::SCALAR_OK);
+    require_true(|expression_ops|::clone_or_substitute_scalar_arena(
+        @buffers.scalars_a,
+        @mutable buffers.scalars_b,
+        @mutable buffers.expr_scratch,
+        true,
+        1u64,
+        literal.node_index
+    ) == |scalar_terms|::SCALAR_OK);
+    let mapped: u64 = require_index(buffers.expr_scratch.remap_nodes[index] as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    let result: |scalar_terms|::FullScalarNode = buffers.scalars_b.nodes[mapped];
+    require_true(result.kind == |scalar_terms|::SCALAR_KIND_INTEGER);
+    require_true(result.primary_int_type.width.bits == |scalar_terms|::ieee_float_bits_type(format).width.bits);
+    require_true(result.integer_value.unsigned_val == bits);
+    require_true(buffers.scalars_a.nodes[index].kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS);
+}
+
 public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
     bufs: @mutable PropositionsTestBufs
 )
