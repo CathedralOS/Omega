@@ -420,10 +420,9 @@ machine check_selected(
                 transition symbol > 0 && (symbol as u64) <= workspace.resolved.machine_name_spans.length {
                     false -> BuildLocation::Unknown,
                     true -> {
-                        let at: u64 = (symbol - 1) as u64;
                         BuildLocation::File {
-                            source_id: workspace.resolved.machine_name_spans[at].source_id,
-                            start: workspace.resolved.machine_name_spans[at].span.start
+                            source_id: workspace.resolved.machine_name_spans[(symbol - 1) as u64].source_id,
+                            start: workspace.resolved.machine_name_spans[(symbol - 1) as u64].span.start
                         }
                     }
                 }
