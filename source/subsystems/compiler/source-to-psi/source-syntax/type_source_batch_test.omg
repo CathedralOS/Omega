@@ -46,8 +46,8 @@ public machine test_type_shared_aliases_and_independent_roots()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "data First = u32; machine f() -> Second { 1u64 }data Second = u64; machine g() -> First { 2u32 }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 48), file(1, 48, 48)];
+    let bytes: @[u8] = "data First = u32; machine f() -> Second { mutable value: u64; value = 1u64; value }data Second = u64; machine g() -> First { let value: u32 = 2u32; value }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 83), file(1, 83, 72)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -57,7 +57,7 @@ public machine test_type_shared_aliases_and_independent_roots()
     check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
     check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     check(|type_batch|::type_with_entry(
-        @bytes[..48],
+        @bytes[..83],
         @pages[0].parsed.roots,
         @bindings[0],
         bytes,
@@ -67,6 +67,13 @@ public machine test_type_shared_aliases_and_independent_roots()
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
+    // Both declarations occupy statement zero. One is bound by its
+    // annotation, the other after its initializer has been checked.
+    let a: u64 = bindings[0].local_syms[0] as u64;
+    let b: u64 = bindings[1].local_syms[0] as u64;
+    check(a != b && a > 0 && a <= typed.sym_types.length && b > 0 && b <= typed.sym_types.length);
+    check(typed.sym_types[a - 1] == |types|::TYPE_U64 && typed.sym_types[b - 1] == |types|::TYPE_U32);
+    check(symbols.local_syms[0] == |side|::SYMBOL_NONE);
     let first: u32 = bindings[0].root_syms[0];
     let second: u32 = bindings[1].root_syms[0];
     check(first > 0 && (first as u64) <= |types|::MAX_TYPED_SYMBOLS && second > 0 && (second as u64) <= |types|::MAX_TYPED_SYMBOLS);
