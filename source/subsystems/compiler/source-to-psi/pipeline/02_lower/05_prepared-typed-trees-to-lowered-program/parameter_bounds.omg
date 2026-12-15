@@ -394,6 +394,64 @@ machine collect(
     }
 }
 
+// Bind both operands by declaration. A shadowing parameter named result
+// must never stand for the return value. Additional guarantees stay residual.
+machine result_field_identity(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    member: u64,
+    input: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition target {
+        Target::Machine { machine_index, postcondition } -> {
+            transition {
+                !postcondition || machine_index >= program.machines.length || machine_index >= program.result_fields.length || machine_index >= (program.machine_count as u64) ->
+                    false,
+                program.result_fields[machine_index].parameter != 0 || member >= tables.expressions.nodes.length || member >= typed.member_fields.length || member >= typed.expr_types.length ->
+                    false,
+                input >= tables.expressions.nodes.length || input >= resolved.expr_syms.length || input >= resolved.result_owner.length -> false,
+                resolved.result_owner[input] != 0 || !(tables.expressions.nodes[input] in |exprs|::ExpressionNode::Name) -> false,
+                _ -> {
+                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input]);
+                    let id: u64 = parameter as u64;
+                    let field: u32 = typed.member_fields[member];
+                    transition {
+                        id == 0 || id > program.locals.length || id >(program.local_count as u64) || field == 0 || (field as u64) > prepared.sym_field_offset.length ->
+                            false,
+                        !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != typed.expr_types[member] ->
+                            false,
+                        |tside|::type_kind(@typed.pool, typed.expr_types[member]) != |tside|::TY_KIND_INT -> false,
+                        _ ->
+                            match tables.expressions.nodes[member] {
+                                |exprs|::ExpressionNode::Member { value } -> {
+                                    let receiver: u64 = value.receiver.arena_index as u64;
+                                    transition receiver > 0 && receiver <= member && receiver <= resolved.result_owner.length && value.receiver.generation == tables.text.sources[0].generation
+                                            && row.sym_id != 0 && resolved.result_owner[receiver - 1] == row.sym_id {
+                                        false -> false,
+                                        true -> {
+                                            program.result_fields[machine_index] = |ir|::ResultFieldIdentity {
+                                                parameter: parameter,
+                                                position: |pside|::get_sym_field_offset(prepared, field)
+                                            };
+                                            true
+                                        }
+                                    }
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
 machine compare(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -409,6 +467,8 @@ machine compare(
     transition {
         variable >= resolved.expr_syms.length || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || constant >= prepared.expr_const.length ->
             false,
+        operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member ->
+            result_field_identity(tables, resolved, typed, prepared, target, variable, constant, program),
         prepared.expr_const[constant].kind != |pside|::CONST_UINT -> false,
         _ -> {
             let endpoint: u64 = prepared.expr_const[constant].u64_val;
