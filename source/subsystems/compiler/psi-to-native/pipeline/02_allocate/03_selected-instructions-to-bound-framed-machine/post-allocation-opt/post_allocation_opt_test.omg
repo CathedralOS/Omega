@@ -1039,4 +1039,70 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
         make_generous_budget()
     );
     require_ok(run_inst_id.status == |opt|::OPT_ERR_ROSTER_MISMATCH && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
+
+    // 5. lookup_home_sorted fails closed on unsorted homes even when target sits at index `vreg`.
+    let unsorted_homes: [|pl|::VirtualRegisterHome; 3] = [
+        |pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 5u32, class_id: 0u16, view_id: 1u16 },
+        |pl|::VirtualRegisterHome { virtual_register: 2u32, class_id: 0u16, view_id: 2u16 }
+    ];
+    let uns_hit: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@unsorted_homes[..], 0u32);
+    require_ok(!uns_hit.found);
+
+    // 6. Duplicate view_id rows and duplicate operand rows fail closed.
+    let dup_views: [|pl|::PhysicalViewDesc; 2] = [
+        |pl|::PhysicalViewDesc {
+            view_id: 0u16,
+            class_id: 1u16,
+            storage_units_mask: 1u64,
+            write_units_mask: 1u64,
+            write_semantics: 0u8
+        },
+        |pl|::PhysicalViewDesc {
+            view_id: 0u16,
+            class_id: 1u16,
+            storage_units_mask: 2u64,
+            write_units_mask: 2u64,
+            write_semantics: 0u8
+        }
+    ];
+    require_ok(!|pl|::find_view(@dup_views[..], 0u16).found);
+    let dup_fps: [|pl|::PhysicalOperandFootprint; 2] = [make_fp(0u16, 0u16), make_fp(0u16, 1u16)];
+    let dup_op_appl: |pl|::AlternativeApplicability = |pl|::AlternativeApplicability {
+        kind: |pl|::APPL_RESULT_ALIASES_OPERAND,
+        arg0: 0u16,
+        arg1: 0u16,
+        arg2: 0u16
+    };
+    let dup_op_res: |pl|::ApplicabilityResult = |pl|::is_applicable(1u32, @dup_fps[..], dup_op_appl, @views[..]);
+    require_ok(dup_op_res.status.error_code == |pl|::ERR_MISSING_APPLICABILITY_OPERAND && !dup_op_res.applicable);
+
+    // 7. Rewriting an instruction across the may_preserve_clobbers_family boundary invalidates cached liveness.
+    mutable plan_inv: |opt|::PostAllocationPlan;
+    mutable effects_inv: |opt|::PreAllocationEffectPlan;
+    plan_inv.target_architecture = |opt|::ARCH_X86_64;
+    plan_inv.function_count = 1u64;
+    plan_inv.functions[0u64].machine_id = 1u32;
+    plan_inv.functions[0u64].block_count = 1u64;
+    plan_inv.functions[0u64].successor_block_count = 1u64;
+    plan_inv.functions[0u64].blocks[0u64].block_id = 0u32;
+    plan_inv.functions[0u64].blocks[0u64].instruction_count = 2u64;
+    plan_inv.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
+    plan_inv.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
+    effects_inv.function_count = 1u64;
+    effects_inv.functions[0u64].machine_id = 1u32;
+    effects_inv.functions[0u64].block_count = 1u64;
+    effects_inv.functions[0u64].blocks[0u64].block_id = 0u32;
+    effects_inv.functions[0u64].blocks[0u64].instruction_count = 2u64;
+    effects_inv.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
+    effects_inv.functions[0u64].blocks[0u64].instructions[0u64].alternatives[1u64].family = |opt|::FAMILY_FRAME_ADDRESS;
+    effects_inv.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
+    let run_inv: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan_inv,
+        @effects_inv,
+        @rules,
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_inv.status == |opt|::OPT_STATUS_OK && run_inv.executions[0u64].action_count == 2u64 && run_inv.liveness_table_builds == 2u64);
 }

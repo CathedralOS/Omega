@@ -292,24 +292,30 @@ machine homes_partition_point(
 
 // First-match lookup in a sorted `VirtualRegisterHome` slice, with O(1) dense
 // fast paths at `vreg` and `vreg - 1` followed by binary search `partition_point`.
+// Fails closed (`found: false`) when `homes` is not sorted.
 public machine lookup_home_sorted(
     homes: @[VirtualRegisterHome],
     vreg: u32
 ) -> HomeLookupResult {
-    let dense: u64 = vreg as u64;
-    let dense_first: bool = dense < homes.length && homes[dense].virtual_register == vreg && (dense == 0u64 || homes[dense - 1u64].virtual_register < vreg);
-    match dense_first {
-        true -> HomeLookupResult { found: true, home: homes[dense] },
-        _ -> {
-            let prev_first: bool = dense > 0u64 && dense - 1u64 < homes.length && homes[dense - 1u64].virtual_register == vreg && (dense == 1u64
-                || homes[dense - 2u64].virtual_register < vreg);
-            match prev_first {
-                true -> HomeLookupResult { found: true, home: homes[dense - 1u64] },
+    match is_homes_sorted(homes) {
+        false -> HomeLookupResult { found: false, home: empty_home() },
+        true -> {
+            let dense: u64 = vreg as u64;
+            let dense_first: bool = dense < homes.length && homes[dense].virtual_register == vreg && (dense == 0u64 || homes[dense - 1u64].virtual_register < vreg);
+            match dense_first {
+                true -> HomeLookupResult { found: true, home: homes[dense] },
                 _ -> {
-                    let idx: u64 = homes_partition_point(homes, vreg, 0u64, homes.length);
-                    match idx < homes.length && homes[idx].virtual_register == vreg {
-                        true -> HomeLookupResult { found: true, home: homes[idx] },
-                        _ -> HomeLookupResult { found: false, home: empty_home() }
+                    let prev_first: bool = dense > 0u64 && dense - 1u64 < homes.length && homes[dense - 1u64].virtual_register == vreg && (dense == 1u64
+                        || homes[dense - 2u64].virtual_register < vreg);
+                    match prev_first {
+                        true -> HomeLookupResult { found: true, home: homes[dense - 1u64] },
+                        _ -> {
+                            let idx: u64 = homes_partition_point(homes, vreg, 0u64, homes.length);
+                            match idx < homes.length && homes[idx].virtual_register == vreg {
+                                true -> HomeLookupResult { found: true, home: homes[idx] },
+                                _ -> HomeLookupResult { found: false, home: empty_home() }
+                            }
+                        }
                     }
                 }
             }
@@ -349,10 +355,12 @@ public machine empty_view(
     }
 }
 
-machine find_view_loop(
+machine find_unique_view_loop(
     views: @[PhysicalViewDesc],
     view_id: u16,
-    idx: u64
+    idx: u64,
+    found_one: bool,
+    matched: PhysicalViewDesc
 ) -> ViewLookupResult
     requires idx <= views.length
     terminates by views.length - idx
@@ -360,11 +368,15 @@ machine find_view_loop(
     transition idx < views.length {
         true -> {
             match views[idx].view_id == view_id {
-                true -> ViewLookupResult { found: true, view: views[idx] },
-                _ -> find_view_loop(views, view_id, idx + 1u64)
+                true ->
+                    match found_one {
+                        true -> ViewLookupResult { found: false, view: empty_view() },
+                        false -> find_unique_view_loop(views, view_id, idx + 1u64, true, views[idx])
+                    },
+                _ -> find_unique_view_loop(views, view_id, idx + 1u64, found_one, matched)
             }
         },
-        _ -> ViewLookupResult { found: false, view: empty_view() }
+        _ -> ViewLookupResult { found: found_one, view: matched }
     }
 }
 
@@ -372,11 +384,7 @@ public machine find_view(
     views: @[PhysicalViewDesc],
     view_id: u16
 ) -> ViewLookupResult {
-    let dense: u64 = view_id as u64;
-    match dense < views.length && views[dense].view_id == view_id {
-        true -> ViewLookupResult { found: true, view: views[dense] },
-        _ -> find_view_loop(views, view_id, 0u64)
-    }
+    find_unique_view_loop(views, view_id, 0u64, false, empty_view())
 }
 
 data ViewAliasCheck [copy] {
@@ -576,10 +584,12 @@ data OperandViewLookup [copy] {
     view_id: u16;
 }
 
-machine find_operand_view_loop(
+machine find_unique_operand_view_loop(
     operands: @[PhysicalOperandFootprint],
     operand_num: u16,
-    idx: u64
+    idx: u64,
+    found_one: bool,
+    matched_view: u16
 ) -> OperandViewLookup
     requires idx <= operands.length
     terminates by operands.length - idx
@@ -587,11 +597,15 @@ machine find_operand_view_loop(
     transition idx < operands.length {
         true -> {
             match operands[idx].operand == operand_num {
-                true -> OperandViewLookup { found: true, view_id: operands[idx].view_id },
-                _ -> find_operand_view_loop(operands, operand_num, idx + 1u64)
+                true ->
+                    match found_one {
+                        true -> OperandViewLookup { found: false, view_id: 0u16 },
+                        false -> find_unique_operand_view_loop(operands, operand_num, idx + 1u64, true, operands[idx].view_id)
+                    },
+                _ -> find_unique_operand_view_loop(operands, operand_num, idx + 1u64, found_one, matched_view)
             }
         },
-        _ -> OperandViewLookup { found: false, view_id: 0u16 }
+        _ -> OperandViewLookup { found: found_one, view_id: matched_view }
     }
 }
 
@@ -599,11 +613,7 @@ machine find_operand_view(
     operands: @[PhysicalOperandFootprint],
     operand_num: u16
 ) -> OperandViewLookup {
-    let dense: u64 = operand_num as u64;
-    match dense < operands.length && operands[dense].operand == operand_num {
-        true -> OperandViewLookup { found: true, view_id: operands[dense].view_id },
-        _ -> find_operand_view_loop(operands, operand_num, 0u64)
-    }
+    find_unique_operand_view_loop(operands, operand_num, 0u64, false, 0u16)
 }
 
 public data ApplicabilityResult [copy] {
