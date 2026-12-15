@@ -290,10 +290,23 @@ machine validate_callback_apps_coverage_loop(
                             }
                         },
                         false -> {
-                            transition (p_count != 1u64) {
-                                true -> PROP_ERR_MISSING_UNIQUE_PLACEMENT,
-                                false ->
-                                    validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, idx + 1u64)
+                            transition (row.registrar_binding_kind != |cb|::CB_BINDING_IMPORT && row.registrar_binding_kind != |cb|::CB_BINDING_INTRINSIC) {
+                                true -> PROP_ERR_CALLBACK_PLACEMENT_DRIFT,
+                                false -> {
+                                    transition (p_count != 1u64) {
+                                        true -> PROP_ERR_MISSING_UNIQUE_PLACEMENT,
+                                        false ->
+                                            validate_callback_apps_coverage_loop(
+                                                checks,
+                                                check_count,
+                                                placements,
+                                                placement_count,
+                                                adapters,
+                                                adapter_count,
+                                                idx + 1u64
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
@@ -307,17 +320,24 @@ machine find_check_by_app_index_loop(
     checks: @[CallbackOccurrenceCheckRow],
     check_count: u64,
     app_index: u32,
-    idx: u64
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
 ) -> u64
-    requires check_count <= checks.length && idx <= check_count
+    requires check_count <= checks.length && idx <= check_count && found_count <= idx && found_idx <= check_count
     terminates by check_count - idx
 {
     transition (idx >= check_count) {
-        true -> check_count,
+        true -> {
+            transition (found_count == 1u64) {
+                true -> found_idx,
+                false -> check_count
+            }
+        },
         false -> {
             transition (checks[idx].application_index == app_index) {
-                true -> idx,
-                false -> find_check_by_app_index_loop(checks, check_count, app_index, idx + 1u64)
+                true -> find_check_by_app_index_loop(checks, check_count, app_index, idx + 1u64, found_count + 1u64, idx),
+                false -> find_check_by_app_index_loop(checks, check_count, app_index, idx + 1u64, found_count, found_idx)
             }
         }
     }
@@ -339,7 +359,7 @@ machine project_placements_loop(
         true -> CallbackProjectionOutcome { status: PROP_OK, len: placement_count },
         false -> {
             let p: |cb|::NativeCallbackPlacement = placements[idx];
-            let c_idx: u64 = find_check_by_app_index_loop(checks, check_count, p.application_index, 0u64);
+            let c_idx: u64 = find_check_by_app_index_loop(checks, check_count, p.application_index, 0u64, 0u64, check_count);
             transition (c_idx >= check_count) {
                 true -> CallbackProjectionOutcome { status: PROP_ERR_CALLBACK_PLACEMENT_DRIFT, len: idx },
                 false -> {
