@@ -116,6 +116,29 @@ fn transitive_view_roots(
     bound_view_roots_recurse(source, views, parameter, extent, explored, roots)
 }
 
+// A projected argument such as arguments[i] borrows its descriptor from
+// the incoming place. Follow that place only when the edge transports the
+// exact borrowed byte type and the selectors belong to this projection.
+fn projected_byte_view(
+    source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    binding: &legalized_operations::LegalizedStructuralBinding,
+) -> bool {
+    use crate::instruction_selection::selection::{
+        construction::scalar_graph::structural::descriptor_operands, established_view_input,
+    };
+    let argument = &binding.semantic.argument;
+    let Some((geometry, shape)) = descriptor_operands::source_geometry(source, argument) else {
+        return false;
+    };
+    shape.is_borrowed_byte_carrier()
+        && established_view_input::view_type(source, binding.semantic.parameter)
+            == Some(geometry.selected)
+        && crate::instruction_selection::structural_inputs::runtime_indices_match(
+            &binding.indices,
+            &geometry.elements,
+        )
+}
+
 fn bound_view_roots_recurse(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     views: &[ByteViewHomes],
@@ -142,13 +165,13 @@ fn bound_view_roots_recurse(
             }
             let mut bound = false;
             for binding in successor {
-                let binding = &binding.semantic;
-                if binding.parameter != parameter {
+                if binding.semantic.parameter != parameter {
                     continue;
                 }
-                if binding.argument.path.is_empty() {
+                if binding.semantic.argument.path.is_empty() || projected_byte_view(source, binding)
+                {
                     bound = true;
-                    let arg_place = binding.argument.place;
+                    let arg_place = binding.semantic.argument.place;
                     if views.iter().any(|view| view.place == arg_place) {
                         transitive_view_roots(source, views, arg_place, extent, explored, roots)?;
                     } else {
@@ -169,6 +192,8 @@ fn bound_view_roots_recurse(
                             _ => return Err(SelectedInstructionError::custody()),
                         }
                     }
+                } else {
+                    return Err(SelectedInstructionError::custody());
                 }
             }
             if bound {
