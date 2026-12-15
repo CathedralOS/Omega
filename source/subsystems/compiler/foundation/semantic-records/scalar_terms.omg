@@ -5,6 +5,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/semantic-records/src/proposition/scalar_terms/`
 // (`scalar_terms.rs`, `value_queries.rs`, `validation/validation.rs`).
 
+use numerics/arithmetic.omg;
 use numerics/integer_carrier.omg;
 use semantic-records/scalars.omg;
 use semantic-records/integer_types.omg;
@@ -2077,7 +2078,7 @@ public machine eval_full_scalar_arena(
                 };
             },
             kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST -> record_conversion(arena, output, node_index),
-            kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_EXACT_REMAINDER && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
+            kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
                 eval_wide_arithmetic(arena, output, node_index),
             _ -> {}
         }
@@ -2133,6 +2134,16 @@ public machine eval_full_scalar_arena(
         };
     }
 
+    machine division_policy(
+        kind: u8
+    ) -> u8 {
+        transition {
+            kind == SCALAR_KIND_WRAPPING_DIVIDE || kind == SCALAR_KIND_WRAPPING_REMAINDER -> |arithmetic|::ARITH_WRAPPING,
+            kind == SCALAR_KIND_SATURATING_DIVIDE || kind == SCALAR_KIND_SATURATING_REMAINDER -> |arithmetic|::ARITH_SATURATING,
+            _ -> |arithmetic|::ARITH_EXACT
+        }
+    }
+
     machine eval_wide_arithmetic(
         arena: @FullScalarArena,
         output: @mutable FullScalarEvalTable,
@@ -2151,16 +2162,17 @@ public machine eval_full_scalar_arena(
                 let left_limbs: @[u64] = evaluated_limbs(output, left);
                 let right_limbs: @[u64] = evaluated_limbs(output, right);
                 mutable limbs: [u64; 128];
-                let result: |integer_types|::MagnitudeResult = match kind == SCALAR_KIND_EXACT_DIVIDE || kind == SCALAR_KIND_EXACT_REMAINDER {
+                let result: |integer_types|::MagnitudeResult = match kind >= SCALAR_KIND_EXACT_DIVIDE && kind <= SCALAR_KIND_SATURATING_REMAINDER {
                     true -> {
                         mutable scratch: [u64; 128];
                         |integer_types|::divide_signed_magnitudes(
                             arena.nodes[node_index].primary_int_type,
+                            division_policy(kind),
                             left_negative,
                             left_limbs,
                             right_negative,
                             right_limbs,
-                            kind == SCALAR_KIND_EXACT_REMAINDER,
+                            kind == SCALAR_KIND_EXACT_REMAINDER || kind == SCALAR_KIND_WRAPPING_REMAINDER || kind == SCALAR_KIND_SATURATING_REMAINDER,
                             @mutable limbs[..],
                             @mutable scratch[..]
                         )
