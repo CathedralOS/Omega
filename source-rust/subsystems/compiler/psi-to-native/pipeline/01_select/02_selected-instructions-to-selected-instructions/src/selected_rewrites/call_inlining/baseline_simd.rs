@@ -258,11 +258,11 @@ pub(super) fn inline_with_policy(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool,
-    simplify_unmodified: bool,
+    explicit_inlining: bool,
     callee_eligible: impl Fn(&SelectedFunction, &SelectedFunction) -> bool,
-) -> Result<(), StructuralRewriteError> {
+) -> Result<Vec<bool>, StructuralRewriteError> {
     if functions.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let env = build_inline_env(environment)?;
     let edge_copy_rows = EdgeCopyRows {
@@ -275,6 +275,11 @@ pub(super) fn inline_with_policy(
     // Inlining never changes any function's `machine`, so one index serves all lookups.
     let machines = MachineIndex::new(functions);
     let (order, in_cycle, call_counts) = compute_bottom_up_order(functions, &machines);
+    let mut inlined = if explicit_inlining {
+        vec![false; functions.len()]
+    } else {
+        Vec::new()
+    };
 
     for caller_idx in order {
         // Skip callers with normalized foreign calls to preserve Stage 09 return-transport spans.
@@ -339,6 +344,9 @@ pub(super) fn inline_with_policy(
                 )? {
                     inlined_any = true;
                     caller_inlined_any = true;
+                    if explicit_inlining {
+                        inlined[callee_idx] = true;
+                    }
                     break;
                 }
             }
@@ -367,16 +375,19 @@ pub(super) fn inline_with_policy(
                 {
                     inlined_any = true;
                     caller_inlined_any = true;
+                    if explicit_inlining {
+                        inlined[callee_idx] = true;
+                    }
                 }
             }
             if !inlined_any {
                 block_idx += 1;
             }
         }
-        if simplify_unmodified || caller_inlined_any {
+        if explicit_inlining || caller_inlined_any {
             fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
             merge_single_predecessor_blocks(&mut functions[caller_idx]);
-            if simplify_unmodified
+            if explicit_inlining
                 && crate::selected_rewrites::vector_promotion::fold_constant_branches_in_function(
                     &mut functions[caller_idx],
                     environment,
@@ -396,7 +407,20 @@ pub(super) fn inline_with_policy(
             renumber_function(&mut functions[caller_idx]);
         }
     }
-    Ok(())
+    if explicit_inlining && inlined.contains(&true) {
+        // A copied call may still need the original body, even when all of its
+        // original sites vanished. Count terminators as well as ordinary calls.
+        for function in functions.iter() {
+            for instruction in function.instructions_and_terminators() {
+                if let Some(target) = instruction.kind.machine_callee()
+                    && let Some(position) = machines.function(target)
+                {
+                    inlined[position] = false;
+                }
+            }
+        }
+    }
+    Ok(inlined)
 }
 
 fn function_has_packed_or_asm(function: &SelectedFunction) -> bool {

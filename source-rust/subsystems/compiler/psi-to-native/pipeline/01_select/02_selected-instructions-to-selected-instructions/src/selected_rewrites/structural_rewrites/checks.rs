@@ -15,7 +15,9 @@ impl StructuralRewrite {
             || input.work_schedule != output.work_schedule
             || input.target != output.target
             || input.entry != output.entry
-            || input.functions.len() != output.functions.len()
+            || output.functions.len() > input.functions.len()
+            || (self != Self::AcyclicCallInlining
+                && input.functions.len() != output.functions.len())
         {
             return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
         }
@@ -28,17 +30,28 @@ impl StructuralRewrite {
         };
         let mut defined_buffer: Vec<bool> = Vec::new();
         let mut reachability_scratch = ReachabilityScratch::default();
-        for (position, (before, after)) in input
-            .functions
-            .iter()
-            .zip(output.functions.iter())
-            .enumerate()
-        {
+        let mut remaining = output.functions.iter().peekable();
+        for (position, before) in input.functions.iter().enumerate() {
             let machine = before.machine;
-            if after.machine != machine
-                || after.attachment != before.attachment
-                || after.structural != before.structural
-            {
+            let Some(after) = remaining.next_if(|function| function.machine == machine) else {
+                // Independently check that a former direct target has no surviving
+                // callers and cannot be entered from outside the rewritten graph.
+                let target = SelectedCallTarget::Machine(machine);
+                if graph
+                    .as_ref()
+                    .is_some_and(|graph| graph.targets.contains(&target))
+                    && internal_body(input, machine)
+                    && !output
+                        .functions
+                        .iter()
+                        .flat_map(call_targets)
+                        .any(|call| call == target)
+                {
+                    continue;
+                }
+                return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
+            };
+            if after.attachment != before.attachment || after.structural != before.structural {
                 return Err(StructuralRewriteValidationError::SignatureChanged {
                     optimization,
                     machine,
@@ -63,6 +76,9 @@ impl StructuralRewrite {
                     machine,
                 });
             }
+        }
+        if remaining.next().is_some() {
+            return Err(StructuralRewriteValidationError::ProgramChanged { optimization });
         }
         Ok(())
     }

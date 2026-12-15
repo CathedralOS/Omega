@@ -443,7 +443,7 @@ pub(crate) fn inline_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool,
-) -> Result<(), StructuralRewriteError> {
+) -> Result<Vec<bool>, StructuralRewriteError> {
     baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true, |_, _| {
         true
     })
