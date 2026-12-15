@@ -6,6 +6,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use entry_policy.omg as policy;
 use entry_methods.omg as methods;
+use entry_surface.omg as service;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as parent;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -28,11 +29,13 @@ public data Names {
     application: Text;
     calling: |policy|::Receiver;
     methods: |methods|::Entries;
+    service: |service|::Surface;
 }
 
 public machine clear(
     names: @mutable Names
 ) {
+    names.service.length = 0;
     names.methods.count = 0;
     names.source_id = 0;
     names.generation = 0;
@@ -83,6 +86,19 @@ public machine retain(
                 ) {
                 true -> {
                     |methods|::collect(@input[start..start + size], path, generation, roots, table, surface, core, storage, @mutable names.methods);
+                    let size_application: u64 = names.application.length;
+                    match size_application <= names.application.bytes.length {
+                        true -> {
+                            names.service.length = |service|::encode(
+                                path,
+                                @names.application.bytes[..size_application],
+                                @names.calling,
+                                @names.methods,
+                                @mutable names.service.bytes[..]
+                            );
+                        },
+                        false -> {}
+                    };
                     names.source_id = file.source_id;
                     names.generation = generation;
                     true
