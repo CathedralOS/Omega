@@ -111,6 +111,8 @@ const ARM64_OPC_CSEL_X: u32 = 2592079872u32; // 0x9A80_0000 (CSEL Xd, Xn, Xm, co
 const ARM64_OPC_CSINC_X: u32 = 2592080896u32; // 0x9A80_0400 (CSINC Xd, Xn, Xm, cond)
 const ARM64_OPC_CSINV_X: u32 = 3665821696u32; // 0xDA80_0000 (CSINV Xd, Xn, Xm, cond)
 const ARM64_OPC_CSNEG_X: u32 = 3665822720u32; // 0xDA80_0400 (CSNEG Xd, Xn, Xm, cond)
+const ARM64_OPC_ADD_X_EXT: u32 = 2334130176u32; // 0x8B20_0000 (ADD Xd, Xn, Wm, <extend> {#imm3})
+const ARM64_OPC_SUB_X_EXT: u32 = 3407872000u32; // 0xCB20_0000 (SUB Xd, Xn, Wm, <extend> {#imm3})
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -4831,6 +4833,10 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
+                    let is_ext_add_sub: bool = inst.auxiliary_kind == 9u8 || inst.auxiliary_kind == 10u8;
+                    let ext_opt: u8 = (inst.shift_amount >> 3u8) & 7u8;
+                    let ext_imm3: u8 = inst.shift_amount & 7u8;
+                    let ext_invalid: bool = is_ext_add_sub && (inst.shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
                     let alu_base: u32 = match inst.auxiliary_kind {
                         1u8 -> ARM64_OPC_ADD_X,
                         2u8 -> ARM64_OPC_SUB_X,
@@ -4840,10 +4846,12 @@ machine encode_aarch64_instruction(
                         6u8 -> ARM64_OPC_BIC_X,
                         7u8 -> ARM64_OPC_ORN_X,
                         8u8 -> ARM64_OPC_EON_X,
+                        9u8 -> ARM64_OPC_ADD_X_EXT,
+                        10u8 -> ARM64_OPC_SUB_X_EXT,
                         _ -> 0u32
                     };
                     let shift_kind: u32 = ((inst.shift_amount >> 6u8) & 3u8) as u32;
-                    transition alu_base == 0u32 || (shift_kind > 2u32 && inst.auxiliary_kind < 3u8) {
+                    transition alu_base == 0u32 || ext_invalid || (!is_ext_add_sub && shift_kind > 2u32 && inst.auxiliary_kind < 3u8) {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                                 site: site,
@@ -4851,9 +4859,13 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            // Bits [7:6] of shift_amount encode shift kind: LSL = 0, LSR = 1, ASR = 2, ROR = 3 (logical ops only).
+                            // For shifted ALU (aux 1..=8), bits [7:6] = shift kind, [5:0] = amount.
+                            // For extended ADD/SUB (aux 9..=10), bits [5:3] = option, [2:0] = imm3 (placed at [15:10]).
                             let sh_amt: u32 = (inst.shift_amount & 63u8) as u32;
-                            let word: u32 = alu_base | (shift_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            let word: u32 = match is_ext_add_sub {
+                                true -> alu_base | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
+                                false -> alu_base | (shift_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
+                            };
                             let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
                             match next_len > MAX_TEXT_BYTES {
                                 true -> EncodeCursor {
