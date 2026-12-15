@@ -115,19 +115,48 @@ pub(crate) fn parse_domain_argument_handles<'tokens, 'source>(
     if !input.at_punctuation(PunctuationKind::Less) {
         return Ok((HandleSpan::empty(), input));
     }
-    let mut input = input.take_punctuation(PunctuationKind::Less, "<")?;
-    let mut arguments = Vec::new();
+    let input = input.take_punctuation(PunctuationKind::Less, "<")?;
+    parse_type_list(syntax_trees, input, TypeList::DomainArguments)
+}
+
+pub(crate) enum TypeList {
+    TraitParents,
+    DomainArguments,
+}
+
+// Keep preceding siblings below the current type's scratch suffix. Nested
+// applications publish first, leaving the outer list contiguous.
+pub(crate) fn parse_type_list<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    mut input: Input<'tokens, 'source>,
+    list: TypeList,
+) -> ParseResult<'tokens, 'source, HandleSpan<TypeReferenceHandle>> {
+    let mut parser = take_type_parser(input);
     loop {
-        let (argument, rest) = parse_static_argument_reference(syntax_trees, input)?;
-        if let Some(next) = rest.take_comma()? {
-            arguments.push(argument);
-            input = next;
+        let (entry, separator, spelling) = match list {
+            TypeList::TraitParents => (
+                Step::EnterType {
+                    position: TypePosition::Ordinary,
+                },
+                PunctuationKind::Plus,
+                "+",
+            ),
+            TypeList::DomainArguments => (Step::StaticArg, PunctuationKind::Comma, ","),
+        };
+        let (current, rest) = parse_reference(syntax_trees, input, entry, &mut parser)?;
+        if rest.at_punctuation(separator) {
+            parser.pending_arguments.push(current);
+            input = rest.take_punctuation(separator, spelling)?;
             continue;
         }
-        let rest = rest.take_punctuation(PunctuationKind::Greater, ">")?;
+        let rest = match list {
+            TypeList::TraitParents => rest,
+            TypeList::DomainArguments => rest.take_punctuation(PunctuationKind::Greater, ">")?,
+        };
         let handles = syntax_trees
             .type_references
-            .insert_type_reference_handles(arguments.into_iter().chain([argument]));
+            .insert_type_reference_handles(parser.pending_arguments.drain(..).chain([current]));
+        return_type_parser(parser, rest);
         return Ok((handles, rest));
     }
 }
@@ -203,6 +232,20 @@ fn take_type_parser<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> TypeParser<'tokens, 'source> {
     input.file.map(|file| file.types.take()).unwrap_or_default()
+}
+
+fn return_type_parser<'tokens, 'source>(
+    parser: TypeParser<'tokens, 'source>,
+    input: Input<'tokens, 'source>,
+) {
+    debug_assert!(
+        parser.frames.is_empty()
+            && parser.pending_arguments.is_empty()
+            && parser.pending_constraints.is_empty()
+    );
+    if let Some(file) = input.file {
+        file.types.set(parser);
+    }
 }
 
 enum TypeFrame<'tokens, 'source> {
@@ -380,20 +423,31 @@ fn fixed_array_length(trees: &mut SyntaxTrees, expression: ExpressionHandle) -> 
     )
 }
 
+fn run_type_parser<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+    step: Step,
+    mut parser: TypeParser<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
+    let (handle, rest) = parse_reference(syntax_trees, input, step, &mut parser)?;
+    return_type_parser(parser, rest);
+    Ok((handle, rest))
+}
+
 /// Parses nested type references (`@T`, `[T]`, `[T; N]`, `Name<...>`, and
 /// `T in D<...>`) using an explicit heap frame stack so nesting depth uses
 /// heap memory rather than host call-stack frames.
-fn run_type_parser<'tokens, 'source>(
+fn parse_reference<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     mut input: Input<'tokens, 'source>,
     mut step: Step,
-    mut parser: TypeParser<'tokens, 'source>,
+    parser: &mut TypeParser<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, TypeReferenceHandle> {
     let TypeParser {
         frames,
         pending_arguments,
         pending_constraints,
-    } = &mut parser;
+    } = parser;
     loop {
         match step {
             Step::EnterType { position } => {
@@ -677,12 +731,6 @@ fn run_type_parser<'tokens, 'source>(
             }
             Step::Unwind(mut current) => {
                 let Some(frame) = frames.pop() else {
-                    if let Some(file) = input.file {
-                        debug_assert!(
-                            pending_arguments.is_empty() && pending_constraints.is_empty()
-                        );
-                        file.types.set(parser);
-                    }
                     return Ok((current, input));
                 };
                 match frame {
