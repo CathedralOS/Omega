@@ -441,63 +441,57 @@ machine weighted_classes(
     |u8x16|::bit_and_not(@lanes, weights)
 }
 
-machine class_mask64(
-    a: |simd|::Lanes<u8, 16>,
-    b: |simd|::Lanes<u8, 16>,
-    c: |simd|::Lanes<u8, 16>,
-    d: |simd|::Lanes<u8, 16>,
-    bits: |simd|::Lanes<u8, 16>,
-    weights: |simd|::Lanes<u8, 16>,
-    order: |simd|::Lanes<u8, 16>
-) -> u64
-    requires |arm|::cpu_supports(|arm|::Feature::Neon)
-{
-    let x: |simd|::Lanes<u8, 16> = weighted_classes(@a, @bits, @weights);
-    let y: |simd|::Lanes<u8, 16> = weighted_classes(@b, @bits, @weights);
-    let lo: |simd|::Lanes<u8, 16> = pair_sums(@x, @y, @order);
-    let z: |simd|::Lanes<u8, 16> = weighted_classes(@c, @bits, @weights);
-    let w: |simd|::Lanes<u8, 16> = weighted_classes(@d, @bits, @weights);
-    let hi: |simd|::Lanes<u8, 16> = pair_sums(@z, @w, @order);
-    let groups: |simd|::Lanes<u8, 16> = pair_sums(@lo, @hi, @order);
-    let sums: |simd|::Lanes<u8, 16> = pair_sums(@groups, @groups, @order);
-    |bytes|::load_u64_le(@sums.values[..], 0u64)
-}
-
-machine run_classes(
-    v: |simd|::Lanes<u8, 16>,
-    lo1: |simd|::Lanes<u8, 16>,
-    hi1: |simd|::Lanes<u8, 16>,
-    mask0f: |simd|::Lanes<u8, 16>
-) -> |simd|::Lanes<u8, 16> {
-    let v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v.values[..], 0u64);
-    let hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@v16);
-    let hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@hi_shifted16);
-    let lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v, @mask0f);
-    let hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@hi_raw, @mask0f);
-
-    let t1_lo: |simd|::Lanes<u8, 16> = lookup_nibbles(@lo1, @lo);
-    let t1_hi: |simd|::Lanes<u8, 16> = lookup_nibbles(@hi1, @hi);
-    |u8x16|::bit_and(@t1_lo, @t1_hi)
-}
-
-// A set bit marks the final byte of a whitespace or identifier run.
+// Collapse whitespace and identifier runs to their last byte. Other
+// bytes are single candidates until the scanner checks their kind.
 // The last lane is unresolved and is handled by the ordinary scanner.
 public machine run_ends(src: @[u8], pos: u64) -> u64
     requires src.length >= 64u64 && pos <= src.length - 64u64, |arm|::cpu_supports(|arm|::Feature::Neon)
 {
-    // Reuse both nibble tables for all four vectors. Pass the vectors
-    // by value so the native ABI can carry them in SIMD registers.
+    // Keep the four lookups together. Out-of-line vector calls spill
+    // the nibble tables and intermediate masks on AArch64.
     let lo1: |simd|::Lanes<u8, 16> = |u8x16|::load(@LO1_BYTES);
     let hi1: |simd|::Lanes<u8, 16> = |u8x16|::load(@HI1_BYTES);
     let mask0f: |simd|::Lanes<u8, 16> = |u8x16|::splat(15u8);
     let v0: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 0u64);
-    let a: |simd|::Lanes<u8, 16> = run_classes(v0, lo1, hi1, mask0f);
+    let a_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v0.values[..], 0u64);
+    let a_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@a_v16);
+    let a_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@a_hi_shifted16);
+    let a_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v0, @mask0f);
+    let a_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@a_hi_raw, @mask0f);
+    let a_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @a_lo);
+    let a_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @a_hi);
+    let a: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@a_t1_lo, @a_t1_hi);
+
     let v1: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 16u64);
-    let b: |simd|::Lanes<u8, 16> = run_classes(v1, lo1, hi1, mask0f);
+    let b_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v1.values[..], 0u64);
+    let b_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@b_v16);
+    let b_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@b_hi_shifted16);
+    let b_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v1, @mask0f);
+    let b_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@b_hi_raw, @mask0f);
+    let b_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @b_lo);
+    let b_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @b_hi);
+    let b: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@b_t1_lo, @b_t1_hi);
+
     let v2: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 32u64);
-    let c: |simd|::Lanes<u8, 16> = run_classes(v2, lo1, hi1, mask0f);
+    let c_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v2.values[..], 0u64);
+    let c_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@c_v16);
+    let c_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@c_hi_shifted16);
+    let c_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v2, @mask0f);
+    let c_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@c_hi_raw, @mask0f);
+    let c_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @c_lo);
+    let c_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @c_hi);
+    let c: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@c_t1_lo, @c_t1_hi);
+
     let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
-    let d: |simd|::Lanes<u8, 16> = run_classes(v3, lo1, hi1, mask0f);
+    let d_v16: |simd|::Lanes<u16, 8> = |u16x8|::from_le_bytes(@v3.values[..], 0u64);
+    let d_hi_shifted16: |simd|::Lanes<u16, 8> = |u16x8|::shift_right::<4u64>(@d_v16);
+    let d_hi_raw: |simd|::Lanes<u8, 16> = |u16x8|::to_le_bytes(@d_hi_shifted16);
+    let d_lo: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@v3, @mask0f);
+    let d_hi: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@d_hi_raw, @mask0f);
+    let d_t1_lo: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@lo1, @d_lo);
+    let d_t1_hi: |simd|::Lanes<u8, 16> = |u8x16|::shuffle_bytes(@hi1, @d_hi);
+    let d: |simd|::Lanes<u8, 16> = |u8x16|::bit_and(@d_t1_lo, @d_t1_hi);
+
     // Each group of eight input lanes contributes one output byte.
     let weights: |simd|::Lanes<u8, 16> = |simd|::Lanes { values: [
         1u8, 2u8, 4u8, 8u8, 16u8, 32u8, 64u8, 128u8,
@@ -509,11 +503,28 @@ public machine run_ends(src: @[u8], pos: u64) -> u64
     ] };
     let spaces: |simd|::Lanes<u8, 16> = |u8x16|::splat(3u8);
     let letters: |simd|::Lanes<u8, 16> = |u8x16|::splat(60u8);
-    let ws: u64 = class_mask64(a, b, c, d, spaces, weights, order);
-    let id: u64 = class_mask64(a, b, c, d, letters, weights, order);
-    let ws_ends: u64 = ws & ((ws >> 1u64) ^ ws);
-    let id_ends: u64 = id & ((id >> 1u64) ^ id);
-    (ws_ends | id_ends) & 9223372036854775807u64
+    let ws_x: |simd|::Lanes<u8, 16> = weighted_classes(@a, @spaces, @weights);
+    let ws_y: |simd|::Lanes<u8, 16> = weighted_classes(@b, @spaces, @weights);
+    let ws_lo: |simd|::Lanes<u8, 16> = pair_sums(@ws_x, @ws_y, @order);
+    let ws_z: |simd|::Lanes<u8, 16> = weighted_classes(@c, @spaces, @weights);
+    let ws_w: |simd|::Lanes<u8, 16> = weighted_classes(@d, @spaces, @weights);
+    let ws_hi: |simd|::Lanes<u8, 16> = pair_sums(@ws_z, @ws_w, @order);
+    let ws_groups: |simd|::Lanes<u8, 16> = pair_sums(@ws_lo, @ws_hi, @order);
+    let ws_sums: |simd|::Lanes<u8, 16> = pair_sums(@ws_groups, @ws_groups, @order);
+    let ws: u64 = |bytes|::load_u64_le(@ws_sums.values[..], 0u64);
+
+    let id_x: |simd|::Lanes<u8, 16> = weighted_classes(@a, @letters, @weights);
+    let id_y: |simd|::Lanes<u8, 16> = weighted_classes(@b, @letters, @weights);
+    let id_lo: |simd|::Lanes<u8, 16> = pair_sums(@id_x, @id_y, @order);
+    let id_z: |simd|::Lanes<u8, 16> = weighted_classes(@c, @letters, @weights);
+    let id_w: |simd|::Lanes<u8, 16> = weighted_classes(@d, @letters, @weights);
+    let id_hi: |simd|::Lanes<u8, 16> = pair_sums(@id_z, @id_w, @order);
+    let id_groups: |simd|::Lanes<u8, 16> = pair_sums(@id_lo, @id_hi, @order);
+    let id_sums: |simd|::Lanes<u8, 16> = pair_sums(@id_groups, @id_groups, @order);
+    let id: u64 = |bytes|::load_u64_le(@id_sums.values[..], 0u64);
+
+    let continued: u64 = (ws & (ws >> 1u64)) | (id & (id >> 1u64));
+    (continued ^ 9223372036854775807u64) & 9223372036854775807u64
 }
 
 machine classify_16(

@@ -78,6 +78,55 @@ machine word<'text>(
     }
 }
 
+public machine test_compact_decimal_and_operator_boundaries()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    mutable stream: |tokens|::CompactTokenStream;
+    let source: @[u8] = "0->12::345==9u8&&0x20||2.5<=3e2>=4 abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz";
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 17u64);
+    let decimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false);
+    check(stream.kinds[0] == decimal && stream.kinds[2] == decimal && stream.kinds[4] == decimal);
+    check(stream.starts[1] == 1u32 && stream.starts[3] == 5u32 && stream.starts[5] == 10u32);
+    check(stream.kinds[6] == |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, true));
+    check(stream.kinds[8] == |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, false));
+    check(stream.kinds[10] == |tokens|::compact_encode_float(false, false, false));
+    check(stream.kinds[12] == |tokens|::compact_encode_float(true, false, false));
+    check(stream.kinds[14] == decimal && stream.starts[14] == 33u32);
+}
+
+public machine test_compact_keyword_vocabulary()
+    satisfies IngestTests::run
+    crashes? Trap
+{
+    // Keep a full lookahead window beyond the last keyword. The last
+    // examples include near matches with the same length and leading pair.
+    let source: @[u8] = "as calling_convention capability contains data else false foreign host if let library loop machine match owns platform public return self state struct target transition true use when while matcx sele whez machinX callinx_convention abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
+    mutable stream: |tokens|::CompactTokenStream;
+    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 67u64);
+    check_words(@stream, 0u64);
+
+    machine check_words(stream: @|tokens|::CompactTokenStream, i: u64)
+        requires i <= 34u64
+        crashes? Trap
+        terminates by 34u64 - i
+    {
+        transition i < 34u64 {
+            true -> {
+                let expected: u8 = match i < (|keywords|::KW_COUNT as u64) {
+                    true -> |tokens|::compact_encode_keyword(i as u8),
+                    false -> |tokens|::KIND_IDENTIFIER
+                };
+                check(stream.kinds[i * 2u64] == expected);
+                check_words(stream, i + 1u64);
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_compact_runs_cross_simd_windows()
     satisfies IngestTests::run
     crashes? Trap
