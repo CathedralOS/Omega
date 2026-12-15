@@ -595,7 +595,7 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     require_true(assembled.imports[37].importer_source_id == 25 && assembled.imports[37].import_ordinal == 0 && assembled.imports[37].declaration_source_id == 25);
     require_true(assembled.imports[38].importer_source_id == 25 && assembled.imports[38].import_ordinal == 1 && assembled.imports[38].declaration_source_id == 26);
 
-    // The last optional catalog key is larger than the file table.
+    // This optional catalog key is larger than the file table.
     // With only this import it must still land just after the prelude.
     mutable wire: |authored|::EntryImports;
     let path_wire: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 30), name(31, 35)];
@@ -660,11 +660,55 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
             }
         }
     }
+}
 
-    machine name(
-        start: u64,
-        end: u64
-    ) -> |ids|::Identifier {
-        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
-    }
+machine name(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+}
+
+// The compiler and worker host request WaitWake directly. The system
+// package also imports wasm_primitives, which uses the same declaration.
+public machine test_compiler_and_system_share_the_wait_wake_source()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    let root: |ids|::Identifier = name(5, 10);
+    let wait_path: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 47)];
+    let wasm_path: [|ids|::Identifier; 3] = [name(12, 20), name(21, 25), name(26, 41)];
+    mutable requests: |authored|::EntryImports;
+    require_true(|authored|::request("use {omega}/language/core/wasm_primitives.omg as wasm_prim;", 0, 1, root, @wasm_path[..], 6, @mutable requests));
+    mutable only_wasm: |authored|::Selection;
+    require_true(|authored|::select(@requests, @mutable only_wasm));
+    require_true(only_wasm.additional == 2);
+    require_true(|authored|::request("use {omega}/language/core/concurrency/wait_wake.omg as core_wait;", 0, 1, root, @wait_path[..], 7, @mutable requests));
+
+    mutable selection: |sources|::SourceSelection;
+    mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT + 2];
+    mutable pool: [u8; 393216];
+    files[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.flag_len = 1;
+    selection.flags[0] = true;
+    let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @requests,
+        |vocabulary|::BuildPreludeDecision { inject: true, .. },
+        0,
+        @mutable files[..],
+        1,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == files.length);
+    let wasm: u64 = prepared.imports[0].declaration_source_id;
+    let wait: u64 = prepared.imports[1].declaration_source_id;
+    require_true(prepared.imports[0].import_ordinal == 6 && prepared.imports[1].import_ordinal == 7);
+    require_true(wasm != wait && wasm < files.length && wait < files.length);
+    require_true(prepared.imports[2].importer_source_id == wasm && prepared.imports[2].import_ordinal == 0 && prepared.imports[2].declaration_source_id == wait);
+    require_true(wasm < files.length && files[wasm].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wasm].source.len > 0);
+    require_true(wait < files.length && files[wait].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && files[wait].source.len > 0);
 }
