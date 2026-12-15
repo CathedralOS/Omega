@@ -3055,3 +3055,78 @@ public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
     require_ok(a64_img.admitted && a64_img.text_byte_length == 8u64);
     require_ok(bufs.workspace.text_bytes[0] == 32u8 && bufs.workspace.text_bytes[1] == 28u8 && bufs.workspace.text_bytes[2] == 193u8 && bufs.workspace.text_bytes[3] == 147u8);
 }
+
+public machine test_emit_sel_op_csel_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. x86-64:
+    //    - CSEL(dst=rax(0), true=rdi(7), false=rax(0), cond=5 ILT) -> CMOVL RAX, RDI (48 0F 4C C7, 4B, 0 extra MOV!)
+    //    - CSEL(dst=rax(0), true=rax(0), false=rsi(6), cond=5 ILT) -> CMOVGE RAX, RSI (48 0F 4D C6, 4B, inverted cond, 0 extra MOV!)
+    //    - RET (C3, 1B) => Total = 9 bytes!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CSEL,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        source_right_preg: 0u8,
+        auxiliary_kind: 5u8, // I64_LT
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CSEL,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        source_right_preg: 6u8,
+        auxiliary_kind: 5u8, // I64_LT -> inverted to I64_GE (7)
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 9u64);
+    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 15u8 && bufs.workspace.text_bytes[2] == 76u8 && bufs.workspace.text_bytes[3] == 199u8);
+    require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 15u8 && bufs.workspace.text_bytes[6] == 77u8 && bufs.workspace.text_bytes[7] == 198u8
+        && bufs.workspace.text_bytes[8] == 195u8);
+
+    // 2. AArch64: CSEL X0, X1, X2, LT (`0x9A82_B020` = [32, 176, 130, 154], 4B) + RET (4B) = 8 bytes!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CSEL,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: 5u8, // I64_LT -> ARM64 LT (11)
+        reads_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let a64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(a64_img.admitted && a64_img.text_byte_length == 8u64);
+    require_ok(bufs.workspace.text_bytes[0] == 32u8 && bufs.workspace.text_bytes[1] == 176u8 && bufs.workspace.text_bytes[2] == 130u8 && bufs.workspace.text_bytes[3] == 154u8);
+}

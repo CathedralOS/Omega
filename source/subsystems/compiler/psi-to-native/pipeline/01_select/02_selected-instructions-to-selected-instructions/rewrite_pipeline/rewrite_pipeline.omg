@@ -639,6 +639,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
         || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI
+        || opcode == |selected_ir|::SEL_OP_CSEL
 }
 
 machine opcode_is_commutative_rr(
@@ -987,13 +988,22 @@ machine try_fold_constant_or_self_cancel(
     };
     let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
     match {
-        // 0. Fold MAT_BOOL immediately following a constant-operand CMP_*.
+        // 0. Fold MAT_BOOL and CSEL immediately following a constant-operand CMP_*, or CSEL(a, a) -> COPY(a).
         op == |selected_ir|::SEL_OP_MAT_BOOL && constants.has_const_flags ->
             ConstantFoldOutcome {
                 kind: 1u8,
                 value: eval_mat_bool_condition(inst.auxiliary_kind, constants.const_cmp_lhs, constants.const_cmp_rhs),
                 copy_src: 0u64
             },
+        op == |selected_ir|::SEL_OP_CSEL && inst.source_left_vreg == inst.source_right_vreg ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        op == |selected_ir|::SEL_OP_CSEL && constants.has_const_flags && inst.auxiliary_kind >= 2u8 && inst.auxiliary_kind <= 11u8 -> {
+            let chosen_vreg: u64 = match eval_branch_condition(inst.auxiliary_kind as u64, constants.const_cmp_lhs, constants.const_cmp_rhs) {
+                true -> inst.source_left_vreg,
+                false -> inst.source_right_vreg
+            };
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: chosen_vreg }
+        },
         // 1. Binary RR constant folding when both operands are known constants.
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
             ConstantFoldOutcome { kind: 1u8, value: lhs_val +% rhs_val, copy_src: 0u64 },
@@ -1298,6 +1308,11 @@ machine compute_result_clean_bits(
                 true -> lhs_cb,
                 false -> rhs_cb
             },
+        |selected_ir|::SEL_OP_CSEL ->
+            match lhs_cb > rhs_cb {
+                true -> lhs_cb,
+                false -> rhs_cb
+            },
         _ -> 64u8
     }
 }
@@ -1333,6 +1348,11 @@ machine compute_result_signed_bits(
             }
         },
         |selected_ir|::SEL_OP_OR_RR ->
+            match lhs_sb > rhs_sb {
+                true -> lhs_sb,
+                false -> rhs_sb
+            },
+        |selected_ir|::SEL_OP_CSEL ->
             match lhs_sb > rhs_sb {
                 true -> lhs_sb,
                 false -> rhs_sb
@@ -2839,7 +2859,7 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8
         || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
         || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_NEG || opcode == |selected_ir|::SEL_OP_MUL_RI || opcode == |selected_ir|::SEL_OP_ROR_RI
-        || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_CSEL || opcode == |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine opcode_reads_left_operand(
