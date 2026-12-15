@@ -443,9 +443,24 @@ machine verify_scalar_program_bodies(
     admitted: @|closed_module|::ClosedTerminalModuleMeta,
     entry_machine_id: u64
 ) -> |refusals|::ArtifactVerifyOutcome {
-    match |scalar_inspection|::read_with_arguments(
+    // The verifier already matched this name to the module's published
+    // machine. Keep whole-module closure for untargeted consumers.
+    mutable target: [u8; 64];
+    let size: u64 = match policy.entry {
+        EntryRequirement::Target { name, length } -> {
+            target = name;
+            length
+        },
+        _ -> 0
+    };
+    let selected: @[u8] = match size <= target.length {
+        true -> @target [..size],
+        false -> ""
+    };
+    match |scalar_inspection|::read_program(
             artifact_bytes,
             policy.limits,
+            selected,
             @mutable workspace.scalar_parameters[..],
             @mutable workspace.scalar_operations[..],
             @mutable workspace.scalar_arguments[..]
