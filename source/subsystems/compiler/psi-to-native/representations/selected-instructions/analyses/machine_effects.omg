@@ -911,8 +911,8 @@ public machine check_operands(
                         let reg: VirtualRegRow = vr[vid];
                         let fv_ok: bool = op.has_fixed_view == req.has_fixed_view && (!op.has_fixed_view || op.fixed_view == req.fixed_view);
                         let tied_ok: bool = op.has_tied_to == req.has_tied_to && (!op.has_tied_to || op.tied_to == req.tied_to);
-                        let fields_ok: bool = op.operand == req.operand && op.access == req.access && op.class_id == req.class_id && fv_ok && tied_ok
-                            && op.early_clobber == req.early_clobber && reg.id == op.virtual_register && reg.class_id == req.class_id;
+                        let fields_ok: bool = op.operand == req.operand && op.access <= ME_ACCESS_USE_DEF && op.access == req.access && op.class_id == req.class_id
+                            && fv_ok && tied_ok && op.early_clobber == req.early_clobber && reg.id == op.virtual_register && reg.class_id == req.class_id;
                         transition fields_ok {
                             true -> walk(vr, ops, os, reqs, rs, count, idx + 1u64),
                             _ -> false
@@ -1226,6 +1226,7 @@ public machine compute_function_machine_effects(
         requires call_count <= calls.length && fcount <= fcall_ids.length
     {
         transition {
+            (insn.has_call_target && insn.is_foreign_call) || (insn.is_tail_call && !insn.has_call_target) -> false,
             insn.has_call_target -> {
                 let rec_idx: u64 = find_call_contract(calls, call_count, insn.id);
                 transition rec_idx < call_count {
