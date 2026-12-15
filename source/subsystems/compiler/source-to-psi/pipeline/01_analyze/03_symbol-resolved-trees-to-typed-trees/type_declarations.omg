@@ -1305,6 +1305,34 @@ machine data_subject(
     }
 }
 
+machine byte_field_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u32 {
+    let at: u64 = handle.arena_index as u64;
+    transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length {
+        false -> 0,
+        true ->
+            match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Reference { referee,.. } -> selected(tables, resolved, referee.arena_index as u64),
+                _ -> 0
+            }
+    }
+
+    machine selected(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        id: u64
+    ) -> u32 {
+        transition id > 0 && id <= tables.type_references.count && id <= tables.type_references.nodes.length && id <= resolved.type_syms.length
+                && tables.type_references.nodes[id - 1] in |types|::TypeReferenceNode::Constrained {
+            true -> resolved.type_syms[id - 1],
+            false -> 0
+        }
+    }
+}
+
 // Lowers all fields and variants of a `DataDefinition` into `typed.sym_types`.
 public machine type_data_definition(
     tables: @|trees|::SyntaxTreeTables,
@@ -1370,6 +1398,12 @@ public machine type_data_definition(
                         let field_ty: u32 = lower_type_reference(tables, resolved, value.type_reference, typed);
                         let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_FIELD);
                         set_sym_type(typed, field_sym, field_ty);
+                        match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
+                            true -> {
+                                typed.byte_field_domains[(field_sym - 1) as u64] = byte_field_domain(tables, resolved, value.type_reference);
+                            },
+                            false -> {}
+                        };
                         let field_storage: u8 = |pkg_bor|::compute_type_storage_usage(typed, field_ty, 8u64);
                         _ = |pkg_bor|::validate_and_merge_package_field_storage(
                             data_sym,

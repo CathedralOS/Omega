@@ -46,6 +46,90 @@ public machine operand(
     }
 }
 
+// A domain addition on a quoted byte literal must match the selected
+// field declaration. Defer it until the receiving field is known.
+public machine byte_operand(
+    table: @|exprs|::ExpressionTable,
+    outer: |spans|::PageHandle
+) -> |spans|::PageHandle {
+    let id: u64 = outer.arena_index as u64;
+    transition id > 0 && id <= table.count && id <= table.nodes.length {
+        false -> outer,
+        true ->
+            match table.nodes[id - 1] {
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let at: u64 = expression.value.arena_index as u64;
+                    transition |semantics|::cast_form_has_entry(expression.form) && expression.value.generation == outer.generation && at > 0
+                            && at < id && quoted(table, at) {
+                        true -> expression.value,
+                        false -> outer
+                    }
+                },
+                _ -> outer
+            }
+    }
+}
+
+machine quoted(
+    table: @|exprs|::ExpressionTable,
+    at: u64
+) -> bool {
+    at > 0 && at <= table.nodes.length && table.nodes[at - 1] in |exprs|::ExpressionNode::String
+}
+
+public machine byte_field(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    field: u64,
+    expected: u32,
+    outer: |spans|::PageHandle,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) -> bool {
+    let id: u64 = outer.arena_index as u64;
+    let base: |spans|::PageHandle = byte_operand(@tables.expressions, outer);
+    let value: u64 = base.arena_index as u64;
+    transition {
+        field == 0 || field > typed.byte_field_domains.length -> false,
+        id == value -> typed.byte_field_domains[field - 1] == 0,
+        id == 0 || id > typed.expr_types.length || id > typed.membership_domains.length || id > resolved.expr_syms.length || id > tables.expressions.nodes.length ->
+            false,
+        value == 0 || value > typed.expr_types.length || typed.expr_types[value - 1] != expected -> false,
+        typed.byte_field_domains[field - 1] == 0 || resolved.expr_syms[id - 1] != typed.byte_field_domains[field - 1] -> false,
+        _ ->
+            match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let entry: |semantics|::CastEntry = expression.form.entry;
+                    let target: u64 = expression.target_type.arena_index as u64;
+                    transition {
+                        !entry.first || entry.after_carrier || entry.slice_element || entry.kind != |semantics|::CAST_ENTRY_ADD -> false,
+                        expression.semantic_domain.arguments.count != 0 || expression.target_type.generation != outer.generation -> false,
+                        !placeholder(@tables.type_references, target) || !land_target(typed, target, expected) -> false,
+                        _ -> {
+                            typed.expr_types[id - 1] = expected;
+                            typed.membership_domains[id - 1] = resolved.expr_syms[id - 1];
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
+
+machine land_target(
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    target: u64,
+    expected: u32
+) -> bool {
+    transition target > 0 && target <= typed.type_ref_types.length {
+        false -> false,
+        true -> {
+            typed.type_ref_types[target -1] = expected;
+            true
+        }
+    }
+}
+
 machine local_data(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     symbol: u32

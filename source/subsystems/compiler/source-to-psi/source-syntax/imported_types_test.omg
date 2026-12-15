@@ -559,6 +559,47 @@ public machine test_lifetime_only_constructors_keep_their_receiving_type()
     );
 }
 
+public machine test_byte_field_requires_the_selected_domain()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        112,
+        ConstructorResult::ByteView
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        92,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Missing } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        112,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Hidden } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        111,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; domain [u8]::Visible; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        127,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as - |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
+        112,
+        ConstructorResult::NotPolicy
+    );
+    constructor_fixture(
+        "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8]; }",
+        112,
+        ConstructorResult::NotPolicy
+    );
+}
+
 public machine test_policy_cast_retains_the_selected_domain()
     satisfies ImportedTypesTests::run
     crashes? Trap
@@ -655,6 +696,7 @@ public machine test_imported_spelling_does_not_grant_policy_authority()
 
 data ConstructorResult [copy] {
     case NotPolicy;
+    case ByteView;
     case Lifetime(slot: u64);
     case Missing;
     case InvalidApplication;
@@ -807,6 +849,13 @@ machine constructor_fixture(
                     check(|types|::type_data_a(@typed.pool, instance) == owner && |types|::type_data_c(@typed.pool, instance) == 1);
                     let index: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
                     check(index < typed.pool.args.length && typed.pool.args[index] == argument);
+                },
+                ConstructorResult::ByteView -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let selected: u32 = symbols.domains[0].symbol;
+                    check(selected != 0 && output[0].membership_domains[1] == selected);
+                    let view: u32 = output[0].expr_types[1];
+                    check(|types|::type_kind(@typed.pool, view) == |types|::TY_KIND_REFERENCE && view == output[0].expr_types[0]);
                 },
                 ConstructorResult::NotPolicy ->
                     check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT),
