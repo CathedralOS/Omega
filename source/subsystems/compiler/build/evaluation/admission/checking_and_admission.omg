@@ -320,7 +320,8 @@ machine resolve_reads_slice(
     match reads.length > out.length {
         true -> ResolveSliceOutcome { status: CHECK_ERR_CAPACITY, count: 0u64 },
         _ -> {
-            let st: u8 = walk(family, reads, out, 0u64);
+            let fam_sorted: bool = family_is_sorted(family, 0u64);
+            let st: u8 = walk(family, fam_sorted, reads, out, 0u64);
             match st != CHECK_OK {
                 true -> ResolveSliceOutcome { status: st, count: 0u64 },
                 _ -> {
@@ -332,8 +333,54 @@ machine resolve_reads_slice(
         }
     }
 
+    machine family_is_sorted(
+        fam: @[ConstDeclFamilyRow],
+        idx: u64
+    ) -> bool
+        requires idx <= fam.length
+        terminates by fam.length - idx
+    {
+        transition fam.length > 1u64 && idx < fam.length - 1u64 {
+            false -> true,
+            true -> {
+                let next: ConstDeclFamilyRow = fam[idx + 1u64];
+                match family_key_cmp(fam[idx], next.path_key, next.span_start, next.span_end) <= 0i8 {
+                    true -> family_is_sorted(fam, idx + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine find_unique_family_linear(
+        fam: @[ConstDeclFamilyRow],
+        path_key: u64,
+        span_start: u64,
+        span_end: u64,
+        idx: u64,
+        found_idx: u64
+    ) -> u64
+        requires idx <= fam.length && found_idx <= fam.length
+        ensures result <= fam.length
+        terminates by fam.length - idx
+    {
+        transition idx < fam.length {
+            false -> found_idx,
+            true ->
+                match family_key_cmp(fam[idx], path_key, span_start, span_end) == 0i8 {
+                    true ->
+                        match found_idx < fam.length {
+                            true -> fam.length,
+                            _ -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, idx)
+                        },
+                    _ -> find_unique_family_linear(fam, path_key, span_start, span_end, idx + 1u64, found_idx)
+                }
+        }
+    }
+
     machine walk(
         fam: @[ConstDeclFamilyRow],
+        fam_sorted: bool,
         rs: @[ConstantReadRow],
         dst: @mutable [ResolvedConstantValue],
         idx: u64
@@ -347,20 +394,29 @@ machine resolve_reads_slice(
                 match !r.has_declaration {
                     true -> CHECK_ERR_MISSING_DECL,
                     _ -> {
-                        let start: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, true, 0u64, fam.length);
-                        let end: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, false, 0u64, fam.length);
-                        match start < fam.length && end > start && (end - start) == 1u64 {
+                        let hit_idx: u64 = match fam_sorted {
+                            true -> {
+                                let start: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, true, 0u64, fam.length);
+                                let end: u64 = partition_family(fam, r.path_key, r.span_start, r.span_end, false, 0u64, fam.length);
+                                match start < fam.length && end > start && (end - start) == 1u64 {
+                                    true -> start,
+                                    _ -> fam.length
+                                }
+                            },
+                            _ -> find_unique_family_linear(fam, r.path_key, r.span_start, r.span_end, 0u64, fam.length)
+                        };
+                        match hit_idx < fam.length {
                             true ->
                                 match !r.has_value {
                                     true -> CHECK_ERR_MISSING_VALUE,
                                     _ -> {
-                                        let hit: ConstDeclFamilyRow = fam[start];
+                                        let hit: ConstDeclFamilyRow = fam[hit_idx];
                                         dst[idx] = ResolvedConstantValue {
                                             symbol_index: hit.symbol_index,
                                             symbol_gen: hit.symbol_gen,
                                             value_hash: r.value_hash
                                         };
-                                        walk(fam, rs, dst, idx + 1u64)
+                                        walk(fam, fam_sorted, rs, dst, idx + 1u64)
                                     }
                                 },
                             _ -> CHECK_ERR_REJOIN_FAILED

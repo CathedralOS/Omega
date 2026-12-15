@@ -305,3 +305,229 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
     let rejoins_zero: [|checking_and_admission|::SourceRejoinEdge; 1] = [|checking_and_admission|::SourceRejoinEdge { original_id: 0u32, selected_id: 2u32 }];
     require_true(|checking_and_admission|::check_unbind_provisional_owner(true, checked_src, @rejoins_zero[..], @unowned_zero[..], @unowned_zero[..], 50u64) == |checking_and_admission|::CHECK_OK);
 }
+
+public machine test_admission_fail_closed_guards()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+{
+    // 1. dedup_and_check_sorted_host_bindings rejects unsorted inputs, invalid binding_kind,
+    //    and conflicts without mutating the caller's buffer.
+    mutable unsorted_bindings: [|provider_execution|::BoundaryHostBinding; 2] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 30u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        }
+    ];
+    let unsorted_res: |provider_execution|::DedupHostBindingsResult = |provider_execution|::dedup_and_check_sorted_host_bindings(
+        @mutable unsorted_bindings[..],
+        2u64
+    );
+    require_true(unsorted_res.status == |provider_execution|::ADMISSION_INVALID_HOST_BINDING);
+    require_true(unsorted_bindings[0u64].boundary_identity == 30u64 && unsorted_bindings[1u64].boundary_identity == 10u64);
+
+    mutable invalid_kind_bindings: [|provider_execution|::BoundaryHostBinding; 2] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        },
+        |provider_execution|::BoundaryHostBinding { boundary_identity: 20u64, binding_kind: 99u8 }
+    ];
+    let invalid_kind_res: |provider_execution|::DedupHostBindingsResult = |provider_execution|::dedup_and_check_sorted_host_bindings(
+        @mutable invalid_kind_bindings[..],
+        2u64
+    );
+    require_true(invalid_kind_res.status == |provider_execution|::ADMISSION_INVALID_HOST_BINDING);
+
+    mutable pre_conflict_bindings: [|provider_execution|::BoundaryHostBinding; 4] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_BINDING
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        }
+    ];
+    let pre_conflict_res: |provider_execution|::DedupHostBindingsResult = |provider_execution|::dedup_and_check_sorted_host_bindings(
+        @mutable pre_conflict_bindings[..],
+        4u64
+    );
+    require_true(pre_conflict_res.status == |provider_execution|::ADMISSION_CONFLICTING_HOST_BINDING && pre_conflict_res.conflict_boundary == 20u64);
+    // Buffer must remain uncompacted on failure.
+    require_true(pre_conflict_bindings[1u64].boundary_identity == 10u64 && pre_conflict_bindings[2u64].boundary_identity == 20u64);
+
+    // 2. settle_demanded_host_bindings rejects invalid binding_kind, falls back cleanly on unsorted
+    //    awaited/candidates, catches unsorted candidate conflicts, and leaves settled_out untouched on error.
+    let sentinel: |provider_execution|::BoundaryHostBinding = |provider_execution|::BoundaryHostBinding {
+        boundary_identity: 777u64,
+        binding_kind: |provider_execution|::HOST_BINDING_FILESYSTEM
+    };
+    mutable settled_guard: [|provider_execution|::BoundaryHostBinding; 3] = [sentinel, sentinel, sentinel];
+    let demanded_two: [u64; 2] = [10u64, 99u64];
+    let empty_awaited: [u64; 1] = [0u64];
+    let valid_sorted_cands: [|provider_execution|::BoundaryHostBinding; 2] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_BINDING
+        }
+    ];
+    let partial_miss: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
+        0u64,
+        @demanded_two[..],
+        2u64,
+        @empty_awaited[..],
+        0u64,
+        @valid_sorted_cands[..],
+        2u64,
+        @mutable settled_guard[..]
+    );
+    require_true(partial_miss.status == |provider_execution|::ADMISSION_MISSING_PROVIDER_OR_BINDING && partial_miss.missing_count == 1u64);
+    require_true(settled_guard[0u64].boundary_identity == 777u64 && settled_guard[1u64].boundary_identity == 777u64);
+
+    let invalid_cand_res: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
+        0u64,
+        @demanded_two[..],
+        1u64,
+        @empty_awaited[..],
+        0u64,
+        @invalid_kind_bindings[..],
+        2u64,
+        @mutable settled_guard[..]
+    );
+    require_true(invalid_cand_res.status == |provider_execution|::ADMISSION_INVALID_HOST_BINDING);
+    require_true(settled_guard[0u64].boundary_identity == 777u64);
+
+    let unsorted_awaited: [u64; 2] = [50u64, 25u64];
+    let unsorted_cands: [|provider_execution|::BoundaryHostBinding; 2] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_BINDING
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        }
+    ];
+    let demanded_three: [u64; 3] = [10u64, 25u64, 20u64];
+    let unsorted_settle: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
+        0u64,
+        @demanded_three[..],
+        3u64,
+        @unsorted_awaited[..],
+        2u64,
+        @unsorted_cands[..],
+        2u64,
+        @mutable settled_guard[..]
+    );
+    require_true(unsorted_settle.status == |provider_execution|::ADMISSION_OK && unsorted_settle.settled_count == 2u64);
+    require_true(settled_guard[0u64].boundary_identity == 10u64 && settled_guard[1u64].boundary_identity == 20u64);
+
+    let unsorted_conflict_cands: [|provider_execution|::BoundaryHostBinding; 3] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_BINDING
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_FILESYSTEM
+        }
+    ];
+    settled_guard[0u64] = sentinel;
+    let conflict_settle: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
+        0u64,
+        @demanded_three[..],
+        3u64,
+        @unsorted_awaited[..],
+        2u64,
+        @unsorted_conflict_cands[..],
+        3u64,
+        @mutable settled_guard[..]
+    );
+    require_true(conflict_settle.status == |provider_execution|::ADMISSION_CONFLICTING_HOST_BINDING);
+    require_true(settled_guard[0u64].boundary_identity == 777u64);
+
+    // 3. compare_rejoined_constants rejects non-adjacent duplicate declaration spans even when family is unsorted.
+    let read_one: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 42u64 }];
+    let unsorted_unique_family: [|checking_and_admission|::ConstDeclFamilyRow; 2] = [
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 20u64,
+            span_end: 25u64,
+            symbol_index: 20u32,
+            symbol_gen: 1u32
+        },
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 0u64,
+            span_end: 5u64,
+            symbol_index: 10u32,
+            symbol_gen: 1u32
+        }
+    ];
+    let unsorted_dup_family: [|checking_and_admission|::ConstDeclFamilyRow; 3] = [
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 0u64,
+            span_end: 5u64,
+            symbol_index: 10u32,
+            symbol_gen: 1u32
+        },
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 20u64,
+            span_end: 25u64,
+            symbol_index: 20u32,
+            symbol_gen: 1u32
+        },
+        |checking_and_admission|::ConstDeclFamilyRow {
+            path_key: 1u64,
+            span_start: 0u64,
+            span_end: 5u64,
+            symbol_index: 30u32,
+            symbol_gen: 1u32
+        }
+    ];
+    mutable orig_b: [|checking_and_admission|::ResolvedConstantValue; 4];
+    mutable curr_b: [|checking_and_admission|::ResolvedConstantValue; 4];
+    require_true(|checking_and_admission|::compare_rejoined_constants(
+        @unsorted_unique_family[..],
+        @read_one[..],
+        @read_one[..],
+        @mutable orig_b[..],
+        @mutable curr_b[..]
+    ) == |checking_and_admission|::CHECK_OK);
+    require_true(|checking_and_admission|::compare_rejoined_constants(
+        @unsorted_dup_family[..],
+        @read_one[..],
+        @read_one[..],
+        @mutable orig_b[..],
+        @mutable curr_b[..]
+    ) == |checking_and_admission|::CHECK_ERR_REJOIN_FAILED);
+
+    // 4. admit_program_installation rejects unknown action tags instead of treating them as no-ops.
+    let other_call: [|program_admission|::ProgramCallSummary; 1] = [|program_admission|::ProgramCallSummary { is_imported: true, action: |program_admission|::PROGRAM_ACTION_OTHER, result_shape_identity: 0u64 }];
+    require_true(|program_admission|::admit_program_installation(@other_call[..], 1u64, false, 0u64, 0u64, false).status == |program_admission|::PROGRAM_ADMISSION_OK);
+
+    let bad_action_call: [|program_admission|::ProgramCallSummary; 1] = [|program_admission|::ProgramCallSummary { is_imported: true, action: 99u8, result_shape_identity: 0u64 }];
+    require_true(|program_admission|::admit_program_installation(@bad_action_call[..], 1u64, true, 1u64, 0u64, true).status == |program_admission|::PROGRAM_ADMISSION_INVALID_ACTION);
+}

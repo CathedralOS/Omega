@@ -31,6 +31,7 @@ public const ADMISSION_MISSING_CAPTURED_FILES: u8 = 5u8;
 public const ADMISSION_MISSING_PRIVATE_STAGING: u8 = 6u8;
 public const ADMISSION_MISSING_PROVIDER_OR_BINDING: u8 = 7u8;
 public const ADMISSION_INVALID_FILESYSTEM_ACTION: u8 = 8u8;
+public const ADMISSION_INVALID_HOST_BINDING: u8 = 9u8;
 
 public data BoundaryHostBinding [copy] {
     boundary_identity: u64;
@@ -49,6 +50,15 @@ public data SettledHostBindingsResult [copy] {
     missing_count: u64;
 }
 
+const CANDIDATE_FOUND: u8 = 0u8;
+const CANDIDATE_MISSING: u8 = 1u8;
+const CANDIDATE_CONFLICT: u8 = 2u8;
+
+data CandidateLookupResult [copy] {
+    status: u8;
+    index: u64;
+}
+
 public machine datagram_access_for_action(
     request_action: u8
 ) -> u8 {
@@ -59,6 +69,60 @@ public machine datagram_access_for_action(
                 true -> DATAGRAM_ACCESS_RECEIVE_REPLY,
                 false -> DATAGRAM_ACCESS_NONE
             }
+    }
+}
+
+machine check_sorted_bindings_step(
+    bindings: @[BoundaryHostBinding],
+    binding_count: u64,
+    read_index: u64
+) -> DedupHostBindingsResult
+    requires binding_count <= bindings.length
+    requires read_index <= binding_count
+    ensures result.unique_count <= binding_count
+    terminates by binding_count - read_index
+{
+    match read_index < binding_count {
+        false -> DedupHostBindingsResult {
+                status: ADMISSION_OK,
+                unique_count: binding_count,
+                conflict_boundary: 0u64
+            },
+        true -> {
+            let current: BoundaryHostBinding = bindings[read_index];
+            match current.binding_kind > HOST_BINDING_FILESYSTEM {
+                true -> DedupHostBindingsResult {
+                        status: ADMISSION_INVALID_HOST_BINDING,
+                        unique_count: 0u64,
+                        conflict_boundary: current.boundary_identity
+                    },
+                false ->
+                    match read_index == 0u64 {
+                        true -> check_sorted_bindings_step(bindings, binding_count, read_index + 1u64),
+                        false -> {
+                            let previous: BoundaryHostBinding = bindings[read_index - 1u64];
+                            match current.boundary_identity < previous.boundary_identity {
+                                true ->
+                                    DedupHostBindingsResult {
+                                        status: ADMISSION_INVALID_HOST_BINDING,
+                                        unique_count: 0u64,
+                                        conflict_boundary: current.boundary_identity
+                                    },
+                                false ->
+                                    match current.boundary_identity == previous.boundary_identity && current.binding_kind != previous.binding_kind {
+                                        true ->
+                                            DedupHostBindingsResult {
+                                                status: ADMISSION_CONFLICTING_HOST_BINDING,
+                                                unique_count: 0u64,
+                                                conflict_boundary: current.boundary_identity
+                                            },
+                                        false -> check_sorted_bindings_step(bindings, binding_count, read_index + 1u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
     }
 }
 
@@ -110,7 +174,8 @@ machine dedup_sorted_bindings_step(
     }
 }
 
-// Assumes `bindings[0..binding_count]` is sorted by `boundary_identity`.
+// Validates non-decreasing `boundary_identity`, valid `binding_kind`, and conflict-free duplicates
+// before compacting `bindings[0..binding_count]` in place.
 public machine dedup_and_check_sorted_host_bindings(
     bindings: @mutable [BoundaryHostBinding],
     binding_count: u64
@@ -118,13 +183,18 @@ public machine dedup_and_check_sorted_host_bindings(
     requires binding_count <= bindings.length
     ensures result.unique_count <= binding_count
 {
-    match binding_count <= 1u64 {
-        true -> DedupHostBindingsResult {
-                status: ADMISSION_OK,
-                unique_count: binding_count,
-                conflict_boundary: 0u64
-            },
-        false -> dedup_sorted_bindings_step(bindings, binding_count, 1u64, 1u64)
+    let precheck: DedupHostBindingsResult = check_sorted_bindings_step(@bindings[..], binding_count, 0u64);
+    match precheck.status != ADMISSION_OK {
+        true -> precheck,
+        false ->
+            match binding_count <= 1u64 {
+                true -> DedupHostBindingsResult {
+                        status: ADMISSION_OK,
+                        unique_count: binding_count,
+                        conflict_boundary: 0u64
+                    },
+                false -> dedup_sorted_bindings_step(bindings, binding_count, 1u64, 1u64)
+            }
     }
 }
 
@@ -353,107 +423,206 @@ machine lookup_sorted_binding_index(
     }
 }
 
-machine settle_demanded_imports_step(
+machine u64_slice_non_decreasing_step(
+    values: @[u64],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= values.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> true,
+        true ->
+            match values[index] < values[index - 1u64] {
+                true -> false,
+                false -> u64_slice_non_decreasing_step(values, count, index + 1u64)
+            }
+    }
+}
+
+machine u64_slice_non_decreasing(
+    values: @[u64],
+    count: u64
+) -> bool
+    requires count <= values.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> u64_slice_non_decreasing_step(values, count, 1u64)
+    }
+}
+
+machine bindings_non_decreasing_step(
+    bindings: @[BoundaryHostBinding],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= bindings.length
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> true,
+        true ->
+            match bindings[index].boundary_identity < bindings[index - 1u64].boundary_identity {
+                true -> false,
+                false -> bindings_non_decreasing_step(bindings, count, index + 1u64)
+            }
+    }
+}
+
+machine bindings_non_decreasing(
+    bindings: @[BoundaryHostBinding],
+    count: u64
+) -> bool
+    requires count <= bindings.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> bindings_non_decreasing_step(bindings, count, 1u64)
+    }
+}
+
+machine bindings_have_valid_kinds(
+    bindings: @[BoundaryHostBinding],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= bindings.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> true,
+        true ->
+            match bindings[index].binding_kind > HOST_BINDING_FILESYSTEM {
+                true -> false,
+                false -> bindings_have_valid_kinds(bindings, count, index + 1u64)
+            }
+    }
+}
+
+machine contains_linear_u64(
+    values: @[u64],
+    count: u64,
+    index: u64,
+    target_value: u64
+) -> bool
+    requires count <= values.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> false,
+        true ->
+            match values[index] == target_value {
+                true -> true,
+                false -> contains_linear_u64(values, count, index + 1u64, target_value)
+            }
+    }
+}
+
+machine contains_u64_checked(
+    values: @[u64],
+    count: u64,
+    is_sorted: bool,
+    target_value: u64
+) -> bool
+    requires count <= values.length
+{
+    match is_sorted {
+        true -> contains_sorted_u64(values, count, target_value),
+        false -> contains_linear_u64(values, count, 0u64, target_value)
+    }
+}
+
+machine lookup_linear_binding_step(
+    bindings: @[BoundaryHostBinding],
+    count: u64,
+    index: u64,
+    target_boundary: u64,
+    found_index: u64
+) -> CandidateLookupResult
+    requires count <= bindings.length
+    requires index <= count
+    requires found_index <= count
+    ensures result.index <= count
+    terminates by count - index
+{
+    match index < count {
+        false ->
+            match found_index < count {
+                true -> CandidateLookupResult { status: CANDIDATE_FOUND, index: found_index },
+                false -> CandidateLookupResult { status: CANDIDATE_MISSING, index: count }
+            },
+        true -> {
+            let entry: BoundaryHostBinding = bindings[index];
+            match entry.boundary_identity == target_boundary {
+                false -> lookup_linear_binding_step(bindings, count, index + 1u64, target_boundary, found_index),
+                true ->
+                    match found_index < count {
+                        false -> lookup_linear_binding_step(bindings, count, index + 1u64, target_boundary, index),
+                        true ->
+                            match bindings[found_index].binding_kind == entry.binding_kind {
+                                true -> lookup_linear_binding_step(bindings, count, index + 1u64, target_boundary, found_index),
+                                false -> CandidateLookupResult { status: CANDIDATE_CONFLICT, index: count }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_candidate_binding(
+    candidates: @[BoundaryHostBinding],
+    candidate_count: u64,
+    is_sorted: bool,
+    target_boundary: u64
+) -> CandidateLookupResult
+    requires candidate_count <= candidates.length
+    ensures result.index <= candidate_count
+{
+    match is_sorted {
+        true -> {
+            let candidate_index: u64 = lookup_sorted_binding_index(candidates, candidate_count, target_boundary);
+            match candidate_index < candidate_count {
+                true -> CandidateLookupResult { status: CANDIDATE_FOUND, index: candidate_index },
+                false -> CandidateLookupResult { status: CANDIDATE_MISSING, index: candidate_count }
+            }
+        },
+        false -> lookup_linear_binding_step(candidates, candidate_count, 0u64, target_boundary, candidate_count)
+    }
+}
+
+machine precheck_demanded_imports_step(
     demanded_imports: @[u64],
     demanded_count: u64,
     import_index: u64,
     sorted_awaited: @[u64],
     awaited_count: u64,
+    awaited_is_sorted: bool,
     sorted_candidates: @[BoundaryHostBinding],
     candidate_count: u64,
-    settled_out: @mutable [BoundaryHostBinding],
-    settled_count: u64,
+    candidates_is_sorted: bool,
     missing_count: u64
 ) -> SettledHostBindingsResult
     requires demanded_count <= demanded_imports.length
     requires import_index <= demanded_count
     requires awaited_count <= sorted_awaited.length
     requires candidate_count <= sorted_candidates.length
-    requires demanded_count <= settled_out.length
-    requires settled_count <= import_index
     requires missing_count <= 2000000u64
     terminates by demanded_count - import_index
 {
     match import_index < demanded_count {
-        true -> {
-            let slot: u64 = demanded_imports[import_index];
-            let is_awaited: bool = contains_sorted_u64(sorted_awaited, awaited_count, slot);
-            match is_awaited {
-                true ->
-                    settle_demanded_imports_step(
-                        demanded_imports,
-                        demanded_count,
-                        import_index + 1u64,
-                        sorted_awaited,
-                        awaited_count,
-                        sorted_candidates,
-                        candidate_count,
-                        settled_out,
-                        settled_count,
-                        missing_count
-                    ),
-                false -> {
-                    let candidate_index: u64 = lookup_sorted_binding_index(sorted_candidates, candidate_count, slot);
-                    match candidate_index < candidate_count {
-                        true -> {
-                            match missing_count == 0u64 {
-                                true -> {
-                                    settled_out[settled_count] = sorted_candidates[candidate_index];
-                                    settle_demanded_imports_step(
-                                        demanded_imports,
-                                        demanded_count,
-                                        import_index + 1u64,
-                                        sorted_awaited,
-                                        awaited_count,
-                                        sorted_candidates,
-                                        candidate_count,
-                                        settled_out,
-                                        settled_count + 1u64,
-                                        missing_count
-                                    )
-                                },
-                                false ->
-                                    settle_demanded_imports_step(
-                                        demanded_imports,
-                                        demanded_count,
-                                        import_index + 1u64,
-                                        sorted_awaited,
-                                        awaited_count,
-                                        sorted_candidates,
-                                        candidate_count,
-                                        settled_out,
-                                        settled_count,
-                                        missing_count
-                                    )
-                            }
-                        },
-                        false -> {
-                            let next_missing: u64 = match missing_count < 2000000u64 {
-                                true -> missing_count + 1u64,
-                                false -> missing_count
-                            };
-                            settle_demanded_imports_step(
-                                demanded_imports,
-                                demanded_count,
-                                import_index + 1u64,
-                                sorted_awaited,
-                                awaited_count,
-                                sorted_candidates,
-                                candidate_count,
-                                settled_out,
-                                settled_count,
-                                next_missing
-                            )
-                        }
-                    }
-                }
-            }
-        },
         false ->
             match missing_count == 0u64 {
                 true -> SettledHostBindingsResult {
                         status: ADMISSION_OK,
-                        settled_count: settled_count,
+                        settled_count: 0u64,
                         missing_count: 0u64
                     },
                 false -> SettledHostBindingsResult {
@@ -461,7 +630,132 @@ machine settle_demanded_imports_step(
                         settled_count: 0u64,
                         missing_count: missing_count
                     }
+            },
+        true -> {
+            let slot: u64 = demanded_imports[import_index];
+            match contains_u64_checked(sorted_awaited, awaited_count, awaited_is_sorted, slot) {
+                true ->
+                    precheck_demanded_imports_step(
+                        demanded_imports,
+                        demanded_count,
+                        import_index + 1u64,
+                        sorted_awaited,
+                        awaited_count,
+                        awaited_is_sorted,
+                        sorted_candidates,
+                        candidate_count,
+                        candidates_is_sorted,
+                        missing_count
+                    ),
+                false -> {
+                    let found: CandidateLookupResult = lookup_candidate_binding(sorted_candidates, candidate_count, candidates_is_sorted, slot);
+                    match found.status == CANDIDATE_CONFLICT {
+                        true -> SettledHostBindingsResult {
+                                status: ADMISSION_CONFLICTING_HOST_BINDING,
+                                settled_count: 0u64,
+                                missing_count: 0u64
+                            },
+                        false -> {
+                            let next_missing: u64 = match found.status == CANDIDATE_FOUND {
+                                true -> missing_count,
+                                false ->
+                                    match missing_count < 2000000u64 {
+                                        true -> missing_count + 1u64,
+                                        false -> missing_count
+                                    }
+                            };
+                            precheck_demanded_imports_step(
+                                demanded_imports,
+                                demanded_count,
+                                import_index + 1u64,
+                                sorted_awaited,
+                                awaited_count,
+                                awaited_is_sorted,
+                                sorted_candidates,
+                                candidate_count,
+                                candidates_is_sorted,
+                                next_missing
+                            )
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+machine write_settled_imports_step(
+    demanded_imports: @[u64],
+    demanded_count: u64,
+    import_index: u64,
+    sorted_awaited: @[u64],
+    awaited_count: u64,
+    awaited_is_sorted: bool,
+    sorted_candidates: @[BoundaryHostBinding],
+    candidate_count: u64,
+    candidates_is_sorted: bool,
+    settled_out: @mutable [BoundaryHostBinding],
+    settled_count: u64
+) -> SettledHostBindingsResult
+    requires demanded_count <= demanded_imports.length
+    requires import_index <= demanded_count
+    requires awaited_count <= sorted_awaited.length
+    requires candidate_count <= sorted_candidates.length
+    requires demanded_count <= settled_out.length
+    requires settled_count <= import_index
+    terminates by demanded_count - import_index
+{
+    match import_index < demanded_count {
+        false -> SettledHostBindingsResult {
+                status: ADMISSION_OK,
+                settled_count: settled_count,
+                missing_count: 0u64
+            },
+        true -> {
+            let slot: u64 = demanded_imports[import_index];
+            match contains_u64_checked(sorted_awaited, awaited_count, awaited_is_sorted, slot) {
+                true ->
+                    write_settled_imports_step(
+                        demanded_imports,
+                        demanded_count,
+                        import_index + 1u64,
+                        sorted_awaited,
+                        awaited_count,
+                        awaited_is_sorted,
+                        sorted_candidates,
+                        candidate_count,
+                        candidates_is_sorted,
+                        settled_out,
+                        settled_count
+                    ),
+                false -> {
+                    let found: CandidateLookupResult = lookup_candidate_binding(sorted_candidates, candidate_count, candidates_is_sorted, slot);
+                    match found.status == CANDIDATE_FOUND && found.index < candidate_count {
+                        true -> {
+                            settled_out[settled_count] = sorted_candidates[found.index];
+                            write_settled_imports_step(
+                                demanded_imports,
+                                demanded_count,
+                                import_index + 1u64,
+                                sorted_awaited,
+                                awaited_count,
+                                awaited_is_sorted,
+                                sorted_candidates,
+                                candidate_count,
+                                candidates_is_sorted,
+                                settled_out,
+                                settled_count + 1u64
+                            )
+                        },
+                        false -> SettledHostBindingsResult {
+                                status: ADMISSION_MISSING_PROVIDER_OR_BINDING,
+                                settled_count: 0u64,
+                                missing_count: 1u64
+                            }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -482,16 +776,58 @@ public machine settle_demanded_host_bindings(
     requires candidate_count <= sorted_candidates.length
     requires demanded_count <= settled_out.length
 {
-    settle_demanded_imports_step(
-        demanded_imports,
-        demanded_count,
-        0u64,
-        sorted_awaited,
-        awaited_count,
-        sorted_candidates,
-        candidate_count,
-        settled_out,
-        0u64,
-        initial_missing_provider_count
-    )
+    match bindings_have_valid_kinds(sorted_candidates, candidate_count, 0u64) {
+        false -> SettledHostBindingsResult {
+                status: ADMISSION_INVALID_HOST_BINDING,
+                settled_count: 0u64,
+                missing_count: 0u64
+            },
+        true -> {
+            let awaited_is_sorted: bool = u64_slice_non_decreasing(sorted_awaited, awaited_count);
+            let candidates_is_sorted: bool = bindings_non_decreasing(sorted_candidates, candidate_count);
+            // If candidates are sorted, verify adjacent duplicate boundaries do not conflict before binary search.
+            let sorted_conflict: bool = match candidates_is_sorted {
+                false -> false,
+                true -> check_sorted_bindings_step(sorted_candidates, candidate_count, 0u64).status != ADMISSION_OK
+            };
+            match sorted_conflict {
+                true -> SettledHostBindingsResult {
+                        status: ADMISSION_CONFLICTING_HOST_BINDING,
+                        settled_count: 0u64,
+                        missing_count: 0u64
+                    },
+                false -> {
+                    let precheck: SettledHostBindingsResult = precheck_demanded_imports_step(
+                        demanded_imports,
+                        demanded_count,
+                        0u64,
+                        sorted_awaited,
+                        awaited_count,
+                        awaited_is_sorted,
+                        sorted_candidates,
+                        candidate_count,
+                        candidates_is_sorted,
+                        initial_missing_provider_count
+                    );
+                    match precheck.status != ADMISSION_OK {
+                        true -> precheck,
+                        false ->
+                            write_settled_imports_step(
+                                demanded_imports,
+                                demanded_count,
+                                0u64,
+                                sorted_awaited,
+                                awaited_count,
+                                awaited_is_sorted,
+                                sorted_candidates,
+                                candidate_count,
+                                candidates_is_sorted,
+                                settled_out,
+                                0u64
+                            )
+                    }
+                }
+            }
+        }
+    }
 }
