@@ -707,6 +707,8 @@ public machine test_csr_spfa_and_reverse_lower_endpoint()
         @mutable lower_spfa[..]
     );
     assert_true(!lo_bad.present);
+    let lo_bf_bad: |po|::OptI64 = |ce|::lower_endpoint(@edges[..], e_bad.edge_count, @carriers[..], 4u64, 3u64, @mutable lower_spfa[..]);
+    assert_true(!lo_bf_bad.present);
 
     // Single-node graph (`node_count == 1`) with a negative self-loop on Zero must reject immediately.
     let self_loop: [|ce|::DiffEdge; 1] = [|ce|::DiffEdge { from: |po|::SUBJECT_ZERO, to: |po|::SUBJECT_ZERO, weight: -1i64 }];

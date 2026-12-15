@@ -544,21 +544,59 @@ machine propagate_lower_rounds(
     node_count: u64,
     lower: @mutable [i64],
     rounds_left: u64
-) -> bool
+) -> BellmanFordResult
     requires edge_count <= edges.length
     requires node_count <= lower.length
     terminates by rounds_left
 {
     match rounds_left == 0u64 {
-        true -> true,
+        true -> BellmanFordResult { ok: true, converged: false },
         false -> {
             let p: RelaxPassResult = propagate_lower_pass(edges, edge_count, 0u64, node_count, lower, false);
             match p.ok {
-                false -> false,
+                false -> BellmanFordResult { ok: false, converged: false },
                 true ->
                     match p.changed {
-                        false -> true,
+                        false -> BellmanFordResult { ok: true, converged: true },
                         true -> propagate_lower_rounds(edges, edge_count, node_count, lower, rounds_left - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine check_no_lower_increase(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    pos: u64,
+    node_count: u64,
+    lower: @[i64]
+) -> bool
+    requires edge_count <= edges.length
+    requires pos <= edge_count
+    requires node_count <= lower.length
+    terminates by edge_count - pos
+{
+    match pos < edge_count {
+        false -> true,
+        true -> {
+            let e: DiffEdge = edges[pos];
+            match e.from < node_count {
+                false -> false,
+                true ->
+                    match e.to < node_count {
+                        false -> false,
+                        true -> {
+                            let cand: |po|::OptI64 = |po|::checked_sub_i64(lower[e.to], e.weight);
+                            match cand.present {
+                                false -> false,
+                                true ->
+                                    match cand.value > lower[e.from] {
+                                        true -> false,
+                                        false -> check_no_lower_increase(edges, edge_count, pos + 1u64, node_count, lower)
+                                    }
+                            }
+                        }
                     }
             }
         }
@@ -583,11 +621,22 @@ public machine lower_endpoint(
         true ->
             match init_lower_bounds(carriers, node_count, 0u64, lower) {
                 false -> |po|::OptI64 { present: false, value: 0i64 },
-                true ->
-                    match propagate_lower_rounds(edges, edge_count, node_count, lower, node_count - 1u64) {
+                true -> {
+                    let res: BellmanFordResult = propagate_lower_rounds(edges, edge_count, node_count, lower, node_count - 1u64);
+                    match res.ok {
                         false -> |po|::OptI64 { present: false, value: 0i64 },
-                        true -> |po|::OptI64 { present: true, value: lower[target_node] }
+                        true -> {
+                            let no_cycle: bool = match res.converged {
+                                true -> true,
+                                false -> check_no_lower_increase(edges, edge_count, 0u64, node_count, lower)
+                            };
+                            match no_cycle {
+                                false -> |po|::OptI64 { present: false, value: 0i64 },
+                                true -> |po|::OptI64 { present: true, value: lower[target_node] }
+                            }
+                        }
                     }
+                }
             }
     }
 }
