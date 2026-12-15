@@ -283,15 +283,68 @@ public machine audit_diamond_mdefs(
 ) -> MdefAudit
     requires then_len <= then_mdefs.length && else_len <= else_mdefs.length && live_len <= live_before_branch.length
 {
-    let sunk: u64 = match has_sunk_store {
-        true -> 1u64,
-        _ -> 0u64
+    let then_sorted: bool = match then_len > 1u64 {
+        true -> is_strictly_ascending(then_mdefs, then_len, 1u64),
+        _ -> true
     };
-    let rem_init: u64 = match then_len <= 18446744073709551615u64 - else_len {
-        true -> then_len + else_len,
-        _ -> 18446744073709551615u64
+    let else_sorted: bool = match else_len > 1u64 {
+        true -> is_strictly_ascending(else_mdefs, else_len, 1u64),
+        _ -> true
     };
-    merge_scan(then_mdefs, then_len, else_mdefs, else_len, live_before_branch, live_len, 0u64, 0u64, 0u64, 0u64, true, binding_selects, sunk, rem_init)
+    let live_sorted: bool = match live_len > 1u64 {
+        true -> is_non_decreasing(live_before_branch, live_len, 1u64),
+        _ -> true
+    };
+    match !(then_sorted && else_sorted && live_sorted) {
+        true -> MdefAudit { admitted: false, shared_count: 0u64, asymmetric_count: 0u64 },
+        _ -> {
+            let sunk: u64 = match has_sunk_store {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            let rem_init: u64 = match then_len <= 18446744073709551615u64 - else_len {
+                true -> then_len + else_len,
+                _ -> 18446744073709551615u64
+            };
+            merge_scan(then_mdefs, then_len, else_mdefs, else_len, live_before_branch, live_len, 0u64, 0u64, 0u64, 0u64, true, binding_selects, sunk, rem_init)
+        }
+    }
+
+    machine is_strictly_ascending(
+        arr: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= arr.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            true ->
+                match arr[idx - 1u64] < arr[idx] {
+                    true -> is_strictly_ascending(arr, len, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine is_non_decreasing(
+        arr: @[u32],
+        len: u64,
+        idx: u64
+    ) -> bool
+        requires len <= arr.length && idx >= 1u64 && idx <= len
+        terminates by len - idx
+    {
+        transition idx < len {
+            true ->
+                match arr[idx - 1u64] <= arr[idx] {
+                    true -> is_non_decreasing(arr, len, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
 
     machine contains_sorted(
         arr: @[u32],
@@ -371,9 +424,10 @@ public machine audit_diamond_mdefs(
                 }
             },
             _ -> {
+                let complete: bool = i == na && j == nb;
                 let cap_ok: bool = binding_selects <= MAX_SELECTS_PER_DIAMOND && shared <= MAX_SELECTS_PER_DIAMOND - binding_selects && sunk <= (MAX_SELECTS_PER_DIAMOND - binding_selects) - shared;
                 MdefAudit {
-                    admitted: live_ok && cap_ok,
+                    admitted: complete && live_ok && cap_ok,
                     shared_count: shared,
                     asymmetric_count: asym
                 }
