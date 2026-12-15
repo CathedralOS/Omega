@@ -1,9 +1,11 @@
 //! Verify selected word-array operands and reconstruct the addressed
 //! field independently for fixed scalar, array and record layouts.
+use super::super::super::image::Update;
 use super::super::super::visits::X86_ARGUMENTS;
 use super::{
     Input, IntegerSign, ScalarType, StructuralTypeShape, TerminalMachine, TerminalModule, ValueId,
 };
+use super::{IntegerValue, definition};
 use semantic_vocabulary::StructuralTypeId;
 use terminal_psi::{StructuralFieldType, StructuralRecordStorage, TerminalIdentityIndex};
 
@@ -11,6 +13,7 @@ pub(super) struct Mask {
     pub(super) bits: u8,
     pub(super) offset: u64,
     pub(super) scalars: u8,
+    pub(super) store: Store,
     place: u64,
     index: ValueId,
 }
@@ -20,6 +23,7 @@ impl Input {
         &self,
         declarations: &str,
         load: usize,
+        masked: usize,
         bits: u8,
         offset: u64,
     ) -> Mask {
@@ -112,6 +116,7 @@ impl Input {
             u8::try_from(slot).unwrap()
         };
         Mask {
+            store: self.masked_store(load, masked, bits, index),
             bits,
             offset,
             scalars,
@@ -229,5 +234,188 @@ impl Mask {
             self.offset,
             "wrong masked field offset"
         );
+    }
+}
+pub(super) struct Store {
+    update: Update,
+    comparison: [ValueId; 3],
+    arithmetic: [ValueId; 3],
+}
+
+fn values(tags: &str) -> Vec<ValueId> {
+    tags.split_terminator(',')
+        .filter_map(|part| part.strip_prefix('v'))
+        .map(|value| ValueId::new(value.parse().unwrap()).unwrap())
+        .collect()
+}
+
+impl Input {
+    fn masked_store(&self, load: usize, masked: usize, bits: u8, index: ValueId) -> Store {
+        let address = &self.rows[load].reads;
+        let mut stores = self.rows.iter().enumerate().filter(|(_, row)| {
+            row.reads.len() == 3 && row.reads.starts_with(address) && row.writes.is_empty()
+        });
+        let (position, store) = stores.next().expect("missing indexed store");
+        assert!(stores.next().is_none(), "ambiguous indexed store");
+        let register = store.reads[2];
+        let result = &self.registers[register];
+        assert!(result.unsigned_word && result.definitions == 1);
+        let producer = result.producer.unwrap();
+        assert!(load < producer && producer < position);
+        let step = &self.rows[producer];
+        assert_eq!(step.reads, [masked]);
+        assert_eq!(step.writes, [register]);
+        let operands = values(&step.operations);
+        let arithmetic: [ValueId; 3] = operands[..3].try_into().unwrap();
+        assert!(operands[3..].is_empty() || operands[3..] == [index]);
+        assert_eq!(values(&store.operations), [index, arithmetic[2]]);
+        let mut guards = self.rows[load..producer].windows(2).filter(|pair| {
+            pair[0].reads == [masked]
+                && pair[0].kind.starts_with("CompareI64Immediate{")
+                && pair[1].kind == "ConditionalBranchU64GreaterOrEqual"
+        });
+        let pair = guards.next().expect("missing guard");
+        assert!(guards.next().is_none());
+        let comparison: [ValueId; 3] = values(&pair[0].operations).try_into().unwrap();
+        assert_eq!(values(&pair[1].operations)[0], comparison[2]);
+        let update = if comparison[0] == arithmetic[0] {
+            Update::Increment
+        } else {
+            assert_eq!(comparison[1], arithmetic[0]);
+            Update::Decrement
+        };
+        assert_eq!(
+            pair[0].kind,
+            format!(
+                "CompareI64Immediate{{immediate:Unsigned({})}}",
+                update.threshold(bits)
+            )
+        );
+        Store {
+            update,
+            comparison,
+            arithmetic,
+        }
+    }
+}
+
+impl Store {
+    pub(super) fn check(
+        &self,
+        machine: &TerminalMachine,
+        source: ValueId,
+        masked: ValueId,
+    ) -> Update {
+        use terminal_psi::{OperationKind::*, StructuralPathSegment::RuntimeIndex, Terminator};
+        let [left, right, condition] = self.comparison;
+        let [input, one, result] = self.arithmetic;
+        assert_eq!(masked, input);
+        assert!(
+            matches!(definition(machine,condition),Some(IntegerLessThan{left:first,right:second}) if (*first,*second)==(left,right))
+        );
+        let constant = |id| {
+            let Some(IntegerConstant {
+                value: IntegerValue::Unsigned(number),
+            }) = definition(machine, id)
+            else {
+                panic!("expected unsigned constant")
+            };
+            *number
+        };
+        assert_eq!(constant(one), 1);
+        let Some(IntegerBitwiseAnd { right: mask, .. }) = definition(machine, masked) else {
+            unreachable!()
+        };
+        let operation = definition(machine, result).unwrap();
+        let (operand, step) = match (self.update, operation) {
+            (
+                Update::Decrement,
+                ExactIntegerSubtract {
+                    left: operand,
+                    right: step,
+                    ..
+                },
+            ) => {
+                assert_eq!(constant(left), 0);
+                (operand, step)
+            }
+            (
+                Update::Increment,
+                WrappingIntegerAdd {
+                    left: operand,
+                    right: step,
+                },
+            ) => {
+                assert_eq!(constant(right), constant(*mask));
+                (operand, step)
+            }
+            _ => panic!("unexpected guarded arithmetic"),
+        };
+        assert_eq!((*operand, *step), (masked, one));
+        let Some(PrimitiveScalarRead {
+            source: place,
+            path,
+        }) = definition(machine, source)
+        else {
+            unreachable!()
+        };
+        let [field, RuntimeIndex { index, .. }] = path.as_slice() else {
+            unreachable!()
+        };
+        let mut stores = machine.blocks.iter().flat_map(|block| {
+            block
+                .operations
+                .iter()
+                .enumerate()
+                .filter_map(move |(position, operation)| {
+                    let WriteOnlyPrimitiveStore {
+                        destination,
+                        path,
+                        value,
+                        ..
+                    } = &operation.kind
+                    else {
+                        return None;
+                    };
+                    if destination != place || path.first() != Some(field) {
+                        return None;
+                    }
+                    let [_, RuntimeIndex { index: written, .. }] = path.as_slice() else {
+                        panic!("unexpected store path")
+                    };
+                    assert_eq!(written, index);
+                    assert_eq!(*value, result);
+                    Some((block, position))
+                })
+        });
+        let (block, position) = stores.next().expect("missing Psi store");
+        assert!(stores.next().is_none(), "ambiguous Psi store");
+        assert!(block.operations[..position].iter().any(|operation| {
+            operation
+                .result
+                .as_scalar()
+                .is_some_and(|value| value.id == result)
+        }));
+        let mut incoming = machine.blocks.iter().filter(|parent| {
+            parent
+                .terminator
+                .successor_target_iter()
+                .any(|target| target == block.id)
+        });
+        let parent = incoming.next().unwrap();
+        assert!(incoming.next().is_none());
+        let Terminator::Conditional {
+            condition: guard,
+            when_true,
+            when_false,
+            ..
+        } = &parent.terminator
+        else {
+            panic!("unguarded store")
+        };
+        assert_eq!(*guard, condition);
+        assert_eq!(when_true.target, block.id);
+        assert_ne!(when_false.target, block.id);
+        self.update
     }
 }

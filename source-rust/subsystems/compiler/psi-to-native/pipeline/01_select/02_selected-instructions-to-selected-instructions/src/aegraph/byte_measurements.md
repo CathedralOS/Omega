@@ -699,7 +699,22 @@ at the fixed frame, propagate the original pointer and index through
 copies and spill slots. Retain only facts common to every path to the
 load, including loop returns. Require both decoded address operands to
 match. The `masked_sources` count reports checked source addresses.
-This check does not establish the contents of mutable input records.
+Each masked source also requires a guarded update. Match the selected
+comparison, arithmetic operands and store references to a Psi store
+through the same place, field and index. Its block must have a single
+predecessor and run on the true edge of the comparison. Admit a unit
+decrement above zero or a wrapping unit increment below the mask.
+The selected trace omits some operation names, so check the actual
+arithmetic and write using decoded instructions.
+
+Require one reachable indexed write at that displacement. Check the
+unsigned comparison and branch, the skip destination, the unit step
+and the full word store. Track the masked value to the comparison and
+the original address operands to the write across all incoming paths.
+Invalidate earlier mask facts at each new mask and store. The
+`guarded_stores` count reports checked updates. This local check leaves
+surrounding control flow, other aliases, callee effects and the initial
+contents of mutable records outside its guarantee.
 
 For signed indices the selected input must name a Psi subtraction with
 both operand IDs in order. Follow the bias input backwards along direct
