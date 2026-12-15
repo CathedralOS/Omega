@@ -518,7 +518,7 @@ machine build_location(
             },
         BuildInputResult::Preparation { result } ->
             match result {
-                |preparation|::ModuleResult::Refused { source_id, start } -> BuildLocation::File { source_id: source_id, start: start },
+                |preparation|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
                 _ -> BuildLocation::Unknown
             },
         BuildInputResult::Lowering { result } ->
@@ -637,10 +637,21 @@ machine build_input_error(
         },
         BuildInputResult::Preparation { result } ->
             match result {
-                |preparation|::ModuleResult::Refused { .. } ->
-                    match !installed {
-                        true -> "could not prepare the authored Build",
-                        false -> "could not prepare installed Build declarations"
+                |preparation|::ModuleResult::Refused { refusal,.. } ->
+                    match {
+                        refusal.kind == |prep|::PREP_REFUSAL_CAPACITY -> "Build preparation exceeds hosted storage",
+                        refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET -> "could not specialize the Build call",
+                        refusal.kind == |prep|::PREP_REFUSAL_INVALID_HANDLE -> "invalid reference during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE -> "the hosted Build cannot prepare this measure",
+                        refusal.kind == |prep|::PREP_REFUSAL_STATIC_ARITY_MISMATCH -> "wrong number of static Build call arguments",
+                        refusal.kind == |prep|::PREP_REFUSAL_CALL_ARITY_MISMATCH -> "wrong number of Build call arguments",
+                        refusal.kind == |prep|::PREP_REFUSAL_BINDER_CONTRACT -> "Build call does not satisfy its binder contract",
+                        refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID -> "invalid Build specialization template",
+                        refusal.kind == |prep|::PREP_REFUSAL_CONST_OVERFLOW -> "constant overflow during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_DIV_BY_ZERO -> "division by zero during Build preparation",
+                        refusal.kind == |prep|::PREP_REFUSAL_CONST_CYCLE -> "cyclic Build constant",
+                        !installed -> "could not prepare the authored Build",
+                        _ -> "could not prepare installed Build declarations"
                     },
                 |preparation|::ModuleResult::Capacity -> "Build preparation exceeds hosted storage",
                 _ -> "invalid Build preparation inputs"

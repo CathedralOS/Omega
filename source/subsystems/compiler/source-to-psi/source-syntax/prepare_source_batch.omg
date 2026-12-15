@@ -43,14 +43,13 @@ machine prepare_roots(
                 },
                 |parser|::Root::Data { item } ->
                     match item {
-                        |records|::DataItem::Definition { definition } ->
+                        |records|::DataItem::Definition { definition } -> {
+                            let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
                             match declarations {
-                                true -> {
-                                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
-                                    |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared);
-                                },
-                                false -> |stage04_prepare|::prepare_predicates(@roots.tables, resolved, typed, definition.requires_facts, false, prepared)
-                            },
+                                true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared),
+                                false -> |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared)
+                            };
+                        },
                         _ -> {}
                     },
                 |parser|::Root::Measure { declaration } -> {
@@ -83,6 +82,7 @@ machine prepare_roots(
                         true -> {},
                         false ->
                             |stage04_prepare|::prepare_predicates(
+                                lookup(resolved, symbols, index, |rside|::KIND_DOMAIN, prepared),
                                 @roots.tables,
                                 resolved,
                                 typed,
@@ -147,8 +147,7 @@ public data ModuleResult [copy] {
     case TypingFailed;
     case Capacity;
     case InvalidPage(source_id: u64);
-    // The module retains the full refusal. Return its location on the owning page.
-    case Refused(source_id: u64, start: u64);
+    case Refused(source_id: u64, refusal: |pside|::PrepareRefusal);
 }
 
 public machine save_page(
@@ -203,7 +202,7 @@ machine visit(
                     save_page(prepared, page);
                     transition |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
-                        false -> ModuleResult::Refused { source_id: id, start: prepared.refusal.span_start }
+                        false -> ModuleResult::Refused { source_id: id, refusal: prepared.refusal }
                     }
                 }
             }
@@ -247,10 +246,7 @@ public machine prepare_with_entry(
                     |stage04_prepare|::close_applications(resolved, typed, prepared);
                     match |pside|::is_ok(prepared) {
                         true -> ModuleResult::Complete,
-                        false -> ModuleResult::Refused {
-                                source_id: entry.source_id,
-                                start: prepared.refusal.span_start
-                            }
+                        false -> ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal }
                     }
                 }
             }
