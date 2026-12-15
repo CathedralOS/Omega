@@ -18,10 +18,12 @@ pub(super) struct Screen {
     eligible: usize,
     widest: Option<Candidate>,
     copies: Vec<Candidate>,
+    diversify: bool,
+    literal: Option<Candidate>,
 }
 
 impl Screen {
-    fn consider(&mut self, candidate: Candidate, original_copies: usize) {
+    fn consider(&mut self, candidate: Candidate, original_copies: usize, leading_literal: bool) {
         self.eligible += 1;
         let width_order =
             |row: &Candidate| (Reverse(row.width), Reverse(row.input_bytes), row.saving);
@@ -31,6 +33,25 @@ impl Screen {
             self.widest = Some(candidate.clone());
         }
         if candidate.copies > 0 && candidate.copies < original_copies {
+            if self.diversify && leading_literal {
+                // Machine numbers are decimal strings in keys. Break equal
+                // scores by numeric ID before the full key, independent of
+                // the number of digits and worker completion order.
+                let rank = |row: &Candidate| {
+                    (
+                        Reverse(row.copies),
+                        row.saving,
+                        row.key
+                            .split_once('.')
+                            .and_then(|(machine, _)| machine.parse::<u64>().ok()),
+                    )
+                };
+                if self.literal.as_ref().is_none_or(|prior| {
+                    (rank(&candidate), &candidate.key) < (rank(prior), &prior.key)
+                }) {
+                    self.literal = Some(candidate.clone());
+                }
+            }
             self.copies.push(candidate);
             self.copies.sort_unstable_by(|left, right| {
                 (Reverse(left.copies), left.saving, &left.key).cmp(&(
@@ -46,7 +67,18 @@ impl Screen {
 
     fn keys(&self) -> Vec<String> {
         let mut keys = Vec::new();
-        for candidate in self.widest.iter().chain(&self.copies) {
+        let mut copies = self
+            .copies
+            .iter()
+            .filter(|row| self.widest.as_ref().is_none_or(|wide| row.key != wide.key));
+        let best = copies.next();
+        for candidate in self
+            .widest
+            .iter()
+            .chain(best)
+            .chain(&self.literal)
+            .chain(copies)
+        {
             if !keys.contains(&candidate.key) {
                 keys.push(candidate.key.clone());
                 if keys.len() == 3 {
@@ -56,6 +88,16 @@ impl Screen {
         }
         keys
     }
+}
+
+fn same_leading_literal(
+    input: Option<SelectedInstructionKind>,
+    output: Option<SelectedInstructionKind>,
+) -> bool {
+    matches!((input, output), (
+        Some(SelectedInstructionKind::MaterializeI64 { value: before }),
+        Some(SelectedInstructionKind::MaterializeI64 { value: after }),
+    ) if before == after)
 }
 
 fn copies(rows: &[SelectedInstruction]) -> usize {
@@ -90,6 +132,10 @@ pub(super) fn observe(
                 copies: copies(output),
             },
             copies(input),
+            same_leading_literal(
+                input.first().map(|row| row.kind),
+                output.first().map(|row| row.kind),
+            ),
         );
     }
 }
@@ -111,8 +157,19 @@ impl GraphScreen {
     }
 
     pub fn begin_with_capture(enabled: bool) -> Option<Self> {
+        Self::start(enabled, false)
+    }
+
+    pub fn begin_literal() -> Option<Self> {
+        Self::start(true, true)
+    }
+
+    fn start(enabled: bool, diversify: bool) -> Option<Self> {
         let capture = enabled.then(|| Arc::new(Mutex::new(super::GraphReuse::default())));
-        let screen = Arc::new(Mutex::new(Screen::default()));
+        let screen = Arc::new(Mutex::new(Screen {
+            diversify,
+            ..Screen::default()
+        }));
         let mut trial = Trial::parse("observe")?;
         trial.capture = capture.clone();
         trial.mode = "screen".to_owned();
@@ -159,6 +216,7 @@ mod tests {
                     copies: 0,
                 },
                 0,
+                false,
             );
         }
         assert_eq!(screen.keys(), ["large"]);
@@ -187,9 +245,60 @@ mod tests {
                         copies,
                     },
                     8,
+                    false,
                 );
             }
             assert_eq!(screen.keys(), ["wide", "best", "also"]);
+        }
+    }
+
+    #[test]
+    fn literal_must_remain_first_with_the_same_value() {
+        let literal = |value| {
+            Some(SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(value),
+            })
+        };
+        assert!(same_leading_literal(literal(0), literal(0)));
+        assert!(!same_leading_literal(literal(0), literal(1)));
+        assert!(!same_leading_literal(
+            literal(7),
+            Some(SelectedInstructionKind::CopyI64)
+        ));
+        assert!(!same_leading_literal(None, None));
+    }
+
+    #[test]
+    fn literal_slot_is_distinct_and_independent_of_arrival_order() {
+        let rows = [
+            ("1.wide", 14, 0, false),
+            ("2.copies", 12, 9, false),
+            ("3.next", 10, 7, false),
+            ("10.literal", 6, 4, true),
+            ("9.literal", 6, 4, true),
+        ];
+        for offset in 0..rows.len() {
+            let mut screen = Screen {
+                diversify: true,
+                ..Screen::default()
+            };
+            for &(key, width, copies, literal) in rows.iter().cycle().skip(offset).take(rows.len())
+            {
+                screen.consider(
+                    Candidate {
+                        key: key.into(),
+                        width,
+                        input_bytes: 48,
+                        saving: 4,
+                        copies,
+                    },
+                    10,
+                    literal,
+                );
+            }
+            assert_eq!(screen.keys(), ["1.wide", "2.copies", "9.literal"]);
+            screen.literal = screen.copies.first().cloned();
+            assert_eq!(screen.keys(), ["1.wide", "2.copies", "3.next"]);
         }
     }
 
@@ -206,6 +315,7 @@ mod tests {
                     copies,
                 },
                 5,
+                false,
             );
         }
         assert_eq!(screen.keys(), ["4", "3", "2"]);

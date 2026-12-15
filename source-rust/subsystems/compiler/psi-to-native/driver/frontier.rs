@@ -144,10 +144,15 @@ impl Probes {
 
 // Discovery ranks the widest site first, then copy reductions. Masks
 // instead use sorted keys. Equal totals can hide offsetting changes.
-// Stop on a joint win and never repeat mask zero.
-fn copy_fallback(sites: &[&str], widest: &str, rows: &[Measurement]) -> Option<usize> {
+// Only adaptive stops on a joint win. Never repeat mask zero.
+fn copy_fallback(
+    sites: &[&str],
+    widest: &str,
+    rows: &[Measurement],
+    compare_both: bool,
+) -> Option<usize> {
     let [_, joint] = rows else { return None };
-    if sites.len() < 2 || occupied_winner(rows).mask != 0 {
+    if sites.len() < 2 || (!compare_both && occupied_winner(rows).mask != 0) {
         return None;
     }
     let index = sites.binary_search(&widest).ok()?;
@@ -160,7 +165,7 @@ pub(super) fn compare(
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
     let tie = keys.strip_prefix("tie:");
     let probes = match keys {
-        "joint" | "local" | "homes" | "adaptive" => Probes::Joint,
+        "joint" | "local" | "homes" | "adaptive" | "literal" => Probes::Joint,
         "singles" | "occupied" => Probes::Singles,
         _ if tie.is_some() => Probes::Singles,
         _ => Probes::Exhaustive,
@@ -171,14 +176,18 @@ pub(super) fn compare(
     let mut discovered = Vec::new();
     let mut reference = None;
     let mut reuse = None;
-    let capture = matches!(keys, "homes" | "adaptive")
+    let capture = matches!(keys, "homes" | "adaptive" | "literal")
         .then(|| std::sync::Arc::new(allocation::HomeCapture::default()));
     let unavailable = || vec![Diagnostic::error("register placement probe unavailable")];
     if reuse_ordinary || keys == "screen" {
-        let screen = selected_rewrites::GraphScreen::begin_with_capture(matches!(
-            keys,
-            "local" | "homes" | "adaptive"
-        ))
+        let screen = if keys == "literal" {
+            selected_rewrites::GraphScreen::begin_literal()
+        } else {
+            selected_rewrites::GraphScreen::begin_with_capture(matches!(
+                keys,
+                "local" | "homes" | "adaptive"
+            ))
+        }
         .ok_or_else(|| {
             vec![Diagnostic::error(
                 "graph screen requires an available worker pool",
@@ -263,8 +272,8 @@ pub(super) fn compare(
         }
         eprintln!("frontier measured {row:?}");
         rows.push(row);
-        if keys == "adaptive"
-            && let Some(next) = copy_fallback(&sites, &discovered[0], &rows)
+        if matches!(keys, "adaptive" | "literal")
+            && let Some(next) = copy_fallback(&sites, &discovered[0], &rows, keys == "literal")
         {
             fallback = Some(next);
             reuse = Some(
@@ -281,7 +290,11 @@ pub(super) fn compare(
     }
     let selected = match tie {
         Some(request) => tied_image(&rows, request)?,
-        None if matches!(keys, "occupied" | "joint" | "local" | "homes" | "adaptive") => {
+        None if matches!(
+            keys,
+            "occupied" | "joint" | "local" | "homes" | "adaptive" | "literal"
+        ) =>
+        {
             occupied_winner(&rows)
         }
         None => winner(&rows),
@@ -303,22 +316,23 @@ mod tests {
         let sites = ["a", "b", "c"];
         let mut rows = vec![measurement(0, 80, 100), measurement(7, 96, 100)];
         for (widest, expected) in [("a", 6), ("b", 5), ("c", 3)] {
-            assert_eq!(copy_fallback(&sites, widest, &rows), Some(expected));
+            assert_eq!(copy_fallback(&sites, widest, &rows, false), Some(expected));
         }
-        assert_eq!(copy_fallback(&["a"], "a", &rows), None);
+        assert_eq!(copy_fallback(&["a"], "a", &rows, false), None);
         rows[1] = measurement(7, 80, 100);
-        assert_eq!(copy_fallback(&sites, "b", &rows), Some(5));
+        assert_eq!(copy_fallback(&sites, "b", &rows, false), Some(5));
         let mut tied = rows.clone();
         tied.push(measurement(5, 80, 100));
         tied[2].occupied -= 8;
         assert_eq!(occupied_winner(&tied).mask, 5);
         rows[1].occupied -= 1;
-        assert_eq!(copy_fallback(&sites, "a", &rows), None);
+        assert_eq!(copy_fallback(&sites, "a", &rows, false), None);
+        assert_eq!(copy_fallback(&sites, "a", &rows, true), Some(6));
         rows[1].occupied += 2;
-        assert_eq!(copy_fallback(&sites, "c", &rows), Some(3));
+        assert_eq!(copy_fallback(&sites, "c", &rows, false), Some(3));
         rows.push(measurement(3, 79, 100));
         assert_eq!(occupied_winner(&rows).mask, 3);
-        assert_eq!(copy_fallback(&sites, "c", &rows), None);
+        assert_eq!(copy_fallback(&sites, "c", &rows, false), None);
     }
 
     #[test]
