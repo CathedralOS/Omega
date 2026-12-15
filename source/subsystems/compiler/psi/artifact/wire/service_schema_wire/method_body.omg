@@ -703,3 +703,40 @@ machine write_fields(
         _ -> write_list(writer, output, input, row.progress)
     }
 }
+
+// Emit a method with no claims, memberships, reach, invocations or
+// progress premises. Each list has the same four-byte zero count in the
+// wire encoding. Keep the single field order used by reencode.
+public machine encode_closed_fields(
+    output: @mutable [u8],
+    offset: u64,
+    result_type: u32,
+    may_suspend: bool,
+    may_block: bool,
+    admitted_same_stack_bytes: u64,
+    terminates_guarantee: bool
+) -> |schema_wire|::WireCursor {
+    let count: [u8; 4] = [0, 0, 0, 0];
+    let empty: ListView = ListView { start: 0, end: count.length };
+    let fields: Decoded = Decoded {
+        entry_claims: empty,
+        has_result: result_type != 0,
+        result_type: result_type,
+        result_claims: empty,
+        memberships: empty,
+        service_reach: empty,
+        synchronous_invocations: empty,
+        may_suspend: may_suspend,
+        may_block: may_block,
+        admitted_same_stack_bytes: admitted_same_stack_bytes,
+        terminates_guarantee: terminates_guarantee,
+        progress: empty,
+        ..
+    };
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    writer.offset = offset;
+    transition write_fields(@mutable writer, output, @count[..], @fields) == |codec|::CODEC_OK {
+        true -> |schema_wire|::WireCursor { code: |schema_wire|::OK, offset: writer.offset },
+        false -> |schema_wire|::WireCursor { code: |schema_wire|::ERR_BUFFER_TOO_SMALL, offset: offset }
+    }
+}

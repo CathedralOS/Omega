@@ -1,3 +1,4 @@
+use entry_surface.omg as service;
 use entry_methods.omg as methods;
 use entry_policy.omg as receiver;
 use entry_identity.omg as identity;
@@ -84,6 +85,7 @@ public machine physical_and_cli_slots(
     ) in |vocabulary|::Binding::Bound);
     require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
     x64_policy(@storage.names.calling);
+    check_surface(@storage.names.service, 4648, "b550ee80395cc44e6a61e7be8b7e52776ea4f7a61de9cb7ee8b0dc2be292e408");
     require_true(storage.names.methods.count == 2);
     method(
         @storage.names.methods.items[0],
@@ -159,6 +161,7 @@ public machine physical_and_cli_slots(
         @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
     x64_policy(@storage.names.calling);
+    check_surface(@storage.names.service, 4369, "f2e0f82760b1191af306372c96949c6903ecfb133ec624b5f76e78a2667e65c4");
     require_true(storage.names.methods.count == 2);
     method(
         @storage.names.methods.items[0],
@@ -267,6 +270,7 @@ public machine typed_parent_requirements(
         @mutable storage.names
     );
     arm_policy(@storage.names.calling);
+    check_surface(@storage.names.service, 4620, "dbe5acf768261c24af3c702a11a819dc0f2a0933c06afada57e0ac7ac14428a4");
     require_true(storage.names.methods.count == 2);
     method(
         @storage.names.methods.items[0],
@@ -308,6 +312,7 @@ public machine typed_parent_requirements(
         @mutable storage.names
     );
     arm_policy(@storage.names.calling);
+    check_surface(@storage.names.service, 4333, "1103c26b782cb1039c25c148048ccc9254f49c48174e8d2aaea29a8658ab06e4");
     require_true(storage.names.methods.count == 2);
     method(
         @storage.names.methods.items[0],
@@ -342,6 +347,23 @@ public machine typed_parent_requirements(
     let outer: u32 = parameter(@surface.types.pool, arguments.machine_type, |typed|::TYPE_UNIT);
     let inner: u32 = shared_slice_element(@surface.types.pool, outer);
     require_true(shared_slice_element(@surface.types.pool, inner) == |typed|::TYPE_U8);
+
+    // Neither a truncated destination nor an unprojected set of
+    // contract clauses can yield a usable normalized surface.
+    mutable output: [u8; 8192];
+    let width: u64 = storage.names.application.length;
+    match width <= storage.names.application.bytes.length {
+        true -> {
+            let path: @[u8] = |targets|::entry_slot_boundary_schema(cli);
+            let app: @[u8] = @storage.names.application.bytes[..width];
+            require_true(|service|::encode(path, app, @storage.names.calling, @storage.names.methods, @mutable output[..4332]) == 0);
+            storage.names.methods.items[1].closed = false;
+            require_true(|service|::encode(path, app, @storage.names.calling, @storage.names.methods, @mutable output[..]) == 0)
+        },
+        false -> {
+            crash Trap;
+        }
+    };
 
     // The authored CLI parameter must agree with the Stage 03 type.
     surface.requirements[1].machine_type = physical.machine_type;
@@ -415,6 +437,7 @@ machine refused(
     ) in |vocabulary|::Binding::Refused);
     require_true(|receiver|::text(@storage.names.calling.argument).length == 0 && |receiver|::text(@storage.names.calling.application).length == 0);
     require_true(storage.names.methods.count == 0);
+    require_true(storage.names.service.length == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
@@ -602,4 +625,25 @@ machine method(
     let declared: |blake3|::Hash = |blake3|::Hash { bytes: value.declared_type_signature };
     let signature: |blake3|::HexDigest = |blake3|::hash_to_hex(@declared);
     require_true(|targets|::bytes_eq(@signature.bytes[..], declaration))
+}
+
+// Exact Rust --emit-psi bytes after the module-level schema keys, from
+// the local trait name through the last method's progress premises.
+machine check_surface(
+    value: @|service|::Surface,
+    size: u64,
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    match size == value.length && size <= value.bytes.length {
+        true -> {
+            let hash: |blake3|::Hash = |blake3|::hash(@value.bytes[..size]);
+            let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
+            require_true(|targets|::bytes_eq(@hex.bytes[..], expected))
+        },
+        false -> {
+            crash Trap;
+        }
+    }
 }
