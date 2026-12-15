@@ -339,3 +339,72 @@ public machine test_installed_branch_alignment_padding_verification()
     ];
     require_true(|br|::checked_branches_verify_bytes(7u64, @crossing_rows[..], @crossing_pool[..], 2u64, @exact_aligned[..]) == |br|::VERIFY_BYTES_ERR_MISMATCH);
 }
+
+public machine test_fail_closed_unsorted_tables_and_padding_span_boundary()
+    satisfies PlacedBodyTests::run
+    crashes? Trap
+{
+    // Unsorted or duplicate branch rows must fail closed on contains and verify_bytes.
+    let unsorted_rows: [|br|::CheckedBranchSpan; 2] = [
+        |br|::CheckedBranchSpan {
+            instruction: 5u64,
+            offset: 0u64,
+            checked_start: 0u64,
+            checked_end: 2u64
+        },
+        |br|::CheckedBranchSpan {
+            instruction: 1u64,
+            offset: 2u64,
+            checked_start: 2u64,
+            checked_end: 4u64
+        }
+    ];
+    let pool: [u8; 6] = [0xebu8, 0x02u8, 0x74u8, 0x04u8, 0x90u8, 0x90u8];
+    let code: [u8; 6] = [0xebu8, 0x02u8, 0x74u8, 0x04u8, 0x90u8, 0x90u8];
+    require_true(!|br|::checked_branches_contains(@unsorted_rows[..], 5u64));
+    require_true(|br|::checked_branches_verify_bytes(4u64, @unsorted_rows[..], @pool[..], 4u64, @code[..]) == |br|::VERIFY_BYTES_ERR_INVALID_SPAN);
+
+    // Branch span whose checked_end crosses into the alignment padding suffix (4..6) is rejected.
+    let pad_reading_rows: [|br|::CheckedBranchSpan; 1] = [|br|::CheckedBranchSpan { instruction: 0u64, offset: 0u64, checked_start: 0u64, checked_end: 5u64 }];
+    let body5: [u8; 7] = [0xebu8, 0x02u8, 0x74u8, 0x04u8, 0x90u8, 0x90u8, 0x90u8];
+    require_true(|br|::checked_branches_verify_bytes(5u64, @pad_reading_rows[..], @pool[..], 4u64, @body5[..]) == |br|::VERIFY_BYTES_ERR_INVALID_SPAN);
+
+    // Unsorted InstalledFunctionBranches fail closed in find_installed_branches and check_installed_branches.
+    let ok_rows: [|br|::CheckedBranchSpan; 1] = [|br|::CheckedBranchSpan { instruction: 0u64, offset: 0u64, checked_start: 0u64, checked_end: 2u64 }];
+    let unsorted_entries: [|br|::InstalledFunctionBranches; 2] = [
+        |br|::InstalledFunctionBranches {
+            machine: 5u64,
+            error: |br|::branch_error_none(),
+            checked: |br|::CheckedFunctionBranchesSummary {
+                body_length: 4u64,
+                rows_start: 0u64,
+                rows_len: 1u64,
+                bytes_start: 0u64,
+                bytes_len: 6u64,
+                padding_start: 4u64
+            }
+        },
+        |br|::InstalledFunctionBranches {
+            machine: 1u64,
+            error: |br|::branch_error_none(),
+            checked: |br|::CheckedFunctionBranchesSummary {
+                body_length: 4u64,
+                rows_start: 0u64,
+                rows_len: 1u64,
+                bytes_start: 0u64,
+                bytes_len: 6u64,
+                padding_start: 4u64
+            }
+        }
+    ];
+    require_true(|pl|::find_installed_branches(@unsorted_entries[..], 5u64) == 2u64);
+    let ev: |pl|::PlacedBodyEvidenceSummary = |pl|::PlacedBodyEvidenceSummary {
+        bindings_digest: sample_digest(7u8),
+        code_digest: sample_digest(8u8),
+        has_installed_branch_checks: true,
+        branches_start: 0u64,
+        branches_len: 2u64
+    };
+    let bad_ev: |pl|::BranchCheckOutcome = |pl|::check_installed_branches(ev, @unsorted_entries[..], @ok_rows[..], @pool[..], 5u64, @code[..]);
+    require_true(bad_ev.status == |pl|::CHECK_BRANCHES_ERR_INVALID_SPAN);
+}
