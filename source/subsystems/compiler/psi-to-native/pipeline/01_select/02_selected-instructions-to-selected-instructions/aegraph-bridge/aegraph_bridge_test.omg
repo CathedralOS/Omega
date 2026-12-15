@@ -4628,6 +4628,12 @@ machine test_visits_and_arm_inputs_audit(
     // Duplicate integer slot X1, X1 rejected (`DUPLICATE_OR_REVERSED_INT`).
     let dup_int_locs: [|va|::ArmArgumentLocation; 2] = [mix_locs[1u64], mix_locs[1u64]];
     require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 2u64, @dup_int_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_DUPLICATE_OR_REVERSED_INT);
+    // Wrapping locs/inputs spans fail closed (`VISIT_STATUS_CAPACITY`), and unknown location_kind fails closed (`VISIT_STATUS_UNKNOWN_ARM_REG`).
+    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 2u64, @mix_locs[..], 18446744073709551615u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_CAPACITY);
+    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 18446744073709551615u64, 2u64, @mix_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_CAPACITY);
+    mutable bad_kind_locs: [|va|::ArmArgumentLocation; 1] = [mix_locs[1u64]];
+    bad_kind_locs[0u64].location_kind = 99u8;
+    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 1u64, @bad_kind_locs[..], 0u64, 1u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNKNOWN_ARM_REG);
 
     // 3. `a_bypass_has_no_operand_credit_and_still_needs_site_operations` (`visits.rs:984`):
     let bypass_sites: [|va|::VisitSiteRow; 2] = [

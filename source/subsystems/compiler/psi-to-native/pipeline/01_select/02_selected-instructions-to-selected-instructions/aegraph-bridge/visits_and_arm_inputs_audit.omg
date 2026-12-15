@@ -197,23 +197,20 @@ public data VisitsWorkspace {
 
 machine classify_arm_locations_loop(
     locs: @[ArmArgumentLocation],
-    start: u64,
     offset: u64,
-    len: u64,
     ws: @mutable VisitsWorkspace
 ) -> u8
-    requires offset <= len
-    terminates by len - offset
+    requires offset <= locs.length
+    terminates by locs.length - offset
 {
-    match offset < len {
+    match offset < locs.length {
         true -> {
-            let loc_index: u64 = start +% offset;
-            match loc_index >= locs.length {
-                true -> VISIT_STATUS_CAPACITY,
-                false -> {
-                    let loc: ArmArgumentLocation = locs[loc_index];
-                    match loc.location_kind == ARM_LOC_STACK {
-                        true -> classify_arm_locations_loop(locs, start, offset + 1u64, len, ws),
+            let loc: ArmArgumentLocation = locs[offset];
+            match loc.location_kind == ARM_LOC_STACK {
+                true -> classify_arm_locations_loop(locs, offset + 1u64, ws),
+                false ->
+                    match loc.location_kind != ARM_LOC_REGISTER && loc.location_kind != ARM_LOC_INDIRECT_REG {
+                        true -> VISIT_STATUS_UNKNOWN_ARM_REG,
                         false ->
                             match loc.bank_kind == ARM_BANK_X {
                                 true -> {
@@ -233,7 +230,7 @@ machine classify_arm_locations_loop(
                                                         source_scalar_tag: loc.source_scalar_tag
                                                     };
                                                     ws.integer_count = count + 1u64;
-                                                    classify_arm_locations_loop(locs, start, offset + 1u64, len, ws)
+                                                    classify_arm_locations_loop(locs, offset + 1u64, ws)
                                                 }
                                             }
                                         }
@@ -257,7 +254,7 @@ machine classify_arm_locations_loop(
                                                                 source_scalar_tag: loc.source_scalar_tag
                                                             };
                                                             ws.vector_count = count + 1u64;
-                                                            classify_arm_locations_loop(locs, start, offset + 1u64, len, ws)
+                                                            classify_arm_locations_loop(locs, offset + 1u64, ws)
                                                         }
                                                     }
                                                 }
@@ -267,7 +264,6 @@ machine classify_arm_locations_loop(
                                     }
                             }
                     }
-                }
             }
         },
         false -> VISIT_STATUS_OK
@@ -340,7 +336,7 @@ machine check_scalar_source(
                                         true -> VISIT_STATUS_WRONG_ARM_SCALAR_IDENTITY,
                                         false -> {
                                             let count: u64 = ws.scalar_count;
-                                            match count >= VISIT_MAX_ITEMS {
+                                            match count >= VISIT_MAX_ITEMS || $scalar_registers_count >= 18446744073709551615u64 {
                                                 true -> VISIT_STATUS_CAPACITY,
                                                 false -> {
                                                     ws.scalars[count] = VisitScalarInput {
@@ -350,7 +346,7 @@ machine check_scalar_source(
                                                         call_position: call_position
                                                     };
                                                     ws.scalar_count = count + 1u64;
-                                                    $scalar_registers_count = $scalar_registers_count +% 1u64;
+                                                    $scalar_registers_count = $scalar_registers_count + 1u64;
                                                     VISIT_STATUS_OK
                                                 }
                                             }
@@ -369,9 +365,7 @@ machine check_scalar_source(
 machine verify_arm_integer_inputs_loop(
     int_index: u64,
     int_count: u64,
-    call_inputs: @[VisitInputView],
-    inputs_start: u64,
-    inputs_len: u64,
+    inputs: @[VisitInputView],
     input_cursor: @mutable u64,
     final_snapshot: bool,
     registers: @[VisitRegisterMeta],
@@ -387,36 +381,42 @@ machine verify_arm_integer_inputs_loop(
     match int_index < int_count {
         true -> {
             let cur: u64 = $input_cursor;
-            let abs_idx: u64 = inputs_start +% cur;
-            match cur >= inputs_len || abs_idx >= call_inputs.length {
+            match cur >= inputs.length || cur >= 18446744073709551615u64 {
                 true -> VISIT_STATUS_MISSING_INTEGER_INPUT,
                 false -> {
-                    $input_cursor = cur +% 1u64;
+                    $input_cursor = cur + 1u64;
                     let entry: ArmSlotEntry = ws.integers[int_index];
-                    let input: VisitInputView = call_inputs[abs_idx];
-                    let expected_view: u32 = entry.register_number *% 2u32;
-                    match !input.has_fixed || input.fixed_class != 0u32 || input.fixed_view != expected_view {
-                        true -> VISIT_STATUS_WRONG_ARM_VIEW,
+                    let input: VisitInputView = inputs[cur];
+                    match entry.register_number > 15u32 {
+                        true -> VISIT_STATUS_UNKNOWN_ARM_REG,
                         false -> {
-                            let scalar_status: u8 = check_scalar_source(entry, input, final_snapshot, registers, call_position, ws, scalar_registers_count);
-                            match scalar_status != VISIT_STATUS_OK {
-                                true -> scalar_status,
+                            let expected_view: u32 = entry.register_number * 2u32;
+                            match !input.has_fixed || input.fixed_class != 0u32 || input.fixed_view != expected_view {
+                                true -> VISIT_STATUS_WRONG_ARM_VIEW,
                                 false -> {
-                                    $checked_integers = $checked_integers +% 1u64;
-                                    verify_arm_integer_inputs_loop(
-                                        int_index + 1u64,
-                                        int_count,
-                                        call_inputs,
-                                        inputs_start,
-                                        inputs_len,
-                                        input_cursor,
-                                        final_snapshot,
-                                        registers,
-                                        call_position,
-                                        ws,
-                                        checked_integers,
-                                        scalar_registers_count
-                                    )
+                                    let scalar_status: u8 = check_scalar_source(entry, input, final_snapshot, registers, call_position, ws, scalar_registers_count);
+                                    match scalar_status != VISIT_STATUS_OK {
+                                        true -> scalar_status,
+                                        false ->
+                                            match $checked_integers >= 18446744073709551615u64 {
+                                                true -> VISIT_STATUS_CAPACITY,
+                                                false -> {
+                                                    $checked_integers = $checked_integers + 1u64;
+                                                    verify_arm_integer_inputs_loop(
+                                                        int_index + 1u64,
+                                                        int_count,
+                                                        inputs,
+                                                        input_cursor,
+                                                        final_snapshot,
+                                                        registers,
+                                                        call_position,
+                                                        ws,
+                                                        checked_integers,
+                                                        scalar_registers_count
+                                                    )
+                                                }
+                                            }
+                                    }
                                 }
                             }
                         }
@@ -431,9 +431,7 @@ machine verify_arm_integer_inputs_loop(
 machine verify_arm_vector_inputs_loop(
     vec_index: u64,
     vec_count: u64,
-    call_inputs: @[VisitInputView],
-    inputs_start: u64,
-    inputs_len: u64,
+    inputs: @[VisitInputView],
     input_cursor: @mutable u64,
     final_snapshot: bool,
     registers: @[VisitRegisterMeta],
@@ -449,37 +447,44 @@ machine verify_arm_vector_inputs_loop(
     match vec_index < vec_count {
         true -> {
             let cur: u64 = $input_cursor;
-            let abs_idx: u64 = inputs_start +% cur;
-            match cur >= inputs_len || abs_idx >= call_inputs.length {
+            match cur >= inputs.length || cur >= 18446744073709551615u64 {
                 true -> VISIT_STATUS_MISSING_VECTOR_INPUT,
                 false -> {
-                    $input_cursor = cur +% 1u64;
+                    $input_cursor = cur + 1u64;
                     let entry: ArmSlotEntry = ws.vectors[vec_index];
-                    let input: VisitInputView = call_inputs[abs_idx];
-                    let first_view: u32 = 66u32 +% (entry.register_number *% 3u32);
-                    let lane_ok: bool = input.has_fixed && input.fixed_class >= 2u32 && input.fixed_class <= 4u32 && input.fixed_view == (first_view +% (input.fixed_class -% 2u32));
-                    match !lane_ok {
-                        true -> VISIT_STATUS_WRONG_ARM_VECTOR_LANE,
+                    let input: VisitInputView = inputs[cur];
+                    match entry.register_number > 7u32 {
+                        true -> VISIT_STATUS_UNKNOWN_ARM_REG,
                         false -> {
-                            let scalar_status: u8 = check_scalar_source(entry, input, final_snapshot, registers, call_position, ws, scalar_registers_count);
-                            match scalar_status != VISIT_STATUS_OK {
-                                true -> scalar_status,
+                            let first_view: u32 = 66u32 + (entry.register_number * 3u32);
+                            let lane_ok: bool = input.has_fixed && input.fixed_class >= 2u32 && input.fixed_class <= 4u32
+                                && input.fixed_view == (first_view + (input.fixed_class - 2u32));
+                            match !lane_ok {
+                                true -> VISIT_STATUS_WRONG_ARM_VECTOR_LANE,
                                 false -> {
-                                    $checked_vectors = $checked_vectors +% 1u64;
-                                    verify_arm_vector_inputs_loop(
-                                        vec_index + 1u64,
-                                        vec_count,
-                                        call_inputs,
-                                        inputs_start,
-                                        inputs_len,
-                                        input_cursor,
-                                        final_snapshot,
-                                        registers,
-                                        call_position,
-                                        ws,
-                                        checked_vectors,
-                                        scalar_registers_count
-                                    )
+                                    let scalar_status: u8 = check_scalar_source(entry, input, final_snapshot, registers, call_position, ws, scalar_registers_count);
+                                    match scalar_status != VISIT_STATUS_OK {
+                                        true -> scalar_status,
+                                        false ->
+                                            match $checked_vectors >= 18446744073709551615u64 {
+                                                true -> VISIT_STATUS_CAPACITY,
+                                                false -> {
+                                                    $checked_vectors = $checked_vectors + 1u64;
+                                                    verify_arm_vector_inputs_loop(
+                                                        vec_index + 1u64,
+                                                        vec_count,
+                                                        inputs,
+                                                        input_cursor,
+                                                        final_snapshot,
+                                                        registers,
+                                                        call_position,
+                                                        ws,
+                                                        checked_vectors,
+                                                        scalar_registers_count
+                                                    )
+                                                }
+                                            }
+                                    }
                                 }
                             }
                         }
@@ -505,11 +510,11 @@ public machine check_arm64_direct_inputs(
 ) -> ArmInputsSummary {
     ws.integer_count = 0u64;
     ws.vector_count = 0u64;
-    let classify_status: u8 = classify_arm_locations_loop(locs, locs_start, 0u64, locs_len, ws);
-    match classify_status != VISIT_STATUS_OK {
+    match locs_start > locs.length || locs_len > locs.length - locs_start || inputs_start > call_inputs.length
+            || inputs_len > call_inputs.length - inputs_start {
         true ->
             ArmInputsSummary {
-                status: classify_status,
+                status: VISIT_STATUS_CAPACITY,
                 calls: 1u64,
                 checked_integers: 0u64,
                 checked_vectors: 0u64,
@@ -517,23 +522,26 @@ public machine check_arm64_direct_inputs(
                 scalar_registers: 0u64
             },
         false -> {
-            let int_count: u64 = ws.integer_count;
-            let vec_count: u64 = ws.vector_count;
-            match int_count > VISIT_MAX_ITEMS || vec_count > VISIT_MAX_ITEMS {
+            let loc_slice: @[ArmArgumentLocation] = @locs[locs_start..locs_start + locs_len];
+            let inputs_slice: @[VisitInputView] = @call_inputs[inputs_start..inputs_start + inputs_len];
+            let classify_status: u8 = classify_arm_locations_loop(loc_slice, 0u64, ws);
+            match classify_status != VISIT_STATUS_OK {
                 true ->
                     ArmInputsSummary {
-                        status: VISIT_STATUS_CAPACITY,
+                        status: classify_status,
                         calls: 1u64,
                         checked_integers: 0u64,
                         checked_vectors: 0u64,
                         private_views: 0u64,
                         scalar_registers: 0u64
                     },
-                false ->
-                    match !slots_strictly_ascending_loop(@ws.integers[..], 0u64, int_count) {
+                false -> {
+                    let int_count: u64 = ws.integer_count;
+                    let vec_count: u64 = ws.vector_count;
+                    match int_count > VISIT_MAX_ITEMS || vec_count > VISIT_MAX_ITEMS {
                         true ->
                             ArmInputsSummary {
-                                status: VISIT_STATUS_DUPLICATE_OR_REVERSED_INT,
+                                status: VISIT_STATUS_CAPACITY,
                                 calls: 1u64,
                                 checked_integers: 0u64,
                                 checked_vectors: 0u64,
@@ -541,111 +549,114 @@ public machine check_arm64_direct_inputs(
                                 scalar_registers: 0u64
                             },
                         false ->
-                            match !slots_strictly_ascending_loop(@ws.vectors[..], 0u64, vec_count) {
+                            match !slots_strictly_ascending_loop(@ws.integers[..], 0u64, int_count) {
                                 true ->
                                     ArmInputsSummary {
-                                        status: VISIT_STATUS_DUPLICATE_OR_REVERSED_VEC,
+                                        status: VISIT_STATUS_DUPLICATE_OR_REVERSED_INT,
                                         calls: 1u64,
                                         checked_integers: 0u64,
                                         checked_vectors: 0u64,
                                         private_views: 0u64,
                                         scalar_registers: 0u64
                                     },
-                                false -> {
-                                    mutable input_cursor: u64 = 0u64;
-                                    mutable checked_integers: u64 = 0u64;
-                                    mutable checked_vectors: u64 = 0u64;
-                                    mutable private_views: u64 = 0u64;
-                                    mutable scalar_registers_count: u64 = 0u64;
-                                    let int_status: u8 = verify_arm_integer_inputs_loop(
-                                        0u64,
-                                        int_count,
-                                        call_inputs,
-                                        inputs_start,
-                                        inputs_len,
-                                        @mutable input_cursor,
-                                        final_snapshot,
-                                        registers,
-                                        call_position,
-                                        ws,
-                                        @mutable checked_integers,
-                                        @mutable scalar_registers_count
-                                    );
-                                    match int_status != VISIT_STATUS_OK {
+                                false ->
+                                    match !slots_strictly_ascending_loop(@ws.vectors[..], 0u64, vec_count) {
                                         true ->
                                             ArmInputsSummary {
-                                                status: int_status,
+                                                status: VISIT_STATUS_DUPLICATE_OR_REVERSED_VEC,
                                                 calls: 1u64,
-                                                checked_integers: checked_integers,
+                                                checked_integers: 0u64,
                                                 checked_vectors: 0u64,
                                                 private_views: 0u64,
-                                                scalar_registers: scalar_registers_count
+                                                scalar_registers: 0u64
                                             },
                                         false -> {
-                                            let vec_status: u8 = verify_arm_vector_inputs_loop(
+                                            mutable input_cursor: u64 = 0u64;
+                                            mutable checked_integers: u64 = 0u64;
+                                            mutable checked_vectors: u64 = 0u64;
+                                            mutable private_views: u64 = 0u64;
+                                            mutable scalar_registers_count: u64 = 0u64;
+                                            let int_status: u8 = verify_arm_integer_inputs_loop(
                                                 0u64,
-                                                vec_count,
-                                                call_inputs,
-                                                inputs_start,
-                                                inputs_len,
+                                                int_count,
+                                                inputs_slice,
                                                 @mutable input_cursor,
                                                 final_snapshot,
                                                 registers,
                                                 call_position,
                                                 ws,
-                                                @mutable checked_vectors,
+                                                @mutable checked_integers,
                                                 @mutable scalar_registers_count
                                             );
-                                            match vec_status != VISIT_STATUS_OK {
+                                            match int_status != VISIT_STATUS_OK {
                                                 true ->
                                                     ArmInputsSummary {
-                                                        status: vec_status,
+                                                        status: int_status,
                                                         calls: 1u64,
                                                         checked_integers: checked_integers,
-                                                        checked_vectors: checked_vectors,
+                                                        checked_vectors: 0u64,
                                                         private_views: 0u64,
                                                         scalar_registers: scalar_registers_count
                                                     },
                                                 false -> {
-                                                    // Optional private X8 indirect result pointer `(class 0, view 16)`.
-                                                    let cur_x8: u64 = input_cursor;
-                                                    let abs_x8: u64 = inputs_start +% cur_x8;
-                                                    match cur_x8 < inputs_len && abs_x8 < call_inputs.length {
-                                                        true -> {
-                                                            let cand: VisitInputView = call_inputs[abs_x8];
-                                                            match cand.has_fixed && cand.fixed_class == 0u32 && cand.fixed_view == 16u32 {
-                                                                true -> {
-                                                                    input_cursor = cur_x8 +% 1u64;
-                                                                    private_views = private_views +% 1u64;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    // Optional trailing suspension owner X19 `(class 0, view 38)`.
-                                                    let cur_rem: u64 = input_cursor;
-                                                    let remaining: u64 = match inputs_len >= cur_rem {
-                                                        true -> inputs_len - cur_rem,
-                                                        false -> 0u64
-                                                    };
-                                                    match remaining == 0u64 {
+                                                    let vec_status: u8 = verify_arm_vector_inputs_loop(
+                                                        0u64,
+                                                        vec_count,
+                                                        inputs_slice,
+                                                        @mutable input_cursor,
+                                                        final_snapshot,
+                                                        registers,
+                                                        call_position,
+                                                        ws,
+                                                        @mutable checked_vectors,
+                                                        @mutable scalar_registers_count
+                                                    );
+                                                    match vec_status != VISIT_STATUS_OK {
                                                         true ->
                                                             ArmInputsSummary {
-                                                                status: VISIT_STATUS_OK,
+                                                                status: vec_status,
                                                                 calls: 1u64,
                                                                 checked_integers: checked_integers,
                                                                 checked_vectors: checked_vectors,
-                                                                private_views: private_views,
+                                                                private_views: 0u64,
                                                                 scalar_registers: scalar_registers_count
                                                             },
-                                                        false ->
-                                                            match remaining == 1u64 {
+                                                        false -> {
+                                                            // Optional private X8 indirect result pointer `(class 0, view 16)`.
+                                                            let cur_x8: u64 = input_cursor;
+                                                            match cur_x8 < inputs_slice.length && cur_x8 < 18446744073709551615u64 {
                                                                 true -> {
-                                                                    let abs_x19: u64 = inputs_start +% input_cursor;
-                                                                    match abs_x19 < call_inputs.length {
+                                                                    let cand: VisitInputView = inputs_slice[cur_x8];
+                                                                    match cand.has_fixed && cand.fixed_class == 0u32 && cand.fixed_view == 16u32 {
                                                                         true -> {
-                                                                            let tail: VisitInputView = call_inputs[abs_x19];
+                                                                            input_cursor = cur_x8 + 1u64;
+                                                                            private_views = 1u64;
+                                                                        },
+                                                                        false -> {}
+                                                                    };
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            // Optional trailing suspension owner X19 `(class 0, view 38)`.
+                                                            let cur_rem: u64 = input_cursor;
+                                                            let remaining: u64 = match inputs_slice.length >= cur_rem {
+                                                                true -> inputs_slice.length - cur_rem,
+                                                                false -> 0u64
+                                                            };
+                                                            match remaining == 0u64 {
+                                                                true ->
+                                                                    ArmInputsSummary {
+                                                                        status: VISIT_STATUS_OK,
+                                                                        calls: 1u64,
+                                                                        checked_integers: checked_integers,
+                                                                        checked_vectors: checked_vectors,
+                                                                        private_views: private_views,
+                                                                        scalar_registers: scalar_registers_count
+                                                                    },
+                                                                false ->
+                                                                    match remaining == 1u64 && cur_rem < inputs_slice.length {
+                                                                        true -> {
+                                                                            let tail: VisitInputView = inputs_slice[cur_rem];
                                                                             match tail.has_fixed && tail.fixed_class == 0u32 && tail.fixed_view == 38u32 {
                                                                                 true ->
                                                                                     ArmInputsSummary {
@@ -653,7 +664,10 @@ public machine check_arm64_direct_inputs(
                                                                                         calls: 1u64,
                                                                                         checked_integers: checked_integers,
                                                                                         checked_vectors: checked_vectors,
-                                                                                        private_views: private_views +% 1u64,
+                                                                                        private_views: match private_views == 1u64 {
+                                                                                            true -> 2u64,
+                                                                                            false -> 1u64
+                                                                                        },
                                                                                         scalar_registers: scalar_registers_count
                                                                                     },
                                                                                 false ->
@@ -677,25 +691,16 @@ public machine check_arm64_direct_inputs(
                                                                                 scalar_registers: scalar_registers_count
                                                                             }
                                                                     }
-                                                                },
-                                                                false ->
-                                                                    ArmInputsSummary {
-                                                                        status: VISIT_STATUS_UNEXPECTED_ARM_INPUT,
-                                                                        calls: 1u64,
-                                                                        checked_integers: checked_integers,
-                                                                        checked_vectors: checked_vectors,
-                                                                        private_views: private_views,
-                                                                        scalar_registers: scalar_registers_count
-                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
                                         }
                                     }
-                                }
                             }
                     }
+                }
             }
         }
     }
@@ -896,13 +901,13 @@ machine bind_visit_sites_loop(
                                             ws.roster_ids[roster_count] = site.instruction_id;
                                             ws.roster_count = roster_count + 1u64;
                                             let cur_call: u64 = $call_cursor;
-                                            let matched_call: bool = match cur_call < calls.length {
+                                            let matched_call: bool = match cur_call < calls.length && cur_call < 18446744073709551615u64 {
                                                 true -> calls[cur_call].instruction_id == site.instruction_id,
                                                 false -> false
                                             };
                                             let call_check_status: u8 = match matched_call {
                                                 true -> {
-                                                    $call_cursor = cur_call +% 1u64;
+                                                    $call_cursor = cur_call + 1u64;
                                                     let call: VisitCall = calls[cur_call];
                                                     match call.is_terminator != is_term {
                                                         true -> VISIT_STATUS_WRONG_TERMINATOR,
@@ -969,10 +974,10 @@ machine bind_visit_sites_loop(
                                                         true -> VISIT_STATUS_OK,
                                                         false -> {
                                                             let op_cur: u64 = $operand_cursor;
-                                                            match op_cur >= operand_rows.length {
+                                                            match op_cur >= operand_rows.length || op_cur >= 18446744073709551615u64 {
                                                                 true -> VISIT_STATUS_MISSING_OPERAND_ROW,
                                                                 false -> {
-                                                                    $operand_cursor = op_cur +% 1u64;
+                                                                    $operand_cursor = op_cur + 1u64;
                                                                     let row: VisitOperandRow = operand_rows[op_cur];
                                                                     match matched_call {
                                                                         true -> {
@@ -1021,12 +1026,22 @@ machine bind_visit_sites_loop(
                                                                                                                                         call_pos,
                                                                                                                                         ws
                                                                                                                                     );
-                                                                                                                                    $arm_calls = $arm_calls +% arm_res.calls;
-                                                                                                                                    $arm_checked_ints = $arm_checked_ints +% arm_res.checked_integers;
-                                                                                                                                    $arm_checked_vecs = $arm_checked_vecs +% arm_res.checked_vectors;
-                                                                                                                                    $arm_private = $arm_private +% arm_res.private_views;
-                                                                                                                                    $arm_scalars = $arm_scalars +% arm_res.scalar_registers;
-                                                                                                                                    arm_res.status
+                                                                                                                                    let counts_fit: bool = arm_res.calls <= 18446744073709551615u64 - $arm_calls
+                                                                                                                                        && arm_res.checked_integers <= 18446744073709551615u64 - $arm_checked_ints
+                                                                                                                                        && arm_res.checked_vectors <= 18446744073709551615u64 - $arm_checked_vecs
+                                                                                                                                        && arm_res.private_views <= 18446744073709551615u64 - $arm_private
+                                                                                                                                        && arm_res.scalar_registers <= 18446744073709551615u64 - $arm_scalars;
+                                                                                                                                    match counts_fit {
+                                                                                                                                        false -> VISIT_STATUS_CAPACITY,
+                                                                                                                                        true -> {
+                                                                                                                                            $arm_calls = $arm_calls + arm_res.calls;
+                                                                                                                                            $arm_checked_ints = $arm_checked_ints + arm_res.checked_integers;
+                                                                                                                                            $arm_checked_vecs = $arm_checked_vecs + arm_res.checked_vectors;
+                                                                                                                                            $arm_private = $arm_private + arm_res.private_views;
+                                                                                                                                            $arm_scalars = $arm_scalars + arm_res.scalar_registers;
+                                                                                                                                            arm_res.status
+                                                                                                                                        }
+                                                                                                                                    }
                                                                                                                                 },
                                                                                                                                 false -> VISIT_STATUS_OK
                                                                                                                             }
