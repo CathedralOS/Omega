@@ -24,7 +24,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_inventory" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_placements" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_recasts" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_tagged" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "fixed_layouts_schema" }));
     _ = builder.tests.group::<|pkg_tests|::CompileTimeInvocationsTests::run>();
 }

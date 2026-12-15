@@ -1,0 +1,423 @@
+// Constant argument carrier checking, provider resolution, initializer planning
+// and overflow validation, and receipt/provider custody verification.
+// Composes four canonical subpackages:
+//   - compiler_compile_time_constants_arguments
+//   - compiler_compile_time_constants_initializers
+//   - compiler_compile_time_constants_providers
+//   - compiler_compile_time_constants_validation
+
+use {compiler_compile_time_constants_arguments}/constants_arguments.omg as const_args_pkg;
+use {compiler_compile_time_constants_initializers}/initializers.omg as const_init_pkg;
+use {compiler_compile_time_constants_providers}/providers.omg as const_prov_pkg;
+use {compiler_compile_time_constants_validation}/constants_validation.omg as const_val_pkg;
+use {compiler_compile_time_calls_schema_input}/schema_input.omg as schema_input_pkg;
+use refusals.omg as ref;
+
+public data ConstantInitializerCheck [copy] {
+    int_spec: |schema_input_pkg|::IntSpec;
+    evaluated_value: i64;
+    observes_target: bool;
+    scalar_result: bool;
+    has_evaluate_application: bool;
+}
+
+public data ConstantsPipelineOutcome [copy] {
+    refusal: |ref|::CtiRefusal;
+    carrier_requires_predicate: bool;
+    extent_status: u8;
+    resolved_provider_count: u64;
+    dispatch_kind: u8;
+    retained_entry_count: u64;
+    deployment_assignment_count: u64;
+    demanded_job_count: u64;
+    folded_encoding_hash: u64;
+    reached_override_count: u64;
+    reached_default_count: u64;
+}
+
+machine empty_constants_outcome(
+    refusal: |ref|::CtiRefusal
+) -> ConstantsPipelineOutcome
+    reaches none
+{
+    ConstantsPipelineOutcome {
+        refusal: refusal,
+        carrier_requires_predicate: false,
+        extent_status: |const_args_pkg|::EXTENT_UNSUPPORTED,
+        resolved_provider_count: 0u64,
+        dispatch_kind: |const_prov_pkg|::DISPATCH_INDEPENDENT,
+        retained_entry_count: 0u64,
+        deployment_assignment_count: 0u64,
+        demanded_job_count: 0u64,
+        folded_encoding_hash: 0u64,
+        reached_override_count: 0u64,
+        reached_default_count: 0u64
+    }
+}
+
+machine copy_initial_symbols(
+    source_symbols: @[|const_val_pkg|::SymbolKey],
+    destination_symbols: @mutable [|const_val_pkg|::SymbolKey; 16],
+    symbol_index: u64,
+    symbol_count: u64
+)
+    requires symbol_index <= symbol_count && symbol_count <= source_symbols.length && symbol_count <= 16u64
+    terminates by symbol_count - symbol_index
+    reaches none
+{
+    transition symbol_index < symbol_count {
+        false -> {},
+        true -> {
+            destination_symbols[symbol_index] = source_symbols[symbol_index];
+            copy_initial_symbols(source_symbols, destination_symbols, symbol_index + 1u64, symbol_count)
+        }
+    }
+}
+
+// Execute end-to-end constant argument carrier validation, provider choice
+// agreement, initializer planning/overflow bounds, and receipt/provider custody.
+public machine orchestrate_constants_pipeline(
+    carrier_nodes: @[|const_args_pkg|::CarrierNode],
+    carrier_field_refs: @[u64],
+    carrier_subs: @[|const_args_pkg|::CarrierSubRow],
+    carrier_root: u64,
+    allow_aggregate_carrier: bool,
+    pending_argument: |const_args_pkg|::PendingArgInfo,
+    known_argument_ids: @[u64],
+    has_explicit_extent_carrier: bool,
+    explicit_extent_symbol: u32,
+    explicit_extent_domain: u32,
+    extent_exprs: @[|const_args_pkg|::ExtentExprNode],
+    extent_root: u64,
+    owner_decls: @[|const_args_pkg|::OwnerDeclRow],
+    target_count: u64,
+    provider_requirements: @[|const_prov_pkg|::TargetRequirementRow],
+    needs_selected_provider: bool,
+    anchor_target: u64,
+    init_decls: @[|const_init_pkg|::ConstDeclRow],
+    existing_machines: @[u64],
+    layout_scopes: @[|const_init_pkg|::LayoutScopeRow],
+    deployment_outcomes: @[|const_init_pkg|::DeploymentOutcomeRow],
+    initializer_check: ConstantInitializerCheck,
+    program_owner_id: u64,
+    receipt_decls: @[|const_val_pkg|::ConstantDeclRow],
+    evaluation_receipts: @[|const_val_pkg|::EvaluationReceiptRow],
+    symbol_owners: @[|const_val_pkg|::SymbolOwnerRow],
+    conformances: @[|const_val_pkg|::ConformanceRealizationRow],
+    machine_ref_edges: @[|const_val_pkg|::MachineRefEdge],
+    provider_coords: @[|const_val_pkg|::SymbolKey],
+    provider_overrides: @[|const_val_pkg|::ProviderSelectionRow],
+    provider_defaults: @[|const_val_pkg|::ProviderSelectionRow],
+    initial_reached_symbols: @[|const_val_pkg|::SymbolKey]
+) -> ConstantsPipelineOutcome
+    reaches none
+{
+    // 1. Validate constant carrier, pending argument admission, and array extent carrier.
+    transition carrier_nodes.length <= 64u64 && extent_exprs.length <= 64u64 {
+        false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED, 1u8, carrier_nodes.length)),
+        true -> {
+            let carrier_resolution: |const_args_pkg|::CarrierResolution = |const_args_pkg|::resolve_const_carrier(
+                carrier_nodes,
+                carrier_field_refs,
+                carrier_subs,
+                carrier_root,
+                allow_aggregate_carrier
+            );
+            transition carrier_resolution.supported {
+                false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_CARRIER_UNSUPPORTED, 0u8, carrier_root)),
+                true -> {
+                    let requires_predicate: bool = |const_args_pkg|::carrier_requires_predicate_check(carrier_nodes, carrier_field_refs, carrier_root);
+                    let admitted_arg: bool = |const_args_pkg|::admit_pending_argument(pending_argument, carrier_resolution, known_argument_ids);
+                    transition admitted_arg {
+                        false ->
+                            empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_ARGUMENT_UNADMITTED, 0u8, pending_argument.argument_id)),
+                        true -> {
+                            let extent_result: |const_args_pkg|::ExtentCarrierResult = |const_args_pkg|::infer_array_extent_carrier(
+                                has_explicit_extent_carrier,
+                                explicit_extent_symbol,
+                                explicit_extent_domain,
+                                extent_exprs,
+                                extent_root
+                            );
+                            transition extent_result.status == |const_args_pkg|::EXTENT_UNSUPPORTED {
+                                true ->
+                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                        |ref|::CTI_ERR_CONST_EXTENT_UNSUPPORTED,
+                                        extent_result.status,
+                                        extent_root
+                                    )),
+                                false -> {
+                                    mutable holder_buffer: [u32; 16] = zero_value::<[u32; 16]>();
+                                    _ = |const_args_pkg|::collect_job_holders_and_owner(owner_decls, @mutable holder_buffer[..]);
+                                    // 2. Resolve checked constant providers across targets; fail closed on unauthorized or disagreeing providers.
+                                    transition target_count <= |const_prov_pkg|::MAX_TARGETS && provider_requirements.length <= |const_prov_pkg|::MAX_REQUIREMENTS {
+                                        false ->
+                                            empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_PROVIDER_NO_TARGETS, 0u8, target_count)),
+                                        true -> {
+                                            mutable resolved_selections: [|const_prov_pkg|::ProviderSelectionRow; 32] = zero_value::<[|const_prov_pkg|::ProviderSelectionRow; 32]>();
+                                            let choices_outcome: |const_prov_pkg|::ChoicesOutcome = |const_prov_pkg|::resolve_provider_choices(
+                                                target_count,
+                                                provider_requirements,
+                                                @mutable resolved_selections[..]
+                                            );
+                                            transition choices_outcome.error {
+                                                |const_prov_pkg|::PROV_ERR_NO_TARGETS ->
+                                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_CONST_PROVIDER_NO_TARGETS,
+                                                        choices_outcome.error,
+                                                        choices_outcome.offending_target
+                                                    )),
+                                                |const_prov_pkg|::PROV_ERR_INDEPENDENT_PROVIDER ->
+                                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_CONST_PROVIDER_UNAUTHORIZED,
+                                                        choices_outcome.error,
+                                                        choices_outcome.offending_boundary
+                                                    )),
+                                                |const_prov_pkg|::PROV_ERR_TARGET_DISAGREEMENT ->
+                                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_CONST_PROVIDER_DISAGREEMENT,
+                                                        choices_outcome.error,
+                                                        choices_outcome.offending_target
+                                                    )),
+                                                |const_prov_pkg|::PROV_ERR_MISSING_CHECKED_PROVIDER ->
+                                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_CONST_PROVIDER_MISSING,
+                                                        choices_outcome.error,
+                                                        choices_outcome.offending_boundary
+                                                    )),
+                                                |const_prov_pkg|::PROV_ERR_NONE -> {
+                                                    transition choices_outcome.selection_count <= 32u64 {
+                                                        false ->
+                                                            empty_constants_outcome(|ref|::refusal_with_detail(
+                                                                |ref|::CTI_ERR_CONST_PROVIDER_MISSING,
+                                                                1u8,
+                                                                choices_outcome.selection_count
+                                                            )),
+                                                        true -> {
+                                                            mutable supplied_selections: [|const_prov_pkg|::ProviderSelectionRow; 32] = zero_value::<[|const_prov_pkg|::ProviderSelectionRow; 32]>();
+                                                            let merged_count: u64 = |const_prov_pkg|::merge_reached_selections(
+                                                                @resolved_selections[..],
+                                                                choices_outcome.selection_count,
+                                                                @mutable supplied_selections[..],
+                                                                0u64
+                                                            );
+                                                            let dispatch_outcome: |const_prov_pkg|::DispatchOutcome = |const_prov_pkg|::classify_provider_dispatch(
+                                                                needs_selected_provider,
+                                                                target_count,
+                                                                anchor_target,
+                                                                merged_count
+                                                            );
+                                                            _ = |const_args_pkg|::should_defer_array_extent(
+                                                                true,
+                                                                initializer_check.observes_target,
+                                                                dispatch_outcome.kind == |const_prov_pkg|::DISPATCH_INDEPENDENT
+                                                            );
+                                                            orchestrate_initializers_and_receipts(
+                                                                requires_predicate,
+                                                                extent_result.status,
+                                                                merged_count,
+                                                                dispatch_outcome.kind,
+                                                                target_count,
+                                                                init_decls,
+                                                                existing_machines,
+                                                                layout_scopes,
+                                                                deployment_outcomes,
+                                                                initializer_check,
+                                                                program_owner_id,
+                                                                receipt_decls,
+                                                                evaluation_receipts,
+                                                                symbol_owners,
+                                                                conformances,
+                                                                machine_ref_edges,
+                                                                provider_coords,
+                                                                provider_overrides,
+                                                                provider_defaults,
+                                                                initial_reached_symbols
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                _ ->
+                                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_CONST_PROVIDER_MISSING,
+                                                        choices_outcome.error,
+                                                        0u64
+                                                    ))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine orchestrate_initializers_and_receipts(
+    requires_predicate: bool,
+    extent_status: u8,
+    resolved_provider_count: u64,
+    dispatch_kind: u8,
+    target_count: u64,
+    init_decls: @[|const_init_pkg|::ConstDeclRow],
+    existing_machines: @[u64],
+    layout_scopes: @[|const_init_pkg|::LayoutScopeRow],
+    deployment_outcomes: @[|const_init_pkg|::DeploymentOutcomeRow],
+    initializer_check: ConstantInitializerCheck,
+    program_owner_id: u64,
+    receipt_decls: @[|const_val_pkg|::ConstantDeclRow],
+    evaluation_receipts: @[|const_val_pkg|::EvaluationReceiptRow],
+    symbol_owners: @[|const_val_pkg|::SymbolOwnerRow],
+    conformances: @[|const_val_pkg|::ConformanceRealizationRow],
+    machine_ref_edges: @[|const_val_pkg|::MachineRefEdge],
+    provider_coords: @[|const_val_pkg|::SymbolKey],
+    provider_overrides: @[|const_val_pkg|::ProviderSelectionRow],
+    provider_defaults: @[|const_val_pkg|::ProviderSelectionRow],
+    initial_reached_symbols: @[|const_val_pkg|::SymbolKey]
+) -> ConstantsPipelineOutcome
+    reaches none
+{
+    // 3. Enforce constant initializer integer range/overflow check.
+    let value_admitted: bool = |schema_input_pkg|::integer_admits(initializer_check.int_spec, initializer_check.evaluated_value);
+    transition value_admitted {
+        false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_OVERFLOW, initializer_check.int_spec.width_bits, 0u64)),
+        true -> {
+            // 4. Plan retained evaluation entries, deployment targets, demanded initializers, and fold target outcomes.
+            mutable retained_symbols: [u64; 16] = zero_value::<[u64; 16]>();
+            let retain_outcome: |const_init_pkg|::RetainOutcome = |const_init_pkg|::plan_retained_evaluation_entries(
+                init_decls,
+                existing_machines,
+                @mutable retained_symbols[..]
+            );
+            transition retain_outcome.error == |const_init_pkg|::INIT_OK {
+                false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_MISSING_ENTRY, retain_outcome.error, 0u64)),
+                true -> {
+                    mutable target_assignments: [|const_init_pkg|::ConstantTargetAssignment; 16] = zero_value::<[|const_init_pkg|::ConstantTargetAssignment; 16]>();
+                    let deploy_outcome: |const_init_pkg|::DeploymentTargetsOutcome = |const_init_pkg|::plan_deployment_targets(
+                        layout_scopes,
+                        init_decls.length,
+                        @mutable target_assignments[..]
+                    );
+                    transition deploy_outcome.error == |const_init_pkg|::INIT_OK {
+                        false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_SCOPE_CONFLICT, deploy_outcome.error, 0u64)),
+                        true -> {
+                            mutable value_inputs: [|const_init_pkg|::ValueInputsRow; 16] = zero_value::<[|const_init_pkg|::ValueInputsRow; 16]>();
+                            mutable init_jobs: [|const_init_pkg|::InitJobRow; 16] = zero_value::<[|const_init_pkg|::InitJobRow; 16]>();
+                            let demanded_init: |const_init_pkg|::DemandedInitOutcome = |const_init_pkg|::plan_demanded_initializers(
+                                init_decls,
+                                @mutable value_inputs[..],
+                                @mutable init_jobs[..]
+                            );
+                            transition demanded_init.error == |const_init_pkg|::INIT_OK {
+                                false -> empty_constants_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CONST_INIT_MISSING_ENTRY, demanded_init.error, 1u64)),
+                                true -> {
+                                    _ = |const_init_pkg|::should_defer_to_target(
+                                        initializer_check.observes_target,
+                                        target_count,
+                                        initializer_check.scalar_result,
+                                        initializer_check.has_evaluate_application,
+                                        dispatch_kind == |const_prov_pkg|::DISPATCH_AWAITING_TARGET
+                                    );
+                                    let folded_outcome: |const_init_pkg|::FoldOutcomeResult = |const_init_pkg|::fold_target_outcomes(deployment_outcomes);
+                                    transition folded_outcome.error == |const_init_pkg|::INIT_OK {
+                                        false ->
+                                            empty_constants_outcome(|ref|::refusal_with_detail(
+                                                |ref|::CTI_ERR_CONST_INIT_DEPLOYMENT_MISMATCH,
+                                                folded_outcome.error,
+                                                0u64
+                                            )),
+                                        true -> {
+                                            // 5. Validate constant evaluation receipt custody and filter reached providers.
+                                            mutable wanted_symbols: [|const_val_pkg|::SymbolKey; 16] = zero_value::<[|const_val_pkg|::SymbolKey; 16]>();
+                                            mutable receipt_slots: [|const_val_pkg|::ReceiptSlot; 16] = zero_value::<[|const_val_pkg|::ReceiptSlot; 16]>();
+                                            let receipt_status: u8 = |const_val_pkg|::validate_constant_receipts(
+                                                program_owner_id,
+                                                receipt_decls,
+                                                evaluation_receipts,
+                                                @mutable wanted_symbols[..],
+                                                @mutable receipt_slots[..]
+                                            );
+                                            transition receipt_status == |const_val_pkg|::CONST_VAL_OK {
+                                                false ->
+                                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_CONST_RECEIPT_INVALID,
+                                                        receipt_status,
+                                                        0u64
+                                                    )),
+                                                true -> {
+                                                    transition provider_overrides.length <= 8u64 && provider_defaults.length <= 8u64 && initial_reached_symbols.length <= 16u64 {
+                                                        false ->
+                                                            empty_constants_outcome(|ref|::refusal_with_detail(
+                                                                |ref|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED,
+                                                                1u8,
+                                                                0u64
+                                                            )),
+                                                        true -> {
+                                                            mutable override_used: [bool; 8] = zero_value::<[bool; 8]>();
+                                                            mutable default_used: [bool; 8] = zero_value::<[bool; 8]>();
+                                                            mutable working_symbols: [|const_val_pkg|::SymbolKey; 16] = zero_value::<[|const_val_pkg|::SymbolKey; 16]>();
+                                                            copy_initial_symbols(
+                                                                initial_reached_symbols,
+                                                                @mutable working_symbols,
+                                                                0u64,
+                                                                initial_reached_symbols.length
+                                                            );
+                                                            mutable reached_symbols: [|const_val_pkg|::SymbolKey; 16] = zero_value::<[|const_val_pkg|::SymbolKey; 16]>();
+                                                            mutable visited_symbols: [|const_val_pkg|::SymbolKey; 16] = zero_value::<[|const_val_pkg|::SymbolKey; 16]>();
+                                                            mutable call_symbols: [|const_val_pkg|::SymbolKey; 16] = zero_value::<[|const_val_pkg|::SymbolKey; 16]>();
+                                                            let reached_outcome: |const_val_pkg|::ReachedProvidersOutcome = |const_val_pkg|::filter_reached_providers(
+                                                                symbol_owners,
+                                                                conformances,
+                                                                machine_ref_edges,
+                                                                provider_coords,
+                                                                provider_overrides,
+                                                                provider_defaults,
+                                                                @mutable override_used[..],
+                                                                @mutable default_used[..],
+                                                                @mutable working_symbols[..],
+                                                                initial_reached_symbols.length,
+                                                                @mutable reached_symbols[..],
+                                                                @mutable visited_symbols[..],
+                                                                @mutable call_symbols[..]
+                                                            );
+                                                            transition reached_outcome.ok {
+                                                                false ->
+                                                                    empty_constants_outcome(|ref|::refusal_with_detail(
+                                                                        |ref|::CTI_ERR_CONST_PROVIDER_FILTER_FAILED,
+                                                                        2u8,
+                                                                        0u64
+                                                                    )),
+                                                                true -> {
+                                                                    ConstantsPipelineOutcome {
+                                                                        refusal: |ref|::refusal_ok(),
+                                                                        carrier_requires_predicate: requires_predicate,
+                                                                        extent_status: extent_status,
+                                                                        resolved_provider_count: resolved_provider_count,
+                                                                        dispatch_kind: dispatch_kind,
+                                                                        retained_entry_count: retain_outcome.added_count,
+                                                                        deployment_assignment_count: deploy_outcome.assignment_count,
+                                                                        demanded_job_count: demanded_init.job_count,
+                                                                        folded_encoding_hash: folded_outcome.encoding_hash,
+                                                                        reached_override_count: reached_outcome.override_count,
+                                                                        reached_default_count: reached_outcome.default_count
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
