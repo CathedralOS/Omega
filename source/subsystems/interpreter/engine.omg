@@ -4742,16 +4742,24 @@ machine exec_struct_leaf_copy(
         false -> yield_op(RunEvent::Malformed { code: 147u8 }),
         true -> {
             let copy_view: bool = pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME;
-            match copy_view {
-                true -> {
+            transition {
+                // A projected element has no physical subtree at the target
+                // path. Copying backing cells would silently fabricate fields.
+                !copy_view && pl.binding.layout.projected_size != 0u64 -> yield_op(RunEvent::Unavailable),
+                copy_view -> {
                     mutable vb: |st|::PlaceBinding = pl.binding;
-                    vb.type_id = pres_ty;
+                    match vb.layout.projected_size == 0u64 {
+                        true -> {
+                            vb.type_id = pres_ty;
+                        },
+                        false -> {}
+                    };
                     match |st|::frame_set_place(vm, pres_id, vb) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 148u8 })
                     }
                 },
-                false -> {
+                _ -> {
                     let src_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);
