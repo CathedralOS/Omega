@@ -1,12 +1,75 @@
 //! Diagnostic-only control of individual graph decisions. Each compiler
 //! probe uses one immutable treatment, independent of worker order.
 use super::{Architecture, SelectedInstruction, TargetCostModel, byte_cost};
-use std::sync::OnceLock;
+
+use std::sync::{Arc, Mutex, OnceLock};
+
+#[derive(Debug, Default)]
+struct Observation {
+    vetoed: bool,
+    outcomes: usize,
+    rewritten: bool,
+}
+
+/// A bounded set of sites in canonical order. The mask chooses which
+/// inputs survive. Every other named site must still take a rewrite.
+pub struct GraphComparison {
+    trial: Arc<Trial>,
+    scope: worker_budget::Experiment,
+}
+
+impl GraphComparison {
+    pub fn begin(sites: &[&str], mask: usize) -> Option<Self> {
+        if !(1..=3).contains(&sites.len())
+            || mask >= 1 << sites.len()
+            || sites.windows(2).any(|pair| pair[0] >= pair[1])
+            || sites.iter().any(|site| site.contains(','))
+        {
+            return None;
+        }
+        let mut trial = Trial::parse(&format!("observe,{}", sites.join(",")))?;
+        trial.comparison = Some(Mutex::new(
+            (0..sites.len()).map(|_| Observation::default()).collect(),
+        ));
+        trial.keep_mask = mask;
+        let trial = Arc::new(trial);
+        let scope = worker_budget::begin_experiment(trial.clone())?;
+        Some(Self { trial, scope })
+    }
+
+    pub fn publish(&self) {
+        self.scope.publish();
+    }
+
+    pub fn matches_plan(&self) -> bool {
+        let Some(observations) = &self.trial.comparison else {
+            return false;
+        };
+        observations.lock().is_ok_and(|rows| {
+            rows.iter().enumerate().all(|(index, row)| {
+                let keep = self.trial.keep_mask & (1 << index) != 0;
+                row.outcomes == 1 && row.rewritten != keep && row.vetoed == keep
+            })
+        })
+    }
+}
+
+fn record(key: &str, update: impl FnOnce(&mut Observation)) {
+    if let Some(trial) = worker_budget::experiment::<Trial>()
+        && let Some(rows) = &trial.comparison
+        && let Some(index) = trial.sites.iter().position(|site| site == key)
+        && let Ok(mut rows) = rows.lock()
+    {
+        update(&mut rows[index]);
+    }
+}
 
 #[derive(Debug)]
 struct Trial {
     mode: String,
     sites: Vec<String>,
+    keep_mask: usize,
+    comparison: Option<Mutex<Vec<Observation>>>,
 }
 
 impl Trial {
@@ -39,6 +102,8 @@ impl Trial {
         Some(Self {
             mode: mode.to_owned(),
             sites,
+            keep_mask: 0,
+            comparison: None,
         })
     }
 
@@ -86,7 +151,11 @@ impl Decision {
             region.len(),
             digest.finish()
         );
-        let mode = if trial.applies(&key) {
+        let mode = if trial.sites.iter().enumerate().any(|(index, site)| {
+            trial.keep_mask != 0 && site == &key && trial.keep_mask & (1 << index) != 0
+        }) {
+            "keep"
+        } else if trial.applies(&key) {
             trial.mode.as_str()
         } else {
             "observe"
@@ -113,6 +182,10 @@ impl Decision {
     }
 
     pub(super) fn outcome(&self, selected: Option<&[SelectedInstruction]>) {
+        record(&self.key, |row| {
+            row.outcomes += 1;
+            row.rewritten = selected.is_some();
+        });
         eprintln!(
             "outcome {} {} {}",
             self.key,
@@ -130,6 +203,9 @@ impl Decision {
     ) -> bool {
         let local = original.len() == self.width;
         let accepted = (improved && self.mode != "keep") || (local && self.mode == "alternative");
+        if improved && !accepted {
+            record(&self.key, |row| row.vetoed = true);
+        }
         let before = byte_cost::sequence_bytes(arch, original);
         let after = byte_cost::sequence_bytes(arch, replacement);
         eprintln!(
@@ -159,6 +235,41 @@ fn sequence(rows: &[SelectedInstruction]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn frontier_requires_a_real_veto_and_unique_outcomes() {
+        worker_budget::ExecutionBudget::with_workers(2)
+            .unwrap()
+            .run(|| {
+                let first = "1.2.3.4.5";
+                let second = "2.3.4.5.6";
+                for invalid in [
+                    &[][..],
+                    &[first, first],
+                    &[second, first],
+                    &["bad"],
+                    &[first, second, "3.4.5.6.7", "4.5.6.7.8"],
+                ] {
+                    assert!(GraphComparison::begin(invalid, 0).is_none());
+                }
+                assert!(GraphComparison::begin(&[first], 2).is_none());
+                let comparison = GraphComparison::begin(&[first, second], 1).unwrap();
+                let decision = |key: &str, mode: &str| Decision {
+                    key: key.into(),
+                    mode: mode.into(),
+                    width: 0,
+                };
+                let kept = decision(first, "keep");
+                let ordinary = decision(second, "observe");
+                ordinary.outcome(Some(&[]));
+                assert!(!comparison.matches_plan());
+                kept.outcome(None);
+                assert!(!comparison.matches_plan());
+                assert!(!kept.inspect(Architecture::X86_64, &[], &[], true));
+                assert!(comparison.matches_plan());
+                ordinary.outcome(Some(&[]));
+                assert!(!comparison.matches_plan());
+            });
+    }
 
     #[test]
     fn ordinary_trials_never_promote_a_loss() {

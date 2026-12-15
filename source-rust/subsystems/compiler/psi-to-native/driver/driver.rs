@@ -48,6 +48,8 @@ emission.
 */
 
 pub(crate) mod compile_body;
+#[cfg(feature = "graph-probes")]
+mod frontier;
 #[path = "image/image.rs"]
 pub(crate) mod image;
 #[path = "inputs/inputs.rs"]
@@ -157,6 +159,23 @@ pub(crate) fn compile(
         let image = compile_once(retained, trial, timings);
         (image, receipts)
     };
+    #[cfg(feature = "graph-probes")]
+    if let Some(keys) = std::env::var_os("OMEGA_GRAPH_FRONTIER") {
+        if enabled
+            || std::env::var_os("OMEGA_GRAPH_PROBES").is_some()
+            || std::env::var_os("OMEGA_DAG_TRIAL").is_some()
+        {
+            return Err(vec![Diagnostic::error(
+                "graph frontier requires an isolated comparison",
+            )]);
+        }
+        let (scope, winner) =
+            frontier::compare(&keys.to_string_lossy(), || probe(&Default::default()).0)?;
+        scope.publish();
+        let result = compile_once(retained, request, clock)?;
+        winner.verify(&scope, &result.0)?;
+        return Ok(result);
+    }
     #[cfg(feature = "graph-probes")]
     if let Some(modes) = std::env::var_os("OMEGA_GRAPH_PROBES") {
         use native_artifact::RequestedNativeArtifact;
