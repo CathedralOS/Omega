@@ -113,6 +113,8 @@ before the next alignment boundary. A future summary for joint decisions
 should preserve the unrounded extent. This study measures static size on
 Linux cross-builds. It does not establish runtime or compilation speed.
 
+See [joint layout prediction](context.md) for the test of combining unrounded changes.
+
 ## Reproduction
 
 Use the manifests, harness revision and separate fresh directories from
