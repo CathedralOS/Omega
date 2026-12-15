@@ -1,0 +1,436 @@
+// Fixed-integer division evidence. Encode the selected proof against the
+// whole reconstructed goal, including alternatives the proof did not use.
+use {wire}/codec_bytes.omg as bytes;
+use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_declaration_encoding}/places.omg;
+
+public data OperandFact [copy] {
+    is_const: bool;
+    has_bounds: bool;
+    lo_neg: u8;
+    lo_mag: u64;
+    hi_neg: u8;
+    hi_mag: u64;
+}
+
+data Witness [copy] {
+    known: bool;
+    constant: bool;
+    endpoint: i128;
+}
+
+machine witness(
+    fact: OperandFact,
+    bound: |goal|::DivisionBound,
+    question: |goal|::DivisionGoal
+) -> Witness {
+    let low: i128 = match fact.lo_neg == 0 {
+        true -> fact.lo_mag as i128,
+        false -> 0i128 - (fact.lo_mag as i128)
+    };
+    let high: i128 = match {
+        !fact.has_bounds && fact.is_const -> low,
+        fact.hi_neg == 0 -> fact.hi_mag as i128,
+        _ -> 0i128 - (fact.hi_mag as i128)
+    };
+    let proves: bool = match bound.upper {
+        true -> high <= bound.limit,
+        false -> low >= bound.limit
+    };
+    Witness {
+        known: (fact.is_const || fact.has_bounds) && fact.lo_neg <= 1 && fact.hi_neg <= 1 && low <= high && (!fact.is_const || low == high) && low >= question.minimum
+            && high <= question.maximum && proves,
+        constant: fact.is_const,
+        endpoint: match bound.upper {
+            true -> high,
+            false -> low
+        }
+    }
+}
+
+public data Payload {
+    bytes: [u8; 2048];
+    cursor: |bytes|::WriteResult;
+    carrier: |scalar|::ScalarType;
+    left: u64;
+    right: u64;
+}
+
+machine tag(
+    w: @mutable Payload,
+    n: u8
+) {
+    match w.cursor.ok {
+        true -> {
+            w.cursor = |bytes|::write_byte(@mutable w.bytes[..], w.cursor.next_pos, n);
+        },
+        false -> {}
+    };
+}
+machine count(
+    w: @mutable Payload,
+    n: u32
+) {
+    match w.cursor.ok {
+        true -> {
+            w.cursor = |bytes|::write_u32(@mutable w.bytes[..], w.cursor.next_pos, n);
+        },
+        false -> {}
+    };
+}
+machine word(
+    w: @mutable Payload,
+    n: u64
+) {
+    match w.cursor.ok {
+        true -> {
+            w.cursor = |bytes|::write_u64(@mutable w.bytes[..], w.cursor.next_pos, n);
+        },
+        false -> {}
+    };
+}
+machine short(
+    w: @mutable Payload,
+    n: u16
+) {
+    match w.cursor.ok {
+        true -> {
+            w.cursor = |bytes|::write_u16(@mutable w.bytes[..], w.cursor.next_pos, n);
+        },
+        false -> {}
+    };
+}
+
+machine term(
+    w: @mutable Payload,
+    id: u64,
+    value: i128
+) {
+    count(w, 1);
+    match id == 0 {
+        true -> tag(w, 3),
+        false -> {
+            tag(w, 1);
+            word(w, id);
+            tag(w, |places|::SCALAR_INTEGER);
+        }
+    };
+    let ty: |scalar|::ScalarType = w.carrier;
+    let sign: u8 = match ty.signed {
+        true -> |places|::INT_WIRE_SIGNED,
+        false -> |places|::INT_WIRE_UNSIGNED
+    };
+    tag(w, sign);
+    short(w, ty.width);
+    match id == 0 {
+        true -> {
+            tag(
+                w,
+                match ty.signed {
+                    true -> 1,
+                    false -> 2
+                }
+            );
+            word(w, (value & 18446744073709551615i128) as u64);
+            word(
+                w,
+                match value < 0 {
+                    true -> 18446744073709551615u64,
+                    false -> 0
+                }
+            );
+        },
+        false -> {}
+    };
+}
+
+machine relation(
+    w: @mutable Payload,
+    bound: |goal|::DivisionBound,
+    closed: bool,
+    endpoint: i128
+) {
+    let id: u64 = match {
+        closed -> 0,
+        bound.dividend -> w.left,
+        _ -> w.right
+    };
+    tag(w, 6); // LessOrEqual
+    match bound.upper {
+        true -> {
+            term(w, id, endpoint);
+            term(w, 0, bound.limit);
+        },
+        false -> {
+            term(w, 0, bound.limit);
+            term(w, id, endpoint);
+        }
+    };
+}
+
+machine clause(
+    w: @mutable Payload,
+    part: |goal|::DivisionClause,
+    base: u32
+) {
+    relation(w, part.first, false, 0);
+    match part.pair {
+        true -> {
+            relation(w, part.second, false, 0);
+            tag(w, 7);
+            count(w, 2);
+            count(w, base);
+            count(w, base +% 1);
+        },
+        false -> {}
+    };
+}
+
+machine question(
+    w: @mutable Payload,
+    q: |goal|::DivisionGoal
+) {
+    match q.alternatives {
+        1 -> {
+            count(
+                w,
+                match q.first.pair {
+                    true -> 3,
+                    false -> 1
+                }
+            );
+            clause(w, q.first, 0);
+        },
+        _ -> {
+            count(
+                w,
+                match q.alternatives == 3 {
+                    true -> 6,
+                    false -> 3
+                }
+            );
+            clause(w, q.first, 0);
+            clause(w, q.positive, 1);
+            match q.alternatives == 3 {
+                true -> clause(w, q.exceptional, 2),
+                false -> {}
+            };
+            tag(w, 10);
+            count(w, q.alternatives);
+            count(w, 0);
+            count(w, 1);
+            match q.alternatives == 3 {
+                true -> count(w, 4),
+                false -> {}
+            };
+        }
+    };
+}
+
+machine hypothesis(
+    w: @mutable Payload,
+    bound: |goal|::DivisionBound,
+    fact: Witness
+) {
+    count(w, 1);
+    match fact.constant {
+        true -> {
+            tag(w, 4); // Equal
+            let id: u64 = match bound.dividend {
+                true -> w.left,
+                false -> w.right
+            };
+            term(w, id, 0);
+            term(w, 0, fact.endpoint);
+        },
+        false -> {
+            mutable premise: |goal|::DivisionBound = bound;
+            premise.limit = fact.endpoint;
+            relation(w, premise, false, 0);
+        }
+    };
+}
+
+machine premises(
+    w: @mutable Payload,
+    part: |goal|::DivisionClause,
+    a: Witness,
+    b: Witness,
+    constants: bool
+) {
+    let first: bool = a.constant == constants;
+    let second: bool = part.pair && b.constant == constants;
+    count(
+        w,
+        match {
+            first && second -> 2,
+            first || second -> 1,
+            _ -> 0
+        }
+    );
+    match first {
+        true -> hypothesis(w, part.first, a),
+        false -> {}
+    };
+    match second {
+        true -> hypothesis(w, part.second, b),
+        false -> {}
+    };
+}
+
+// A constant provides a definition axiom. A bound provides an ordered
+// premise. Use equality transport or transitivity to reach the exact limit.
+machine prove(
+    w: @mutable Payload,
+    bound: |goal|::DivisionBound,
+    fact: Witness,
+    index: u64,
+    base: u32
+) {
+    let upper_first: bool = bound.upper && !fact.constant;
+    match upper_first {
+        true -> {
+            tag(w, 4);
+            word(w, index);
+            hypothesis(w, bound, fact);
+        },
+        false -> {}
+    };
+    tag(w, 2);
+    tag(w, 2); // Primitive ClosedIntegerRelation
+    count(w, 1);
+    relation(w, bound, true, fact.endpoint);
+    match !upper_first {
+        true -> {
+            tag(
+                w,
+                match fact.constant {
+                    true -> 3,
+                    false -> 4
+                }
+            );
+            word(w, index);
+            hypothesis(w, bound, fact);
+        },
+        false -> {}
+    };
+    match fact.constant {
+        true -> {
+            tag(w, 0);
+            count(w, 1);
+        },
+        false -> tag(w, 20)
+    };
+    count(w, 1);
+    relation(w, bound, false, 0);
+    count(w, base);
+    count(w, base +% 1);
+}
+
+public machine encode(
+    w: @mutable Payload,
+    identity: u64,
+    exact: bool,
+    ty: |scalar|::ScalarType,
+    left: u64,
+    right: u64,
+    dividend: OperandFact,
+    divisor: OperandFact
+) -> bool {
+    let meta: |goal|::IntegerTypeMeta = |goal|::IntegerTypeMeta {
+        carrier: |goal|::CARRIER_FIXED,
+        sign: match ty.signed {
+            true -> |goal|::SIGN_SIGNED,
+            false -> |goal|::SIGN_UNSIGNED
+        },
+        bits: ty.width as u64
+    };
+    let q: |goal|::DivisionGoal = |goal|::fixed_division_goal(meta, exact);
+    w.cursor = |bytes|::WriteResult { ok: false, next_pos: 0 };
+    transition {
+        identity == 0 || left == 0 || right == 0 || ty.tag != |places|::SCALAR_INTEGER || q.alternatives == 0 -> false,
+        _ -> attempt(w, identity, ty, left, right, dividend, divisor, q, 0)
+    }
+
+    machine attempt(
+        w: @mutable Payload,
+        identity: u64,
+        ty: |scalar|::ScalarType,
+        left: u64,
+        right: u64,
+        dividend: OperandFact,
+        divisor: OperandFact,
+        q: |goal|::DivisionGoal,
+        index: u64
+    ) -> bool
+        requires index <= 3
+        terminates by 3 - index
+    {
+        let part: |goal|::DivisionClause = match index {
+            0 -> q.first,
+            1 -> q.positive,
+            _ -> q.exceptional
+        };
+        let a: Witness = witness(divisor, part.first, q);
+        let b: Witness = witness(dividend, part.second, q);
+        transition {
+            index >= 3 || index >= q.alternatives as u64 -> false,
+            !a.known || (part.pair && !b.known) -> attempt(w, identity, ty, left, right, dividend, divisor, q, index + 1),
+            _ -> {
+                w.cursor.ok = true;
+                w.carrier = ty;
+                w.left = left;
+                w.right = right;
+                question(w, q);
+                premises(w, part, a, b, false);
+                premises(w, part, a, b, true);
+                word(w, identity);
+                short(w, 11);
+                let root: u32 = match part.pair {
+                    true -> 6,
+                    false -> 2
+                };
+                count(
+                    w,
+                    match q.alternatives > 1 {
+                        true -> root +% 2,
+                        false -> root +% 1
+                    }
+                );
+                prove(w, part.first, a, 0, 0);
+                match part.pair {
+                    true -> {
+                        prove(
+                            w,
+                            part.second,
+                            b,
+                            match a.constant == b.constant {
+                                true -> 1,
+                                false -> 0
+                            },
+                            3
+                        );
+                        tag(w, 5);
+                        count(w, 2);
+                        count(w, 3);
+                        clause(w, part, 0);
+                        count(w, 2);
+                        count(w, 5);
+                    },
+                    false -> {}
+                };
+                match q.alternatives > 1 {
+                    true -> {
+                        tag(w, 7);
+                        word(w, index);
+                        question(w, q);
+                        count(w, root);
+                    },
+                    false -> {}
+                };
+                w.cursor.ok
+            }
+        }
+    }
+}

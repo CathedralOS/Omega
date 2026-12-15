@@ -1,3 +1,4 @@
+use division_evidence.omg as division;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
 use {wire}/digest_encoder.omg as de;
 use {psi_publication_records}/checked_program_entry.omg as cpe;
@@ -5934,6 +5935,129 @@ public trait CanonicalPublishSealTests {
         crashes? Trap;
 }
 
+// Rust omega --emit-psi, machine 2, obligation 1 in the first PSIOEVD record.
+// div(x: u64) -> u64 { x / 7u64 } and div(x: i64) -> i64 { x / -7i64 }.
+// The producer can choose a different proof of the same typed goal.
+public machine test_division_goal_matches_rust_and_requires_a_witness(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let i: |scalar|::ScalarType = |scalar|::signed_type(64);
+    let unknown: |division|::OperandFact = |canon|::operand_fact_unknown();
+    let seven: |division|::OperandFact = |division|::OperandFact { is_const: true, lo_mag: 7, .. };
+    let negative: |division|::OperandFact = |division|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 7, .. };
+    let zero: |division|::OperandFact = |division|::OperandFact { is_const: true, .. };
+    let minus_one: |division|::OperandFact = |division|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 1, .. };
+    let minimum: |division|::OperandFact = |division|::OperandFact { is_const: true, lo_neg: 1, lo_mag: 9223372036854775808u64, .. };
+    |canon|::reset_publish_input(@mutable bufs.input);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, u, u, unknown, seven));
+    expect_goal(
+        @bufs.input.evidence_payload_bytes[..],
+        "\x01\x00\x00\x00\x06\x01\x00\x00\x00\x03\x02\x40\x00\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x02\x40\x00",
+        0
+    );
+    |canon|::reset_publish_input(@mutable bufs.input);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, i, i, unknown, negative));
+    expect_goal(
+        @bufs.input.evidence_payload_bytes[..],
+        "\x06\x00\x00\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x06\x01\x00\x00\x00\x01\x03\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x01\x00\x00\x00\x03\x01\x40\x00\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x06\x01\x00\x00\x00\x03\x01\x40\x00\x01\x01\x00\x00\x00\x00\x00\x00\x80\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x02\x01\x40\x00\x07\x02\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\x0a\x03\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x04\x00\x00\x00",
+        0
+    );
+
+    |canon|::reset_publish_input(@mutable bufs.input);
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        i,
+        i,
+        unknown,
+        minus_one
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        1,
+        |sop_enc|::OP_EXACT_INTEGER_REMAINDER,
+        1,
+        3,
+        i,
+        i,
+        minimum,
+        minus_one
+    ));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE, 1, 3, i, i, seven, zero));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1, 3, i, u, seven, seven));
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, 255, 1, 3, i, i, seven, seven));
+    require_ok(bufs.input.evidence_seal_count == 0 && bufs.input.evidence_payload_len == 0);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(@mutable bufs.input, 2, 1, |sop_enc|::OP_EXACT_INTEGER_REMAINDER, 1, 3, i, i, zero, minus_one));
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        2,
+        |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE,
+        1,
+        3,
+        i,
+        i,
+        minimum,
+        minus_one
+    ));
+    let bit: |scalar|::ScalarType = |scalar|::signed_type(1);
+    require_ok(!|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        3,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        bit,
+        bit,
+        minus_one,
+        minus_one
+    ));
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        2,
+        3,
+        |sop_enc|::OP_EXACT_INTEGER_DIVIDE,
+        1,
+        3,
+        bit,
+        bit,
+        zero,
+        minus_one
+    ));
+    require_ok(bufs.input.evidence_seal_count == 3);
+
+    machine expect_goal(
+        actual: @[u8],
+        expected: @[u8],
+        index: u64
+    )
+        requires index <= expected.length
+        terminates by expected.length - index
+        crashes? Trap
+    {
+        transition {
+            index == expected.length -> {},
+            index >= actual.length -> {
+                crash Trap;
+            },
+            actual[index] != expected[index] -> {
+                crash Trap;
+            },
+            _ -> expect_goal(actual, expected, index + 1)
+        }
+    }
+}
+
 public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     bufs: @mutable PublishTestBufs
 )
@@ -5981,7 +6105,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
     // constant-operand proof DAGs, and bounded-interval proof DAGs.
     let u32_ty: |scalar|::ScalarType = |scalar|::unsigned_type(32u16);
     let i32_ty: |scalar|::ScalarType = |scalar|::signed_type(32u16);
-    let c_pos_a: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_pos_a: |division|::OperandFact = |division|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 0u8,
@@ -5989,7 +6113,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 10u64
     };
-    let c_pos_b: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_pos_b: |division|::OperandFact = |division|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 0u8,
@@ -5997,7 +6121,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 20u64
     };
-    let c_shift: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_shift: |division|::OperandFact = |division|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 0u8,
@@ -6005,7 +6129,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 3u64
     };
-    let c_neg: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let c_neg: |division|::OperandFact = |division|::OperandFact {
         is_const: true,
         has_bounds: true,
         lo_neg: 1u8,
@@ -6013,7 +6137,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 1u8,
         hi_mag: 5u64
     };
-    let b_zero_7: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let b_zero_7: |division|::OperandFact = |division|::OperandFact {
         is_const: false,
         has_bounds: true,
         lo_neg: 0u8,
@@ -6021,7 +6145,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 7u64
     };
-    let b_pos_2_12: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let b_pos_2_12: |division|::OperandFact = |division|::OperandFact {
         is_const: false,
         has_bounds: true,
         lo_neg: 0u8,
@@ -6029,7 +6153,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 0u8,
         hi_mag: 12u64
     };
-    let b_neg_8_1: |canon|::PublishedOperandFact = |canon|::PublishedOperandFact {
+    let b_neg_8_1: |division|::OperandFact = |division|::OperandFact {
         is_const: false,
         has_bounds: true,
         lo_neg: 1u8,
@@ -6037,12 +6161,25 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         hi_neg: 1u8,
         hi_mag: 1u64
     };
-    let unknown: |canon|::PublishedOperandFact = |canon|::operand_fact_unknown();
+    let unknown: |division|::OperandFact = |canon|::operand_fact_unknown();
 
-    // 1-4: unknown-operand fallback
+    // Division requires a real premise even when the policy permits overflow.
     require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 1u64, |sop_enc|::OP_EXACT_INTEGER_ADD, 1u64, 2u64, u32_ty, u32_ty));
     require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 2u64, |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT, 1u64, 2u64, u32_ty, u32_ty));
-    require_ok(|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 3u64, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(!|canon|::canonical_push_safety_int_seal(@mutable bufs.input, 1u64, 3u64, |sop_enc|::OP_EXACT_INTEGER_DIVIDE, 1u64, 2u64, u32_ty, u32_ty));
+    require_ok(bufs.input.evidence_seal_count == 2);
+    require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
+        @mutable bufs.input,
+        1,
+        3,
+        |sop_enc|::OP_SATURATING_INTEGER_REMAINDER,
+        1,
+        2,
+        u32_ty,
+        u32_ty,
+        unknown,
+        c_pos_a
+    ));
     require_ok(|canon|::canonical_push_runtime_index_seal(@mutable bufs.input, 1u64, 4u64, 1u64, u32_ty, 16u64));
     // 5-7: concrete const add (distinct & same operand) and signed subtract
     require_ok(|canon|::canonical_push_safety_int_seal_with_facts(
@@ -6152,7 +6289,7 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         2u64,
         i32_ty,
         i32_ty,
-        unknown,
+        b_pos_2_12,
         b_neg_8_1
     ));
     // 14-16: runtime index const, lo=0 interval, lo>0 interval
