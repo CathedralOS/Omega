@@ -393,6 +393,10 @@ public machine test_address_joins_and_referent_access()
     };
     require_true(|aj|::is_address_join(p_addr, @decls[0u64..5u64]));
     require_true(!|aj|::is_descriptor_join(p_addr, @decls[0u64..5u64]));
+
+    // Unknown structural shape kind fails closed in is_address_join.
+    let bad_decls: [|sch|::StructuralTypeDesc; 1] = [|sch|::StructuralTypeDesc { id: 5u64, identity: 15u32, shape_kind: 99u8, members_range: |sch|::PoolRange { start: 0u64, end: 0u64 }, target_type: 0u64, extent: 0u64, access_or_scalar: 0u8 }];
+    require_true(!|aj|::is_address_join(p_addr, @bad_decls[0u64..1u64]));
 }
 
 public machine test_storage_projection_and_access_validation()

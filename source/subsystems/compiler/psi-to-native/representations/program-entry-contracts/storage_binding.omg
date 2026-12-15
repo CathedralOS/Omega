@@ -97,8 +97,8 @@ public machine validate_storage_entry_binding(
                                                             let owner_start: u64 = spec.semantic_arrival_requirement.start;
                                                             let owner_len: u64 = sep;
                                                             let name_len: u64 = sem.length - sep - 2;
-                                                            match owner_start <= text.length && owner_len <= text.length - owner_start && owner_start <= U64_MAX - owner_len
-                                                                    && owner_start + owner_len <= U64_MAX - 2 {
+                                                            match owner_len > 0 && name_len > 0 && owner_start <= text.length && owner_len <= text.length - owner_start
+                                                                    && owner_start <= U64_MAX - owner_len && owner_start + owner_len <= U64_MAX - 2 {
                                                                 true -> {
                                                                     let name_start: u64 = owner_start + owner_len + 2;
                                                                     match name_start <= text.length && name_len <= text.length - name_start && name_start <= U64_MAX - name_len {
