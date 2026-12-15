@@ -422,7 +422,13 @@ pub(super) fn expansions(
                     block.id
                 )
                 .replace(' ', "");
-                audit.check(stage, root, operation, leaf, &expected);
+                let initial = branches::initial(
+                    machine(caller),
+                    operation_id(site).expect("missing nested operation"),
+                    machine(leaf),
+                )
+                .expect("unsupported initial loop arguments");
+                audit.check(stage, root, operation, leaf, &expected, &initial);
                 compared += 1;
             }
         }

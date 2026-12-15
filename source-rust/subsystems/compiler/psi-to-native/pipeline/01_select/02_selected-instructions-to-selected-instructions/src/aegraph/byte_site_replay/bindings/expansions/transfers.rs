@@ -5,8 +5,8 @@ use super::{Graph, Input, Mapping, Site, scalar_copy};
 
 #[derive(Default)]
 pub(super) struct Moves {
-    sequential: Vec<(usize, usize)>,
-    parallel: Vec<(usize, usize)>,
+    pub(super) sequential: Vec<(usize, usize)>,
+    pub(super) parallel: Vec<(usize, usize)>,
 }
 
 impl Moves {
@@ -176,6 +176,7 @@ mod tests {
     #[test]
     fn simultaneous_swap_requires_the_old_value_and_private_storage() {
         let mut graph = Graph {
+            formals: vec![],
             entry: 0,
             registers: vec!["word".into(); 3],
             private: vec![false, false, true],

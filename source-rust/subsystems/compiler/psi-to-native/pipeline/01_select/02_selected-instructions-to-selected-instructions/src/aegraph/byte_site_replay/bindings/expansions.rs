@@ -1,6 +1,8 @@
 //! Compare selected loop bodies when a nested call to a retained leaf
 //! disappears. The caller's tags identify the outer site only. Require
 //! the same ordered branch graph and a bijection on computation operands.
+mod entry;
+pub(in crate::aegraph::byte_site_replay) use entry::Initial;
 mod transfers;
 use super::{Input, Site};
 use transfers::Moves;
@@ -14,6 +16,7 @@ struct Snapshot {
     graph: Graph,
 }
 struct Graph {
+    formals: Vec<bool>,
     private: Vec<bool>,
     entry: usize,
     registers: Vec<String>,
@@ -157,6 +160,7 @@ impl Audit {
                 }
             })
             .collect();
+        let mut formals = Vec::new();
         let registers = stream
             .split_once('!')
             .unwrap()
@@ -168,10 +172,27 @@ impl Audit {
                 let kind = fields.next().unwrap();
                 let origin = fields.next().unwrap();
                 let definition = fields.next().unwrap();
+                let register = &input.registers[formals.len()];
                 let value = origin
                     .split_once("source_value:ValueId(")
                     .map(|(_, tail)| tail.split_once(')').unwrap().0)
                     .unwrap_or("");
+                let slot = definition
+                    .strip_prefix("Some(FunctionParameter(")
+                    .and_then(|tail| tail.strip_suffix("))"))
+                    .and_then(|number| number.parse::<usize>().ok());
+                let bound = fields
+                    .next()
+                    .is_some_and(|binding| binding.starts_with("Some(RegisterViewId("));
+                let formal = slot.is_some_and(|slot| {
+                    origin
+                        == format!(
+                            "EntryParameter{{source_value:ValueId({value}),parameter_index:{slot}}}"
+                        )
+                });
+                formals.push(
+                    bound && formal && register.definitions == 1 && register.producer.is_none(),
+                );
                 format!("{class}~{kind}~{value}~{definition}")
             })
             .collect::<Vec<_>>();
@@ -181,6 +202,7 @@ impl Audit {
             serial: input.serial,
             machine,
             graph: Graph {
+                formals,
                 private: input
                     .registers
                     .iter()
@@ -226,7 +248,9 @@ impl Audit {
         operation: u64,
         leaf: u64,
         expected: &str,
+        initial: &[Initial],
     ) {
+        assert!(!initial.is_empty(), "missing initial loop arguments");
         let mut counts = Vec::new();
         for published in [false, true] {
             let graph = |machine| {
@@ -244,7 +268,7 @@ impl Audit {
             };
             let reference = graph(leaf);
             let candidate = graph(caller);
-            let found = reference.locate(candidate, operation, expected);
+            let found = reference.locate(candidate, operation, expected, initial);
             assert_eq!(
                 found.len(),
                 1,
@@ -253,14 +277,15 @@ impl Audit {
             counts.push(found[0]);
         }
         eprintln!(
-            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={} visit_returns={} published_returns={} visit_assignments={} published_assignments={}",
+            "DAG nested leaf caller={caller} operation={operation} leaf={leaf} visit_rows={} exact={} published_rows={} visit_returns={} published_returns={} visit_assignments={} published_assignments={} initial_scalars={}",
             counts[0].0,
             counts[0].1,
             counts[1].0,
             counts[0].2,
             counts[1].2,
             counts[0].3,
-            counts[1].3
+            counts[1].3,
+            initial.len()
         );
     }
 }
@@ -289,7 +314,7 @@ impl Mapping {
     }
 }
 impl Graph {
-    // Entry setup is outside the comparison. Start at the first branch
+    // Pair computations starting at the first branch
     // after a straight-line prologue. Bound all walks even for bad traces.
     fn header(&self) -> Option<usize> {
         let mut block = self.entry;
@@ -323,6 +348,7 @@ impl Graph {
         candidate: &Self,
         operation: u64,
         expected: &str,
+        initial: &[Initial],
     ) -> Vec<(usize, usize, usize, usize)> {
         let Some(header) = self.header() else {
             return Vec::new();
@@ -345,7 +371,9 @@ impl Graph {
                     && block.branch == self.blocks[header].branch
                     && block.rows.len() == self.blocks[header].rows.len()
             })
-            .filter_map(|(start, _)| self.compare(header, candidate, start, operation, expected))
+            .filter_map(|(start, _)| {
+                self.compare(header, candidate, start, operation, expected, initial)
+            })
             .collect()
     }
     fn compare(
@@ -355,6 +383,7 @@ impl Graph {
         start: usize,
         operation: u64,
         expected: &str,
+        initial: &[Initial],
     ) -> Option<(usize, usize, usize, usize)> {
         let mut blocks = Mapping::new(self.blocks.len(), candidate.blocks.len());
         let mut registers = Mapping::new(self.registers.len(), candidate.registers.len());
@@ -447,6 +476,7 @@ impl Graph {
         {
             return None;
         }
+        let mut setup = None;
         // External control flow may only enter the matched loop at its
         // header. A jump into the middle could bypass a check.
         for (index, block) in candidate.blocks.iter().enumerate() {
@@ -454,6 +484,13 @@ impl Graph {
                 continue;
             }
             for &target in block.next.iter().flatten() {
+                if target == start
+                    && (block.next != [Some(start), None]
+                        || block.tag != Some(operation)
+                        || setup.replace(index).is_some())
+                {
+                    return None;
+                }
                 if target == exit || (target != start && blocks.reverse[target].is_some()) {
                     return None;
                 }
@@ -466,6 +503,13 @@ impl Graph {
                 return None;
             }
         }
+        if initial.is_empty()
+            || blocks.reverse[candidate.entry].is_some()
+            || candidate.entry == exit
+        {
+            return None;
+        }
+        self.initial_values(candidate, &registers, header, setup?, initial)?;
         let assignments = self.compare_moves(candidate, &blocks, &registers)?;
         Some((rows, exact, returns, assignments))
     }
@@ -678,8 +722,9 @@ mod tests {
         assert_eq!(check(2, "1,", "").returned, None);
     }
 
-    fn reference() -> Graph {
+    fn body() -> Graph {
         Graph {
+            formals: vec![false; 2],
             private: vec![false; 2],
             entry: 0,
             registers: vec!["first".into(), "0~Boolean~second".into()],
@@ -691,8 +736,31 @@ mod tests {
             }],
         }
     }
+    fn arguments() -> [Initial; 1] {
+        [Initial {
+            formal: "input".into(),
+            parameter: "first".into(),
+            literal: "constant".into(),
+            value: 7,
+        }]
+    }
+    fn reference() -> Graph {
+        let mut graph = body();
+        graph.entry = 2;
+        graph.formals.extend([true, false]);
+        graph.private.extend([false, true]);
+        graph.registers.extend(["input".into(), "input".into()]);
+        let mut entry = branch(None, [Some(0), None], vec![]);
+        entry.rows.clear();
+        entry.moves = Some(Moves {
+            sequential: vec![(2, 3)],
+            parallel: vec![(3, 0)],
+        });
+        graph.blocks.push(entry);
+        graph
+    }
     fn copy() -> Graph {
-        let mut graph = reference();
+        let mut graph = body();
         graph.registers.swap(0, 1);
         for block in &mut graph.blocks {
             block.tag = Some(9);
@@ -718,6 +786,13 @@ mod tests {
         });
         graph.blocks.push(branch(None, [None, None], vec![1, 0]));
         graph.blocks[3].transfers.first = Some((2, 3));
+        graph.entry = 4;
+        graph.registers.push("constant".into());
+        let mut setup = branch(Some(9), [Some(0), None], vec![]);
+        setup.rows[0].kind = "MaterializeI64{value:Unsigned(7)}".into();
+        setup.rows[0].writes = vec![4];
+        setup.moves.as_mut().unwrap().sequential.push((4, 1));
+        graph.blocks.push(setup);
         graph
     }
 
@@ -725,10 +800,22 @@ mod tests {
     fn loop_matches_only_with_ordered_edges_and_consistent_values() {
         let source = reference();
         assert_eq!(
-            source.locate(&copy(), 9, "0~Boolean~result"),
+            source.locate(&copy(), 9, "0~Boolean~result", &arguments()),
             [(2, 0, 1, 0)]
         );
-        let mutations: [fn(&mut Graph); 14] = [
+        let mutations: [fn(&mut Graph); 19] = [
+            |graph| graph.entry = 0,
+            |graph| graph.registers[4] = "different".into(),
+            |graph| graph.blocks[4].rows[0].kind = "MaterializeI64{value:Unsigned(8)}".into(),
+            |graph| graph.blocks[4].moves.as_mut().unwrap().sequential[0] = (3, 1),
+            |graph| {
+                graph.blocks[4]
+                    .moves
+                    .as_mut()
+                    .unwrap()
+                    .sequential
+                    .push((4, 1))
+            },
             |graph| graph.blocks[1].transfers.delivered = Some(3),
             |graph| graph.blocks[2].transfers.empty_jump = false,
             |graph| graph.blocks[3].transfers.first = Some((0, 3)),
@@ -747,10 +834,31 @@ mod tests {
         for mutate in mutations {
             let mut changed = copy();
             mutate(&mut changed);
-            assert!(source.locate(&changed, 9, "0~Boolean~result").is_empty());
+            assert!(
+                source
+                    .locate(&changed, 9, "0~Boolean~result", &arguments())
+                    .is_empty()
+            );
         }
     }
 
+    #[test]
+    fn initial_copy_requires_the_original_formal_and_slot() {
+        let mut source = reference();
+        source.formals[2] = false;
+        assert!(
+            source
+                .locate(&copy(), 9, "0~Boolean~result", &arguments())
+                .is_empty()
+        );
+        source.formals[2] = true;
+        source.blocks[2].moves.as_mut().unwrap().parallel[0] = (3, 1);
+        assert!(
+            source
+                .locate(&copy(), 9, "0~Boolean~result", &arguments())
+                .is_empty()
+        );
+    }
     #[test]
     fn empty_copy_cycle_fails_closed() {
         let mut changed = copy();
@@ -758,7 +866,7 @@ mod tests {
         changed.blocks[1].next = [Some(1), None];
         assert!(
             reference()
-                .locate(&changed, 9, "0~Boolean~result")
+                .locate(&changed, 9, "0~Boolean~result", &arguments())
                 .is_empty()
         );
     }
