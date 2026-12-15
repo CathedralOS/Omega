@@ -3354,6 +3354,19 @@ public machine test_correspondence_binary_facts_and_single_packed(
         @p_roots[..],
         @one_form[..]
     ) == |cc|::CORR_STATUS_OK);
+
+    // Negative twin: unknown ExactFact opcode must fail closed even when incoming and retained match byte-for-byte.
+    let bad_fact: [|cc|::ExactFact; 1] = [|cc|::ExactFact { obligation_id: 1u32, digest0: 1u64, digest1: 2u64, digest2: 3u64, digest3: 4u64, op_kind: 99u8, arg0_value_id: vx.value_id, arg1_value_id: vy.value_id }];
+    let bad_fact_res: |cc|::FactCompareResult = |cc|::compare_exact_facts(@bufs.alg_ws, @bad_fact[..], @bad_fact[..], @mutable consumed_f[..]);
+    require_true(bad_fact_res.status == |cc|::CORR_STATUS_FACT_MISMATCH);
+
+    // Negative twin: out-of-range BinaryGraphClass action span must fail closed with CORR_STATUS_MISSING_BINARY_CLASS.
+    let bad_span_classes: [|cc|::BinaryGraphClass; 3] = [
+        |cc|::BinaryGraphClass { actions_start: 0u32, actions_len: 1u32 },
+        |cc|::BinaryGraphClass { actions_start: 4294967295u32, actions_len: 2u32 },
+        |cc|::BinaryGraphClass { actions_start: 2u32, actions_len: 1u32 }
+    ];
+    require_true(|cc|::check_binary_region_choice(@bin_orig[..], @no_lits[..], 96u32, @bad_span_classes[..], @bin_actions[..], @bin_roots[..], @bin_leaves[..]) == |cc|::CORR_STATUS_MISSING_BINARY_CLASS);
 }
 
 machine mk_kb_node(
@@ -4629,8 +4642,30 @@ machine test_visits_and_arm_inputs_audit(
     let dup_int_locs: [|va|::ArmArgumentLocation; 2] = [mix_locs[1u64], mix_locs[1u64]];
     require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 2u64, @dup_int_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_DUPLICATE_OR_REVERSED_INT);
     // Wrapping locs/inputs spans fail closed (`VISIT_STATUS_CAPACITY`), and unknown location_kind fails closed (`VISIT_STATUS_UNKNOWN_ARM_REG`).
-    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 2u64, @mix_locs[..], 18446744073709551615u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_CAPACITY);
-    require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 18446744073709551615u64, 2u64, @mix_locs[..], 0u64, 2u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_CAPACITY);
+    require_true(|va|::check_arm64_direct_inputs(
+        false,
+        @mix_inputs[..],
+        0u64,
+        2u64,
+        @mix_locs[..],
+        18446744073709551615u64,
+        2u64,
+        @v_regs[..],
+        0u32,
+        @mutable bufs.visit_ws
+    ).status == |va|::VISIT_STATUS_CAPACITY);
+    require_true(|va|::check_arm64_direct_inputs(
+        false,
+        @mix_inputs[..],
+        18446744073709551615u64,
+        2u64,
+        @mix_locs[..],
+        0u64,
+        2u64,
+        @v_regs[..],
+        0u32,
+        @mutable bufs.visit_ws
+    ).status == |va|::VISIT_STATUS_CAPACITY);
     mutable bad_kind_locs: [|va|::ArmArgumentLocation; 1] = [mix_locs[1u64]];
     bad_kind_locs[0u64].location_kind = 99u8;
     require_true(|va|::check_arm64_direct_inputs(false, @mix_inputs[..], 0u64, 1u64, @bad_kind_locs[..], 0u64, 1u64, @v_regs[..], 0u32, @mutable bufs.visit_ws).status == |va|::VISIT_STATUS_UNKNOWN_ARM_REG);
@@ -5057,6 +5092,39 @@ machine test_sealed_invocations_audit(
         1u64,
         @bad_selected_order[..]
     ) == |sa|::SEALED_STATUS_UNORDERED_SELECTED_MACHINES);
+
+    // Negative twin: failed push_validated_scope on invocation copy must not leak roots/reached pool slots.
+    |sa|::reset_sealed_workspace(|sa|::SEALED_TARGET_ARCH_X86_64, @mutable bufs.sealed_ws);
+    mutable oob_scalar_call: |sa|::SealedInvocationRow = main_call;
+    oob_scalar_call.scalar_args_count = 99u64;
+    let oob_invocations: [|sa|::SealedInvocationRow; 1] = [oob_scalar_call];
+    let no_scalars: [u64; 0] = [];
+    require_true(|sa|::push_validated_scope(
+        true,
+        1u64,
+        @main_roots[..],
+        @main_reached[..],
+        @oob_invocations[..],
+        @no_scalars[..],
+        @main_selected[..],
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_CAPACITY_EXCEEDED);
+    require_true(bufs.sealed_ws.roots_pool_len == 0u64 && bufs.sealed_ws.reached_pool_len == 0u64 && bufs.sealed_ws.scope_depth == 0u64);
+
+    // Negative twin: checked_slots overflow in record_reach_header must fail closed without marking scope started.
+    require_true(|sa|::push_validated_scope(
+        true,
+        1u64,
+        @main_roots[..],
+        @main_reached[..],
+        @main_invocations[..],
+        @main_scalar_args[..],
+        @main_selected[..],
+        @mutable bufs.sealed_ws
+    ) == |sa|::SEALED_STATUS_OK);
+    bufs.sealed_ws.checked_slots = 18446744073709551615u64;
+    require_true(|sa|::record_reach_header(true, 1u64, 1u64, main_call.scalar_args_count, @main_roots[..], @main_reached[..], @mutable bufs.sealed_ws) == |sa|::SEALED_STATUS_CAPACITY_EXCEEDED);
+    require_true(!bufs.sealed_ws.scopes[0u64].started);
 }
 
 machine verify_matrix_cases_loop(
