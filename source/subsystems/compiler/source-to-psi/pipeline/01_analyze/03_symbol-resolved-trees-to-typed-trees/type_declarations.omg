@@ -549,9 +549,29 @@ public machine lower_type_reference(
     handle: |rel|::PageHandle,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
-    transition handle.arena_index == 0u32 {
-        true -> |tside|::TYPE_UNIT,
-        false -> {
+    lower_type_or_application(tables, resolved, handle, 0, |rel|::PageHandleSpan { .. }, typed)
+}
+
+// The same worklist expands nested type references in static call
+// arguments. Finish all children before allocating the owner's argument span.
+public machine lower_type_or_application(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    owner: u32,
+    arguments: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition {
+        owner != 0 -> {
+            mutable stack: TypeWorkStack;
+            stack.len = 0;
+            type_arguments(tables, arguments, STATIC_EXPAND, @mutable stack, typed);
+            drain(tables, resolved, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+            instance_type(tables, owner, arguments, STATIC_FINISH, @mutable stack, typed)
+        },
+        handle.arena_index == 0u32 -> |tside|::TYPE_UNIT,
+        _ -> {
             let existing: u32 = get_type_ref_type(typed, handle);
             transition existing != |tside|::TYPE_NONE {
                 true -> existing,

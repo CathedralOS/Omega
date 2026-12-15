@@ -2018,6 +2018,42 @@ machine resolve_applied_requirement(
     }
 }
 
+machine has_plain_call_types(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= MAX_SYMBOLS {
+        true ->
+            resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE && resolved.type_parameters[id - 1].count > 0 && resolved.generic_binders[id - 1].plain_types
+                && !|rside|::overloaded(resolved, symbol),
+        false -> false
+    }
+}
+
+// Static type operands belong to the caller's lexical scope, including
+// when the selected declaration belongs to another source page.
+machine resolve_call_types(
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    symbol: u32,
+    generation: u32,
+    scope: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let callee: u64 = call.callee.arena_index as u64;
+    transition {
+        call.machine_arguments.count == 0 || !has_plain_call_types(resolved, symbol) -> {},
+        callee == 0 || callee > MAX_EXPR_SYMS || call.callee.generation != generation || call.machine_arguments.start.generation != generation ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            resolved.expr_syms[callee - 1] = symbol;
+            enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, WORK_STATIC_TYPE, scope, resolved);
+        }
+    }
+}
+
 // Signature-free expressions require a single symbol. A plain call can
 // carry the visible group on the call node until its arguments are typed.
 // The callee name deliberately has no provisional selected symbol.
@@ -2030,7 +2066,7 @@ machine direct_call_group(
 ) -> Candidate {
     let index: u64 = call.callee.arena_index as u64;
     transition {
-        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             Candidate { .. },
         _ ->
             match tables.expressions.nodes[index - 1] {
@@ -2046,6 +2082,11 @@ machine direct_call_group(
                             let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
                             let member: u32 = selected.symbol;
                             transition {
+                                call.machine_arguments.count != 0 ->
+                                    match has_plain_call_types(resolved, member) {
+                                        true -> selected,
+                                        false -> Candidate { .. }
+                                    },
                                 member > 0 && (member as u64) <= MAX_SYMBOLS ->
                                     Candidate {
                                         symbol: resolved.machine_overloads[(member - 1) as u64].group,
@@ -3226,14 +3267,18 @@ machine drain_worklist(
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
                                 match {
                                     resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
-                                    resolve_namespace_call(source, tables, value, slot, resolved) -> {},
+                                    resolve_namespace_call(source, tables, value, slot, resolved) ->
+                                        resolve_call_types(tables, value, resolved.expr_syms[slot], handle.generation, scope_symbol, stack, resolved),
                                     resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     value.receiver.arena_index != 0u32 -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
                                     _ -> {
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
                                         match choice.symbol == SYMBOL_NONE {
                                             true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
-                                            false -> record_call(resolved, slot, choice)
+                                            false -> {
+                                                record_call(resolved, slot, choice);
+                                                resolve_call_types(tables, value, choice.symbol, handle.generation, scope_symbol, stack, resolved);
+                                            }
                                         };
                                     }
                                 };
