@@ -101,19 +101,26 @@ public machine settle_build_output_obligations(
         false ->
             match obligations.length > out.length {
                 true -> SettleResult { status: 9u8, count: 0u64, offending_idx: 0u64 },
-                false -> walk(output_root_id, obligations, receipts, staged, out, obligations.length)
+                false -> {
+                    let checked: SettleResult = validate(output_root_id, obligations, receipts, staged, obligations.length);
+                    match checked.status == 0u8 {
+                        false -> checked,
+                        true -> {
+                            write_all(obligations, receipts, out, obligations.length);
+                            SettleResult { status: 0u8, count: obligations.length, offending_idx: 0u64 }
+                        }
+                    }
+                }
             }
     }
 
-    machine walk(
+    machine validate(
         output_root_id: u32,
         obligations: @[ObligationRecord],
         receipts: @[ReceiptRecord],
         staged: @[StagedEntryRecord],
-        out: @mutable [SettlementRecord],
         remaining: u64
     ) -> SettleResult
-        requires obligations.length <= out.length
         requires remaining <= obligations.length
         terminates by remaining
     {
@@ -123,38 +130,31 @@ public machine settle_build_output_obligations(
                 let idx: u64 = obligations.length - remaining;
                 let ob: ObligationRecord = obligations[idx];
                 match ob.root_id != output_root_id {
-                    true -> SettleResult { status: 1u8, count: idx, offending_idx: idx },
+                    true -> SettleResult { status: 1u8, count: 0u64, offending_idx: idx },
                     false ->
                         match ob.state == 0u8 {
-                            true -> SettleResult { status: 2u8, count: idx, offending_idx: idx },
+                            true -> SettleResult { status: 2u8, count: 0u64, offending_idx: idx },
                             false ->
-                                match ob.state == 2u8 {
-                                    true -> SettleResult { status: 3u8, count: idx, offending_idx: idx },
+                                match ob.state != 1u8 {
+                                    true -> SettleResult { status: 3u8, count: 0u64, offending_idx: idx },
                                     false ->
                                         match ob.receipt_idx >= receipts.length {
-                                            true -> SettleResult { status: 4u8, count: idx, offending_idx: idx },
+                                            true -> SettleResult { status: 4u8, count: 0u64, offending_idx: idx },
                                             false -> {
                                                 let r: ReceiptRecord = receipts[ob.receipt_idx];
                                                 match r.obligation_idx != idx || r.root_id != ob.root_id {
-                                                    true -> SettleResult { status: 5u8, count: idx, offending_idx: idx },
+                                                    true -> SettleResult { status: 5u8, count: 0u64, offending_idx: idx },
                                                     false ->
                                                         match ob.post_mutation_count > 0u64 {
-                                                            true -> SettleResult { status: 6u8, count: idx, offending_idx: idx },
+                                                            true -> SettleResult { status: 6u8, count: 0u64, offending_idx: idx },
                                                             false -> {
                                                                 let st: u8 = lookup_staged_entry(staged, r.staged_path_id);
                                                                 match st == 0u8 {
-                                                                    true -> SettleResult { status: 8u8, count: idx, offending_idx: idx },
+                                                                    true -> SettleResult { status: 8u8, count: 0u64, offending_idx: idx },
                                                                     false ->
-                                                                        match st == 1u8 {
-                                                                            true -> SettleResult { status: 7u8, count: idx, offending_idx: idx },
-                                                                            false -> {
-                                                                                out[idx] = SettlementRecord {
-                                                                                    path_id: ob.path_id,
-                                                                                    staged_path_id: r.staged_path_id,
-                                                                                    sealed_at: r.sealed_at
-                                                                                };
-                                                                                walk(output_root_id, obligations, receipts, staged, out, remaining - 1u64)
-                                                                            }
+                                                                        match st != 2u8 {
+                                                                            true -> SettleResult { status: 7u8, count: 0u64, offending_idx: idx },
+                                                                            false -> validate(output_root_id, obligations, receipts, staged, remaining - 1u64)
                                                                         }
                                                                 }
                                                             }
@@ -165,6 +165,37 @@ public machine settle_build_output_obligations(
                                 }
                         }
                 }
+            }
+        }
+    }
+
+    machine write_all(
+        obligations: @[ObligationRecord],
+        receipts: @[ReceiptRecord],
+        out: @mutable [SettlementRecord],
+        remaining: u64
+    )
+        requires obligations.length <= out.length
+        requires remaining <= obligations.length
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> {},
+            true -> {
+                let idx: u64 = obligations.length - remaining;
+                let ob: ObligationRecord = obligations[idx];
+                match ob.receipt_idx < receipts.length {
+                    true -> {
+                        let r: ReceiptRecord = receipts[ob.receipt_idx];
+                        out[idx] = SettlementRecord {
+                            path_id: ob.path_id,
+                            staged_path_id: r.staged_path_id,
+                            sealed_at: r.sealed_at
+                        };
+                    },
+                    false -> {}
+                };
+                write_all(obligations, receipts, out, remaining - 1u64)
             }
         }
     }
@@ -185,7 +216,7 @@ public machine verify_file_metadata(
     expected_len: u64,
     expected_exec: bool
 ) -> u8 {
-    match classified.is_symlink || !classified.is_file {
+    match classified.is_symlink || !classified.is_file || classified.is_dir {
         true -> 1u8,
         false ->
             match !metadata_unchanged(classified, opened) {
@@ -267,24 +298,29 @@ public machine take_expected_entry(
 ) -> ExpectedEntryTakeResult
     requires count <= entries.length
 {
-    let found_idx: u64 = lookup(entries, count, target_key);
-    transition found_idx < count {
+    match expected_entries_strictly_sorted(entries, count) {
         false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
         true -> {
-            let slot: ExpectedEntrySlot = entries[found_idx];
-            match slot.remaining && slot.path_key == target_key {
+            let found_idx: u64 = lookup(entries, count, target_key);
+            transition found_idx < count {
                 false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
                 true -> {
-                    entries[found_idx] = ExpectedEntrySlot {
-                        path_key: slot.path_key,
-                        kind: slot.kind,
-                        expected_len: slot.expected_len,
-                        remaining: false
-                    };
-                    ExpectedEntryTakeResult {
-                        found: true,
-                        kind: slot.kind,
-                        expected_len: slot.expected_len
+                    let slot: ExpectedEntrySlot = entries[found_idx];
+                    match slot.remaining && slot.path_key == target_key && slot.kind <= 2u8 {
+                        false -> ExpectedEntryTakeResult { found: false, kind: 0u8, expected_len: 0u64 },
+                        true -> {
+                            entries[found_idx] = ExpectedEntrySlot {
+                                path_key: slot.path_key,
+                                kind: slot.kind,
+                                expected_len: slot.expected_len,
+                                remaining: false
+                            };
+                            ExpectedEntryTakeResult {
+                                found: true,
+                                kind: slot.kind,
+                                expected_len: slot.expected_len
+                            }
+                        }
                     }
                 }
             }

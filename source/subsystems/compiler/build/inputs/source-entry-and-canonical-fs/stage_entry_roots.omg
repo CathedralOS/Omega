@@ -139,7 +139,11 @@ machine selected_by_loop(
             let b: RootBindingItem = bindings[idx];
             let matched: bool = match b.kind == BINDING_DESCRIBED {
                 true -> b.described_path_id == self_path_id,
-                _ -> !b.authored_is_build && b.has_matching_free_machine
+                false ->
+                    match b.kind == BINDING_AUTHORED_PATH {
+                        true -> !b.authored_is_build && b.has_matching_free_machine,
+                        false -> false
+                    }
             };
             transition matched {
                 true -> true,
