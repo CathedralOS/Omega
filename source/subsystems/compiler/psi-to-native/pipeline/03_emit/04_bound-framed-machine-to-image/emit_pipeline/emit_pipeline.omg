@@ -95,6 +95,9 @@ const ARM64_OPC_TBZ: u32 = 905969664u32; // 0x3600_0000
 const ARM64_OPC_TBNZ: u32 = 922746880u32; // 0x3700_0000
 const ARM64_OPC_ANDS_X: u32 = 3925868544u32; // 0xEA00_0000
 const ARM64_OPC_ANDS_X_IMM: u32 = 4060086272u32; // 0xF200_0000
+const ARM64_OPC_BIC_X: u32 = 2317352960u32; // 0x8A20_0000
+const ARM64_OPC_ORN_X: u32 = 2854223872u32; // 0xAA20_0000
+const ARM64_OPC_EON_X: u32 = 3391094784u32; // 0xCA20_0000
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -1663,45 +1666,28 @@ machine encode_x86_64_instruction(
                                     }
                                 }
                             },
-                        false -> {
-                            let enc: |x86_selected|::AppendResult = match op {
-                                |selected_ir|::SEL_OP_ADD_RR -> |x86_scalar|::encode_lea_reg(lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
-                                |selected_ir|::SEL_OP_SUB_RR ->
-                                    |x86_scalar|::encode_subtract_i64(
-                                        select_x86_sub_variant(lhs, rhs, dst),
-                                        lhs,
-                                        rhs,
-                                        dst,
-                                        @mutable workspace.instruction_scratch[..]
-                                    ),
-                                |selected_ir|::SEL_OP_MUL_RR ->
-                                    |x86_scalar|::encode_multiply_i64(
-                                        select_x86_mul_variant(lhs, rhs, dst),
-                                        lhs,
-                                        rhs,
-                                        dst,
-                                        @mutable workspace.instruction_scratch[..]
-                                    ),
-                                |selected_ir|::SEL_OP_AND_RR ->
-                                    |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_AND, lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
-                                |selected_ir|::SEL_OP_OR_RR ->
-                                    |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_OR, lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
-                                _ -> |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_XOR, lhs, rhs, dst, @mutable workspace.instruction_scratch[..])
-                            };
-                            transition !enc.ok || enc.next_len > 64u64 {
-                                true -> EncodeCursor {
-                                        status: EMIT_REFUSAL_CODE_ENCODING,
-                                        site: site,
-                                        text_len: 0u64,
-                                        encoded_count: cursor.encoded_count
-                                    },
-                                false -> {
-                                    let next_len: u64 = append_text_slice(
-                                        @workspace.instruction_scratch[..],
-                                        enc.next_len,
-                                        cursor.text_len,
-                                        @mutable workspace.text_bytes
+                        false ->
+                            match op == |selected_ir|::SEL_OP_ADD_RR && (dst == lhs || dst == rhs) {
+                                true -> {
+                                    // Compact 3-byte `ADD dst, other` (`REX.W 0x01 /r`) instead of 4-5 byte `LEA`.
+                                    let other_reg: u8 = match dst == lhs {
+                                        true -> rhs,
+                                        false -> lhs
+                                    };
+                                    let rex: u8 = 72u8 | (
+                                        match other_reg >= 8u8 {
+                                            true -> 4u8,
+                                            false -> 0u8
+                                        }
+                                    ) | (
+                                        match dst >= 8u8 {
+                                            true -> 1u8,
+                                            false -> 0u8
+                                        }
                                     );
+                                    let modrm: u8 = 192u8 | ((other_reg & 7u8) << 3u8) | (dst & 7u8);
+                                    let seq: [u8; 3] = [rex, 1u8, modrm];
+                                    let next_len: u64 = append_text_slice(@seq[..], 3u64, cursor.text_len, @mutable workspace.text_bytes);
                                     match next_len > MAX_TEXT_BYTES {
                                         true ->
                                             EncodeCursor {
@@ -1717,9 +1703,67 @@ machine encode_x86_64_instruction(
                                                 encoded_count: cursor.encoded_count +% 1u64
                                             }
                                     }
+                                },
+                                false -> {
+                                    let enc: |x86_selected|::AppendResult = match op {
+                                        |selected_ir|::SEL_OP_ADD_RR -> |x86_scalar|::encode_lea_reg(lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                                        |selected_ir|::SEL_OP_SUB_RR ->
+                                            |x86_scalar|::encode_subtract_i64(
+                                                select_x86_sub_variant(lhs, rhs, dst),
+                                                lhs,
+                                                rhs,
+                                                dst,
+                                                @mutable workspace.instruction_scratch[..]
+                                            ),
+                                        |selected_ir|::SEL_OP_MUL_RR ->
+                                            |x86_scalar|::encode_multiply_i64(
+                                                select_x86_mul_variant(lhs, rhs, dst),
+                                                lhs,
+                                                rhs,
+                                                dst,
+                                                @mutable workspace.instruction_scratch[..]
+                                            ),
+                                        |selected_ir|::SEL_OP_AND_RR ->
+                                            |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_AND, lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                                        |selected_ir|::SEL_OP_OR_RR ->
+                                            |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_OR, lhs, rhs, dst, @mutable workspace.instruction_scratch[..]),
+                                        _ -> |x86_scalar|::encode_bitwise_reg(|x86_scalar|::BIT_XOR, lhs, rhs, dst, @mutable workspace.instruction_scratch[..])
+                                    };
+                                    transition !enc.ok || enc.next_len > 64u64 {
+                                        true ->
+                                            EncodeCursor {
+                                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                                site: site,
+                                                text_len: 0u64,
+                                                encoded_count: cursor.encoded_count
+                                            },
+                                        false -> {
+                                            let next_len: u64 = append_text_slice(
+                                                @workspace.instruction_scratch[..],
+                                                enc.next_len,
+                                                cursor.text_len,
+                                                @mutable workspace.text_bytes
+                                            );
+                                            match next_len > MAX_TEXT_BYTES {
+                                                true ->
+                                                    EncodeCursor {
+                                                        status: EMIT_REFUSAL_CODE_ENCODING,
+                                                        site: site,
+                                                        text_len: 0u64,
+                                                        encoded_count: cursor.encoded_count
+                                                    },
+                                                false ->
+                                                    EncodeCursor {
+                                                        status: EMIT_OK,
+                                                        site: 0u64,
+                                                        text_len: next_len,
+                                                        encoded_count: cursor.encoded_count +% 1u64
+                                                    }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -3769,6 +3813,9 @@ machine encode_aarch64_instruction(
                         3u8 -> ARM64_OPC_AND_X,
                         4u8 -> ARM64_OPC_ORR_X,
                         5u8 -> ARM64_OPC_EOR_X,
+                        6u8 -> ARM64_OPC_BIC_X,
+                        7u8 -> ARM64_OPC_ORN_X,
+                        8u8 -> ARM64_OPC_EON_X,
                         _ -> 0u32
                     };
                     let shift_kind: u32 = ((inst.shift_amount >> 6u8) & 3u8) as u32;
