@@ -511,6 +511,102 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
     require_ok(!wrong.ok && wrong.written == 0 && wrong.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_CFG);
 }
 
+// Rust --emit-psi for let x: i128 = -85070591730234615865843651857942052865i128;
+// let y: i128 = x <<% 1u64;  Three consecutive OperationRows from
+// SHA-256 139784702a5a957e9290665630f2c2e5a841e01d4cbd6afe00e740b9d26a2562.
+public machine test_publish_local_integer128(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let symbol: u32 = program.machines[0].sym_id;
+    |lowered_ir|::init_lowered_program(@mutable program);
+    let wide: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_INT, 1, 128, 0);
+    let local: u32 = |lowered_ir|::append_local(@mutable program, 0, wide, false, false);
+    let entry: u32 = |lowered_ir|::append_block(@mutable program);
+    let x: u32 = |lowered_ir|::append_inst(
+        @mutable program,
+        entry,
+        |lowered_ir|::OP_CONST_INTEGER128,
+        wide,
+        4294967295u32,
+        3221225471u32,
+        18446744073709551615u64
+    );
+    _ = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_STORE_LOCAL, wide, local, x, 0);
+    let read: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_LOAD_LOCAL, wide, local, 0, 0);
+    let count: u32 = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U64, 0, 0, 1);
+    _ = |lowered_ir|::append_inst(@mutable program, entry, |lowered_ir|::OP_SHL, wide, read, count, 1);
+    |lowered_ir|::set_block_terminator(@mutable program, entry, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lowered_ir|::LoweredMachine {
+        sym_id: symbol,
+        spec_id: 1,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: entry,
+        local_count: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(published.ok && published.written <= bufs.out_bytes.length);
+    require_ok(contains (
+        @bufs.out_bytes[..published.written],
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x01\x01\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xbf\0\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x80\0\0\0\0\0\0\0\0\0\x11\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0",
+        0
+    ));
+    program.locals[0].type_id = |typed_table|::TYPE_I64;
+    let narrowed: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!narrowed.ok && narrowed.written == 0 && narrowed.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_OPERAND);
+    program.insts[0].type_id = |typed_table|::TYPE_I64;
+    let malformed: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!malformed.ok && malformed.written == 0 && malformed.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+
+    machine contains(
+        bytes: @[u8],
+        rows: @[u8],
+        start: u64
+    ) -> bool
+        requires start <= bytes.length
+        terminates by bytes.length - start
+    {
+        transition {
+            start == bytes.length || rows.length > bytes.length - start -> false,
+            slices_equal(@bytes[start..start + rows.length], rows) -> true,
+            _ -> contains (bytes, rows, start + 1)
+        }
+    }
+}
+
 public machine test_publish_canonical_psiart_custody_and_malformed_negative_twins(
     bufs: @mutable CanonicalPsiartTestBufs
 )
