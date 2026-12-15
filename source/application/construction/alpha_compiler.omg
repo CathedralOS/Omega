@@ -229,19 +229,10 @@ machine expr_lit_str(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 16
 {
-    let ts: u64 = st.tok_start;
-    let tl: u64 = st.tok_len;
-    let ss: u64 = ((ts as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
-    mutable sl: u64 = 0;
-    match tl >= 2 {
-        true -> {
-            sl = ((tl as + |numeric_policy|::Wrapping) - 2) as - |numeric_policy|::Wrapping;
-        },
-        _ -> {}
-    };
     let p_skip: u64 = |acor|::emit_jmp(st, 0);
     let str_addr: u64 = st.out_len;
-    emit_pkt_bytes(st, ss, sl);
+    |acor|::emit_string(st);
+    let sl: u64 = ((st.out_len as + |numeric_policy|::Wrapping) - str_addr) as - |numeric_policy|::Wrapping;
     |acor|::patch_here(st, p_skip);
     let packed: u64 = ((((sl as + |numeric_policy|::Wrapping) * 4294967296) + str_addr)) as - |numeric_policy|::Wrapping;
     |acor|::emit_imm(st, 0, packed);
@@ -249,23 +240,6 @@ machine expr_lit_str(
     |acor|::next_tok(st);
     transition {
         _ -> expr_have_val(st, base, fuel - 1)
-    }
-}
-
-machine emit_pkt_bytes(
-    st: @mutable |acor|::CompilerState,
-    s: u64,
-    n: u64
-)
-    terminates by n
-{
-    transition n > 0 && st.err == 0 {
-        true -> {
-            let b: u8 = |acor|::pkt_at(st, s);
-            |acor|::emit_u8(st, b);
-            emit_pkt_bytes(st, ((s as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping, n - 1)
-        },
-        _ -> {}
     }
 }
 
@@ -3623,7 +3597,14 @@ public machine scan_build_env(
     scan_build_loop(st, EXPR_FUEL);
     st.src_start = saved_start;
     st.src_end = saved_end;
-    st.err = saved_err;
+    // Build scanning tolerates unsupported tokens, but a malformed
+    // quoted string must not hide the rest of a Build unit.
+    match st.err != |acor|::ERR_LEXICAL || st.tok_kind != |acor|::TK_STR {
+        true -> {
+            st.err = saved_err;
+        },
+        _ -> {}
+    };
 }
 
 machine scan_build_loop(

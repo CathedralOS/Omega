@@ -231,6 +231,18 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             247,
         ),
     }
+    for label, spelling, status in (
+        ("escaped_provider", br'"sys\x74em"', 247),
+        ("escaped_quote", br'"sys\"tem"', 247),
+        ("malformed_escape", br'"sys\qtem"', 251),
+    ):
+        cases[f"reject_{label}"] = (
+            encode_packet(
+                [("app", 0)], [], [(0, "main.omg", io_src)], 0, "entry_start",
+                build_sources=[(0, "build.omg", good_build.replace(b'"system"', spelling))], build_entries=[(0, 0)],
+            ),
+            status,
+        )
     for name, before, after in (
         ("system", b'"system"', b'"syzzzz"'),
         ("entry", b"alpha_bootstrap", b"alpha_bootstraP"),
@@ -560,6 +572,23 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
                   "boolean_operands", "scalar_dispatch", "scalar_fields", "integer_signs", "integer_negation", "integer_casts",
                   "call_statements", "match_results", "array_elements", "scalar_comparisons"):
         cases.extend((249, row) for row in fixture_rows(directory / suite))
+    cases.extend((251, row) for row in fixture_rows(directory / "directory_quoted"))
+    # Escape spelling and UTF-8 source width both affect the decoded byte offset.
+    spelling = br'\x2A\n\0\r\t\"\\' + "é".encode()
+    decoded = b'*\n\0\r\t"\\' + "é".encode()
+    for index, expected in enumerate(decoded):
+        source = (
+            b'machine main()->u8 { read("' + spelling + b'") }'
+            + f'machine read(s:@[u8])->u8 {{ transition s.length=={len(decoded)} '
+              f'{{ true -> s[{index}], _ -> 99 }} }}'.encode()
+        )
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        check_resolution(binary, gen2, packet, 0, expected, repr(source))
+    for malformed in (br'\q', br'\u1234', br'\x', br'\x1', br'\xG1', br'\x1G',
+                      b'\n', b'\r', b'\\', b'\xff', b'\xed\xa0\x80', b'\xf4\x90\x80\x80'):
+        source = b'machine main()->u8 { read("' + malformed + b'") } machine read(s:@[u8])->u8 {42}'
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        check_resolution(binary, gen2, packet, 251, None, repr(source))
     # Numeric addresses admit unsuffixed literals and explicit conversions.
     addresses = {
         "zero", "literal", "store", "high", "max", "compare", "high-order", "order", "equal-pair",
