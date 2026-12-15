@@ -1299,6 +1299,17 @@ reads these inputs once before construction and records their names in
 `result.json`. Both compilers must produce identical tapes for successful
 cases. Each tape must run silently with the expected exit. Type errors
 must exit 249 and unsupported word literals must exit 246, with no tape.
+Use `--compiler-cases blocking_calls --compiler-cases construction_codegen`
+to check blocking acknowledgements and the console requirement. Refusals in
+these suites must exit 247 with no tape. Add `--compiler-cases directory_aliases`
+to check that two files can use the same alias while a repeated alias in
+one file exits 248 with no tape.
+
+The `construction_codegen` fixtures include the compiler sources from the
+current checkout. Select that suite only on a deployment that can compile
+those files and check the console requirement. An older compiler may reach
+its input limit first. The `--deployment-revision` option pins the deployment
+packet, while the shared cases come from the checkout running the verifier.
 The Epsilon status codes in the shared manifests apply to the earlier stage.
 
 `result.json` records the Epsilon executable digest, input and output digests

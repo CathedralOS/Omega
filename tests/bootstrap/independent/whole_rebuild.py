@@ -168,6 +168,9 @@ CONSTRUCTION_REFUSALS = {
     "byte_literals": 249,
     "word_immediates": 249,
     "word_literal_overflow": 246,
+    "blocking_calls": 247,
+    "construction_codegen": 247,
+    "directory_aliases": 248,
 }
 
 
