@@ -3,6 +3,7 @@
 //! function's inventory when its last region arrives.
 pub(super) mod arguments;
 mod flow;
+pub(super) mod incoming;
 mod shifts;
 mod stack;
 use super::Span;

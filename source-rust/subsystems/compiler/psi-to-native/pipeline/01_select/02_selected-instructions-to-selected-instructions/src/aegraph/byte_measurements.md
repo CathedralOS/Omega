@@ -378,11 +378,20 @@ width, declared type, scalar identity and scratch writer. A remaining
 frame address must match the same slot and source. The scalar's unique
 writer must precede the store or dominate it across blocks.
 
-The `stack_scalars` count covers these selected stores. Captures missing
-the outgoing opcodes for such calls fail the check. The audit assumes
-the selected contract and register declarations. Structural pointer
-contents, the semantics of the input writer, machine encoding and
-callee loads still need their own evidence. The separate retained-call
+The `stack_scalars` count covers these selected stores. Match each
+published direct scalar stack argument to the callee by machine, parameter
+index, type and placement. Check every declared scalar stack formal at
+visits and publication, including functions without a retained direct
+caller. Require a unique entry load of the expected width and offset,
+matching instruction and value identities, and a single register writer.
+For narrow signed integers, require an immediate sign extension with
+exclusive use of the raw result. Older captures missing these opcodes
+fail the check. The incoming report counts distinct formals separately
+from matched call arguments, which can refer to the same formal.
+
+The audit assumes the selected contract and register declarations.
+Structural pointer contents, the semantics of the input writer, physical
+frame layout and machine encoding still need their own evidence. The separate retained-call
 gate continues to refuse x86 stack inputs.
 This register audit does not cover Windows x64 or vector calling conventions.
 

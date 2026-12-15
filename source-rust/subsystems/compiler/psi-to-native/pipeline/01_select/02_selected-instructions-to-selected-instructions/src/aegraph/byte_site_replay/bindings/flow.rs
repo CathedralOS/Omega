@@ -69,6 +69,10 @@ fn comparison(compare: &Site, branch: &Site, effects: &[&str]) -> Option<Test> {
 }
 
 impl Flow {
+    pub(super) fn entry_block(&self) -> usize {
+        assert!(!self.successors.is_empty(), "missing incoming control flow");
+        self.entry
+    }
     pub(super) fn parse(payload: &str, blocks: &[usize], rows: &[Site]) -> Self {
         let count = blocks.len() - 1;
         let mut records = payload.split_terminator(';');

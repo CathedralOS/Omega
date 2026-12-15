@@ -27,6 +27,9 @@ fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool 
                         | SelectedInstructionKind::Load16 { .. }
                         | SelectedInstructionKind::Load32 { .. }
                         | SelectedInstructionKind::Load64 { .. }
+                        | SelectedInstructionKind::SignExtendI8
+                        | SelectedInstructionKind::SignExtendI16
+                        | SelectedInstructionKind::SignExtendI32
                         | SelectedInstructionKind::Load8Frame { .. }
                         | SelectedInstructionKind::Load16Frame { .. }
                         | SelectedInstructionKind::Load32Frame { .. }

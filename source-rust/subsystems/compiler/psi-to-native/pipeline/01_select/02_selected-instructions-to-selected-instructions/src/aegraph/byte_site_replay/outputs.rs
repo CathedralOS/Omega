@@ -11,6 +11,7 @@ use super::{
 pub(super) struct Audit {
     pub(super) strict: bool,
     pending: Vec<Frame>,
+    pub(super) incoming: super::bindings::incoming::Incoming,
     visits: Vec<Observation>,
     outputs: Vec<Observation>,
 }
@@ -110,6 +111,10 @@ impl Audit {
         let machine = fields.next().unwrap().parse().unwrap();
         let stage = plan(plans, serial);
         if stage.owner == serial {
+            if kind == "DAGABI1" && TARGETS[stage.target] == "X86_64" {
+                self.incoming
+                    .declare(serial, machine, fields.next().unwrap());
+            }
             assert!(!kind.starts_with("DAGFINAL"), "final evidence on input");
             return;
         }
@@ -149,6 +154,11 @@ impl Audit {
                 );
                 let input = Input::new(serial, 0, &frame.sites, &operands);
                 input.check_scalar_inputs(&scalars);
+                if TARGETS[stage.target] == "X86_64" {
+                    self.incoming
+                        .check(stage.owner, machine, &input, &operands, Some(tail));
+                    frame.calls.match_incoming(stage.owner, &mut self.incoming);
+                }
                 frame.calls.verify_stack(&input, &operands);
                 self.outputs.push(Observation {
                     serial,
@@ -178,6 +188,7 @@ impl Audit {
 
     pub(super) fn finish(mut self, plans: &[Plan]) -> FinalGaps {
         assert!(self.pending.is_empty(), "unclosed output function");
+        self.incoming.finish();
         let mut totals = Totals::default();
         self.outputs
             .sort_unstable_by_key(|row| (row.serial, row.machine));

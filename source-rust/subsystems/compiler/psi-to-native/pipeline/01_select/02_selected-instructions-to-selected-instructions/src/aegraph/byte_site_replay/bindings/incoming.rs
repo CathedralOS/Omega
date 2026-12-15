@@ -1,0 +1,375 @@
+//! Reconcile stack scalar formals with call contracts and both selected streams.
+use super::super::visits::{field, list};
+use super::Input;
+
+#[derive(Debug, PartialEq)]
+struct Formal {
+    index: usize,
+    placement: String,
+    kind: String,
+    value: u64,
+}
+
+fn present(column: &str) -> &str {
+    column
+        .strip_prefix("Some(")
+        .unwrap()
+        .strip_suffix(')')
+        .unwrap()
+}
+
+fn formals(tail: &str) -> Vec<Formal> {
+    let mut columns = tail.split('\t').skip(1);
+    let parameters = columns.next().unwrap();
+    let placements = columns.next().unwrap();
+    assert!(columns.next().is_none());
+    if parameters == "None" && placements == "None" {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    for parameter in list(present(parameters)) {
+        let placement = field(parameter, "placement: ");
+        if !field(placement, "locations: ").contains("Stack { ") {
+            continue;
+        }
+        let mut indices = list(present(placements))
+            .enumerate()
+            .filter(|(_, item)| *item == placement);
+        let (index, _) = indices.next().expect("missing incoming placement");
+        assert!(indices.next().is_none(), "ambiguous incoming placement");
+        let value = field(parameter, "value: ")
+            .strip_prefix("ValueId(")
+            .unwrap()
+            .strip_suffix(')')
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(
+            value > 0
+                && result
+                    .iter()
+                    .all(|prior: &Formal| prior.index != index && prior.value != value),
+            "repeated stack formal"
+        );
+        result.push(Formal {
+            index,
+            placement: placement.into(),
+            kind: field(parameter, "scalar_type: ").into(),
+            value,
+        });
+    }
+    let direct = list(present(placements))
+        .filter(|placement| placement.contains("locations: [Stack { "))
+        .count();
+    assert_eq!(direct, result.len(), "unaccounted direct stack placement");
+    result
+}
+
+struct Function {
+    owner: usize,
+    machine: u64,
+    parameters: Vec<Formal>,
+    visited: bool,
+    published: bool,
+}
+
+#[derive(Default)]
+pub(in crate::aegraph::byte_site_replay) struct Incoming {
+    functions: Vec<Function>,
+    matched: usize,
+}
+
+impl Incoming {
+    pub(in crate::aegraph::byte_site_replay) fn required(
+        &self,
+        owner: usize,
+        machine: u64,
+    ) -> bool {
+        self.functions
+            .iter()
+            .any(|function| (function.owner, function.machine) == (owner, machine))
+    }
+
+    fn function(&mut self, owner: usize, machine: u64) -> Option<&mut Function> {
+        self.functions
+            .iter_mut()
+            .find(|function| (function.owner, function.machine) == (owner, machine))
+    }
+
+    pub(in crate::aegraph::byte_site_replay) fn declare(
+        &mut self,
+        owner: usize,
+        machine: u64,
+        tail: &str,
+    ) {
+        let parameters = formals(tail);
+        if !parameters.is_empty() {
+            assert!(
+                self.function(owner, machine).is_none(),
+                "duplicate stack declaration"
+            );
+            self.functions.push(Function {
+                owner,
+                machine,
+                parameters,
+                visited: false,
+                published: false,
+            });
+        }
+    }
+
+    pub(in crate::aegraph::byte_site_replay) fn call(
+        &mut self,
+        owner: usize,
+        target: &str,
+        arguments: &str,
+        expected: usize,
+    ) {
+        let machine = target
+            .strip_prefix("Machine(MachineId(")
+            .unwrap()
+            .strip_suffix("))")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let function = self.function(owner, machine).expect("missing stack callee");
+        assert_eq!(
+            function.parameters.len(),
+            expected,
+            "different stack scalar count"
+        );
+        let arguments = list(arguments).collect::<Vec<_>>();
+        for parameter in &function.parameters {
+            let argument = arguments[parameter.index];
+            assert!(argument.starts_with("Scalar { "));
+            assert_eq!(
+                field(argument, "placement: "),
+                parameter.placement,
+                "stack placement mismatch"
+            );
+            assert_eq!(
+                field(field(argument, "source: "), "scalar_type: "),
+                parameter.kind,
+                "stack type mismatch"
+            );
+        }
+        self.matched += expected;
+    }
+
+    pub(in crate::aegraph::byte_site_replay) fn check(
+        &mut self,
+        owner: usize,
+        machine: u64,
+        input: &Input,
+        stream: &str,
+        output: Option<&str>,
+    ) {
+        let parameters = output.map(formals);
+        let Some(function) = self.function(owner, machine) else {
+            assert!(
+                parameters.is_none_or(|items| items.is_empty()),
+                "added stack formal"
+            );
+            return;
+        };
+        if let Some(parameters) = parameters {
+            assert_eq!(function.parameters, parameters, "changed stack formals");
+            assert!(!function.published);
+            function.published = true;
+        } else {
+            function.visited = true;
+        }
+        let declarations = stream
+            .split_once('!')
+            .unwrap()
+            .0
+            .split_terminator(';')
+            .collect::<Vec<_>>();
+        for parameter in &function.parameters {
+            parameter.check(input, &declarations);
+        }
+    }
+
+    pub(in crate::aegraph::byte_site_replay) fn finish(self) {
+        let mut loads = 0;
+        for function in self.functions {
+            assert!(
+                function.visited && function.published,
+                "missing incoming stack evidence"
+            );
+            loads += function.parameters.len();
+        }
+        if loads > 0 {
+            eprintln!(
+                "DAG x86 incoming stack formals={loads} matched_call_arguments={}",
+                self.matched
+            );
+        }
+    }
+}
+
+impl Formal {
+    fn check(&self, input: &Input, declarations: &[&str]) {
+        let mut locations = list(field(&self.placement, "locations: "));
+        let location = locations.next().unwrap();
+        assert!(locations.next().is_none() && location.starts_with("Stack { "));
+        assert_eq!(field(location, "value_byte_offset: "), "0");
+        let offset = field(location, "stack_byte_offset: ")
+            .parse::<usize>()
+            .unwrap();
+        let bytes = field(location, "byte_size: ").parse::<usize>().unwrap();
+        assert!(matches!(bytes, 1 | 2 | 4 | 8));
+        let shape = field(&self.placement, "shape: ");
+        assert_eq!(field(shape, "class: "), "Integer");
+        for key in ["byte_size: ", "alignment: "] {
+            assert_eq!(field(shape, key), bytes.to_string());
+            assert_eq!(field(location, key), bytes.to_string());
+        }
+        assert_eq!(offset % 8, 0);
+        let width = bytes * 8;
+        let kind = self.kind.replace(' ', "");
+        let signed =
+            kind == format!("Integer(IntegerType{{kind:Fixed(Bits({width})),sign:Signed}})");
+        assert!(
+            signed
+                || kind
+                    == format!("Integer(IntegerType{{kind:Fixed(Bits({width})),sign:Unsigned}})"),
+            "invalid incoming integer"
+        );
+        let index = self.index;
+        let slot = format!("Incoming{{parameter_index:{index},");
+        let mut candidates = input
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, site)| site.kind.contains(&slot));
+        let (position, load) = candidates.next().expect("missing incoming load");
+        assert!(candidates.next().is_none(), "duplicate incoming load");
+        assert_eq!(
+            load.kind,
+            format!(
+                "Load{width}Frame{{slot:Incoming{{parameter_index:{index},abi_stack_byte_offset:{offset}}},byte_offset:0}}"
+            ),
+            "wrong incoming load"
+        );
+        assert!(load.reads.is_empty());
+        let entry = input.flow.entry_block();
+        let writer = |position: usize| {
+            assert!(
+                position >= input.blocks[entry] && position + 1 < input.blocks[entry + 1],
+                "incoming writer outside entry"
+            );
+            let site = &input.rows[position];
+            assert_eq!(
+                site.operations,
+                format!("v{},", self.value),
+                "incoming provenance"
+            );
+            let [destination] = site.writes.as_slice() else {
+                panic!("wrong incoming result count")
+            };
+            let register = &input.registers[*destination];
+            assert_eq!(register.definitions, 1, "ambiguous incoming register");
+            assert!(
+                input.rows[input.blocks[entry]..position]
+                    .iter()
+                    .all(|row| !row.reads.contains(destination)),
+                "incoming use before definition"
+            );
+            let expected = format!(
+                "{destination}~0~{kind}~InstructionResult{{instruction:SelectedInstructionId({}),source_value:ValueId({})}}~Some(FunctionParameter({index}))~None~",
+                site.id, self.value
+            );
+            assert!(
+                declarations[*destination].starts_with(&expected),
+                "wrong incoming declaration"
+            );
+            *destination
+        };
+        let raw = writer(position);
+        if signed && width < 64 {
+            let extension = &input.rows[position + 1];
+            assert_eq!(
+                extension.kind,
+                format!("SignExtendI{width}"),
+                "missing incoming sign extension"
+            );
+            assert_eq!(extension.reads, [raw]);
+            assert_eq!(
+                input.registers[raw].uses, 1,
+                "unextended stack input escaped"
+            );
+            writer(position + 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KIND: &str = "Integer(IntegerType { kind: Fixed(Bits(32)), sign: Signed })";
+    const PLACE: &str = "ValuePlacement { shape: ValueShape { class: Integer, byte_size: 4, alignment: 4 }, locations: [Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 4, alignment: 4 }] }";
+    const STREAM: &str = concat!(
+        "0~0~Integer(IntegerType{kind:Fixed(Bits(32)),sign:Signed})~InstructionResult{instruction:SelectedInstructionId(10),source_value:ValueId(7)}~Some(FunctionParameter(6))~None~;",
+        "1~0~Integer(IntegerType{kind:Fixed(Bits(32)),sign:Signed})~InstructionResult{instruction:SelectedInstructionId(11),source_value:ValueId(7)}~Some(FunctionParameter(6))~None~;!",
+        "Load32Frame{slot:Incoming{parameter_index:6,abi_stack_byte_offset:0},byte_offset:0}~~0,~v7,;SignExtendI32~0,~1,~v7,;~1,~~;!!flow2~0;12~stop~~11~[]~[]~[]~[]~[]~[];"
+    );
+
+    #[test]
+    fn require_typed_stack_transport_at_both_observations() {
+        let abi = format!(
+            "0 0\tSome([ScalarAbiValue {{ value: ValueId(7), scalar_type: {KIND}, placement: {PLACE} }}])\tSome([r0, r1, r2, r3, r4, r5, {PLACE}])"
+        );
+        let arguments = format!(
+            "[r0, r1, r2, r3, r4, r5, Scalar {{ source: AbstractResult {{ value: ValueId(12), scalar_type: {KIND} }}, placement: {PLACE} }}]"
+        );
+        let check = |visit: &str, output: &str, arguments: &str, final_abi: &str| {
+            let mut incoming = Incoming::default();
+            incoming.declare(1, 2, &abi);
+            incoming.call(1, "Machine(MachineId(2))", arguments, 1);
+            for (stream, publication) in [(visit, None), (output, Some(final_abi))] {
+                let input = Input::new(2, 0, "i10,i11,t12,", stream);
+                incoming.check(1, 2, &input, stream, publication);
+            }
+            incoming.finish();
+        };
+        check(STREAM, STREAM, &arguments, &abi);
+        for (original, replacement) in [
+            ("Load32Frame", "Load64Frame"),
+            ("parameter_index:6", "parameter_index:7"),
+            ("stack_byte_offset:0", "stack_byte_offset:8"),
+            ("byte_offset:0}", "byte_offset:4}"),
+            ("SignExtendI32", "ZeroExtendU32"),
+            ("SignExtendI32", ""),
+            ("~1,~~;", "~0,~~;"),
+            ("ValueId(7)", "ValueId(8)"),
+            ("v7,", "v8,"),
+            ("FunctionParameter(6)", "FunctionParameter(7)"),
+            ("SelectedInstructionId(11)", "SelectedInstructionId(12)"),
+        ] {
+            let mutation = STREAM.replacen(original, replacement, 1);
+            for (visit, output) in [(mutation.as_str(), STREAM), (STREAM, mutation.as_str())] {
+                assert!(
+                    std::panic::catch_unwind(|| check(visit, output, &arguments, &abi)).is_err(),
+                    "{original}"
+                );
+            }
+        }
+        for mutation in [
+            arguments.replace("Signed", "Unsigned"),
+            arguments.replace("stack_byte_offset: 0", "stack_byte_offset: 8"),
+        ] {
+            assert!(std::panic::catch_unwind(|| check(STREAM, STREAM, &mutation, &abi)).is_err());
+        }
+        assert!(
+            std::panic::catch_unwind(|| check(
+                STREAM,
+                STREAM,
+                &arguments,
+                &abi.replace("ValueId(7)", "ValueId(8)")
+            ))
+            .is_err()
+        );
+    }
+}
