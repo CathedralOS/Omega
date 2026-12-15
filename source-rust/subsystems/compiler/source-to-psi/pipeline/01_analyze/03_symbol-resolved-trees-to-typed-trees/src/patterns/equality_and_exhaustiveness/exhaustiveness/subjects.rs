@@ -204,27 +204,20 @@ pub(super) fn builtin_index_element_type<'program>(
 ) -> Option<&'program TypeReference> {
     let collection = subject_declared_type(scope, indexed.collection)?;
     let mut reference = collection.as_ref();
-    loop {
+    // Indexing an array or slice is builtin even when a field selection
+    // follows. The comparison checks the final operand's primitive type.
+    let element = loop {
         match reference {
             TypeReference::Reference(borrow) => {
                 reference = scope.program.child_type_reference(borrow.referee)
             }
             TypeReference::AliasUse { expansion, .. } => reference = expansion,
-            TypeReference::FixedArray(array) => {
-                let element = scope.program.child_type_reference(array.element_type);
-                return (element.primitive_type(&scope.program.symbols).is_some()
-                    && builtin_operand(scope, indexed.index))
-                .then_some(element);
-            }
-            TypeReference::Slice(slice) => {
-                let element = scope.program.child_type_reference(slice.element_type);
-                return (element.primitive_type(&scope.program.symbols).is_some()
-                    && builtin_operand(scope, indexed.index))
-                .then_some(element);
-            }
+            TypeReference::FixedArray(array) => break array.element_type,
+            TypeReference::Slice(slice) => break slice.element_type,
             _ => return None,
         }
-    }
+    };
+    builtin_operand(scope, indexed.index).then(|| scope.program.child_type_reference(element))
 }
 
 pub(super) fn coverage_member_symbol(
