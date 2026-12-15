@@ -414,6 +414,7 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
+        || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
 }
 
 machine opcode_is_commutative_rr(
@@ -1376,6 +1377,50 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
+                    // 2g. Fuse AArch64 ALU_RR with an in-block SHL_RI operand into single-instruction SEL_OP_SHIFTED_ALU_RR.
+                    match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                        true -> {
+                            let shift_alu_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            let alu_aux: u8 = match shift_alu_cand.opcode {
+                                |selected_ir|::SEL_OP_ADD_RR -> 1u8,
+                                |selected_ir|::SEL_OP_SUB_RR -> 2u8,
+                                |selected_ir|::SEL_OP_AND_RR -> 3u8,
+                                |selected_ir|::SEL_OP_OR_RR -> 4u8,
+                                |selected_ir|::SEL_OP_XOR_RR -> 5u8,
+                                _ -> 0u8
+                            };
+                            match alu_aux != 0u8 {
+                                true -> {
+                                    let rhs_vreg: u64 = shift_alu_cand.source_right_vreg;
+                                    let lhs_vreg: u64 = shift_alu_cand.source_left_vreg;
+                                    let rhs_is_shl: bool = rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_SHL_RI;
+                                    let lhs_is_shl: bool = alu_aux != 2u8 && lhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_SHL_RI;
+                                    match {
+                                        rhs_is_shl && rhs_vreg < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
+                                            program.instructions[cursor].auxiliary_kind = alu_aux;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[rhs_vreg] & 63u8;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        lhs_is_shl && lhs_vreg < MAX_REWRITE_VREGS -> {
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+                                            program.instructions[cursor].source_left_vreg = rhs_vreg;
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
+                                            program.instructions[cursor].auxiliary_kind = alu_aux;
+                                            program.instructions[cursor].shift_amount = constants.imm_def_shift[lhs_vreg] & 63u8;
+                                            program.instructions[cursor].immediate_value = 0u64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
                     // 3. Validate and fold addressing modes on memory operations (`address_mode_fold` + `address_fold`).
                     mutable mem_status: u32 = |selected_ir|::REWRITE_OK;
                     match inst.opcode == |selected_ir|::SEL_OP_LOAD_MEM || inst.opcode == |selected_ir|::SEL_OP_STORE_MEM {
@@ -1384,8 +1429,58 @@ machine rewrite_block_instructions_loop(
                                 true -> inst.memory_width_bytes as u32,
                                 false -> 1u32
                             };
-                            let mode_admitted: bool = |addr_mode|::offset_admitted(addr_arch, inst.memory_offset, scale, true);
-                            let fold_admitted: bool = |addr_fold|::admitted_offset(inst.memory_offset, scale, addr_arch);
+                            let base_vreg: u64 = program.instructions[cursor].source_left_vreg;
+                            let cur_offset_u64: u64 = program.instructions[cursor].memory_offset as u64;
+                            match base_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[base_vreg] {
+                                true -> {
+                                    let def_op: u8 = constants.imm_def_opcode[base_vreg];
+                                    let def_imm: u64 = constants.imm_def_imm[base_vreg];
+                                    let def_src: u64 = constants.imm_def_src[base_vreg];
+                                    match {
+                                        def_op == |selected_ir|::SEL_OP_ADD_RI && def_imm <= 4294967295u64 -> {
+                                            let sum_offset: u64 = cur_offset_u64 +% def_imm;
+                                            match sum_offset <= 4294967295u64 {
+                                                true -> {
+                                                    let cand_offset: u32 = sum_offset as u32;
+                                                    let cand_ok: bool = |addr_mode|::offset_admitted(addr_arch, cand_offset, scale, true) && |addr_fold|::admitted_offset(
+                                                        cand_offset,
+                                                        scale,
+                                                        addr_arch
+                                                    );
+                                                    match cand_ok {
+                                                        true -> {
+                                                            program.instructions[cursor].source_left_vreg = def_src;
+                                                            program.instructions[cursor].memory_offset = cand_offset;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        def_op == |selected_ir|::SEL_OP_SUB_RI && def_imm <= cur_offset_u64 -> {
+                                            let diff_offset: u32 = (cur_offset_u64 - def_imm) as u32;
+                                            let cand_ok: bool = |addr_mode|::offset_admitted(addr_arch, diff_offset, scale, true) && |addr_fold|::admitted_offset(
+                                                diff_offset,
+                                                scale,
+                                                addr_arch
+                                            );
+                                            match cand_ok {
+                                                true -> {
+                                                    program.instructions[cursor].source_left_vreg = def_src;
+                                                    program.instructions[cursor].memory_offset = diff_offset;
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            let final_offset: u32 = program.instructions[cursor].memory_offset;
+                            let mode_admitted: bool = |addr_mode|::offset_admitted(addr_arch, final_offset, scale, true);
+                            let fold_admitted: bool = |addr_fold|::admitted_offset(final_offset, scale, addr_arch);
                             match mode_admitted && fold_admitted {
                                 true -> {
                                     program.instructions[cursor].memory_offset_folded = true;
