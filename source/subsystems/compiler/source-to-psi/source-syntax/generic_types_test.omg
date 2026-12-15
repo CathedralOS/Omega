@@ -372,3 +372,32 @@ public machine test_type_arguments_accumulate_across_declarations()
         }
     }
 }
+
+public machine test_equality_owns_type_operands()
+    satisfies GenericTypeTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f<T>() requires T == Box<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::TypeExpression { type_reference } -> {
+            let index: u64 = type_reference.arena_index as u64;
+            check(index > 0 && index <= file.roots.tables.type_references.count);
+            check(file.roots.tables.expressions.spans[1].span.start == 29 && file.roots.tables.expressions.spans[1].span.end == 36);
+            match index > 0 && index <= file.roots.tables.type_references.nodes.length {
+                true -> check(file.roots.tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Generic),
+                false -> check(false)
+            };
+        },
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("machine f<T>() requires (Box<u8>) != T {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::TypeExpression);
+    check(|syntax|::parse_text("machine f<T>() requires T == |foo|::Box<u8> {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f<T>() requires T == [u8; 4] {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine f<T>() requires T == call<u8>() {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f<T>() requires T == f(Box<u8>) {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f<T>() requires x < y > z {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("machine f<T>() requires x < y {}", @mutable file) in |syntax|::ParseResult::Complete);
+}

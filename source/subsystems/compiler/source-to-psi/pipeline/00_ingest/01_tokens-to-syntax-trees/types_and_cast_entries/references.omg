@@ -70,7 +70,6 @@ data Probe [copy] {
     first: u64;
     static_count: u64;
     static_depth: u64;
-    request: Embedded;
     constraints: u64;
     cursor: |input|::ParserCursor;
     checkpoint: |trees|::OperandCheckpoint;
@@ -107,7 +106,8 @@ machine static_operand(
 }
 
 data TypeFrame [copy] {
-    case Constant(probe: Probe);
+    case Constant(probe: Probe, request: Embedded);
+    case TypePrimary(probe: Probe, level: u64, fallback: |expressions|::TypeFallback);
     case CastTarget(site: |casts|::Site);
     case SelectedReceiver(post_check: |args|::NamedPostCheck);
     case StaticType(base: u64, target: StaticTarget, fallback: CallFallback);
@@ -674,6 +674,37 @@ machine enter_named(
     }
 }
 
+machine applied_type(
+    table: @|types|::TypeReferenceTable,
+    node: |types|::TypeReferenceNode
+) -> bool {
+    match node {
+        |types|::TypeReferenceNode::Generic { .. } -> true,
+        |types|::TypeReferenceNode::Constrained { constraints,.. } -> {
+            let first: u64 = constraints.start.arena_index as u64;
+            transition first > 0 && first <= table.constraint_count && table.constraint_count <= table.constraints.length {
+                true -> has_arguments(@table.constraints[..table.constraint_count], first - 1, constraints.count as u64),
+                false -> false
+            }
+        },
+        _ -> false
+    }
+
+    machine has_arguments(
+        constraints: @[|types|::DomainConstraint],
+        offset: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            offset >= constraints.length || remaining == 0 -> false,
+            constraints[offset].arguments.count > 0 -> true,
+            _ -> has_arguments(constraints, offset + 1, remaining - 1)
+        }
+    }
+}
+
 machine unwind(
     source: @[u8],
     tables: @mutable |trees|::SyntaxTreeTables,
@@ -700,6 +731,12 @@ machine unwind(
             expressions.base = base;
             let argument: |values|::StaticMachineArgument = |values|::StaticMachineArgument::TypeReference { type_reference: current };
             resume_operand(source, stream, @mutable tables.expressions, expressions, target, argument, current.generation, cursor)
+        },
+        TypeFrame::TypePrimary { probe, level,.. } -> {
+            expressions.base = probe.base;
+            Step::Expression {
+                next: |expressions|::finish_type_operand(stream, @mutable tables.expressions, level, probe.cursor, current, cursor)
+            }
         },
         TypeFrame::ZeroValue { base, level } -> {
             expressions.base = base;
@@ -1165,12 +1202,10 @@ machine parse(
 machine begin_probe(
     stack: @Stack,
     tables: @|trees|::SyntaxTreeTables,
-    request: Embedded,
     cursor: |input|::ParserCursor
 ) -> Probe {
     Probe {
         first: stack.pending.handles.argument_count,
-        request: request,
         constraints: stack.pending.constraint_count,
         cursor: cursor,
         checkpoint: |trees|::operand_checkpoint(tables),
@@ -1215,8 +1250,8 @@ machine evaluate(
     transition slot < stack.frames.length && stack.expressions.base < stack.expressions.starts.length {
         false -> Step::Stop { result: TypeResult::Incomplete },
         true -> {
-            let probe: Probe = begin_probe(stack, tables, request, cursor);
-            stack.frames[slot] = TypeFrame::Constant { probe: probe };
+            let probe: Probe = begin_probe(stack, tables, cursor);
+            stack.frames[slot] = TypeFrame::Constant { probe: probe, request: request };
             stack.depth = slot + 1;
             stack.expressions.goal = match request {
                 Embedded::CallValue -> |expressions|::Goal::ConstInteger,
@@ -1298,11 +1333,11 @@ machine finish_expression(
         },
         depth <= stack.frames.length -> {
             transition stack.frames[depth - 1] {
-                TypeFrame::Constant { probe } -> {
+                TypeFrame::Constant { probe, request } -> {
                     stack.depth = depth - 1;
                     stack.expressions.goal = probe.goal;
                     stack.expressions.base = probe.base;
-                    transition probe.request {
+                    transition request {
                         Embedded::Length { element } -> fixed_array(stream, probe.cursor, tables, element, result),
                         Embedded::CallValue -> {
                             transition {
@@ -1485,6 +1520,19 @@ machine advance_type(
                 },
                 |expressions|::Step::Stop { result } -> finish_expression(source, stream, generation, tables, stack, result),
                 |expressions|::Step::StaticType { call } -> Step::Static { target: StaticTarget::Call { call: call } },
+                |expressions|::Step::TypePrimary { cursor, depth as level, fallback } -> {
+                    let probe: Probe = begin_probe(stack, tables, cursor);
+                    transition level <= stack.expressions.frames.length {
+                        false -> Step::Stop { result: TypeResult::Incomplete },
+                        true -> {
+                            stack.expressions.base = level + 1;
+                            Step::Enter {
+                                frame: TypeFrame::TypePrimary { probe: probe, level: level, fallback: fallback },
+                                rest: cursor
+                            }
+                        }
+                    }
+                },
                 |expressions|::Step::ZeroValue { cursor, depth as level } -> {
                     let base: u64 = stack.expressions.base;
                     transition level < stack.expressions.frames.length {
@@ -1547,9 +1595,7 @@ machine advance_type(
                 true -> {
                     stack.expressions.base = level + 1;
                     let fallback: CallFallback = match |input|::cursor_code(stream, operand.cursor) == |input|::PUNCT_LEFT_BRACKET {
-                        true -> CallFallback::Bracket {
-                                probe: begin_probe(stack, tables, Embedded::CallValue, operand.cursor)
-                            },
+                        true -> CallFallback::Bracket { probe: begin_probe(stack, tables, operand.cursor) },
                         false -> CallFallback::None
                     };
                     Step::Enter {
@@ -1660,8 +1706,22 @@ machine advance_type(
                         depth > 0 && depth <= stack.frames.length -> {
                             let frame: TypeFrame = stack.frames[depth - 1];
                             let next: u8 = |input|::cursor_code(stream, rest);
+                            // A name is speculative until its complete type is an equality operand.
+                            let retry_name: bool = match frame {
+                                TypeFrame::TypePrimary { probe, level, fallback } -> {
+                                    stack.expressions.base = probe.base;
+                                    (fallback in |expressions|::TypeFallback::Name) && (!applied_type(@tables.type_references, node) || !|expressions|::accepts_type_operand(
+                                        source,
+                                        stream,
+                                        @stack.expressions,
+                                        level,
+                                        rest
+                                    ))
+                                },
+                                _ -> false
+                            };
                             // [x][0] is a value even though [x] alone parses as a type.
-                            transition (frame in TypeFrame::StaticType) && next != GREATER && next != |input|::PUNCT_COMMA {
+                            transition retry_name || ((frame in TypeFrame::StaticType) && next != GREATER && next != |input|::PUNCT_COMMA) {
                                 true -> expected(rest, GREATER),
                                 false -> {
                                     stack.depth = depth - 1;
@@ -1706,6 +1766,29 @@ machine run(
                 true -> {
                     let pending: TypeFrame = stack.frames[depth - 1];
                     let next: Step = match pending {
+                        TypeFrame::TypePrimary { probe, level, fallback } -> {
+                            stack.depth = depth - 1;
+                            transition fallback {
+                                |expressions|::TypeFallback::Required -> step,
+                                |expressions|::TypeFallback::Name { name, members, rest } -> {
+                                    rewind_probe(stack, tables, probe);
+                                    Step::Expression {
+                                        next: |expressions|::ordinary_name(
+                                            source,
+                                            stream,
+                                            probe.cursor,
+                                            rest,
+                                            generation,
+                                            @mutable tables.expressions,
+                                            @mutable stack.expressions,
+                                            level,
+                                            name,
+                                            members
+                                        )
+                                    }
+                                }
+                            }
+                        },
                         TypeFrame::StaticType { base, target, fallback } -> {
                             match fallback {
                                 CallFallback::Bracket { probe } -> {
