@@ -325,6 +325,38 @@ machine summarize_all_blocks_loop(
     }
 }
 
+machine valid_blocks_mask(
+    block_count: u64
+) -> u64
+    requires block_count <= MAX_CFG_BLOCKS
+{
+    let top_bit: u64 = bit_at_u64(block_count);
+    match top_bit > 0u64 {
+        true -> top_bit - 1u64,
+        false -> 0u64
+    }
+}
+
+machine fill_live_masks(
+    block_count: u64,
+    block_index: u64,
+    value: u64,
+    live_in: @mutable [u64; 8],
+    live_out: @mutable [u64; 8]
+)
+    requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        false -> {},
+        true -> {
+            live_in[block_index] = value;
+            live_out[block_index] = value;
+            fill_live_masks(block_count, block_index + 1u64, value, live_in, live_out)
+        }
+    }
+}
+
 machine union_successor_live_in_loop(
     successor_mask: u64,
     block_count: u64,
@@ -335,15 +367,21 @@ machine union_successor_live_in_loop(
     requires block_count <= MAX_CFG_BLOCKS && succ_index <= block_count
     terminates by block_count - succ_index
 {
-    transition succ_index < block_count {
-        true -> {
-            let next_live: u64 = match (successor_mask & bit_at_u64(succ_index)) != 0u64 {
-                true -> acc_live | live_in[succ_index],
-                false -> acc_live
-            };
-            union_successor_live_in_loop(successor_mask, block_count, succ_index + 1u64, live_in, next_live)
-        },
-        _ -> acc_live
+    let has_oob_succ: bool = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
+    match has_oob_succ {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition succ_index < block_count {
+                true -> {
+                    let next_live: u64 = match (successor_mask & bit_at_u64(succ_index)) != 0u64 {
+                        true -> acc_live | live_in[succ_index],
+                        false -> acc_live
+                    };
+                    union_successor_live_in_loop(successor_mask, block_count, succ_index + 1u64, live_in, next_live)
+                },
+                _ -> acc_live
+            }
+        }
     }
 }
 
@@ -470,7 +508,12 @@ machine drain_dead_store_liveness_worklist(
     terminates by remaining_steps
 {
     transition remaining_steps > 0u64 && worklist_len > 0u64 {
-        false -> {},
+        false -> {
+            match worklist_len > 0u64 {
+                true -> fill_live_masks(block_count, 0u64, 18446744073709551615u64, live_in, live_out),
+                false -> {}
+            };
+        },
         true -> {
             let popped_len: u64 = worklist_len - 1u64;
             let block_index: u64 = worklist[popped_len];
@@ -518,6 +561,7 @@ public machine solve_dead_local_store_liveness_worklist(
 )
     requires block_count <= MAX_CFG_BLOCKS
 {
+    fill_live_masks(block_count, 0u64, 0u64, live_in, live_out);
     mutable pred_masks: [u64; 8];
     build_function_predecessor_masks(function, block_count, 0u64, @mutable pred_masks);
     mutable worklist: [u64; 8];
@@ -549,14 +593,20 @@ machine union_protected_successor_live_in_loop(
     requires block_count <= MAX_CFG_BLOCKS && target_block_index <= block_count
     terminates by block_count - target_block_index
 {
-    transition target_block_index < block_count {
-        false -> acc_live,
-        true -> {
-            let next_live: u64 = match (successor_mask & bit_at_u64(target_block_index)) != 0u64 {
-                true -> acc_live | (live_in[target_block_index] & (18446744073709551615u64 ^ block_params[target_block_index])),
-                false -> acc_live
-            };
-            union_protected_successor_live_in_loop(successor_mask, block_count, target_block_index + 1u64, block_params, live_in, next_live)
+    let has_oob_succ: bool = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
+    match has_oob_succ {
+        true -> 18446744073709551615u64,
+        false -> {
+            transition target_block_index < block_count {
+                false -> acc_live,
+                true -> {
+                    let next_live: u64 = match (successor_mask & bit_at_u64(target_block_index)) != 0u64 {
+                        true -> acc_live | (live_in[target_block_index] & (18446744073709551615u64 ^ block_params[target_block_index])),
+                        false -> acc_live
+                    };
+                    union_protected_successor_live_in_loop(successor_mask, block_count, target_block_index + 1u64, block_params, live_in, next_live)
+                }
+            }
         }
     }
 }
@@ -579,7 +629,12 @@ machine drain_protected_liveness_worklist(
     terminates by remaining_steps
 {
     transition remaining_steps > 0u64 && worklist_len > 0u64 {
-        false -> {},
+        false -> {
+            match worklist_len > 0u64 {
+                true -> fill_live_masks(block_count, 0u64, 18446744073709551615u64, live_in, live_out),
+                false -> {}
+            };
+        },
         true -> {
             let popped_len: u64 = worklist_len - 1u64;
             let block_index: u64 = worklist[popped_len];
@@ -819,9 +874,10 @@ machine find_last_transfer_host_rev(
     }
 }
 
-machine all_blocks_within_inst_limit(
+machine all_blocks_valid_cfg(
     function: @StoreCleanFunction,
     block_count: u64,
+    valid_succ_mask: u64,
     block_index: u64
 ) -> bool
     requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
@@ -829,11 +885,36 @@ machine all_blocks_within_inst_limit(
 {
     transition block_index < block_count {
         false -> true,
-        true ->
-            match function.blocks[block_index].instruction_count <= MAX_BLOCK_INSTRUCTIONS {
+        true -> {
+            let block: StoreCleanBlock = function.blocks[block_index];
+            let has_oob_succ: bool = (block.successor_mask & invert_u64(valid_succ_mask)) != 0u64;
+            match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS && !has_oob_succ {
                 false -> false,
-                true -> all_blocks_within_inst_limit(function, block_count, block_index + 1u64)
+                true -> all_blocks_valid_cfg(function, block_count, valid_succ_mask, block_index + 1u64)
             }
+        }
+    }
+}
+
+machine tracked_slots_disjoint(
+    function: @StoreCleanFunction,
+    slot_count: u64,
+    slot_index: u64,
+    seen_mask: u64
+) -> bool
+    requires slot_count <= MAX_SLOTS && slot_index <= slot_count
+    terminates by slot_count - slot_index
+{
+    transition slot_index < slot_count {
+        false -> true,
+        true -> {
+            let slot: SlotLayout = function.slots[slot_index];
+            let slot_mask: u64 = byte_range_mask(slot.base_byte, slot.size_bytes);
+            match (seen_mask & slot_mask) != 0u64 {
+                true -> false,
+                false -> tracked_slots_disjoint(function, slot_count, slot_index + 1u64, seen_mask | slot_mask)
+            }
+        }
     }
 }
 
@@ -938,7 +1019,8 @@ public machine eliminate_dead_local_stores_cfg(
         false -> {
             let block_count: u64 = function.block_count;
             let slot_count: u64 = function.slot_count;
-            match all_blocks_within_inst_limit(function, block_count, 0u64) {
+            let valid_succ_mask: u64 = valid_blocks_mask(block_count);
+            match all_blocks_valid_cfg(function, block_count, valid_succ_mask, 0u64) && tracked_slots_disjoint(function, slot_count, 0u64, 0u64) {
                 false -> res,
                 true -> {
                     mutable summaries: [BlockGenKill; 8];

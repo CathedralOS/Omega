@@ -539,3 +539,144 @@ public machine test_dead_store_and_protected_liveness_worklists()
     assert_eq_u64(prot_in[2u64], 15u64);
     assert_eq_u64(prot_in[3u64], 8u64);
 }
+
+public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    let all_ones: u64 = 18446744073709551615u64;
+
+    // 1. can_invert_fallthrough fails closed on corrupt OOB fallthrough link or block IDs.
+    let preds: [u64; 3] = [1u64, 1u64, 0u64];
+    let nexts_oob: [u64; 3] = [1u64, |cl|::NO_BLOCK, 9u64];
+    let nexts_ok: [u64; 3] = [1u64, |cl|::NO_BLOCK, |cl|::NO_BLOCK];
+    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 0u64, @preds[..], @nexts_oob[..], 3u64), false);
+    assert_eq_bool(|cl|::can_invert_fallthrough(3u64, 2u64, 1u64, 0u64, @preds[..], @nexts_ok[..], 3u64), false);
+    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 3u64, 0u64, @preds[..], @nexts_ok[..], 3u64), false);
+    assert_eq_bool(|cl|::can_invert_fallthrough(0u64, 2u64, 1u64, 3u64, @preds[..], @nexts_ok[..], 3u64), false);
+
+    // 2. compute_protected_live_out_csr fails closed on OOB target_block or malformed CSR offsets.
+    let bad_offsets: [u64; 3] = [0u64, 1u64, 1u64];
+    let bad_targets: [u64; 1] = [9u64];
+    let params2: [u64; 2] = [0u64, 0u64];
+    let edges2: [u64; 2] = [0u64, 0u64];
+    let uses2: [u64; 2] = [0u64, 0u64];
+    let defs2: [u64; 2] = [0u64, 0u64];
+    mutable csr_in: [u64; 2] = [0u64, 0u64];
+    mutable csr_out: [u64; 2] = [0u64, 0u64];
+    |cl|::compute_protected_live_out_csr(
+        2u64,
+        @bad_offsets[..],
+        @bad_targets[..],
+        @params2[..],
+        @edges2[..],
+        @uses2[..],
+        @defs2[..],
+        @mutable csr_in[..],
+        @mutable csr_out[..]
+    );
+    assert_eq_u64(csr_out[0u64], all_ones);
+
+    let inverted_offsets: [u64; 3] = [1u64, 0u64, 1u64];
+    let good_targets: [u64; 1] = [1u64];
+    |cl|::compute_protected_live_out_csr(
+        2u64,
+        @inverted_offsets[..],
+        @good_targets[..],
+        @params2[..],
+        @edges2[..],
+        @uses2[..],
+        @defs2[..],
+        @mutable csr_in[..],
+        @mutable csr_out[..]
+    );
+    assert_eq_u64(csr_out[0u64], all_ones);
+
+    // 3. Zero-width known frame loads are rejected; zero-width write invalidates entire slot.
+    let empty_entry: |cl|::KnownFrameLoadEntry = |cl|::KnownFrameLoadEntry {
+        slot_id: 0u32,
+        byte_offset: 0u32,
+        byte_width: 0u8,
+        value_vreg: 0u32
+    };
+    mutable entries: [|cl|::KnownFrameLoadEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+    let zero_res: |cl|::KnownFrameLoadLookupResult = |cl|::lookup_or_insert_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 0u8, 10u32);
+    assert_eq_bool(zero_res.found, false);
+    assert_eq_u64(zero_res.entry_count, 0u64);
+    assert_eq_u64(|cl|::record_known_frame_load(@mutable entries[..], 0u64, 1u32, 0u32, 0u8, 10u32), 0u64);
+
+    let c1: u64 = |cl|::record_known_frame_load(@mutable entries[..], 0u64, 0u32, 0u32, 8u8, 1u32);
+    let c2: u64 = |cl|::record_known_frame_load(@mutable entries[..], c1, 1u32, 0u32, 8u8, 2u32);
+    let c3: u64 = |cl|::record_known_frame_load(@mutable entries[..], c2, 1u32, 16u32, 8u8, 3u32);
+    assert_eq_u64(c3, 3u64);
+    let after_unknown_write: u64 = |cl|::invalidate_overlapping_frame_loads(@mutable entries[..], c3, 1u32, 0u32, 0u32);
+    assert_eq_u64(after_unknown_write, 1u64);
+    assert_eq_u32(entries[0u64].value_vreg, 1u32);
+
+    // 4. disjoint_pointer_access parity (including u32::MAX non-wrapping and zero-width refusal).
+    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 0u32, 8u8), true);
+    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 16u32, 32u8), true);
+    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 2u32, 0u32, 8u8), false);
+    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 15u32, 16u8), false);
+    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 4294967294u32, 8u8, 1u32, 4294967295u32, 8u8), false);
+    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 0u8, 1u32, 0u32, 8u8), false);
+    assert_eq_bool(|cl|::disjoint_pointer_access(1u32, 8u32, 8u8, 1u32, 0u32, 0u8), false);
+
+    // 5. Dead-store CFG refuses OOB successor_mask bits and overlapping tracked slots.
+    mutable oob_func: |dls|::StoreCleanFunction;
+    oob_func.slot_count = 1u64;
+    oob_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_func.block_count = 1u64;
+    oob_func.blocks[0u64].instruction_count = 1u64;
+    oob_func.blocks[0u64].successor_mask = 2u64; // bit 1 >= block_count (1)!
+    oob_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_JUMP;
+    oob_func.blocks[0u64].instructions[0u64].instruction_id = 30u32;
+    oob_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    oob_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    oob_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    oob_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    let oob_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable oob_func);
+    assert_eq_bool(oob_res.any_removed, false);
+    assert_eq_u64(oob_func.blocks[0u64].instruction_count, 1u64);
+
+    // Direct worklist solvers also fail closed on OOB successor_mask and clear stale dead-store scratch.
+    mutable summaries_oob: [|dls|::BlockGenKill; 8];
+    summaries_oob[0u64] = |dls|::BlockGenKill { gen_mask: 0u64, not_kill_mask: all_ones };
+    mutable wl_in: [u64; 8] = [7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable wl_out: [u64; 8] = [7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob, 1u64, @mutable wl_in, @mutable wl_out);
+    assert_eq_u64(wl_out[0u64], all_ones);
+    assert_eq_u64(wl_in[0u64], all_ones);
+
+    // Valid single-block function clears stale bits in reused scratch.
+    oob_func.blocks[0u64].successor_mask = 0u64;
+    |dls|::solve_dead_local_store_liveness_worklist(@oob_func, @summaries_oob, 1u64, @mutable wl_in, @mutable wl_out);
+    assert_eq_u64(wl_out[0u64], 0u64);
+    assert_eq_u64(wl_in[0u64], 0u64);
+
+    // Protected worklist fails closed on OOB successor mask.
+    let bad_prot_succ: [u64; 8] = [4u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zeros8: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable prot_in2: [u64; 8];
+    mutable prot_out2: [u64; 8];
+    |dls|::solve_protected_vreg_liveness_worklist(@bad_prot_succ, @zeros8, @zeros8, @zeros8, 1u64, @mutable prot_in2, @mutable prot_out2);
+    assert_eq_u64(prot_out2[0u64], all_ones);
+    assert_eq_u64(prot_in2[0u64], all_ones);
+
+    // Overlapping tracked slots must refuse elimination.
+    mutable overlap_func: |dls|::StoreCleanFunction;
+    overlap_func.slot_count = 2u64;
+    overlap_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    overlap_func.slots[1u64] = |dls|::SlotLayout { base_byte: 4u64, size_bytes: 8u64 };
+    overlap_func.block_count = 1u64;
+    overlap_func.blocks[0u64].instruction_count = 1u64;
+    overlap_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    overlap_func.blocks[0u64].instructions[0u64].instruction_id = 31u32;
+    overlap_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    overlap_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    overlap_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    overlap_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    let overlap_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable overlap_func);
+    assert_eq_bool(overlap_res.any_removed, false);
+    assert_eq_u64(overlap_func.blocks[0u64].instruction_count, 1u64);
+}
