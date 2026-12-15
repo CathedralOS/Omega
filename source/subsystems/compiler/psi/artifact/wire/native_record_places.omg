@@ -11,6 +11,75 @@ use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 
+// A scalar array has a primitive declaration followed by one or more
+// literal extents, without native layout rows. Reject mixed inventories.
+machine scalar_array_inventory(
+    bytes: @[u8],
+    rows: @[|catalog|::StructuralRow],
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        rows.length < 2 -> false,
+        index == rows.length -> true,
+        index == 0 && !word_type(bytes, @rows[0]) -> false,
+        index > 0 && array_extent(bytes, @rows[index], rows[0].header.type_id) == 0 -> false,
+        _ -> scalar_array_inventory(bytes, rows, index + 1)
+    }
+}
+
+machine plain_storage(
+    row: @|catalog|::StructuralRow,
+    tag: u8
+) -> bool {
+    let h: |types|::DeclarationHeader = row.header;
+    h.shape.shape_tag == tag && h.identity == h.declaration_identity && h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && !h.shape.declares_requires
+        && row.clause_count == 0 && !h.owns_linear_claim && !h.no_code_affine_cleanup && !h.descriptor_cleanup && !h.has_erased_lifetimes && h.cleanup_declaration == 0
+        && h.cleanup_machine == 0 && h.quotient_carrier == 0
+}
+
+machine word_type(
+    bytes: @[u8],
+    row: @|catalog|::StructuralRow
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+    transition {
+        !plain_storage(row, |types|::TAG_PRIMITIVE_SCALAR) || row.payload_end > bytes.length || reader.offset >= row.payload_end -> false,
+        _ -> {
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @bytes[..row.payload_end]);
+            scalar.status == |codec|::CODEC_OK && reader.offset == row.payload_end && scalar.value.tag == |places|::SCALAR_INTEGER && scalar.value.sub_tag == |places|::INT_WIRE_UNSIGNED
+                && scalar.value.width_bits == 64
+        }
+    }
+}
+
+machine array_extent(
+    bytes: @[u8],
+    row: @|catalog|::StructuralRow,
+    element_type: u64
+) -> u64 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+    transition {
+        !plain_storage(row, |types|::TAG_FIXED_ARRAY) || row.target_type != element_type || row.payload_end > bytes.length || reader.offset >= row.payload_end ->
+            0,
+        _ -> {
+            let input: @[u8] = @bytes[..row.payload_end];
+            let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, input);
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, input);
+            let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, input);
+            transition {
+                element.status != |codec|::CODEC_OK || element.value != element_type || tag.status != |codec|::CODEC_OK || tag.value != |types|::EXTENT_LITERAL ->
+                    0,
+                // Native storage projection uses u32 byte geometry.
+                length.status != |codec|::CODEC_OK || reader.offset != row.payload_end || length.value > 4294967295u64 / 8u64 -> 0,
+                _ -> length.value
+            }
+        }
+    }
+}
+
 // The publisher emits one natural layout per packed record, in declaration
 // order. Compare nominal field IDs and declarations before using positions.
 public machine natural_inventory(
@@ -23,6 +92,7 @@ public machine natural_inventory(
     terminates by records.length - index
 {
     transition {
+        layouts.length == 0 && records.length > 0 -> scalar_array_inventory(bytes, records, 0),
         records.length != layouts.length -> false,
         index == records.length -> true,
         _ -> {
@@ -83,6 +153,8 @@ public data Place [copy] {
     storage: u64;
     first: u64;
     count: u64;
+    // Positive only for immutable fixed-index projections. No IDs allocated.
+    extent: u64;
     live: bool;
 }
 
@@ -125,20 +197,20 @@ machine read_places(
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
             let kind: |places|::StructuralPlaceWire = decoded.value;
-            let start: u64 = locals.total;
+            mutable place: Place = Place {
+                producer: kind.id_a,
+                storage: kind.id_b,
+                first: locals.total,
+                ..
+            };
             pos.offset = reader.offset;
             transition {
                 id.status != |codec|::CODEC_OK || id.value != index + 1 || decoded.status != |codec|::CODEC_OK || kind.tag != |places|::PLACE_OPERATION_RESULT ->
                     false,
-                !read_record(bytes, records, kind.id_b, locals, 0) || locals.total <= start -> false,
+                !read_storage(bytes, records, @mutable place, locals, 0) || locals.total < place.first -> false,
                 _ -> {
-                    locals.slots[index] = Place {
-                        producer: kind.id_a,
-                        storage: kind.id_b,
-                        first: start,
-                        count: locals.total - start,
-                        live: false
-                    };
+                    place.count = locals.total - place.first;
+                    locals.slots[index] = place;
                     read_places(bytes, pos, records, locals, index + 1, remaining - 1)
                 }
             }
@@ -146,10 +218,10 @@ machine read_places(
     }
 }
 
-machine read_record(
+machine read_storage(
     bytes: @[u8],
     records: @[|catalog|::StructuralRow],
-    storage: u64,
+    place: @mutable Place,
     locals: @mutable Locals,
     index: u64
 ) -> bool
@@ -158,7 +230,11 @@ machine read_record(
 {
     transition {
         index == records.length -> false,
-        records[index].header.type_id != storage -> read_record(bytes, records, storage, locals, index + 1),
+        records[index].header.type_id != place.storage -> read_storage(bytes, records, place, locals, index + 1),
+        records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
+            place.extent = array_extent(bytes, @records[index], records[0].header.type_id);
+            place.extent != 0 && word_type(bytes, @records[0])
+        },
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
             let h: |types|::DeclarationHeader = row.header;
@@ -214,23 +290,35 @@ public machine establish(
     result: @|results|::DecodeOperationResult,
     operation: u64,
     locals: @mutable Locals
-) -> u64 {
+) -> Place {
+    let invalid: Place = Place { .. };
     let id: u64 = result.prefix.slot_id;
     transition {
-        result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> 0,
+        result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> invalid,
         result.prefix.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
-            0,
+            invalid,
         _ -> {
             let row: Place = locals.slots[id - 1];
             transition {
-                row.live || operation != row.producer || row.storage != result.prefix.structural_type -> 0,
+                row.live || operation != row.producer || row.storage != result.prefix.structural_type -> invalid,
                 _ -> {
                     locals.slots[id - 1].live = true;
                     locals.established = locals.established + 1;
-                    row.count
+                    locals.slots[id - 1]
                 }
             }
         }
+    }
+}
+
+public machine array_index(
+    locals: @Locals,
+    place: u64,
+    index: u64
+) -> bool {
+    transition place > 0 && place <= locals.count && place <= locals.slots.length {
+        false -> false,
+        true -> locals.slots[place - 1].live && index < locals.slots[place - 1].extent
     }
 }
 

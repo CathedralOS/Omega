@@ -161,28 +161,80 @@ public machine test_zeroed_local_field_requires_its_declared_place(
     require_ok(!admit(bufs));
     bufs.publish_input.ops[1].result.scalar_type = word;
     require_ok(admit(bufs));
+}
 
-    machine admit(
-        bufs: @mutable RecordFieldTestBufs
-    ) -> bool
-        crashes? Trap
-    {
-        let wire: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-            @bufs.publish_input,
-            @mutable bufs.publish_scratch,
-            @mutable bufs.psiart_bytes[..]
-        );
-        transition wire.ok && wire.written > 0 && wire.written <= bufs.psiart_bytes.length {
-            false -> false,
-            true -> {
-                let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
-                    @bufs.psiart_bytes[..wire.written],
-                    |target_profile_mod|::PROFILE_LINUX_X64,
-                    @mutable bufs.bridge_workspace,
-                    @mutable bufs.image_output[..]
-                );
-                compiled.admitted && compiled.image_byte_length > 0
-            }
+// The element at 256 exceeds the dense record-field table. The declaration,
+// not an adjacent integer or a field position, bounds the projected read.
+public machine test_zeroed_array_projection_uses_literal_extent(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: 1, scalar_type: word };
+    let array: u64 = |canonical_publish|::scalar_storage_type(@mutable bufs.publish_input, word, true, 257);
+    require_ok(array == 2);
+    require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 1, array) == 1);
+    require_ok(|canonical_publish|::push_fixed_scalar_read(@mutable bufs.publish_input, 2, 1, 256, value));
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1,
+        op_count: 2,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1, value: 1 },
+        ..
+    };
+    bufs.publish_input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 1;
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: key,
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        structural_place_count: 1,
+        result: value,
+        promises: |canonical_publish|::ScalarPromises { termination: true, .. },
+        ..
+    };
+    bufs.publish_input.machine_count = 1;
+    require_ok(admit(bufs));
+    require_ok(bufs.bridge_workspace.input_program.operations[0].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].result_value_id == 1);
+    require_ok(bufs.bridge_workspace.input_program.operations[0].has_immediate && bufs.bridge_workspace.input_program.operations[0].immediate_magnitude == 0);
+    bufs.publish_input.path_segs[0].u64_a = 257;
+    require_ok(!admit(bufs));
+    bufs.publish_input.path_segs[0].u64_a = 0;
+    bufs.publish_input.structural_types[0].primitive_scalar = |scalar_body|::scalar_type_to_wire(|scalar_body|::unsigned_type(32));
+    require_ok(!admit(bufs));
+    bufs.publish_input.structural_types[0].primitive_scalar = |scalar_body|::scalar_type_to_wire(word);
+    require_ok(admit(bufs));
+}
+
+machine admit(
+    bufs: @mutable RecordFieldTestBufs
+) -> bool
+    crashes? Trap
+{
+    let wire: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    transition wire.ok && wire.written > 0 && wire.written <= bufs.psiart_bytes.length {
+        false -> false,
+        true -> {
+            let compiled: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+                @bufs.psiart_bytes[..wire.written],
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                @mutable bufs.bridge_workspace,
+                @mutable bufs.image_output[..]
+            );
+            compiled.admitted && compiled.image_byte_length > 0
         }
     }
 }

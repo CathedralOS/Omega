@@ -1,4 +1,4 @@
-// Only closed, nonescaping records with direct u64 fields reach this path.
+// Only nonescaping records with direct u64 fields and read-only u64 arrays reach this path.
 // Wire admission proves the declaration, place owner, and stored scalar type.
 // All accesses stay in the acyclic entry block, so every load has either the
 // original zero or one exact reaching store. No address crosses a block edge.
@@ -19,6 +19,7 @@ public data LocalField [copy] {
 public data LocalFields {
     count: u64;
     fields: [LocalField; 64];
+    array_extents: [u64; 64];
     tracked_count: u64;
     tracked: [|forwarding|::TrackedLocalValue; 64];
 }
@@ -179,23 +180,58 @@ machine load_field(
     );
     transition field.written != hit.found || (hit.found && (hit.value_register == 0u32 || (hit.value_register as u64) == result_id)) {
         true -> FieldStep { ok: false, next_dest: dest },
-        false -> {
-            out_input.operations[dest] = |ir|::AdmittedOpInput {
-                operation_kind: match hit.found {
-                    true -> |ir|::ADMIT_OP_COPY_VALUE,
-                    false -> |ir|::ADMIT_OP_CONST_INT
-                },
-                result_value_id: result_id,
-                left_value_id: hit.value_register as u64,
-                result_scalar_type: |ir|::SCALAR_TYPE_U64,
-                register_class: |ir|::REG_CLASS_GPR64,
-                has_immediate: !hit.found,
-                immediate_magnitude: 0u64,
-                scalar_application_kind: 1u8,
-                carrier_matches_result: true,
-                ..
-            };
-            FieldStep { ok: true, next_dest: dest + 1u64 }
+        false -> emit_read(result_id, dest, hit.found, hit.value_register as u64, out_input)
+    }
+}
+
+machine emit_read(
+    result_id: u64,
+    dest: u64,
+    forwarded: bool,
+    source: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep
+    requires dest < 64u64
+{
+    out_input.operations[dest] = |ir|::AdmittedOpInput {
+        operation_kind: match forwarded {
+            true -> |ir|::ADMIT_OP_COPY_VALUE,
+            false -> |ir|::ADMIT_OP_CONST_INT
+        },
+        result_value_id: result_id,
+        left_value_id: source,
+        result_scalar_type: |ir|::SCALAR_TYPE_U64,
+        register_class: |ir|::REG_CLASS_GPR64,
+        has_immediate: !forwarded,
+        immediate_magnitude: 0u64,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+    FieldStep { ok: true, next_dest: dest + 1u64 }
+}
+
+// No write, address or dynamic index can reach this array. Project the one
+// observable zeroed leaf through the planner without expanding its siblings.
+machine load_element(
+    extent: u64,
+    op: |body|::ScalarOperation,
+    dest: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep {
+    let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
+    transition {
+        op.constant >= extent || extent > 4294967295u64 / 8u64 || op.right != 0 || dest >= 64 -> rejected,
+        op.result.id == 0 || op.result.id >= 64 || !|body|::same_type(op.result.scalar_type, |body|::unsigned_type(64)) -> rejected,
+        _ -> {
+            let offset: u64 = op.constant * 8u64;
+            let leaves: [|zeroed|::ZeroedLeafSpec; 1] = [|zeroed|::ZeroedLeafSpec { kind: |zeroed|::LEAF_ARRAY_SCALAR, base_offset: offset, width_bytes: 8,.. }];
+            mutable stores: [|zeroed|::ZeroedStoreOp; 1];
+            let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
+            transition plan.valid && plan.store_count == 1 && stores[0].byte_offset == offset && stores[0].width_bytes == 8 {
+                true -> emit_read(op.result.id, dest, false, 0, out_input),
+                false -> rejected
+            }
         }
     }
 }
@@ -211,6 +247,18 @@ public machine lower(
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
         !in_acyclic_entry || op.left == 0u64 || op.argument_count != 0u64 || op.callee != 0u64 -> rejected,
+        op.left > locals.array_extents.length -> rejected,
+        op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.array_extents[op.left - 1], op, dest, out_input),
+        locals.array_extents[op.left - 1] != 0 -> rejected,
+        op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && op.constant == 0 -> {
+            transition unit && op.right > 0 && op.right <= 4294967295u64 / 8u64 && field_index(locals, op.left, 0, 0) == 64 {
+                false -> rejected,
+                true -> {
+                    locals.array_extents[op.left - 1] = op.right;
+                    FieldStep { ok: true, next_dest: dest }
+                }
+            }
+        },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             FieldStep {
                 ok: unit && op.right != 0u64 && establish(locals, op.left, op.constant),

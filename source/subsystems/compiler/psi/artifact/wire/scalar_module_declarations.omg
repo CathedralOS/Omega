@@ -460,7 +460,8 @@ machine admissible_tables(
     let declarations: bool = (c.structural_type_count == 0 || local_records) && c.structural_referent_count == 0 && c.structural_domain_count == 0
         && c.qualification_change_count == 0 && c.service_count == 0 && c.service_parent_count == 0 && c.calling_abi_signature_count == 0 && c.calling_policy_request_count == 0
         && c.service_schema_count == 0 && c.program_entry_contract_count == 0 && c.declaration_envelope_count == 0 && c.scalar_predicate_count == 0
-        && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && c.native_layout_record_count == c.structural_type_count;
+        && c.closed_conformance_count == 0 && c.scalar_block_invariant_count == 0 && c.declaration_contract_count == 0 && (c.native_layout_record_count == c.structural_type_count
+        || c.native_layout_record_count == 0);
     (declarations || (selected && c.program_entry_contract_count != 0 && c.service_schema_count != 0)) && c.qualification_establishment_count == 0
         && c.concrete_reach_count == 0 && c.reach_dependency_count == 0 && c.reach_upper_bound_count == 0 && c.access_view_plan_count == 0 && c.access_lifecycle_plan_count == 0
         && c.access_view_input_count == 0 && c.reborrow_restored_call_use_count == 0 && c.boundary_machine_count == 0 && c.calling_signature_count == 0
