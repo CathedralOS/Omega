@@ -462,3 +462,76 @@ public machine test_zeroed_canonical_intersect_and_widening_compaction()
     assert_true(|zs|::zeroed_excludes_tag(widened_lr, idx4_f1));
     assert_true(!|zs|::zeroed_excludes_tag(widened_lr, idx2_f2));
 }
+
+// Mirrors `result/tests.rs::nested_return_cases_require_evidence_on_every_active_path` (#16930).
+public machine test_nested_return_cases_require_evidence_on_every_active_path()
+    satisfies DescriptorDataflowCaseFlowTests::run
+    crashes? Trap
+{
+    let root: u64 = 1u64;
+    let selected: u64 = 1u64;
+    let absent: u64 = 2u64;
+    let selected_mask: u64 = 1u64 << selected;
+    let absent_mask: u64 = 1u64 << absent;
+    let z: |cr|::PathSeg = |cr|::seg_field(0u64);
+    let payload: |cr|::CompactPath = |cr|::CompactPath {
+        len: 2u64,
+        segs: [|cr|::seg_case(selected), |cr|::seg_field(8u64), z, z]
+    };
+    let borrowed: |cr|::CompactPath = |cr|::CompactPath {
+        len: 3u64,
+        segs: [
+            |cr|::seg_case(selected),
+            |cr|::seg_field(8u64),
+            |cr|::seg_case(selected),
+            z
+        ]
+    };
+
+    // idle:    [] -> {selected}, [Case(selected), Field(8)] -> {absent}
+    // refused: [] -> {absent}
+    // unknown: [] -> {selected}
+    // live:    [] -> {selected}, [Case(selected), Field(8)] -> {selected}
+    mutable idle: |frc|::FlatResultCases;
+    mutable refused: |frc|::FlatResultCases;
+    mutable unknown: |frc|::FlatResultCases;
+    mutable live: |frc|::FlatResultCases;
+    |frc|::flat_result_cases_init(@mutable idle, root);
+    |frc|::flat_result_cases_init(@mutable refused, root);
+    |frc|::flat_result_cases_init(@mutable unknown, root);
+    |frc|::flat_result_cases_init(@mutable live, root);
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable idle, |cr|::path_empty(), selected_mask));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable idle, payload, absent_mask));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable refused, |cr|::path_empty(), absent_mask));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable unknown, |cr|::path_empty(), selected_mask));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable live, |cr|::path_empty(), selected_mask));
+    assert_true(|frc|::flat_result_cases_insert_fact(@mutable live, payload, selected_mask));
+
+    // Order 1: join(idle, refused) preserves nested payload exclusion.
+    mutable j1: |frc|::FlatResultCases;
+    mutable p1: |frc|::FlatResultCases;
+    mutable u1: |frc|::FlatResultCases;
+    |frc|::flat_result_cases_join(@idle, @refused, @mutable j1);
+    assert_true(|frc|::flat_result_cases_excludes_payload(@j1, root, borrowed));
+    let j1_payload: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@j1, payload);
+    assert_true(j1_payload.found && j1_payload.case_mask == absent_mask);
+    |frc|::flat_result_cases_join(@j1, @live, @mutable p1);
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@p1, root, borrowed));
+    |frc|::flat_result_cases_join(@j1, @unknown, @mutable u1);
+    assert_true(!|frc|::flat_result_cases_get_fact(@u1, payload).found);
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@u1, root, borrowed));
+
+    // Order 2: join(refused, idle) is symmetric.
+    mutable j2: |frc|::FlatResultCases;
+    mutable p2: |frc|::FlatResultCases;
+    mutable u2: |frc|::FlatResultCases;
+    |frc|::flat_result_cases_join(@refused, @idle, @mutable j2);
+    assert_true(|frc|::flat_result_cases_excludes_payload(@j2, root, borrowed));
+    let j2_payload: |frc|::FactLookup = |frc|::flat_result_cases_get_fact(@j2, payload);
+    assert_true(j2_payload.found && j2_payload.case_mask == absent_mask);
+    |frc|::flat_result_cases_join(@j2, @live, @mutable p2);
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@p2, root, borrowed));
+    |frc|::flat_result_cases_join(@j2, @unknown, @mutable u2);
+    assert_true(!|frc|::flat_result_cases_get_fact(@u2, payload).found);
+    assert_true(!|frc|::flat_result_cases_excludes_payload(@u2, root, borrowed));
+}

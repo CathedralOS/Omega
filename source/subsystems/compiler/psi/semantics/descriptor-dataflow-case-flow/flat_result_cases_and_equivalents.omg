@@ -262,46 +262,155 @@ public machine flat_result_cases_insert_fact(
     }
 }
 
-// Both inputs are sorted by path. Each match consumes one row from each
-// input, so the output always fits and is already in path order.
+// Both inputs are sorted by path. Preserve a fact present on only one exit when
+// the other exit proves an ancestor payload is inactive (#16930); otherwise
+// union matching paths and drop unsupported facts in a single sorted merge.
 machine join_facts_loop(
-    left: @[ResultFactEntry],
-    right: @[ResultFactEntry],
+    left_cases: @FlatResultCases,
+    right_cases: @FlatResultCases,
+    root_type: u64,
+    left_count: u64,
+    right_count: u64,
     joined: @mutable [ResultFactEntry],
     left_index: u64,
     right_index: u64,
     written: u64
 ) -> u64
-    requires left.length <= RC_MAX_FACTS && right.length <= RC_MAX_FACTS
-    requires left.length <= joined.length
-    requires left_index <= left.length && right_index <= right.length
-    requires written <= left_index
-    ensures result <= left.length
+    requires left_count <= RC_MAX_FACTS && right_count <= RC_MAX_FACTS
+    requires left_index <= left_count && right_index <= right_count
+    requires written <= joined.length
+    ensures result <= joined.length
     reaches none
     terminates by RC_MAX_FACTS * 2u64 - left_index - right_index
 {
-    transition left_index < left.length && right_index < right.length {
-        false -> written,
+    transition left_index < left_count && right_index < right_count {
         true -> {
-            let first: ResultFactEntry = left[left_index];
-            let second: ResultFactEntry = right[right_index];
+            let first: ResultFactEntry = left_cases.facts[left_index];
+            let second: ResultFactEntry = right_cases.facts[right_index];
             let ordering: i8 = compact_path_cmp(first.path, second.path);
             transition ordering < 0i8 {
-                true -> join_facts_loop(left, right, joined, left_index + 1u64, right_index, written),
-                false -> {
-                    transition ordering > 0i8 {
-                        true -> join_facts_loop(left, right, joined, left_index, right_index + 1u64, written),
-                        false -> {
-                            joined[written] = ResultFactEntry {
-                                path: first.path,
-                                case_mask: first.case_mask | second.case_mask
-                            };
-                            join_facts_loop(left, right, joined, left_index + 1u64, right_index + 1u64, written + 1u64)
-                        }
+                true ->
+                    match flat_result_cases_excludes_payload(right_cases, root_type, first.path) && written < joined.length {
+                        true -> {
+                            joined[written] = first;
+                            join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written + 1u64)
+                        },
+                        false -> join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written)
+                    },
+                false ->
+                    match ordering > 0i8 {
+                        true ->
+                            match flat_result_cases_excludes_payload(left_cases, root_type, second.path) && written < joined.length {
+                                true -> {
+                                    joined[written] = second;
+                                    join_facts_loop(
+                                        left_cases,
+                                        right_cases,
+                                        root_type,
+                                        left_count,
+                                        right_count,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written + 1u64
+                                    )
+                                },
+                                false ->
+                                    join_facts_loop(
+                                        left_cases,
+                                        right_cases,
+                                        root_type,
+                                        left_count,
+                                        right_count,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written
+                                    )
+                            },
+                        false ->
+                            match written < joined.length {
+                                true -> {
+                                    joined[written] = ResultFactEntry {
+                                        path: first.path,
+                                        case_mask: first.case_mask | second.case_mask
+                                    };
+                                    join_facts_loop(
+                                        left_cases,
+                                        right_cases,
+                                        root_type,
+                                        left_count,
+                                        right_count,
+                                        joined,
+                                        left_index + 1u64,
+                                        right_index + 1u64,
+                                        written + 1u64
+                                    )
+                                },
+                                false ->
+                                    join_facts_loop(
+                                        left_cases,
+                                        right_cases,
+                                        root_type,
+                                        left_count,
+                                        right_count,
+                                        joined,
+                                        left_index + 1u64,
+                                        right_index + 1u64,
+                                        written
+                                    )
+                            }
                     }
-                }
             }
-        }
+        },
+        false ->
+            match left_index < left_count {
+                true -> {
+                    let first: ResultFactEntry = left_cases.facts[left_index];
+                    match flat_result_cases_excludes_payload(right_cases, root_type, first.path) && written < joined.length {
+                        true -> {
+                            joined[written] = first;
+                            join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written + 1u64)
+                        },
+                        false -> join_facts_loop(left_cases, right_cases, root_type, left_count, right_count, joined, left_index + 1u64, right_index, written)
+                    }
+                },
+                false ->
+                    match right_index < right_count {
+                        true -> {
+                            let second: ResultFactEntry = right_cases.facts[right_index];
+                            match flat_result_cases_excludes_payload(left_cases, root_type, second.path) && written < joined.length {
+                                true -> {
+                                    joined[written] = second;
+                                    join_facts_loop(
+                                        left_cases,
+                                        right_cases,
+                                        root_type,
+                                        left_count,
+                                        right_count,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written + 1u64
+                                    )
+                                },
+                                false ->
+                                    join_facts_loop(
+                                        left_cases,
+                                        right_cases,
+                                        root_type,
+                                        left_count,
+                                        right_count,
+                                        joined,
+                                        left_index,
+                                        right_index + 1u64,
+                                        written
+                                    )
+                            }
+                        },
+                        false -> written
+                    }
+            }
     }
 }
 
@@ -326,7 +435,10 @@ public machine flat_result_cases_join(
                 ) {
                 true -> {
                     joined.root_type = left.root_type;
-                    let count: u64 = join_facts_loop(@left.facts[..left_count], @right.facts[..right_count], @mutable joined.facts[..], 0u64, 0u64, 0u64);
+                    let count: u64 = match left_count == 0u64 || right_count == 0u64 {
+                        true -> 0u64,
+                        false -> join_facts_loop(left, right, left.root_type, left_count, right_count, @mutable joined.facts[..], 0u64, 0u64, 0u64)
+                    };
                     joined.len = count;
                 },
                 false -> {
