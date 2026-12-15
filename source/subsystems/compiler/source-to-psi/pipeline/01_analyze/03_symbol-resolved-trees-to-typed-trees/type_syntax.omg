@@ -5014,8 +5014,10 @@ machine identity_fact(
                 let owner: u32 = resolved.static_syms[argument - 1];
                 let kind: u8 = lookup_symbol_kind(resolved, owner);
                 let id: u64 = owner as u64;
-                let plain_data: bool = kind == |rside|::KIND_DATA && id > 0 && id <= resolved.type_parameters.length && id <= resolved.data_lifetime_count.length
-                    && resolved.type_parameters[id - 1].count == 0 && resolved.data_lifetime_count[id - 1] == 0;
+                let plain_data: bool = match kind == |rside|::KIND_DATA && id > 0 && id <= resolved.type_parameters.length && id <= resolved.data_lifetime_count.length {
+                    true -> resolved.type_parameters[id - 1].count == 0 && resolved.data_lifetime_count[id - 1] == 0,
+                    false -> false
+                };
                 let carrier: u32 = match tables.expressions.static_arguments[argument - 1] {
                     |exprs|::StaticMachineArgument::Name { path, application } ->
                         match path.count != 0 && application.member.arena_index == 0 && !|exprs|::has_application(application) && (plain_data
