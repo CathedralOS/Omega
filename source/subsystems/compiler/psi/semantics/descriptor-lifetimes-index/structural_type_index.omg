@@ -100,13 +100,64 @@ public data SparseTypeTable [copy] {
     case Ready(count: u64);
 }
 
+machine preflight_sorted_type_slots(
+    rows: @[SparseTypeSlot],
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position == rows.length {
+        true -> true,
+        false -> {
+            let current: SparseTypeSlot = rows[position];
+            transition {
+                current.type_id == 0u64 || !type_slot_is_unique(current.slot) || type_slot_handle(current.slot) > rows.length -> false,
+                position == 0u64 -> preflight_sorted_type_slots(rows, position + 1u64),
+                _ -> {
+                    let prev: SparseTypeSlot = rows[position - 1u64];
+                    transition {
+                        prev.type_id < current.type_id -> preflight_sorted_type_slots(rows, position + 1u64),
+                        prev.type_id == current.type_id && type_slot_handle(prev.slot) < type_slot_handle(current.slot) ->
+                            preflight_sorted_type_slots(rows, position + 1u64),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sparse_slots_strictly_ascending(
+    rows: @[SparseTypeSlot],
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position == rows.length {
+        true -> true,
+        false -> {
+            let current: SparseTypeSlot = rows[position];
+            transition {
+                current.type_id == 0u64 -> false,
+                position > 0u64 && rows[position - 1u64].type_id >= current.type_id -> false,
+                _ -> sparse_slots_strictly_ascending(rows, position + 1u64)
+            }
+        }
+    }
+}
+
 // Consume one unique slot per declaration, sorted by ID then position.
-// Keep the first slot for each ID in the same storage. Discard the rows
-// on invalid input because compaction may already have overwritten some.
+// Keep the first slot for each ID in the same storage. Preflights all rows
+// before mutating so invalid input leaves rows untouched.
 public machine compact_sorted_type_slots(
     rows: @mutable [SparseTypeSlot]
 ) -> SparseTypeTable {
-    scan(rows, 0u64, 0u64)
+    transition preflight_sorted_type_slots(@rows[..], 0u64) {
+        false -> SparseTypeTable::Invalid,
+        true -> scan(rows, 0u64, 0u64)
+    }
 
     machine scan(
         rows: @mutable [SparseTypeSlot],
@@ -157,7 +208,10 @@ public machine sparse_type_slot(
     rows: @[SparseTypeSlot],
     type_id: u64
 ) -> TypeSlot {
-    search(rows, type_id, 0u64, rows.length)
+    transition type_id != 0u64 && sparse_slots_strictly_ascending(rows, 0u64) {
+        false -> type_slot_empty(),
+        true -> search(rows, type_id, 0u64, rows.length)
+    }
 
     machine search(
         rows: @[SparseTypeSlot],
@@ -231,7 +285,7 @@ public machine borrow_flag_record(
             bits | known_bit | value_bit
         },
         false -> {
-            bits | known_bit
+            (bits | known_bit) & (18446744073709551615u64 ^ value_bit)
         }
     }
 }

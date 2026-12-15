@@ -442,3 +442,115 @@ machine long_extent_cycle_and_output_capacity_test()
         }
     }
 }
+
+machine fail_closed_duplicates_unknown_shapes_and_no_partial_mutation_test()
+    satisfies PsiSemanticsStorageDependenciesTests::run
+    crashes? Trap
+{
+    let fields: [|sd|::FieldChildEdge; 0] = [];
+    // 1. Duplicate target_id rejects in inline_storage_extent_dependencies and element_view_carrier.
+    let dup_types: [|sd|::StructuralTypeNode; 2] = [
+        |sd|::StructuralTypeNode {
+            id: 1u64,
+            shape_kind: |sd|::SHAPE_ELEMENT_VIEW,
+            child_or_referent: 10u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 1u64,
+            shape_kind: |sd|::SHAPE_ELEMENT_VIEW,
+            child_or_referent: 20u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    expect(!|sd|::element_view_carrier(1u64, @dup_types[..], 2u64).ok);
+    let roots1: [u64; 1] = [1u64];
+    mutable links2: [u64; 2];
+    mutable apps1: [u64; 1] = [777u64];
+    let dup_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(
+        @roots1[..],
+        @dup_types[..],
+        @fields[..],
+        @mutable links2[..],
+        @mutable apps1[..]
+    );
+    expect(dup_res.status == |sd|::EXTENT_ERR_MISSING_DECL && dup_res.count == 0u64 && apps1[0u64] == 777u64);
+
+    // 2. Unknown shape_kind (> 8) fails closed in inline_storage_extent_dependencies (without mutating apps)
+    //    and in validate_vacant_structural_local.
+    let bad_shape_types: [|sd|::StructuralTypeNode; 2] = [
+        |sd|::StructuralTypeNode {
+            id: 1u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 2u64,
+            has_extent_app: true,
+            extent_app_id: 42u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 2u64,
+            shape_kind: 99u8,
+            child_or_referent: 0u64,
+            has_extent_app: false,
+            extent_app_id: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let bad_shape_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(
+        @roots1[..],
+        @bad_shape_types[..],
+        @fields[..],
+        @mutable links2[..],
+        @mutable apps1[..]
+    );
+    expect(bad_shape_res.status == |sd|::EXTENT_ERR_FIELDS && bad_shape_res.count == 0u64 && apps1[0u64] == 777u64);
+
+    let proj_empty: [|sl|::ProjectedQualSummary; 0] = [];
+    let r_bad_shape: |sl|::VacantLocalResult = |sl|::VacantLocalResult {
+        structural_type: 2u64,
+        claims_len: 0u64,
+        establishments_len: 0u64,
+        qualifications_len: 0u64,
+        projected_start: 0u64,
+        projected_len: 0u64
+    };
+    expect(|sl|::validate_vacant_structural_local(@bad_shape_types[..], 2u64, r_bad_shape, @proj_empty[..]) == |sl|::LOCAL_ERR_INVALID_QUALS);
+
+    // 3. Output capacity overflow leaves out_apps completely untouched.
+    let two_app_types: [|sd|::StructuralTypeNode; 2] = [
+        |sd|::StructuralTypeNode {
+            id: 1u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 2u64,
+            has_extent_app: true,
+            extent_app_id: 11u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |sd|::StructuralTypeNode {
+            id: 2u64,
+            shape_kind: |sd|::SHAPE_FIXED_ARRAY,
+            child_or_referent: 1u64,
+            has_extent_app: true,
+            extent_app_id: 22u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        }
+    ];
+    let cap_res: |sd|::ExtentDepsResult = |sd|::inline_storage_extent_dependencies(
+        @roots1[..],
+        @two_app_types[..],
+        @fields[..],
+        @mutable links2[..],
+        @mutable apps1[..]
+    );
+    expect(cap_res.status == |sd|::EXTENT_ERR_OUTPUT && cap_res.count == 0u64 && apps1[0u64] == 777u64);
+}
