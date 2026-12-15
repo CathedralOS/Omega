@@ -142,7 +142,12 @@ public machine splat_lane_mask(
                 false -> {
                     match lane_bytes == 4u8 {
                         true -> 4294967295u64,
-                        false -> 18446744073709551615u64
+                        false -> {
+                            match lane_bytes == 8u8 {
+                                true -> 18446744073709551615u64,
+                                false -> 0u64
+                            }
+                        }
                     }
                 }
             }
@@ -161,7 +166,12 @@ public machine splat_full_mask(
                 false -> {
                     match lane_bytes == 4u8 {
                         true -> 255u32,
-                        false -> 15u32
+                        false -> {
+                            match lane_bytes == 8u8 {
+                                true -> 15u32,
+                                false -> 0u32
+                            }
+                        }
                     }
                 }
             }
@@ -303,6 +313,29 @@ machine find_free_or_same_key_splat_slot(
     }
 }
 
+machine invalidate_slot_splat_runs(
+    runs: @mutable [SlotSplatRun],
+    slot_id: u32,
+    run_index: u64
+)
+    requires run_index <= runs.length
+    terminates by runs.length - run_index
+{
+    transition (run_index < runs.length) {
+        false -> {},
+        true -> {
+            let run: SlotSplatRun = runs[run_index];
+            match run.active && run.slot_id == slot_id {
+                true -> {
+                    runs[run_index] = empty_splat_run();
+                },
+                false -> {}
+            };
+            invalidate_slot_splat_runs(runs, slot_id, run_index + 1u64)
+        }
+    }
+}
+
 // 1:1 port of Rust `record_splat_store` in `vec256_promotion.rs`.
 public machine record_splat_store(
     runs: @mutable [SlotSplatRun],
@@ -325,7 +358,14 @@ public machine record_splat_store(
     };
     match use_zmm || !valid_lane {
         true -> {
-            invalidate_overlapping_splat_runs(runs, slot_id, total_offset, lane_bytes_u32, vector_bytes, 0u64);
+            match !valid_lane {
+                true -> {
+                    invalidate_slot_splat_runs(runs, slot_id, 0u64);
+                },
+                false -> {
+                    invalidate_overlapping_splat_runs(runs, slot_id, total_offset, lane_bytes_u32, vector_bytes, 0u64);
+                }
+            };
             SplatStoreOutcome {
                 action: SPLAT_ACTION_INVALIDATE_ONLY,
                 base_offset: total_offset,
@@ -687,7 +727,7 @@ machine plan_wide_block_parameters_step(
             let block_info: BlockParamEligibility = blocks[block_index];
             let inherits: bool = match block_index < inherits_from_predecessor.length {
                 true -> inherits_from_predecessor[block_index] != NO_BLOCK,
-                false -> false
+                false -> true
             };
             let block_fits_u32: bool = block_index <= 4294967295u64;
             let block_u32: u32 = match block_fits_u32 {
@@ -745,7 +785,11 @@ public machine plan_wide_block_parameters(
     chunk_count: u32,
     planned_out: @mutable [PlannedWideParameter]
 ) -> u64 {
-    plan_wide_block_parameters_step(blocks, edges, inherits_from_predecessor, chunk_live_in_masks, entry_block, chunk_count, 0u64, planned_out, 0u64)
+    match inherits_from_predecessor.length < blocks.length || chunk_live_in_masks.length < blocks.length {
+        true -> 0u64,
+        false ->
+            plan_wide_block_parameters_step(blocks, edges, inherits_from_predecessor, chunk_live_in_masks, entry_block, chunk_count, 0u64, planned_out, 0u64)
+    }
 }
 
 machine successor_needs_chunk_flush(
