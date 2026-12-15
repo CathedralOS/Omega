@@ -523,15 +523,10 @@ machine merge_predecessor_local_states(
                                 ),
                             false -> {
                                 let merged_reached: |s6_reach|::Reached = |s6_reach|::reached_merge(acc_reached, pred_reached);
-                                let merged_has_bounds: bool = acc_has_bounds && pred_has_bounds;
-                                let merged_min: u64 = match acc_min <= pred_min {
-                                    true -> acc_min,
-                                    false -> pred_min
-                                };
-                                let merged_max: u64 = match acc_max >= pred_max {
-                                    true -> acc_max,
-                                    false -> pred_max
-                                };
+                                let merged: |branch_bounds|::Interval = enclose(
+                                    |branch_bounds|::Interval { known: acc_has_bounds, minimum: acc_min, maximum: acc_max },
+                                    range
+                                );
                                 let agree_bits: u64 = |s6_kb|::bit_not_u64(acc_kb_value ^ pred_val);
                                 let merged_mask: u64 = acc_kb_mask & pred_mask & agree_bits;
                                 let merged_value: u64 = acc_kb_value & merged_mask;
@@ -541,9 +536,9 @@ machine merge_predecessor_local_states(
                                     local_offset,
                                     true,
                                     merged_reached,
-                                    merged_has_bounds,
-                                    merged_min,
-                                    merged_max,
+                                    merged.known,
+                                    merged.minimum,
+                                    merged.maximum,
                                     merged_mask,
                                     merged_value,
                                     acc_kb_width,
@@ -1383,6 +1378,87 @@ machine known_signed_arithmetic(
     }
 }
 
+machine enclose(
+    left: |branch_bounds|::Interval,
+    right: |branch_bounds|::Interval
+) -> |branch_bounds|::Interval {
+    |branch_bounds|::Interval {
+        known: left.known && right.known,
+        minimum: match left.minimum <= right.minimum {
+            true -> left.minimum,
+            false -> right.minimum
+        },
+        maximum: match left.maximum >= right.maximum {
+            true -> left.maximum,
+            false -> right.maximum
+        }
+    }
+}
+
+machine jump_bounds(
+    program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    slot: u64,
+    ty: u32
+) -> |branch_bounds|::Interval {
+    transition slot < program.blocks.length {
+        false -> |branch_bounds|::Interval { .. },
+        true -> {
+            let jump: |lpir|::LoweredBlock = program.blocks[slot];
+            let value: u64 = jump.term_val_a as u64;
+            transition jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
+                    && value <= verdict.value_has_bounds.length && program.insts[value - 1].type_id == ty && verdict.value_has_bounds[value - 1] {
+                false -> |branch_bounds|::Interval { .. },
+                true -> |branch_bounds|::Interval {
+                        known: true,
+                        minimum: verdict.value_min[value - 1],
+                        maximum: verdict.value_max[value - 1]
+                    }
+            }
+        }
+    }
+}
+
+// The lowered jump carries one value for the leading block parameter. In
+// reverse postorder its arguments have already passed the terminator SSA
+// check. An absent or unbounded arrival prevents a proof on the join.
+machine argument_bounds(
+    program: @|lpir|::LoweredProgram,
+    workspace: @MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    first: u32,
+    ty: u32,
+    edge: u64,
+    end: u64,
+    result: |branch_bounds|::Interval
+) -> |branch_bounds|::Interval
+    requires edge <= end && end <= MAX_MACHINE_EDGES
+    terminates by end - edge
+{
+    transition edge < end {
+        false -> result,
+        true -> {
+            let source: u64 = workspace.pred_sources[edge];
+            transition source < MAX_MACHINE_BLOCKS {
+                false -> |branch_bounds|::Interval { .. },
+                true -> {
+                    let incoming: |branch_bounds|::Interval = jump_bounds(program, verdict, (first as u64) + source, ty);
+                    transition incoming.known && workspace.block_checked[source] {
+                        false -> |branch_bounds|::Interval { .. },
+                        true -> {
+                            let next: |branch_bounds|::Interval = match result.known {
+                                true -> enclose(result, incoming),
+                                false -> incoming
+                            };
+                            argument_bounds(program, workspace, verdict, first, ty, edge + 1, end, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1424,7 +1500,33 @@ machine check_instruction(
             let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, inst.imm_u64);
             store_value_kb(workspace, verdict, inst_id, const_kb, false);
         },
-        op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_BOOL || op == |lpir|::OP_BLOCK_PARAM -> {},
+        op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_BOOL -> {},
+        op == |lpir|::OP_BLOCK_PARAM -> {
+            let machine_slot: u64 = machine_idx as u64;
+            let block: u64 = block_idx as u64;
+            let start: u64 = workspace.pred_offsets[block_local_slot];
+            let end: u64 = workspace.pred_offsets[block_local_slot + 1];
+            match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != program.machines[machine_slot - 1].entry_block
+                    && inst_slot == program.blocks[block - 1].inst_start as u64 && bit_width > 0 && bit_width <= 64 && start < end && end <= MAX_MACHINE_EDGES {
+                true -> {
+                    let range: |branch_bounds|::Interval = argument_bounds(
+                        program,
+                        workspace,
+                        verdict,
+                        program.machines[machine_slot - 1].block_start,
+                        inst.type_id,
+                        start,
+                        end,
+                        |branch_bounds|::Interval { .. }
+                    );
+                    match range.known && range.minimum <= range.maximum && range.maximum <= carrier_max {
+                        true -> |cverdict|::set_value_bounds(verdict, inst_id, range.minimum, range.maximum),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
         op == |lpir|::OP_PARAM -> {
             let local_end: u64 = (local_start as u64) + (local_count as u64);
             match inst.arg_a == |lpir|::LOCAL_NONE || (inst.arg_a - 1u32) < local_start || ((inst.arg_a - 1u32) as u64) >= local_end || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
