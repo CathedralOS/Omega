@@ -122,7 +122,22 @@ public data LowerRefusal [copy] {
     related_symbol: u32;
 }
 
+// One lowered row per written crash clause on the file's ClausePage.
+// A guarded route is a possible callee effect, never a blanket permission.
+public const MAX_CRASH_ROUTES: u64 = 128;
+public const CRASH_TRAP: u32 = 1;
+public const CRASH_ABORT: u32 = 2;
+
+public data LoweredCrashRoute [copy] {
+    machine_id: u32;
+    cause: u32;
+    unconditional: bool;
+    guaranteed: bool;
+}
+
 public data LoweredProgram {
+    crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
+    crash_route_count: u64;
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
     locals: [LoweredLocal; MAX_LOWERED_LOCALS];
@@ -166,6 +181,7 @@ public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
     program.machine_count = 0u32;
+    program.crash_route_count = 0;
     program.local_count = 0u32;
     program.block_count = 0u32;
     program.inst_count = 0u32;
