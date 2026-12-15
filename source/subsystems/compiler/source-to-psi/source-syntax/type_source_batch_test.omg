@@ -687,6 +687,110 @@ public machine test_owned_byte_literals_use_the_decoded_width_at_the_destination
     }
 }
 
+machine expect_index(
+    source: @[u8],
+    refusal: u8,
+    workspace: @mutable |envelope|::Stage03Workspace
+)
+    crashes? Trap
+{
+    let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+    transition result {
+        |envelope|::ParseResolveAndTypeResult::Complete -> check(refusal == |types|::TYPE_REFUSAL_NONE),
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { .. } -> check(refusal != |types|::TYPE_REFUSAL_NONE && workspace.typed.refusal.kind == refusal),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_range_indices_select_one_slice_view()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect_index(
+        "machine extent(tail: @[u8]) { } machine main() { let bytes: @[u8] = \"abc\"; let start: u64 = 1u64; extent(@bytes[start..]); }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u64..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[..2u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u64..2u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1..=2]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = bytes[1..3]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @[u16] = @owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index("machine main() { let owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @[u16] = owned[1..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @mutable [u16] = @mutable owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let view: @mutable [u16] = @mutable owned[..]; let v: @mutable [u16] = @mutable view[1..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let start: u32 = 1u32; let v: @[u8] = @bytes[start..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let start: i32 = 1i32; let v: @[u8] = @bytes[start..]; }\n",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1..][1..]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @@[u8] = @bytes; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @u8 = @bytes[1u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: u8 = bytes[1u64]; }\n", |types|::TYPE_REFUSAL_NONE, @mutable workspace);
+}
+
+public machine test_range_indices_check_endpoints_and_element_type()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1u32..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1i64..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[..1u8]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[true..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1..false]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u16] = @bytes[1..2]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let value: u64 = 2u64; let v: @[u8] = @value[1..]; }\n", |types|::TYPE_REFUSAL_NOT_INDEXABLE, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: u8 = bytes[true]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @@[u8] = @bytes[1..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[-1..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let start: bool = true; let v: @[u8] = @bytes[start..]; }\n",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { mutable owned: [u16; 3] = [0u16, 1u16, 2u16]; let v: @mutable [u16] = owned[1..]; }\n",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let v: @mutable [u8] = @mutable bytes[1..]; }\n",
+        |types|::TYPE_REFUSAL_BORROW_TARGET,
+        @mutable workspace
+    );
+    expect_index(
+        "machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[18446744073709551616..]; }\n",
+        |types|::TYPE_REFUSAL_TYPE_MISMATCH,
+        @mutable workspace
+    );
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1.0f32..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+    expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[1.5..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
+}
+
 public machine test_integer_array_literals_check_each_receiving_element()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
