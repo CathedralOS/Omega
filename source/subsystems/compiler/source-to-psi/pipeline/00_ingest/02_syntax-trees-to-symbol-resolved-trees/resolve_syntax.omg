@@ -2265,6 +2265,20 @@ machine visible_member(
     }
 }
 
+machine record_call(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    slot: u64,
+    choice: Candidate
+)
+    requires slot < MAX_EXPR_SYMS
+{
+    resolved.expr_syms[slot] = choice.symbol;
+    resolved.call_routes[slot] = match choice.public_only {
+        true -> |rside|::CALL_PUBLIC_ONLY,
+        false -> |rside|::CALL_ORDINARY
+    };
+}
+
 // A static qualifier is a path, not a runtime argument. Only a bound
 // code namespace can consume it here. Leave other receivers to their
 // own lookup and never fall back to an unrelated free machine.
@@ -2296,8 +2310,7 @@ machine resolve_namespace_call(
                             let choice: Candidate = visible_member(resolved, member, module == resolved.active_module);
                             match choice.symbol != SYMBOL_NONE {
                                 true -> {
-                                    resolved.expr_syms[slot] = choice.symbol;
-                                    resolved.public_calls[slot] = choice.public_only;
+                                    record_call(resolved, slot, choice);
                                     resolved.expr_syms[callee - 1] = choice.symbol;
                                 },
                                 false -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0)
@@ -3505,13 +3518,7 @@ machine drain_worklist(
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
                                         match choice.symbol == SYMBOL_NONE {
                                             true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
-                                            false -> {
-                                                resolved.expr_syms[slot] = choice.symbol;
-                                                resolved.call_routes[slot] = match choice.public_only {
-                                                    true -> |rside|::CALL_PUBLIC_ONLY,
-                                                    false -> |rside|::CALL_ORDINARY
-                                                };
-                                            }
+                                            false -> record_call(resolved, slot, choice)
                                         };
                                     }
                                 };
