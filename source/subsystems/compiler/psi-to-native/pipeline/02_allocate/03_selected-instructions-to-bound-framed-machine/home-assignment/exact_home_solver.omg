@@ -316,7 +316,7 @@ machine score_count_broken_copies_loop(
     edge_index: u64,
     broken_count: u64
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES
+    requires edge_index <= MAX_SOLVER_EDGES && broken_count <= edge_index
     terminates by MAX_SOLVER_EDGES - edge_index
 {
     match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
@@ -327,7 +327,7 @@ machine score_count_broken_copies_loop(
                 false -> broken_count,
                 true ->
                     match homes[edge.left_domain] != homes[edge.right_domain] {
-                        true -> broken_count +% 1u64,
+                        true -> broken_count + 1u64,
                         false -> broken_count
                     }
             };
@@ -342,7 +342,9 @@ public machine score_homes(
     homes: @[u64]
 ) -> ScoreResult {
     let invalid: ScoreResult = ScoreResult { valid: false, saved_count: 0u64, broken_copies: 0u64 };
-    match homes.length == problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS {
+    let counts_ok: bool = homes.length == problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS && problem.view_count <= MAX_SOLVER_VIEWS
+        && problem.interference_len <= MAX_SOLVER_EDGES && problem.early_len <= MAX_SOLVER_EDGES && problem.copies_len <= MAX_SOLVER_EDGES;
+    match counts_ok {
         false -> invalid,
         true -> {
             mutable saved_mask: u64 = 0u64;
@@ -498,7 +500,11 @@ machine update_mcs_neighbors_loop(
         true -> {
             match (adj_mask & bit_u64(scan_index)) != 0u64 {
                 true -> {
-                    let next_sel: u64 = workspace.selected_neighbors[scan_index] +% 1u64;
+                    let cur_sel: u64 = workspace.selected_neighbors[scan_index];
+                    let next_sel: u64 = match cur_sel < MAX_SOLVER_DOMAINS {
+                        true -> cur_sel + 1u64,
+                        false -> cur_sel
+                    };
                     workspace.selected_neighbors[scan_index] = next_sel;
                     match workspace.ranks[scan_index] != UNRANKED_DOMAIN && next_sel == workspace.degrees[scan_index] && $frontier > 0u64 {
                         true -> {
@@ -557,9 +563,9 @@ machine mcs_steps_loop(
                     };
                     workspace.ranks[domain] = step_index;
                     _ = update_mcs_neighbors_loop(domain_count, adj, 0u64, frontier, workspace);
-                    match weight < workspace.degrees[domain] {
+                    match weight < workspace.degrees[domain] && $frontier < MAX_SOLVER_DOMAINS {
                         true -> {
-                            $frontier = $frontier +% 1u64;
+                            $frontier = $frontier + 1u64;
                         },
                         false -> {}
                     };
@@ -969,7 +975,7 @@ machine count_unavoidable_copies_loop(
     edge_index: u64,
     unavoidable: u64
 ) -> u64
-    requires edge_index <= MAX_SOLVER_EDGES
+    requires edge_index <= MAX_SOLVER_EDGES && unavoidable <= edge_index
     terminates by MAX_SOLVER_EDGES - edge_index
 {
     match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
@@ -979,7 +985,7 @@ machine count_unavoidable_copies_loop(
             let next_unavoidable: u64 = match edge.left_domain < MAX_SOLVER_DOMAINS && edge.right_domain < MAX_SOLVER_DOMAINS {
                 true ->
                     match (problem.domain_masks[edge.left_domain] & problem.domain_masks[edge.right_domain]) == 0u64 {
-                        true -> unavoidable +% 1u64,
+                        true -> unavoidable + 1u64,
                         false -> unavoidable
                     },
                 false -> unavoidable
@@ -1077,7 +1083,7 @@ machine count_extra_broken_copies_loop(
     copy_end: u64,
     extra_broken: u64
 ) -> u64
-    requires copy_cursor <= copy_end && copy_end <= MAX_SOLVER_EDGES
+    requires copy_cursor <= copy_end && copy_end <= MAX_SOLVER_EDGES && extra_broken <= copy_cursor
     terminates by copy_end - copy_cursor
 {
     match copy_cursor < copy_end {
@@ -1087,7 +1093,7 @@ machine count_extra_broken_copies_loop(
             let next_broken: u64 = match peer_dom < MAX_SOLVER_DOMAINS {
                 true ->
                     match workspace.assigned_homes[peer_dom] != candidate_view_id {
-                        true -> extra_broken +% 1u64,
+                        true -> extra_broken + 1u64,
                         false -> extra_broken
                     },
                 false -> extra_broken
@@ -1192,7 +1198,7 @@ machine branch_and_bound_loop(
                                             $trials
                                         },
                                         false -> {
-                                            $trials = $trials +% 1u64;
+                                            $trials = $trials + 1u64;
                                             workspace.stack_next_cand[depth] = cand_idx + 1u64;
                                             let dom: u64 = workspace.order_domains[depth];
                                             let cand_view_id: u64 = workspace.candidate_views[cand_idx];
@@ -1245,9 +1251,13 @@ machine branch_and_bound_loop(
                                                                 false -> 0u64
                                                             };
                                                             let next_depth: u64 = depth + 1u64;
+                                                            let next_broken: u64 = match broken_cnt <= 18446744073709551615u64 - extra {
+                                                                true -> broken_cnt + extra,
+                                                                false -> 18446744073709551615u64
+                                                            };
                                                             workspace.stack_next_cand[next_depth] = workspace.candidate_offsets[next_depth];
                                                             workspace.stack_saved_mask[next_depth] = saved_m | cand_view.saved_mask;
-                                                            workspace.stack_broken[next_depth] = broken_cnt +% extra;
+                                                            workspace.stack_broken[next_depth] = next_broken;
                                                             branch_and_bound_loop(
                                                                 problem,
                                                                 max_trials,
@@ -1280,7 +1290,15 @@ public machine solve_exact_homes(
     max_trials: u64,
     workspace: @mutable ExactSolverWorkspace
 ) -> SolveResult {
-    match problem.domain_count > MAX_SOLVER_DOMAINS {
+    let within_limits: bool = problem.domain_count <= MAX_SOLVER_DOMAINS && problem.view_count <= MAX_SOLVER_VIEWS && problem.interference_len <= MAX_SOLVER_EDGES
+        && problem.early_len <= MAX_SOLVER_EDGES && problem.copies_len <= MAX_SOLVER_EDGES;
+    let edges_ok: bool = within_limits && validate_edges_loop(@problem.interference, problem.interference_len, problem.domain_count, 0u64) && validate_edges_loop(
+        @problem.early,
+        problem.early_len,
+        problem.domain_count,
+        0u64
+    ) && validate_edges_loop(@problem.copies, problem.copies_len, problem.domain_count, 0u64);
+    match !edges_ok {
         true -> SolveResult {
                 status: SOLVER_STATUS_UNSUPPORTED,
                 has_optimum: false,

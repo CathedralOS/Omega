@@ -1438,4 +1438,23 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     prob.views[1u64].write_mask = 2u64;
     let huge_budget_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, 4611686018427387840u64, @mutable ws);
     require_ok(huge_budget_sol.status == |es|::SOLVER_STATUS_OPTIMAL && huge_budget_sol.has_optimum);
+
+    // 7. Negative twins: excess edge counts and out-of-range edge endpoints must fail closed.
+    prob.interference_len = |es|::MAX_SOLVER_EDGES + 1u64;
+    let over_edges_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, |es|::DEFAULT_MAX_TRIALS, @mutable ws);
+    require_ok(over_edges_sol.status == |es|::SOLVER_STATUS_UNSUPPORTED && !over_edges_sol.has_optimum);
+    require_ok(!|es|::score_homes(@prob, @good_homes[..]).valid);
+
+    prob.interference_len = 1u64;
+    prob.interference[0u64] = |es|::SolverEdge { left_domain: 0u64, right_domain: 99u64 };
+    let bad_edge_sol: |es|::SolveResult = |es|::solve_exact_homes(@prob, |es|::DEFAULT_MAX_TRIALS, @mutable ws);
+    require_ok(bad_edge_sol.status == |es|::SOLVER_STATUS_UNSUPPORTED && !bad_edge_sol.has_optimum);
+
+    // 8. Negative twin: invalid ChordalGraph (self-edge) fails closed in predict_loses_chordality and lift_quotient_hole.
+    let bad_ids: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
+    let self_edges: [|cs|::GraphEdge; 1] = [|cs|::GraphEdge { left_vertex: 0u64, right_vertex: 0u64 }];
+    let invalid_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@bad_ids[..], @self_edges[..]);
+    require_ok(!invalid_graph.valid);
+    require_ok(!|cs|::predict_loses_chordality(@invalid_graph, 1u64, 2u64));
+    require_ok(!|cs|::lift_quotient_hole(@invalid_graph, @bad_ids[..], 0u64, 1u64).valid);
 }

@@ -101,7 +101,12 @@ machine add_graph_edges_loop(
                         false -> {
                             graph.adjacency_masks[left] = graph.adjacency_masks[left] | right_bit;
                             graph.adjacency_masks[right] = graph.adjacency_masks[right] | vertex_bit(left);
-                            graph.edge_count = graph.edge_count +% 1u64;
+                            match graph.edge_count < 2016u64 {
+                                true -> {
+                                    graph.edge_count = graph.edge_count + 1u64;
+                                },
+                                false -> {}
+                            };
                         }
                     };
                 }
@@ -581,7 +586,7 @@ machine verify_hole_inner_loop(
             let left_vertex: u64 = cert.witness_vertices[offset_index];
             let right_vertex: u64 = cert.witness_vertices[other_index];
             let distance: u64 = offset_index - other_index;
-            let expected_adj: bool = distance == 1u64 || distance +% 1u64 == cert.witness_len;
+            let expected_adj: bool = distance == 1u64 || distance + 1u64 == cert.witness_len;
             match are_adjacent(graph, left_vertex, right_vertex) == expected_adj {
                 false -> false,
                 true -> verify_hole_inner_loop(graph, cert, offset_index, other_index + 1u64)
@@ -846,11 +851,16 @@ public machine predict_loses_chordality(
     first_id: u64,
     second_id: u64
 ) -> bool {
-    let left_vertex: u64 = find_vertex_by_id_loop(graph, first_id, 0u64);
-    let right_vertex: u64 = find_vertex_by_id_loop(graph, second_id, 0u64);
-    match left_vertex == VERTEX_NONE || right_vertex == VERTEX_NONE || left_vertex == right_vertex || are_adjacent(graph, left_vertex, right_vertex) {
+    match !graph.valid || graph.vertex_count > MAX_GRAPH_VERTICES {
         true -> false,
-        false -> loses_chordality_starts_loop(graph, left_vertex, right_vertex, 0u64)
+        false -> {
+            let left_vertex: u64 = find_vertex_by_id_loop(graph, first_id, 0u64);
+            let right_vertex: u64 = find_vertex_by_id_loop(graph, second_id, 0u64);
+            match left_vertex == VERTEX_NONE || right_vertex == VERTEX_NONE || left_vertex == right_vertex || are_adjacent(graph, left_vertex, right_vertex) {
+                true -> false,
+                false -> loses_chordality_starts_loop(graph, left_vertex, right_vertex, 0u64)
+            }
+        }
     }
 }
 
@@ -891,7 +901,7 @@ machine write_rotated_cycle_loop(
                 true -> out_index,
                 false -> cycle_ids.length - out_index
             };
-            let src_index: u64 = (pivot_index +% logical_offset) % cycle_ids.length;
+            let src_index: u64 = (pivot_index + logical_offset) % cycle_ids.length;
             out_path[out_index] = cycle_ids[src_index];
             write_rotated_cycle_loop(cycle_ids, pivot_index, reverse_tail, out_index + 1u64, out_path)
         }
@@ -914,7 +924,7 @@ machine verify_lifted_path_inner_loop(
             let right_id: u64 = path_ids[other_index];
             let left_v: u64 = find_vertex_by_id_loop(graph, left_id, 0u64);
             let right_v: u64 = find_vertex_by_id_loop(graph, right_id, 0u64);
-            let ok_pair: bool = left_id != right_id && left_v != VERTEX_NONE && right_v != VERTEX_NONE && are_adjacent(graph, left_v, right_v) == (offset_index == other_index +% 1u64);
+            let ok_pair: bool = left_id != right_id && left_v != VERTEX_NONE && right_v != VERTEX_NONE && are_adjacent(graph, left_v, right_v) == (offset_index == other_index + 1u64);
             match ok_pair {
                 false -> false,
                 true -> verify_lifted_path_inner_loop(graph, path_ids, offset_index, other_index + 1u64)
@@ -971,7 +981,7 @@ public machine lift_quotient_hole(
     res.valid = false;
     res.path_len = 0u64;
     _ = zero_u64_65_loop(@mutable res.path_ids, 0u64);
-    match cycle_ids.length >= 4u64 && cycle_ids.length <= MAX_GRAPH_VERTICES {
+    match graph.valid && graph.vertex_count <= MAX_GRAPH_VERTICES && cycle_ids.length >= 4u64 && cycle_ids.length <= MAX_GRAPH_VERTICES {
         false -> res,
         true -> {
             let pivot_index: u64 = find_pivot_in_slice_loop(cycle_ids, first_id, 0u64);
@@ -980,7 +990,7 @@ public machine lift_quotient_hole(
             match pivot_index < cycle_ids.length && first_v != VERTEX_NONE && second_v != VERTEX_NONE {
                 false -> res,
                 true -> {
-                    let next_pos: u64 = (pivot_index +% 1u64) % cycle_ids.length;
+                    let next_pos: u64 = (pivot_index + 1u64) % cycle_ids.length;
                     let next_v: u64 = find_vertex_by_id_loop(graph, cycle_ids[next_pos], 0u64);
                     let reverse_tail: bool = next_v == VERTEX_NONE || !are_adjacent(graph, first_v, next_v);
                     _ = write_rotated_cycle_loop(cycle_ids, pivot_index, reverse_tail, 0u64, @mutable res.path_ids);

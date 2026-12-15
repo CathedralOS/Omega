@@ -225,6 +225,11 @@ public machine references_resolve(
 }
 
 // Call-graph reachability for AcyclicCallInlining postcondition.
+data ExpandResult [copy] {
+    ok: bool;
+    p_len: u64;
+}
+
 machine expand_callees_loop(
     targets: @[u32],
     t_idx: u64,
@@ -233,27 +238,32 @@ machine expand_callees_loop(
     expanded: @mutable [bool],
     pending: @mutable [u32],
     p_len: u64
-) -> u64
+) -> ExpandResult
     requires t_idx <= t_end
     requires t_end <= targets.length
     requires p_len <= pending.length
-    ensures result >= p_len && result <= pending.length
+    ensures result.p_len >= p_len && result.p_len <= pending.length
     terminates by t_end - t_idx
 {
     transition t_idx >= t_end {
-        true -> p_len,
+        true -> ExpandResult { ok: true, p_len: p_len },
         _ -> {
             let callee: u64 = targets[t_idx] as u64;
             transition callee >= reached.length || callee >= expanded.length {
-                true -> expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len),
+                true -> ExpandResult { ok: false, p_len: p_len },
                 _ -> {
                     reached[callee] = true;
-                    transition expanded[callee] || p_len >= pending.length {
+                    transition expanded[callee] {
                         true -> expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len),
                         _ -> {
-                            expanded[callee] = true;
-                            pending[p_len] = callee as u32;
-                            expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len + 1u64)
+                            transition p_len >= pending.length {
+                                true -> ExpandResult { ok: false, p_len: p_len },
+                                _ -> {
+                                    expanded[callee] = true;
+                                    pending[p_len] = callee as u32;
+                                    expand_callees_loop(targets, t_idx + 1u64, t_end, reached, expanded, pending, p_len + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -288,15 +298,21 @@ machine call_graph_dfs(
                     transition s > targets.length || e > targets.length {
                         true -> false,
                         _ -> {
-                            let pushed: u64 = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
-                            let added: u64 = pushed - next_len;
-                            transition added <= rem_unvisited {
-                                false -> false,
-                                true -> {
-                                    let next_rem: u64 = rem_unvisited - added;
-                                    transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + p_len {
-                                        true -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed, next_rem),
-                                        false -> false
+                            let exp: ExpandResult = expand_callees_loop(targets, s, e, reached, expanded, pending, next_len);
+                            transition !exp.ok {
+                                true -> false,
+                                _ -> {
+                                    let pushed: u64 = exp.p_len;
+                                    let added: u64 = pushed - next_len;
+                                    transition added <= rem_unvisited {
+                                        false -> false,
+                                        true -> {
+                                            let next_rem: u64 = rem_unvisited - added;
+                                            transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + p_len {
+                                                true -> call_graph_dfs(target_starts, target_lens, targets, reached, expanded, pending, pushed, next_rem),
+                                                false -> false
+                                            }
+                                        }
                                     }
                                 }
                             }

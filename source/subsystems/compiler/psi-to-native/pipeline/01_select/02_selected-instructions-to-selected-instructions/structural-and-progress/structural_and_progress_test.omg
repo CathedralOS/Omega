@@ -282,6 +282,56 @@ public machine test_call_reachability_and_promotion_invariants(
         @mutable bufs.pending[..]
     ));
 
+    // Negative twin: out-of-range callee ID in call graph fails closed during DFS even if after_calls was reached earlier.
+    bufs.targets[1u64] = 99u32;
+    bufs.after_calls[0u64] = 1u32;
+    bufs.after_calls[1u64] = 1u32;
+    bufs.reached[0u64] = false;
+    bufs.reached[1u64] = false;
+    bufs.reached[2u64] = false;
+    bufs.reached[3u64] = false;
+    bufs.expanded[0u64] = false;
+    bufs.expanded[1u64] = false;
+    bufs.expanded[2u64] = false;
+    bufs.expanded[3u64] = false;
+    require_true(!|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        0u32,
+        @bufs.after_calls[0u64..2u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
+
+    // Negative twin: pending buffer capacity overflow during DFS fails closed instead of silently skipping callees.
+    bufs.targets[1u64] = 2u32;
+    bufs.targets[2u64] = 3u32;
+    bufs.target_lens[0u64] = 2u32;
+    bufs.targets[0u64] = 1u32;
+    bufs.targets[1u64] = 2u32;
+    bufs.after_calls[0u64] = 1u32;
+    bufs.reached[0u64] = false;
+    bufs.reached[1u64] = false;
+    bufs.reached[2u64] = false;
+    bufs.reached[3u64] = false;
+    bufs.expanded[0u64] = false;
+    bufs.expanded[1u64] = false;
+    bufs.expanded[2u64] = false;
+    bufs.expanded[3u64] = false;
+    require_true(!|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..3u64],
+        0u32,
+        @bufs.after_calls[0u64..1u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[0u64..1u64]
+    ));
+    bufs.target_lens[0u64] = 1u32;
+
     // Promotion calls_and_entry_unchanged: lockstep match, reordered multiset match, mismatch
     bufs.before_calls[0u64] = 1u32;
     bufs.before_calls[1u64] = 2u32;
