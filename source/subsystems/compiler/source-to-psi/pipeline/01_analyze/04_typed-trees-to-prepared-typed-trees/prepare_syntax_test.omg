@@ -15,7 +15,6 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_callable_binder}/callable_binder.omg;
 use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
-use {stage04_domain_applications}/domain_applications.omg as dom_app;
 use {stage04_preparation_passes}/conformance_specialization.omg as conf_pass;
 use {stage04_requirement_applications}/requirement_applications.omg as req_app;
 use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
@@ -1174,51 +1173,58 @@ public machine test_conformance_and_requirement_applications()
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
 }
 
-public machine test_domain_schema_and_application_validation()
+public machine test_domain_predicate_prepares_the_selected_membership()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
-    let domain_name: u32 = |rside|::intern_name(@mutable resolved.names, "Bounded");
-    let domain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, domain_name, true, 0u32, 0u64, 7u64);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "Bounded");
+    let selected_domain: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, name, true, 0, 0, 7);
 
+    // A predicate contains the expression 4 in Bounded::<7>. The declaration
+    // and the use occupy different rows of the argument page.
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.generics.types[0] = |decl|::TypeParameter {
-        name: |ids|::ident_missing(),
-        kind: |decl|::TypeParameterKind::Type,
-        bounds: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE }
+    tables.type_references.argument_count = 2;
+    tables.expressions.nodes[0] = make_uint_node(4);
+    tables.expressions.nodes[1] = make_uint_node(7);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Membership {
+        expression: |exprs|::TableMembershipExpression { value: make_handle(0), domain_arguments: make_span(1, 1), .. }
     };
-    tables.generics.type_count = 1u32;
+    tables.expressions.count = 3;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    typed.membership_domains[2] = selected_domain;
+    match selected_domain > 0 && selected_domain as u64 <= typed.domain_predicates.length {
+        false -> require_ok(false),
+        true -> {
+            let domain_slot: u64 = (selected_domain - 1) as u64;
+            typed.domain_predicates[domain_slot] = |tside|::DomainPredicate { indices: make_span(0, 1), direct_const_indices: true, .. };
+            typed.domain_indices[1] = |tside|::DomainIndex { value: make_handle(1), .. };
+            typed.fact_indices[0] = |rel|::PageHandleSpan { .. };
+            typed.fact_values[0] = make_handle(2);
+            let definition: |decl|::DomainDefinition = |decl|::DomainDefinition { requires_facts: make_span(0, 1), .. };
 
-    let domain_def: |decl|::DomainDefinition = |decl|::DomainDefinition {
-        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
-        ..
+            mutable prepared: |pside|::PreparedSyntaxSideTable;
+            |prep|::init_prepared_side_table(@mutable prepared);
+            |prep|::prepare_domain_predicates(@tables, @resolved, @typed, definition, @mutable prepared);
+            require_ok(|prep|::is_ok(@prepared) && prepared.metrics.domain_checks_count == 1);
+            require_ok(prepared.expr_const[0].kind == |pside|::CONST_UINT && prepared.expr_const[0].u64_val == 4);
+            require_ok(prepared.expr_const[1].kind == |pside|::CONST_UINT && prepared.expr_const[1].u64_val == 7);
+
+            typed.domain_predicates[domain_slot].indices.count = 0;
+            |prep|::init_prepared_side_table(@mutable prepared);
+            |prep|::prepare_domain_predicates(@tables, @resolved, @typed, definition, @mutable prepared);
+            require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
+
+            typed.domain_predicates[domain_slot].indices.count = 1;
+            tables.type_references.argument_count = 1;
+            |prep|::init_prepared_side_table(@mutable prepared);
+            |prep|::prepare_domain_predicates(@tables, @resolved, @typed, definition, @mutable prepared);
+            require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+        }
     };
-
-    mutable prepared: |pside|::PreparedSyntaxSideTable;
-    |prep|::init_prepared_side_table(@mutable prepared);
-    let needs_schema: bool = |prep|::prepare_domain_declaration(@tables, @resolved, domain_def, domain_sym, true, 1u64, true, @mutable prepared);
-    require_ok(|prep|::is_ok(@prepared) && needs_schema);
-
-    // Positive: matching domain application substitutes cleanly.
-    let param_symbols: [u64; 1] = [100u64];
-    let arg_bindings_sub: [|dom_app|::TypeRefBinding; 1] = [|dom_app|::TypeRefBinding { kind: |dom_app|::TYPE_REF_NAMED, symbol: 200u64 }];
-    let class_ok: u8 = |prep|::prepare_domain_application(domain_sym, true, @param_symbols[..], @arg_bindings_sub[..], @mutable prepared);
-    require_ok(|prep|::is_ok(@prepared) && class_ok == |dom_app|::DOMAIN_APPLY_SUBSTITUTE);
-
-    // Negative twin 1: domain argument arity mismatch fails closed with PREP_REFUSAL_DOMAIN_APPLICATION.
-    let arg_bindings_empty: [|dom_app|::TypeRefBinding; 0] = [];
-    let class_arity: u8 = |prep|::prepare_domain_application(domain_sym, true, @param_symbols[..], @arg_bindings_empty[..], @mutable prepared);
-    require_ok(class_arity == |dom_app|::DOMAIN_APPLY_ARITY_MISMATCH && !|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
-
-    // Negative twin 2: indirect index telescope fails closed with PREP_REFUSAL_DOMAIN_APPLICATION.
-    |prep|::init_prepared_side_table(@mutable prepared);
-    let indirect_schema: bool = |prep|::prepare_domain_declaration(@tables, @resolved, domain_def, domain_sym, true, 1u64, false, @mutable prepared);
-    require_ok(|prep|::is_ok(@prepared) && !indirect_schema);
-    let class_indirect: u8 = |prep|::prepare_domain_application(domain_sym, true, @param_symbols[..], @arg_bindings_sub[..], @mutable prepared);
-    require_ok(class_indirect == |dom_app|::DOMAIN_APPLY_INDIRECT_TELESCOPE && !|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
 }
 
 public machine test_generic_binders_at_page_end()

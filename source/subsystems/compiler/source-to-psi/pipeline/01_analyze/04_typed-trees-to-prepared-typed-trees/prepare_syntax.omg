@@ -20,8 +20,6 @@
 //     named conformance call routing.
 //   - `requirement_applications`: callable-parameter binding and unique
 //     implementation row selection.
-//   - `domain_applications`, `passes/domain_applications`: domain schema retention,
-//     direct index telescope verification, and applied-domain instantiation.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
@@ -40,10 +38,7 @@ use {stage04_applied_implementation_args}/applied_implementation_args.omg as app
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_callable_binder}/callable_binder.omg;
 use {stage04_const_value_substitution}/const_value_substitution.omg as const_sub;
-use {stage04_domain_applications}/domain_applications.omg as dom_app;
 use {stage04_preparation_passes}/conformance_specialization.omg as conf_pass;
-use {stage04_preparation_passes}/domain_applications.omg as dom_pass;
-use {stage04_preparation_passes}/integer_families.omg as int_fam;
 use {stage04_requirement_applications}/requirement_applications.omg as req_app;
 use {stage04_specialization_applications}/application_dispatch.omg as spec_app;
 use {stage04_specialization_index}/specialization_index.omg as spec_idx;
@@ -1732,13 +1727,8 @@ machine finish_prep_expr(
                             let domain_sym: u32 = typed.membership_domains[expr_slot];
                             match domain_sym != |rside|::SYMBOL_NONE {
                                 true -> {
-                                    // The written index list excludes the implicit carrier parameter.
-                                    let indirect: bool = |pside|::get_sym_generic_param_count(prepared, domain_sym) > 0 && !|pside|::has_sym_flag_bits(
-                                        prepared,
-                                        domain_sym,
-                                        |pside|::SYM_FLAG_DOMAIN_DIRECT_TELESCOPE
-                                    );
-                                    match indirect || !|tside|::domain_arity_matches(typed, domain_sym, expression.domain_arguments.count) {
+                                    // The typed declaration owns the written indices, excluding the implicit carrier.
+                                    match !|tside|::domain_arity_matches(typed, domain_sym, expression.domain_arguments.count) {
                                         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, span_start, span_end, domain_sym),
                                         false -> {
                                             prepared.metrics.domain_checks_count = increment_u32_saturating(prepared.metrics.domain_checks_count);
@@ -2868,113 +2858,6 @@ public machine prepare_requirement_application(
                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH, 0u64, 0u64, requirement_symbol)
                     };
                     selection
-                }
-            }
-        }
-    }
-}
-
-// Wires `{stage04_domain_applications}` and `{stage04_preparation_passes}/domain_applications.omg`
-// to index a `DomainDefinition` and check its self-schema preparation eligibility.
-public machine prepare_domain_declaration(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    definition: |decl|::DomainDefinition,
-    domain_sym: u32,
-    has_predicate: bool,
-    fact_count: u64,
-    has_direct_index_telescope: bool,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> bool {
-    transition !|pside|::is_ok(prepared) || domain_sym == |rside|::SYMBOL_NONE {
-        true -> false,
-        false -> {
-            |pside|::set_sym_generic_param_count(prepared, domain_sym, definition.generics.type_parameters.count);
-            |pside|::set_sym_lifetime_param_count(prepared, domain_sym, definition.generics.lifetime_parameters.count);
-            match has_direct_index_telescope {
-                true -> |pside|::set_sym_flag_bits(prepared, domain_sym, |pside|::SYM_FLAG_DOMAIN_DIRECT_TELESCOPE),
-                false -> {}
-            };
-            mutable binder_keys: [|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS];
-            _ = validate_generic_parameter_binders(tables, resolved, domain_sym, definition.generics, @mutable binder_keys, prepared);
-            match |pside|::is_ok(prepared) {
-                false -> false,
-                true -> {
-                    let domain_summary: |dom_app|::DomainDefinitionSummary = |dom_app|::DomainDefinitionSummary {
-                        symbol: domain_sym as u64,
-                        type_parameter_count: definition.generics.type_parameters.count as u64,
-                        has_predicate: has_predicate,
-                        fact_count: fact_count,
-                        projection_count: 0u64,
-                        is_demanded: true,
-                        has_direct_index_telescope: has_direct_index_telescope
-                    };
-                    let needs_schema: bool = |dom_app|::needs_domain_schema_preparation(domain_summary);
-                    let pass_decl: |dom_pass|::DomainDecl = |dom_pass|::DomainDecl {
-                        symbol: domain_sym,
-                        target_type: definition.target_type.arena_index,
-                        subject_symbol: domain_sym,
-                        param_start: 0u32,
-                        param_len: definition.generics.type_parameters.count,
-                        has_direct_index_telescope: has_direct_index_telescope,
-                        has_predicate_or_facts: has_predicate || fact_count > 0u64,
-                        semantic_id: domain_sym,
-                        has_arithmetic_policy: false,
-                        arithmetic_policy: 0u32,
-                        facts_signature: 0u32
-                    };
-                    let pass_needs_schema: bool = |dom_pass|::domain_needs_self_schema(pass_decl, 0u64, false);
-                    prepared.metrics.domain_checks_count = increment_u32_saturating(prepared.metrics.domain_checks_count);
-                    needs_schema && pass_needs_schema
-                }
-            }
-        }
-    }
-}
-
-// Validates and prepares an applied domain using `{stage04_domain_applications}::classify_domain_application`
-// and `{stage04_preparation_passes}/domain_applications.omg` (`prepare_pending_domains`, `classify_domain_apply_work`).
-public machine prepare_domain_application(
-    domain_sym: u32,
-    declaration_exists: bool,
-    parameter_symbols: @[u64],
-    argument_bindings: @[|dom_app|::TypeRefBinding],
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> u8 {
-    transition !|pside|::is_ok(prepared) {
-        true -> |dom_app|::DOMAIN_APPLY_MISSING_DECL,
-        false -> {
-            let direct_telescope: bool = |pside|::has_sym_flag_bits(prepared, domain_sym, |pside|::SYM_FLAG_DOMAIN_DIRECT_TELESCOPE);
-            let classification: u8 = |dom_app|::classify_domain_application(declaration_exists, direct_telescope, parameter_symbols, argument_bindings);
-            match classification == |dom_app|::DOMAIN_APPLY_IDENTITY_BINDERS || classification == |dom_app|::DOMAIN_APPLY_SUBSTITUTE {
-                false -> {
-                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, 0u64, 0u64, domain_sym);
-                    classification
-                },
-                true -> {
-                    let is_own_binders: bool = classification == |dom_app|::DOMAIN_APPLY_IDENTITY_BINDERS;
-                    _ = |dom_pass|::classify_domain_apply_work(is_own_binders, true, 1u32, false, 0u32, 0u32);
-                    let empty_type_refs: [|int_fam|::TypeRefNode; 0] = [];
-                    let empty_params: [u32; 0] = [];
-                    let empty_args: [u32; 0] = [];
-                    let domain_decls: [|dom_pass|::DomainDecl; 1] = [|dom_pass|::DomainDecl { symbol: domain_sym, target_type: 0u32, subject_symbol: domain_sym, param_start: 0u32, param_len: 0u32, has_direct_index_telescope: direct_telescope, has_predicate_or_facts: true, semantic_id: domain_sym, has_arithmetic_policy: false, arithmetic_policy: 0u32, facts_signature: 0u32 }];
-                    mutable pending_rows: [|dom_pass|::AppliedDomainRow; 1] = [|dom_pass|::AppliedDomainRow { declaration: domain_sym, identity: domain_sym, arg_start: 0u32, arg_len: 0u32, state: |dom_pass|::DOMAIN_STATE_PENDING, err_kind: |dom_pass|::DOMAIN_ERR_NONE, theory_target_type: 0u32, theory_subject_symbol: 0u32, theory_semantic_id: 0u32, theory_arithmetic_policy: 0u32, theory_param_len: 0u32, preserved_own_binders: false }];
-                    let prep_result: |dom_pass|::DomainPrepResult = |dom_pass|::prepare_pending_domains(
-                        @domain_decls[..],
-                        @empty_type_refs[..],
-                        @empty_params[..],
-                        @empty_args[..],
-                        @mutable pending_rows[..],
-                        1u64,
-                        domain_sym
-                    );
-                    match prep_result.refused_count > 0u32 {
-                        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, 0u64, 0u64, domain_sym),
-                        false -> {
-                            prepared.metrics.domain_checks_count = increment_u32_saturating(prepared.metrics.domain_checks_count);
-                        }
-                    };
-                    classification
                 }
             }
         }

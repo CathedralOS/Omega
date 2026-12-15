@@ -27,7 +27,6 @@ public const SYM_FLAG_NONE: u8 = 0u8;
 public const SYM_FLAG_COPYABLE: u8 = 1u8;
 public const SYM_FLAG_BODYLESS: u8 = 2u8;
 public const SYM_FLAG_CONFORMANCE: u8 = 4u8;
-public const SYM_FLAG_DOMAIN_DIRECT_TELESCOPE: u8 = 8u8;
 public const SYM_FLAG_PARAM_COUNT_KNOWN: u8 = 16u8;
 public const SYM_FLAG_TEMPLATE_VALIDATED: u8 = 32u8;
 
