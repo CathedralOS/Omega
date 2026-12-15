@@ -152,9 +152,51 @@ timeout 3600 python3 verify_soundness.py --psi-source-measure "$OMEGA" </dev/nul
 timeout 7200 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/algorithms/dijkstra_binary_heap/main.omg </dev/null
 ```
 
-For a survey of local call packages, run `--psi-workload "$OMEGA" "$OMEGA_BIN"` without a main path on a proof revision supporting the survey. The verifier classifies every program and application root and checks each candidate. Look for `call-source=checked` on the paired result. A candidate or a successful translation alone earns no launch credit. Keep results separate from the v6 source inventory.
+For a survey of local call packages, run `--psi-workload "$OMEGA" "$OMEGA_BIN"` without a main path on a proof revision supporting the survey. The verifier classifies every program and application root and checks each local call candidate. Service selection totals are a separate Build inventory. Check each service workload explicitly and require `service-build=checked` on the paired result. Look for `call-source=checked` on the paired result. A candidate or a successful translation alone earns no launch credit. Keep results separate from the v6 source inventory.
 
 A successful run of the source measurement means its inventory matches the expected list. Read the accepted numerator for each corpus. A workload check can cover an installed image while its source is outside the restricted grammar. A timeout is inconclusive. Inspect the last completed stage, available disk, memory and competing builds before choosing a retry.
+
+## Check service identity before a long run
+
+Matching dispatch reports can describe the wrong provider. Check the Build selection, the executable and the receiving installation separately. Start with the same reviewed SDK as the successful run. Compare the entire library inventory, including support files. An unrelated addition can change the package key and every derived service contract even when the provider sources match. Reproduce the reviewed inputs in a fresh directory. Keep the installed SDK unchanged and never copy a lock to authorize a different deployment.
+
+For a quick check of a saved image, set `IMAGE` to its absolute path and `PROFILE` to `exit` or `console`. The profile is the expected shape for this diagnostic. The full checker derives it from the Build. Use a proofs revision with `PsiServiceWire.lean`. This reads the actual bytes without compiling Omega or launching a guest.
+
+```bash
+inspect_psi_service() (
+  set -eu
+  cd "$PROOFS/soundness/synchronization"
+  trial=$(mktemp -d)
+  export LEAN_PATH="$trial"
+  for module in PsiExitBytes PsiServiceWire; do
+    timeout 60 lean -DwarningAsError=true -o "$trial/$module.olean" "$module.lean" </dev/null
+  done
+  cat >"$trial/Inspect.lean" <<'LEAN'
+import PsiServiceWire
+open Omega.Synchronization.Compiler.ServiceWire
+def main (args : List String) : IO Unit := do
+  let [kind, path] := args | throw (IO.userError "Expected profile and image")
+  let p : Profile ← match kind with
+    | "exit" => pure .exit
+    | "console" => pure .console
+    | _ => throw (IO.userError "Unknown profile")
+  let b ← IO.FS.readBinFile path
+  match (observe p).run ⟨b,0,b.size,0⟩ with
+  | .error problem => throw (IO.userError problem)
+  | .ok (r,_) =>
+    unless decide (Fits p r) do throw (IO.userError "Unexpected service declarations")
+    IO.println s!"entry={r.entry} boundaries={r.declarations.length} candidates={r.candidates.length}"
+LEAN
+  timeout 90 lean -DwarningAsError=true --run "$trial/Inspect.lean" "$1" "$2" </dev/null
+)
+inspect_psi_service "$PROFILE" "$IMAGE"
+```
+
+Use a matching exit image as a positive control. Check that requesting the console profile for it fails. For a console witness follow `examples/construction-host/README.md` in the proofs synchronization directory. A successful prefix read says nothing about the remaining body, selected provider or host authority.
+
+To test an accepted pair, list each copy of a provider identity by field. Include the semantic declaration, callable, evaluation header, published name, offered target and installed target. Alter one field at a time, preserving its length. Within that trial make the same edit to **every** retained image. Keep other copies of the field and the reports unchanged. A first-match string replacement can hit a different field entirely. Verify that the failing check identifies the intended disagreement. Repeat for a dormant offer and a changed Build with unchanged images.
+
+Run `--psi-mandatory` with the compiler for the coordinated substitutions. Use `--psi-workload` on the real root for both installations. Record the first unsupported field, publication agreement, direct and saved outcomes, then the precise theorem. A Build selection count gives no Product source or launch credit.
 
 ## Avoid expensive false starts
 
