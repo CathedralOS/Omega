@@ -5,6 +5,7 @@ public const MP_ERR_NO_SOURCE: u8 = 1u8;
 public const MP_ERR_CARRIER_CHANGED: u8 = 2u8;
 public const MP_ERR_NO_DEST_THEORY: u8 = 3u8;
 public const MP_ERR_AMBIGUOUS_DEST: u8 = 4u8;
+public const MP_ERR_AMBIGUOUS_SOURCE: u8 = 5u8;
 
 public data DomainDeclRow [copy] {
     domain_id: u32;
@@ -21,6 +22,11 @@ data UniqueDomainHit [copy] {
     index: u64;
 }
 
+data DomainIdLookup [copy] {
+    count: u64;
+    index: u64;
+}
+
 data TheoryFrame [copy] {
     src_idx: u64;
     dst_idx: u64;
@@ -31,18 +37,67 @@ machine find_domain_by_id_step(
     domains: @[DomainDeclRow],
     idx: u64,
     len: u64,
+    domain_id: u32,
+    count: u64,
+    first_idx: u64
+) -> DomainIdLookup
+    requires idx <= len
+    requires len <= domains.length
+    requires count <= 2u64
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> DomainIdLookup { count: count, index: first_idx },
+        false -> {
+            transition domains[idx].domain_id == domain_id {
+                false -> find_domain_by_id_step(domains, idx + 1u64, len, domain_id, count, first_idx),
+                true -> {
+                    transition count == 0u64 {
+                        true -> find_domain_by_id_step(domains, idx + 1u64, len, domain_id, 1u64, idx),
+                        false -> DomainIdLookup { count: 2u64, index: first_idx }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine domain_id_seen_later_step(
+    domains: @[DomainDeclRow],
+    idx: u64,
+    len: u64,
     domain_id: u32
-) -> u64
+) -> bool
     requires idx <= len
     requires len <= domains.length
     terminates by len - idx
 {
     transition idx == len {
-        true -> domains.length,
+        true -> false,
         false -> {
             transition domains[idx].domain_id == domain_id {
-                true -> idx,
-                false -> find_domain_by_id_step(domains, idx + 1u64, len, domain_id)
+                true -> true,
+                false -> domain_id_seen_later_step(domains, idx + 1u64, len, domain_id)
+            }
+        }
+    }
+}
+
+machine has_duplicate_domain_ids_step(
+    domains: @[DomainDeclRow],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires len <= domains.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> false,
+        false -> {
+            transition domain_id_seen_later_step(domains, idx + 1u64, len, domains[idx].domain_id) {
+                true -> true,
+                false -> has_duplicate_domain_ids_step(domains, idx + 1u64, len)
             }
         }
     }
@@ -118,25 +173,15 @@ machine domains_local_match(
     transition !basic {
         true -> false,
         false -> {
-            transition src.req_len == 0u64 {
-                true -> true,
-                false -> {
-                    transition src.req_start <= reqs.length {
-                        false -> false,
-                        true -> {
-                            transition dst.req_start <= reqs.length {
+            transition src.req_start <= reqs.length && dst.req_start <= reqs.length {
+                false -> false,
+                true -> {
+                    transition src.req_len == 0u64 {
+                        true -> true,
+                        false -> {
+                            transition src.req_len <= reqs.length - src.req_start && dst.req_len <= reqs.length - dst.req_start {
                                 false -> false,
-                                true -> {
-                                    transition src.req_len <= reqs.length - src.req_start {
-                                        false -> false,
-                                        true -> {
-                                            transition dst.req_len <= reqs.length - dst.req_start {
-                                                false -> false,
-                                                true -> reqs_equal_and_strict_step(reqs, src.req_start, dst.req_start, 0u64, src.req_len, false, 0u32)
-                                            }
-                                        }
-                                    }
-                                }
+                                true -> reqs_equal_and_strict_step(reqs, src.req_start, dst.req_start, 0u64, src.req_len, false, 0u32)
                             }
                         }
                     }
@@ -371,7 +416,7 @@ public machine same_presented_theory(
 {
     let src: DomainDeclRow = domains[src_idx];
     let dst: DomainDeclRow = domains[dst_idx];
-    transition !domains_local_match(src, dst, reqs) {
+    transition has_duplicate_domain_ids_step(domains, 0u64, domains_len) || !domains_local_match(src, dst, reqs) {
         true -> false,
         false -> {
             let sh: UniqueDomainHit = resolve_unique_domain_step(domains, 0u64, domains_len, src.semantic_domain_id, src.carrier_type_id, 0u64, 0u64);
@@ -469,17 +514,23 @@ public machine present_domain_for_carrier(
 ) -> PresentDomainResult
     requires domains_len <= domains.length
 {
-    let spos: u64 = find_domain_by_id_step(domains, 0u64, domains_len, domain_id);
-    transition spos < domains_len {
-        false -> PresentDomainResult { status: MP_ERR_NO_SOURCE, domain_id: 0u32 },
-        true -> {
-            let src: DomainDeclRow = domains[spos];
-            transition src.carrier_type_id == dest_carrier {
-                true -> PresentDomainResult { status: MP_OK, domain_id: domain_id },
-                false -> {
-                    transition !presentation_unchanged {
-                        true -> PresentDomainResult { status: MP_ERR_CARRIER_CHANGED, domain_id: 0u32 },
-                        false -> find_dest_match_step(domains, 0u64, domains_len, reqs, spos, dest_carrier, 0u64, 0u32)
+    let src_hit: DomainIdLookup = find_domain_by_id_step(domains, 0u64, domains_len, domain_id, 0u64, 0u64);
+    transition src_hit.count == 0u64 {
+        true -> PresentDomainResult { status: MP_ERR_NO_SOURCE, domain_id: 0u32 },
+        false -> {
+            transition src_hit.count == 1u64 && src_hit.index < domains_len {
+                false -> PresentDomainResult { status: MP_ERR_AMBIGUOUS_SOURCE, domain_id: 0u32 },
+                true -> {
+                    let spos: u64 = src_hit.index;
+                    let src: DomainDeclRow = domains[spos];
+                    transition src.carrier_type_id == dest_carrier {
+                        true -> PresentDomainResult { status: MP_OK, domain_id: domain_id },
+                        false -> {
+                            transition !presentation_unchanged {
+                                true -> PresentDomainResult { status: MP_ERR_CARRIER_CHANGED, domain_id: 0u32 },
+                                false -> find_dest_match_step(domains, 0u64, domains_len, reqs, spos, dest_carrier, 0u64, 0u32)
+                            }
+                        }
                     }
                 }
             }
@@ -506,6 +557,33 @@ machine semantic_carrier_less(
     entry.semantic_domain_id < target_semantic || (entry.semantic_domain_id == target_semantic && entry.carrier_type_id < target_carrier)
 }
 
+machine semantic_carrier_sorted_nondecreasing_step(
+    sorted_index: @[SemanticCarrierEntry],
+    index_len: u64,
+    idx: u64
+) -> bool
+    requires index_len <= sorted_index.length
+    requires idx <= index_len
+    terminates by index_len - idx
+{
+    transition idx == index_len {
+        true -> true,
+        false -> {
+            transition idx == 0u64 {
+                true -> semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, 1u64),
+                false -> {
+                    let prev: SemanticCarrierEntry = sorted_index[idx - 1u64];
+                    let cur: SemanticCarrierEntry = sorted_index[idx];
+                    transition semantic_carrier_less(cur, prev.semantic_domain_id, prev.carrier_type_id) {
+                        true -> false,
+                        false -> semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// 1:1 Omega mirror of `DomainPresentationIndex::resolve_unique`:
 /// locates the lower bound of `(target_semantic, target_carrier)` in a sorted
 /// `SemanticCarrierEntry` slice in O(log D) and verifies uniqueness via the
@@ -518,17 +596,22 @@ public machine resolve_unique_domain_sorted(
 ) -> SortedDomainMatch
     requires index_len <= sorted_index.length
 {
-    let lower_bound: u64 = lower_bound_step(sorted_index, 0u64, index_len, target_semantic, target_carrier);
-    transition lower_bound < index_len && lower_bound < sorted_index.length {
+    transition semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, 0u64) {
         false -> SortedDomainMatch { unique: false, domain_index: 0u64 },
         true -> {
-            let hit: SemanticCarrierEntry = sorted_index[lower_bound];
-            let matches_key: bool = hit.semantic_domain_id == target_semantic && hit.carrier_type_id == target_carrier;
-            let has_duplicate: bool = lower_bound + 1u64 < index_len && lower_bound + 1u64 < sorted_index.length && sorted_index[lower_bound + 1u64].semantic_domain_id == target_semantic
-                && sorted_index[lower_bound + 1u64].carrier_type_id == target_carrier;
-            transition matches_key && !has_duplicate {
-                true -> SortedDomainMatch { unique: true, domain_index: hit.domain_index },
-                false -> SortedDomainMatch { unique: false, domain_index: 0u64 }
+            let lower_bound: u64 = lower_bound_step(sorted_index, 0u64, index_len, target_semantic, target_carrier);
+            transition lower_bound < index_len && lower_bound < sorted_index.length {
+                false -> SortedDomainMatch { unique: false, domain_index: 0u64 },
+                true -> {
+                    let hit: SemanticCarrierEntry = sorted_index[lower_bound];
+                    let matches_key: bool = hit.semantic_domain_id == target_semantic && hit.carrier_type_id == target_carrier;
+                    let has_duplicate: bool = lower_bound + 1u64 < index_len && lower_bound + 1u64 < sorted_index.length && sorted_index[lower_bound + 1u64].semantic_domain_id == target_semantic
+                        && sorted_index[lower_bound + 1u64].carrier_type_id == target_carrier;
+                    transition matches_key && !has_duplicate {
+                        true -> SortedDomainMatch { unique: true, domain_index: hit.domain_index },
+                        false -> SortedDomainMatch { unique: false, domain_index: 0u64 }
+                    }
+                }
             }
         }
     }
