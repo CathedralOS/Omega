@@ -939,3 +939,107 @@ public machine validate_bundled_catalog_rows(
         }
     }
 }
+
+// =========================================================================
+// 5. Bundled product catalogue isolation (`project/stages.rs`) and
+//    package-command source capture (`prepare_project.rs`)
+// =========================================================================
+
+public const CAPTURE_MODE_IMPORT_SCOPED: u8 = 0;
+public const CAPTURE_MODE_ENTIRE_TREE: u8 = 1;
+
+// Mirrors `project/stages.rs::SourceHost::evaluate_stages`:
+// An eligible bundled Product dependency runs its Build stages against a
+// private source preparation so temporary files cannot shift the parent's
+// source IDs. Workspace discovery, Build dependencies, live-kept builds, and
+// ineligible sources keep the caller's source catalogue.
+public machine should_isolate_bundled_product_catalogue(
+    has_dependency: bool,
+    purpose: u8,
+    keep_live_bundled_builds: bool,
+    child: BundledChildInfo
+) -> bool {
+    has_dependency && purpose == PURPOSE_PRODUCT && !keep_live_bundled_builds && is_eligible_bundled_child(child)
+}
+
+machine bytes_match_at(
+    haystack: @[u8],
+    needle: @[u8],
+    hay_idx: u64,
+    needle_idx: u64
+) -> bool
+    requires hay_idx <= haystack.length
+    requires needle_idx <= needle.length
+    terminates by needle.length - needle_idx
+{
+    transition needle_idx < needle.length {
+        false -> true,
+        true -> {
+            transition hay_idx < haystack.length {
+                false -> false,
+                true -> {
+                    match haystack[hay_idx] == needle[needle_idx] {
+                        true -> bytes_match_at(haystack, needle, hay_idx + 1u64, needle_idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bytes_contains_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    pos: u64,
+    max_pos: u64
+) -> bool
+    requires max_pos <= haystack.length
+    requires pos <= max_pos
+    terminates by max_pos - pos
+{
+    match bytes_match_at(haystack, needle, pos, 0u64) {
+        true -> true,
+        false -> {
+            transition pos < max_pos {
+                true -> bytes_contains_loop(haystack, needle, pos + 1u64, max_pos),
+                false -> false
+            }
+        }
+    }
+}
+
+machine bytes_contains(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool {
+    transition needle.length <= haystack.length {
+        false -> false,
+        true -> bytes_contains_loop(haystack, needle, 0u64, haystack.length - needle.length)
+    }
+}
+
+// Mirrors `prepare_project.rs::discover_package_command_source_request`:
+// entryless `BuildProduct::Package` and `BuildProduct::Workspace` projects
+// retain full-tree module capture while application/entry-rooted projects share
+// import-scoped capture with `--check`/`build`.
+public machine entry_declares_full_tree_product(
+    entry_text: @[u8]
+) -> bool {
+    bytes_contains(entry_text, "BuildProduct::Package") || bytes_contains(entry_text, "BuildProduct::Workspace")
+}
+
+public machine select_package_command_capture_mode(
+    has_entry_text: bool,
+    declares_full_tree_product: bool,
+    entry_path_is_canonical: bool
+) -> u8 {
+    match has_entry_text && declares_full_tree_product {
+        true -> CAPTURE_MODE_ENTIRE_TREE,
+        false ->
+            match entry_path_is_canonical {
+                true -> CAPTURE_MODE_IMPORT_SCOPED,
+                false -> CAPTURE_MODE_ENTIRE_TREE
+            }
+    }
+}
