@@ -42,6 +42,13 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
     assert self.compiler.bound_entry_matches(source, 13, 1, requested) == 0;
     assert self.compiler.bound_entry_matches(source, -1, 1, requested) == 0;
     assert self.compiler.check_ground_application(source, 2, 1, requested, 1, 2) == 1;
+    // The first fixture enables two rules on every replay. Later Builds
+    // select neither, even when they follow a failed entry check.
+    assert self.compiler.build.optimizations.count == 2 * alpha;
+    assert self.compiler.build.optimizations.selected[1] == alpha;
+    assert self.compiler.build.optimizations.selected[69] == alpha;
+    assert (alpha == 1) || (self.compiler.build.optimizations.first == -1);
+    assert (alpha == 0) || (self.compiler.build.optimizations.first >= 0);
     // A fresh invocation must validate both the temporary Build row and
     // the Product prefix, even when these same sources succeeded earlier.
     assert self.compiler.parser.sources.unit_count == 3;
@@ -82,7 +89,7 @@ machine Main::check(@mutable self, source: @[u8], alpha: i32) {
 
 machine Main::main(@mutable self) {
     // Both files declare entry_start. Linux selects b, Alpha selects a.
-    self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);}", 1);
+    self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);Optimizations::enable(@mutable builder.optimizations,Optimization::SelectedRegionLookback);}", 1);
     // Reusing the compiler must not supply a previous Alpha binding.
     self.check("appa.omgb.omgbuild.omgpublic machine entry_start(){}public machine entry_start(){}use a.omg as one;use b.omg as two;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,linux_x86_64::ProgramEntry,|two|::entry_start);}", 0);
     // The same first file now has invalid syntax and no incoming import.

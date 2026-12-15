@@ -10,9 +10,14 @@ data GroundOptimizationProfile {
 // canonical selection tag is slot + 1. The Build prelude parity test checks
 // every name and tag, plus the issuer's receiver and counter update.
 machine OmegaScalarCompiler::reset_build_optimizations(@mutable self) {
-    self.build.optimizations.count = 0;
+    // Profiles start zeroed. Each issued tag increments count, and a
+    // restored root carries both the count and its complete selection.
     self.build.optimizations.first = -1;
-    transition true { true -> clear(0) }
+    transition self.build.optimizations.count { 0 -> return _ -> reset() }
+    machine reset() {
+        self.build.optimizations.count = 0;
+        transition true { true -> clear(0) }
+    }
     machine clear(tag: i32) {
         transition tag < 128 { true -> slot(tag) _ -> return }
     }
