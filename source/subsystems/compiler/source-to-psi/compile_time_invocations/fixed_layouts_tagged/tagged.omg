@@ -674,15 +674,15 @@ machine resolve_ordered_fields_loop(
             },
         false -> {
             let rel: u64 = order[idx];
-            let abs_idx: u64 = base +% rel;
-            match rel < len && abs_idx < fields.length && out_cursor < out_regions.length {
+            let window: @[SchemaFieldSpec] = @fields[base..];
+            match rel < len && rel < window.length && out_cursor < out_regions.length {
                 false -> FieldsOutcome {
                         error: FIXED_TAGGED_ERR_CAPACITY,
                         offending_key: 0u64,
                         written: out_cursor
                     },
                 true -> {
-                    let field: SchemaFieldSpec = fields[abs_idx];
+                    let field: SchemaFieldSpec = window[rel];
                     let found: LookupResult = kv_binary_search(offsets, 0u64, offset_count, field.key);
                     match !found.found {
                         true -> FieldsOutcome {

@@ -224,6 +224,11 @@ machine dedup_holders_loop(
     }
 }
 
+data BuildLenResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine collect_value_holders_loop(
     holder_syms: @[SymbolKey],
     start: u64,
@@ -232,24 +237,22 @@ machine collect_value_holders_loop(
     val_id: u32,
     held: @mutable [HolderEntry],
     held_len: u64
-) -> u64
-    requires off <= len && held_len <= held.length
-    ensures result <= held.length
+) -> BuildLenResult
+    requires start <= holder_syms.length && len <= holder_syms.length - start && off <= len && held_len <= held.length
+    ensures result.len <= held.length
     reaches none
     terminates by len - off
 {
     match off == len {
-        true -> held_len,
-        false -> {
-            let idx: u64 = start +% off;
-            match idx < holder_syms.length && held_len < held.length {
-                false -> held_len,
+        true -> BuildLenResult { ok: true, len: held_len },
+        false ->
+            match held_len < held.length {
+                false -> BuildLenResult { ok: false, len: held_len },
                 true -> {
-                    held[held_len] = HolderEntry { key: holder_syms[idx], value: val_id };
+                    held[held_len] = HolderEntry { key: holder_syms[start + off], value: val_id };
                     collect_value_holders_loop(holder_syms, start, len, off + 1u64, val_id, held, held_len + 1u64)
                 }
             }
-        }
     }
 }
 
@@ -260,18 +263,30 @@ machine collect_all_holders_loop(
     count: u64,
     held: @mutable [HolderEntry],
     held_len: u64
-) -> u64
+) -> BuildLenResult
     requires val_idx <= count && count <= holder_spans.length && count <= MAX_VALUES && held_len <= held.length
-    ensures result <= held.length
+    ensures result.len <= held.length
     reaches none
     terminates by count - val_idx
 {
     match val_idx == count {
-        true -> held_len,
+        true -> BuildLenResult { ok: true, len: held_len },
         false -> {
             let span: SliceSpan = holder_spans[val_idx];
-            let next_len: u64 = collect_value_holders_loop(holder_syms, span.start, span.len, 0u64, val_idx as u32, held, held_len);
-            collect_all_holders_loop(holder_spans, holder_syms, val_idx + 1u64, count, held, next_len)
+            match span.start <= holder_syms.length {
+                false -> BuildLenResult { ok: false, len: held_len },
+                true ->
+                    match span.len <= holder_syms.length - span.start {
+                        false -> BuildLenResult { ok: false, len: held_len },
+                        true -> {
+                            let step: BuildLenResult = collect_value_holders_loop(holder_syms, span.start, span.len, 0u64, val_idx as u32, held, held_len);
+                            match step.ok {
+                                false -> step,
+                                true -> collect_all_holders_loop(holder_spans, holder_syms, val_idx + 1u64, count, held, step.len)
+                            }
+                        }
+                    }
+            }
         }
     }
 }
@@ -445,25 +460,29 @@ machine append_matching_holders_loop(
     waits_self: bool,
     needs: @mutable [u32],
     needs_len: u64
-) -> u64
+) -> BuildLenResult
     requires held_len <= held.length && pos <= held_len && needs.length == MAX_EDGES && needs_len <= MAX_EDGES
-    ensures result <= MAX_EDGES
+    ensures result.len <= MAX_EDGES
     reaches none
     terminates by held_len - pos
 {
     match pos == held_len {
-        true -> needs_len,
+        true -> BuildLenResult { ok: true, len: needs_len },
         false -> {
             let entry: HolderEntry = held[pos];
             match !sym_key_eq(entry.key, target) {
-                true -> needs_len,
+                true -> BuildLenResult { ok: true, len: needs_len },
                 false ->
-                    match ((entry.value as u64) != reader || waits_self) && needs_len < MAX_EDGES {
-                        true -> {
-                            needs[needs_len] = entry.value;
-                            append_matching_holders_loop(held, held_len, pos + 1u64, target, reader, waits_self, needs, needs_len + 1u64)
-                        },
-                        false -> append_matching_holders_loop(held, held_len, pos + 1u64, target, reader, waits_self, needs, needs_len)
+                    match (entry.value as u64) != reader || waits_self {
+                        false -> append_matching_holders_loop(held, held_len, pos + 1u64, target, reader, waits_self, needs, needs_len),
+                        true ->
+                            match needs_len < MAX_EDGES {
+                                false -> BuildLenResult { ok: false, len: needs_len },
+                                true -> {
+                                    needs[needs_len] = entry.value;
+                                    append_matching_holders_loop(held, held_len, pos + 1u64, target, reader, waits_self, needs, needs_len + 1u64)
+                                }
+                            }
                     }
             }
         }
@@ -481,39 +500,39 @@ machine scan_reader_reads_loop(
     waits_self: bool,
     needs: @mutable [u32],
     needs_len: u64
-) -> u64
-    requires off <= len && held_len <= held.length && needs.length == MAX_EDGES && needs_len <= MAX_EDGES
-    ensures result <= MAX_EDGES
+) -> BuildLenResult
+    requires start <= read_syms.length
+        && len <= read_syms.length - start
+        && off <= len
+        && held_len <= held.length
+        && needs.length == MAX_EDGES
+        && needs_len <= MAX_EDGES
+    ensures result.len <= MAX_EDGES
     reaches none
     terminates by len - off
 {
     match off == len {
-        true -> needs_len,
+        true -> BuildLenResult { ok: true, len: needs_len },
         false -> {
-            let idx: u64 = start +% off;
-            match idx < read_syms.length {
-                false -> needs_len,
-                true -> {
-                    let sym: SymbolKey = read_syms[idx];
-                    let is_dup: bool = match off > 0u64 {
+            let cur_idx: u64 = start + off;
+            let sym: SymbolKey = read_syms[cur_idx];
+            let is_dup: bool = match off > 0u64 {
+                true -> sym_key_eq(read_syms[cur_idx - 1u64], sym),
+                false -> false
+            };
+            match is_dup {
+                true -> scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, needs_len),
+                false -> {
+                    let lb: u64 = held_lower_bound(held, 0u64, held_len, sym);
+                    match lb <= held_len {
                         true -> {
-                            let prev_idx: u64 = start +% (off - 1u64);
-                            prev_idx < read_syms.length && sym_key_eq(read_syms[prev_idx], sym)
-                        },
-                        false -> false
-                    };
-                    match is_dup {
-                        true -> scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, needs_len),
-                        false -> {
-                            let lb: u64 = held_lower_bound(held, 0u64, held_len, sym);
-                            match lb <= held_len {
-                                true -> {
-                                    let next_len: u64 = append_matching_holders_loop(held, held_len, lb, sym, reader, waits_self, needs, needs_len);
-                                    scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, next_len)
-                                },
-                                false -> scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, needs_len)
+                            let step: BuildLenResult = append_matching_holders_loop(held, held_len, lb, sym, reader, waits_self, needs, needs_len);
+                            match step.ok {
+                                false -> step,
+                                true -> scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, step.len)
                             }
-                        }
+                        },
+                        false -> scan_reader_reads_loop(read_syms, start, len, off + 1u64, held, held_len, reader, waits_self, needs, needs_len)
                     }
                 }
             }
@@ -538,7 +557,13 @@ machine bump_reader_counts_loop(
             let needed: u64 = needs[idx] as u64;
             match needed < count && needed < reader_counts.length {
                 true -> {
-                    reader_counts[needed] = reader_counts[needed] +% 1u32;
+                    let cur: u32 = reader_counts[needed];
+                    match cur < 4294967295u32 {
+                        true -> {
+                            reader_counts[needed] = cur + 1u32;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {}
             };
@@ -559,7 +584,7 @@ machine build_needs_rows_loop(
     needs: @mutable [u32],
     needs_len: u64,
     reader_counts: @mutable [u32]
-) -> u64
+) -> BuildLenResult
     requires reader <= count
         && count <= read_spans.length
         && count <= waits_for_itself.length
@@ -569,71 +594,97 @@ machine build_needs_rows_loop(
         && held_len <= held.length
         && needs.length == MAX_EDGES
         && needs_len <= MAX_EDGES
-    ensures result <= MAX_EDGES
+    ensures result.len <= MAX_EDGES
     reaches none
     terminates by count - reader
 {
     match reader == count {
         true -> {
             need_starts[count] = needs_len as u32;
-            needs_len
+            BuildLenResult { ok: true, len: needs_len }
         },
         false -> {
             need_starts[reader] = needs_len as u32;
             let first: u64 = needs_len;
             let span: SliceSpan = read_spans[reader];
-            let raw_end: u64 = scan_reader_reads_loop(read_syms, span.start, span.len, 0u64, held, held_len, reader, waits_for_itself[reader], needs, first);
-            match raw_end > first {
-                true -> {
-                    sort_u32_range_heapsort(needs, first, raw_end);
-                    let deduped: u64 = dedup_u32_range_loop(needs, first + 1u64, first + 1u64, raw_end);
-                    match first <= deduped {
+            match span.start <= read_syms.length {
+                false -> BuildLenResult { ok: false, len: first },
+                true ->
+                    match span.len <= read_syms.length - span.start {
+                        false -> BuildLenResult { ok: false, len: first },
                         true -> {
-                            bump_reader_counts_loop(@needs[..], first, deduped, count, reader_counts);
-                            build_needs_rows_loop(
-                                read_spans,
+                            let scanned: BuildLenResult = scan_reader_reads_loop(
                                 read_syms,
-                                waits_for_itself,
+                                span.start,
+                                span.len,
+                                0u64,
                                 held,
                                 held_len,
-                                reader + 1u64,
-                                count,
-                                need_starts,
+                                reader,
+                                waits_for_itself[reader],
                                 needs,
-                                deduped,
-                                reader_counts
-                            )
-                        },
-                        false ->
-                            build_needs_rows_loop(
-                                read_spans,
-                                read_syms,
-                                waits_for_itself,
-                                held,
-                                held_len,
-                                reader + 1u64,
-                                count,
-                                need_starts,
-                                needs,
-                                first,
-                                reader_counts
-                            )
+                                first
+                            );
+                            match scanned.ok {
+                                false -> scanned,
+                                true -> {
+                                    let raw_end: u64 = scanned.len;
+                                    match raw_end > first {
+                                        true -> {
+                                            sort_u32_range_heapsort(needs, first, raw_end);
+                                            let deduped: u64 = dedup_u32_range_loop(needs, first + 1u64, first + 1u64, raw_end);
+                                            match first <= deduped {
+                                                true -> {
+                                                    bump_reader_counts_loop(@needs[..], first, deduped, count, reader_counts);
+                                                    build_needs_rows_loop(
+                                                        read_spans,
+                                                        read_syms,
+                                                        waits_for_itself,
+                                                        held,
+                                                        held_len,
+                                                        reader + 1u64,
+                                                        count,
+                                                        need_starts,
+                                                        needs,
+                                                        deduped,
+                                                        reader_counts
+                                                    )
+                                                },
+                                                false ->
+                                                    build_needs_rows_loop(
+                                                        read_spans,
+                                                        read_syms,
+                                                        waits_for_itself,
+                                                        held,
+                                                        held_len,
+                                                        reader + 1u64,
+                                                        count,
+                                                        need_starts,
+                                                        needs,
+                                                        first,
+                                                        reader_counts
+                                                    )
+                                            }
+                                        },
+                                        false ->
+                                            build_needs_rows_loop(
+                                                read_spans,
+                                                read_syms,
+                                                waits_for_itself,
+                                                held,
+                                                held_len,
+                                                reader + 1u64,
+                                                count,
+                                                need_starts,
+                                                needs,
+                                                first,
+                                                reader_counts
+                                            )
+                                    }
+                                }
+                            }
+                        }
                     }
-                },
-                false ->
-                    build_needs_rows_loop(
-                        read_spans,
-                        read_syms,
-                        waits_for_itself,
-                        held,
-                        held_len,
-                        reader + 1u64,
-                        count,
-                        need_starts,
-                        needs,
-                        first,
-                        reader_counts
-                    )
             }
         }
     }
@@ -659,7 +710,13 @@ machine prefix_sum_readers_loop(
         false -> {
             reader_starts[idx] = total;
             next_cursor[idx] = total;
-            prefix_sum_readers_loop(reader_counts, idx + 1u64, count, total +% reader_counts[idx], reader_starts, next_cursor)
+            let rc: u32 = reader_counts[idx];
+            let sum64: u64 = (total as u64) + (rc as u64);
+            let next_total: u32 = match sum64 <= 4294967295u64 {
+                true -> sum64 as u32,
+                false -> 4294967295u32
+            };
+            prefix_sum_readers_loop(reader_counts, idx + 1u64, count, next_total, reader_starts, next_cursor)
         }
     }
 }
@@ -683,11 +740,12 @@ machine scatter_readers_for_value_loop(
             let needed: u64 = needs[idx] as u64;
             match needed < count && needed < next_cursor.length {
                 true -> {
-                    let dst: u64 = next_cursor[needed] as u64;
-                    match dst < readers.length {
+                    let cur: u32 = next_cursor[needed];
+                    let dst: u64 = cur as u64;
+                    match dst < readers.length && cur < 4294967295u32 {
                         true -> {
                             readers[dst] = value;
-                            next_cursor[needed] = next_cursor[needed] +% 1u32;
+                            next_cursor[needed] = cur + 1u32;
                         },
                         false -> {}
                     };
@@ -792,48 +850,71 @@ public machine demand_order_build(
             out.ready_len = 0u64;
 
             mutable held: [HolderEntry; 128];
-            let raw_held_len: u64 = collect_all_holders_loop(holder_spans, holder_syms, 0u64, count, @mutable held[..], 0u64);
-            let held_len: u64 = match raw_held_len > 1u64 {
+            let held_res: BuildLenResult = collect_all_holders_loop(holder_spans, holder_syms, 0u64, count, @mutable held[..], 0u64);
+            match held_res.ok {
+                false -> false,
                 true -> {
-                    sort_holders_heapsort(@mutable held[..], raw_held_len);
-                    dedup_holders_loop(@mutable held[..], 1u64, 1u64, raw_held_len)
-                },
-                false -> raw_held_len
-            };
+                    let raw_held_len: u64 = held_res.len;
+                    let held_len: u64 = match raw_held_len > 1u64 {
+                        true -> {
+                            sort_holders_heapsort(@mutable held[..], raw_held_len);
+                            dedup_holders_loop(@mutable held[..], 1u64, 1u64, raw_held_len)
+                        },
+                        false -> raw_held_len
+                    };
 
-            mutable reader_counts: [u32; 32];
-            let nlen: u64 = build_needs_rows_loop(
-                read_spans,
-                read_syms,
-                waits_for_itself,
-                @held[..],
-                held_len,
-                0u64,
-                count,
-                @mutable out.need_starts[..],
-                @mutable out.needs[..],
-                0u64,
-                @mutable reader_counts[..]
-            );
-            out.needs_len = nlen;
+                    mutable reader_counts: [u32; 32];
+                    let needs_res: BuildLenResult = build_needs_rows_loop(
+                        read_spans,
+                        read_syms,
+                        waits_for_itself,
+                        @held[..],
+                        held_len,
+                        0u64,
+                        count,
+                        @mutable out.need_starts[..],
+                        @mutable out.needs[..],
+                        0u64,
+                        @mutable reader_counts[..]
+                    );
+                    match needs_res.ok {
+                        false -> false,
+                        true -> {
+                            out.needs_len = needs_res.len;
 
-            mutable next_cursor: [u32; 32];
-            let rlen: u64 = prefix_sum_readers_loop(@reader_counts[..], 0u64, count, 0u32, @mutable out.reader_starts[..], @mutable next_cursor[..]);
-            out.readers_len = rlen;
+                            mutable next_cursor: [u32; 32];
+                            let rlen: u64 = prefix_sum_readers_loop(
+                                @reader_counts[..],
+                                0u64,
+                                count,
+                                0u32,
+                                @mutable out.reader_starts[..],
+                                @mutable next_cursor[..]
+                            );
+                            match rlen > MAX_EDGES {
+                                true -> false,
+                                false -> {
+                                    out.readers_len = rlen;
 
-            let ready_count: u64 = fill_waiting_and_readers_loop(
-                0u64,
-                count,
-                @out.need_starts[..],
-                @out.needs[..],
-                @mutable out.waiting_for[..],
-                @mutable next_cursor[..],
-                @mutable out.readers[..],
-                @mutable out.ready[..],
-                0u64
-            );
-            out.ready_len = ready_count;
-            true
+                                    let ready_count: u64 = fill_waiting_and_readers_loop(
+                                        0u64,
+                                        count,
+                                        @out.need_starts[..],
+                                        @out.needs[..],
+                                        @mutable out.waiting_for[..],
+                                        @mutable next_cursor[..],
+                                        @mutable out.readers[..],
+                                        @mutable out.ready[..],
+                                        0u64
+                                    );
+                                    out.ready_len = ready_count;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -1043,9 +1043,19 @@ machine check_worklist_loop(
                                         work,
                                         pop_w
                                     );
-                                    let next_checked: u64 = checked_nodes +% 1u64;
-                                    let next_skipped: u64 = skipped_runs +% step.skipped_delta;
-                                    let next_clauses: u64 = eval_clauses +% step.clauses_delta;
+                                    let max_u64: u64 = 18446744073709551615u64;
+                                    let next_checked: u64 = match checked_nodes < max_u64 {
+                                        true -> checked_nodes + 1u64,
+                                        false -> max_u64
+                                    };
+                                    let next_skipped: u64 = match skipped_runs <= max_u64 - step.skipped_delta {
+                                        true -> skipped_runs + step.skipped_delta,
+                                        false -> max_u64
+                                    };
+                                    let next_clauses: u64 = match eval_clauses <= max_u64 - step.clauses_delta {
+                                        true -> eval_clauses + step.clauses_delta,
+                                        false -> max_u64
+                                    };
                                     match step.error != SCHEMA_OK {
                                         true ->
                                             SchemaAdmitOutcome {

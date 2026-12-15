@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -247,4 +246,83 @@ public machine test_circles_and_self_wait_flags()
     require_true(|dord|::demand_order_build(@h2_spans[..], @h2_syms[..], @mutual_spans[..], @mutual_syms[..], @w2_tt[..], @mutable order));
     let m0: |dord|::RoundResult = |dord|::demand_order_next_round(@mutable order);
     require_true(m0.kind == |dord|::ROUND_NO_FIRST_STEP && m0.len == 2u64 && m0.items[0u64] == 0u32 && m0.items[1u64] == 1u32);
+
+    // Out-of-bounds holder_spans and read_spans must fail closed instead of dropping dependencies.
+    let bad_h_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 1u64 },
+        |dord|::SliceSpan { start: 1u64, len: 5u64 }
+    ];
+    require_true(!|dord|::demand_order_build(@bad_h_spans[..], @h2_syms[..], @mutual_spans[..], @mutual_syms[..], @w2_tt[..], @mutable order));
+
+    let bad_r_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 2u64 },
+        |dord|::SliceSpan { start: 3u64, len: 4u64 }
+    ];
+    require_true(!|dord|::demand_order_build(@h2_spans[..], @h2_syms[..], @bad_r_spans[..], @mutual_syms[..], @w2_tt[..], @mutable order));
+
+    // Exceeding MAX_EDGES (128) holder entries must fail closed instead of silently truncating.
+    mutable many_h_syms: [|dord|::SymbolKey; 129];
+    let overflow_h_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 129u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    let empty_r_spans: [|dord|::SliceSpan; 2] = [
+        |dord|::SliceSpan { start: 0u64, len: 0u64 },
+        |dord|::SliceSpan { start: 0u64, len: 0u64 }
+    ];
+    require_true(!|dord|::demand_order_build(@overflow_h_spans[..], @many_h_syms[..], @empty_r_spans[..], @mutual_syms[..], @w2_tt[..], @mutable order));
+
+    // Exceeding MAX_EDGES (128) dependency edges (12 values each holding symbol 9, all reading symbol 9 -> 12*12 = 144 > 128 edges) must fail closed.
+    let shared_h_syms: [|dord|::SymbolKey; 1] = [sym(9u32, 1u32)];
+    let one_span: |dord|::SliceSpan = |dord|::SliceSpan { start: 0u64, len: 1u64 };
+    let twelve_h_spans: [|dord|::SliceSpan; 12] = [
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span
+    ];
+    let twelve_r_spans: [|dord|::SliceSpan; 12] = [
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span,
+        one_span
+    ];
+    let twelve_waits: [bool; 12] = [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+    ];
+    require_true(!|dord|::demand_order_build(
+        @twelve_h_spans[..],
+        @shared_h_syms[..],
+        @twelve_r_spans[..],
+        @shared_h_syms[..],
+        @twelve_waits[..],
+        @mutable order
+    ));
 }
