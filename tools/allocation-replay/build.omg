@@ -10,7 +10,7 @@ machine build(
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
-            location: "../../source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/home-assignment"
+            location: "../../source/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/home-assignment"
         })
     );
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });

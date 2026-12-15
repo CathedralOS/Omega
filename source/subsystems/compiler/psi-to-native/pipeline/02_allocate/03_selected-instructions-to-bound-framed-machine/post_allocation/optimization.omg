@@ -367,14 +367,7 @@ machine compute_function_liveness_table(
         true -> table,
         _ -> {
             mutable block_effects: [u8; 8];
-            compute_all_block_effects_loop(
-                function,
-                function.block_count,
-                0u64,
-                units_mask,
-                @mutable block_effects[..],
-                @mutable table.suffix_effects[..]
-            );
+            compute_all_block_effects_loop(function, function.block_count, 0u64, units_mask, @mutable block_effects[..], @mutable table.suffix_effects[..]);
             |unit_liveness|::compute_unit_liveness_worklist(
                 @block_effects[0u64..function.block_count],
                 @function.edges[0u64..function.edge_count],
@@ -458,11 +451,7 @@ machine rewrite_block_instructions_loop(
                                 liveness_table_builds: liveness_table_builds
                             },
                         false -> {
-                            let form_lookup: DeclaredFormLookup = find_declared_form(
-                                optimization,
-                                @effect_row.alternatives[..],
-                                effect_row.alternative_count
-                            );
+                            let form_lookup: DeclaredFormLookup = find_declared_form(optimization, @effect_row.alternatives[..], effect_row.alternative_count);
                             match form_lookup.found {
                                 false ->
                                     InstructionLoopOutcome {

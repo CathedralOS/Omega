@@ -1150,6 +1150,5 @@ public machine test_find_declared_form_wide_slice_and_single_rule_slice()
         1u64,
         make_generous_budget()
     );
-    require_ok(run_one.status == |opt|::OPT_STATUS_OK && run_one.executions[0u64].action_count == 1u64
-        && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
+    require_ok(run_one.status == |opt|::OPT_STATUS_OK && run_one.executions[0u64].action_count == 1u64 && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
 }

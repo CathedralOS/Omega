@@ -254,8 +254,7 @@ machine fill_preserved_aliases_loop(
             out_aliases[idx] = aliases;
             fill_preserved_aliases_loop(view_unit_masks, preserved_somewhere_mask, view_count, idx + 1u64, out_aliases)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -393,8 +392,7 @@ machine mark_used_loop(
                 _ -> mark_used_loop(alias_mask, bit + 1u64, used)
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
