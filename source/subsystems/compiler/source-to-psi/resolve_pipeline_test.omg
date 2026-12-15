@@ -136,29 +136,52 @@ public machine test_membership_selects_only_a_unique_visible_domain()
     require_ok(workspace.resolved.expr_syms[1] == |envelope|::STAGE02_SYMBOL_NONE);
 }
 
-public machine test_membership_resolves_subject_then_indices_then_target()
+public machine test_membership_rejects_duplicate_members()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage02Workspace;
-    let subject: @[u8] = "data A { case One; } domain A::One; machine f() -> bool { missing in A::One::<Unknown> }";
+    let attached: @[u8] = "data A { case One; } domain A::One;";
+    match |envelope|::parse_and_resolve_text(attached, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_MEMBER);
+            require_ok(refusal.span_start == 31 && refusal.span_end == 34);
+        },
+        _ -> require_ok(false)
+    };
+    let earlier: @[u8] = "domain A::One; data A { case One; }";
+    match |envelope|::parse_and_resolve_text(earlier, @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_MEMBER);
+            require_ok(refusal.span_start == 29 && refusal.span_end == 32);
+        },
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_membership_checks_the_operand_indices_and_ambiguity()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let subject: @[u8] = "domain<T, P> T::Selected<P>; machine f() -> bool { missing in Selected::<u8> }";
     match |envelope|::parse_and_resolve_text(subject, @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
         _ -> require_ok(false)
     };
-    let index: @[u8] = "data A { case One; } domain A::One; machine f(x: A) -> bool { x in A::One::<Unknown> }";
+    let index: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in Selected::<Unknown> }";
     match |envelope|::parse_and_resolve_text(index, @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
         _ -> require_ok(false)
     };
-    let source: @[u8] = "data A { case One; } domain A::One; machine f(x: A) -> bool { x in A :: One::<u8> }";
+    let source: @[u8] = "data A { case One; } domain<T> T::One; machine f(x: A) -> bool { x in A :: One::<u8> }";
     match |envelope|::parse_and_resolve_text(source, @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
             require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_AMBIGUOUS_MEMBERSHIP);
-            require_ok(refusal.span_start == 67 && refusal.span_end == 75);
+            require_ok(refusal.span_start == 70 && refusal.span_end == 78);
             let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
             let owner: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
-            require_ok(refusal.existing_symbol == |envelope|::resolved_lookup_symbol(@workspace, root, "A::One", |envelope|::STAGE02_NS_DOMAIN));
+            require_ok(refusal.existing_symbol == |envelope|::resolved_lookup_symbol(@workspace, root, "One", |envelope|::STAGE02_NS_DOMAIN));
             require_ok(refusal.related_symbol == |envelope|::resolved_lookup_symbol(@workspace, owner, "One", |envelope|::STAGE02_NS_VALUE));
         },
         _ -> require_ok(false)
