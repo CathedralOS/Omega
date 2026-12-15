@@ -114,7 +114,10 @@ const LITERAL_BYTE: u64 = 64;
 const TYPED_BYTE: u64 = 320;
 const FOLDED_BYTE: u64 = 576;
 const UNKNOWN_BYTE: u64 = 256;
-const MAX_RECORD_BYTES: u64 = 999992;
+// The low twenty bits of a packed type hold its byte size. The
+// largest word-aligned size must stay below the next type tag.
+public const TYPE_STRIDE: u64 = 1048576;
+const MAX_RECORD_BYTES: u64 = 1048568;
 
 // Token kinds.
 public const TK_EOF: u64 = 0;
@@ -3878,11 +3881,11 @@ public machine parse_type_and_size(
                         _ -> set_err(st, ERR_UNSUPPORTED)
                     };
                     expect(st, TK_RBRACK);
-                    res = 3000008;
+                    res = 3 * TYPE_STRIDE + 8;
                 },
                 _ -> {
                     parse_type_path_name(st);
-                    res = 1000008;
+                    res = TYPE_STRIDE + 8;
                 }
             };
         },
@@ -3915,8 +3918,8 @@ machine parse_array_type(
     transition {
         element < SCALAR_U8 || element > SCALAR_BOOL -> array_error(st, ERR_UNSUPPORTED),
         cnt != normalized_limb(cnt) -> array_error(st, ERR_CAPACITY),
-        element == SCALAR_U8 && cnt <= MAX_RECORD_BYTES -> ARRAY_U8 * 1000000 + cnt,
-        element > SCALAR_U8 && element <= SCALAR_BOOL && cnt <= MAX_RECORD_BYTES / 8 -> (ARRAY_U8 + (element - SCALAR_U8)) * 1000000 + cnt * 8,
+        element == SCALAR_U8 && cnt <= MAX_RECORD_BYTES -> ARRAY_U8 * TYPE_STRIDE + cnt,
+        element > SCALAR_U8 && element <= SCALAR_BOOL && cnt <= MAX_RECORD_BYTES / 8 -> (ARRAY_U8 + (element - SCALAR_U8)) * TYPE_STRIDE + cnt * 8,
         _ -> array_error(st, ERR_CAPACITY)
     }
 }
@@ -3950,7 +3953,7 @@ machine parse_named_type(
     mutable res: u64 = 8;
     match slot != 0 && slot <= SCALAR_ADDRESS {
         true -> {
-            res = slot * 1000000 + 8;
+            res = slot * TYPE_STRIDE + 8;
             next_tok(st);
         },
         _ -> {
@@ -3959,7 +3962,12 @@ machine parse_named_type(
             match di < MAX_DATAS {
                 true -> {
                     let dsz: u64 = data_size_of(st, di);
-                    res = ((dsz as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
+                    match dsz <= MAX_RECORD_BYTES {
+                        true -> {
+                            res = 2 * TYPE_STRIDE + dsz;
+                        },
+                        _ -> set_err(st, ERR_CAPACITY)
+                    };
                 },
                 _ -> {}
             };

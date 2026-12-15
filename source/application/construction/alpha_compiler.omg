@@ -2006,8 +2006,8 @@ machine compile_let(
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
-    let kind: u64 = encoded / 1000000;
-    let size: u64 = encoded % 1000000;
+    let kind: u64 = encoded / |acor|::TYPE_STRIDE;
+    let size: u64 = encoded % |acor|::TYPE_STRIDE;
     let exclusive: bool = st.last_access == |acor|::EXCLUSIVE;
     let record: u64 = st.last_dtype;
     let off: u64 = |acor|::add_var(st, s, l, kind, size, 0, writable);
@@ -2907,7 +2907,7 @@ machine parse_const_decl(
     let l: u64 = st.tok_len;
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
-    let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
+    let kind: u64 = |acor|::parse_type_and_size(st) / |acor|::TYPE_STRIDE;
     let boolean: bool = kind == |acor|::SCALAR_BOOL;
     |acor|::expect(st, |acor|::TK_EQ);
     let negative: bool = st.tok_kind == |acor|::TK_MINUS;
@@ -3036,8 +3036,8 @@ machine parse_data_field_one(
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
-    let tkind: u64 = encoded / 1000000;
-    let size: u64 = encoded % 1000000;
+    let tkind: u64 = encoded / |acor|::TYPE_STRIDE;
+    let size: u64 = encoded % |acor|::TYPE_STRIDE;
     |acor|::expect(st, |acor|::TK_SEMI);
     |acor|::add_field(st, s, l, tkind, size);
     transition {
@@ -3110,7 +3110,7 @@ machine parse_signature(
         true -> {
             |acor|::next_tok(st);
             st.cur_has_ret = 1;
-            let kind: u64 = |acor|::parse_type_and_size(st) / 1000000;
+            let kind: u64 = |acor|::parse_type_and_size(st) / |acor|::TYPE_STRIDE;
             st.cur_result_slot = kind;
             let result: u8 = |acor|::slot_result(kind);
             |acor|::constrain_result(st, index, result);
@@ -3353,7 +3353,7 @@ machine parse_param_one(
     |acor|::expect(st, |acor|::TK_IDENT);
     |acor|::expect(st, |acor|::TK_COLON);
     let encoded: u64 = |acor|::parse_type_and_size(st);
-    let kind: u64 = encoded / 1000000;
+    let kind: u64 = encoded / |acor|::TYPE_STRIDE;
     let machine_index: u64 = st.cur_fn;
     let record: u64 = st.last_dtype;
     let restriction: u8 = match st.last_access == |acor|::EXCLUSIVE {

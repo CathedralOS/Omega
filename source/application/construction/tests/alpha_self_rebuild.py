@@ -715,10 +715,13 @@ machine fetch() -> u8 { 42 }
     # after alignment or when Alpha treats the count as a negative word.
     for fields, code in (
         ("a: [u8; 999992];", 0),
-        ("a: [u64; 124999];", 0),
-        ("a: [u8; 999993];", 252),
-        ("a: [u64; 125000];", 252),
-        ("a: [u8; 999991]; b: u8;", 252),
+        ("a: [u8; 999993];", 0),
+        ("a: [u64; 125000];", 0),
+        ("a: [u8; 1048568];", 0),
+        ("a: [u64; 131071];", 0),
+        ("a: [u8; 1048569];", 252),
+        ("a: [u64; 131072];", 252),
+        ("a: [u8; 1048561]; b: u8;", 252),
         ("a: [u8; 18446744073709551615];", 252),
         ("a: [Cell; 2];", 246),
         ("a: @[u32];", 246),
@@ -732,6 +735,16 @@ machine fetch() -> u8 { 42 }
                 assert not result.stdout, (compiler, fields)
             else:
                 assert run_alpha_native(result.stdout) == (42, b""), (compiler, fields)
+
+    # A packed array can reach the last word after alignment. Exercise
+    # both the maximum offset and a size that exceeded the old type tag.
+    for width in (1000000, 1048559, 1048560):
+        source = (
+            f"data Record {{ bytes: [u8; {width}]; last: u8; }} "
+            "machine main()->u8 { mutable r: Record; r.last = 42; r.last }"
+        )
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, 0, 42, source)
 
     # The bootstrap reference still refuses i32 against u64. Omega
     # compares their mathematical values, including equal bit patterns.
