@@ -881,10 +881,10 @@ machine push_expr_handles(
         transition offset < handle_count && |pside|::is_ok(prepared) {
             true -> {
                 let handle: |rel|::PageHandle = handles[base_slot + offset];
-                transition handle.arena_index == 0u32 {
+                match handle.arena_index == 0u32 {
                     true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                     false -> push_work(stack, WORK_EXPR_EXPAND, handle, require_const, prepared)
-                }
+                };
                 push_loop(handles, base_slot, offset + 1u64, handle_count, require_const, stack, prepared)
             },
             false -> {}
