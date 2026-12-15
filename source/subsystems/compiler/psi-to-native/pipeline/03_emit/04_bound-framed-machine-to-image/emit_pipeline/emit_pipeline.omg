@@ -49,6 +49,7 @@ const ARM64_OPC_MOVK_X: u32 = 4068474880u32; // 0xF280_0000
 const ARM64_OPC_NOP: u32 = 3573751839u32; // 0xD503_201F
 const ARM64_OPC_RET: u32 = 3596551104u32; // 0xD65F_03C0
 const ARM64_OPC_UBFM_X: u32 = 3544186880u32; // 0xD340_0000
+const ARM64_OPC_SBFM_X: u32 = 2470445056u32; // 0x9340_0000
 const ARM64_OPC_MOV_W: u32 = 704644064u32; // 0x2A00_03E0 (ORR Wd, WZR, Wm)
 const ARM64_OPC_CMP_X_REG: u32 = 3942645791u32; // 0xEB00_001F (SUBS XZR, Xn, Xm)
 const ARM64_OPC_CMP_X_IMM: u32 = 4043309087u32; // 0xF100_001F (SUBS XZR, Xn, #0)
@@ -72,7 +73,6 @@ const ARM64_OPC_SUB_X_IMM: u32 = 3506438144u32; // 0xD100_0000
 const ARM64_OPC_AND_X_IMM: u32 = 2449473536u32; // 0x9200_0000
 const ARM64_OPC_ORR_X_IMM: u32 = 2986344448u32; // 0xB200_0000
 const ARM64_OPC_EOR_X_IMM: u32 = 3523215360u32; // 0xD200_0000
-const ARM64_OPC_SBFM_X: u32 = 2470445056u32; // 0x9340_0000
 const ARM64_OPC_LSLV_X: u32 = 2596282368u32; // 0x9AC0_2000
 const ARM64_OPC_LSRV_X: u32 = 2596283392u32; // 0x9AC0_2400
 const ARM64_OPC_ASRV_X: u32 = 2596284416u32; // 0x9AC0_2800
@@ -1707,7 +1707,8 @@ machine encode_x86_64_instruction(
                 }
             }
         },
-        op == |selected_ir|::SEL_OP_ZEXT_U8 || op == |selected_ir|::SEL_OP_ZEXT_U16 || op == |selected_ir|::SEL_OP_ZEXT_U32 -> {
+        op == |selected_ir|::SEL_OP_ZEXT_U8 || op == |selected_ir|::SEL_OP_ZEXT_U16 || op == |selected_ir|::SEL_OP_ZEXT_U32 || op == |selected_ir|::SEL_OP_SEXT_I8
+            || op == |selected_ir|::SEL_OP_SEXT_I16 || op == |selected_ir|::SEL_OP_SEXT_I32 -> {
             transition dst >= 16u8 || lhs >= 16u8 {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
@@ -1716,16 +1717,19 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
+                    let is_signed_ext: bool = op == |selected_ir|::SEL_OP_SEXT_I8 || op == |selected_ir|::SEL_OP_SEXT_I16 || op == |selected_ir|::SEL_OP_SEXT_I32;
                     let width: u8 = match op {
                         |selected_ir|::SEL_OP_ZEXT_U8 -> 8u8,
+                        |selected_ir|::SEL_OP_SEXT_I8 -> 8u8,
                         |selected_ir|::SEL_OP_ZEXT_U16 -> 16u8,
+                        |selected_ir|::SEL_OP_SEXT_I16 -> 16u8,
                         _ -> 32u8
                     };
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_extend_integer_word(
                         lhs,
                         dst,
                         width,
-                        false,
+                        is_signed_ext,
                         @mutable workspace.instruction_scratch[..]
                     );
                     transition !enc.ok || enc.next_len > 64u64 {
@@ -2981,7 +2985,8 @@ machine encode_aarch64_instruction(
                 }
             }
         },
-        op == |selected_ir|::SEL_OP_ZEXT_U8 || op == |selected_ir|::SEL_OP_ZEXT_U16 || op == |selected_ir|::SEL_OP_ZEXT_U32 -> {
+        op == |selected_ir|::SEL_OP_ZEXT_U8 || op == |selected_ir|::SEL_OP_ZEXT_U16 || op == |selected_ir|::SEL_OP_ZEXT_U32 || op == |selected_ir|::SEL_OP_SEXT_I8
+            || op == |selected_ir|::SEL_OP_SEXT_I16 || op == |selected_ir|::SEL_OP_SEXT_I32 -> {
             transition dst > 30u8 || lhs > 30u8 {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
@@ -2993,7 +2998,10 @@ machine encode_aarch64_instruction(
                     let word: u32 = match op {
                         |selected_ir|::SEL_OP_ZEXT_U8 -> ARM64_OPC_UBFM_X | (7u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
                         |selected_ir|::SEL_OP_ZEXT_U16 -> ARM64_OPC_UBFM_X | (15u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
-                        _ -> ARM64_OPC_MOV_W | ((lhs as u32) << 16u32) | (dst as u32)
+                        |selected_ir|::SEL_OP_ZEXT_U32 -> ARM64_OPC_MOV_W | ((lhs as u32) << 16u32) | (dst as u32),
+                        |selected_ir|::SEL_OP_SEXT_I8 -> ARM64_OPC_SBFM_X | (7u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
+                        |selected_ir|::SEL_OP_SEXT_I16 -> ARM64_OPC_SBFM_X | (15u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
+                        _ -> ARM64_OPC_SBFM_X | (31u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
                     };
                     let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
                     match next_len > MAX_TEXT_BYTES {

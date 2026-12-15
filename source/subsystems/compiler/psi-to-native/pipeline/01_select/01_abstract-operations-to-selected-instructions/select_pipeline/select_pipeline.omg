@@ -340,26 +340,42 @@ machine select_single_operation(
                     }
                 },
                 false ->
-                    match op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE {
+                    match op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT {
                         true -> {
-                            match note_vreg_use(state, operation.left_value_id, block_id, emit_pos) {
-                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
-                                true -> {
-                                    let emitted: bool = emit_instruction(
-                                        out_selected,
-                                        |selected_ir|::SelectedInstructionEntry {
-                                            opcode: |selected_ir|::SEL_OP_COPY_I64,
-                                            register_class: operation.register_class,
-                                            destination_vreg: operation.result_value_id,
-                                            source_left_vreg: operation.left_value_id,
-                                            ..
+                            let is_copy: bool = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE;
+                            let ext_w: u64 = operation.immediate_magnitude;
+                            let ext_width_ok: bool = is_copy || ext_w == 8u64 || ext_w == 16u64 || ext_w == 32u64;
+                            match ext_width_ok {
+                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                                true ->
+                                    match note_vreg_use(state, operation.left_value_id, block_id, emit_pos) {
+                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                                        true -> {
+                                            let unary_opc: u8 = match {
+                                                is_copy -> |selected_ir|::SEL_OP_COPY_I64,
+                                                op_kind == |abstract_ir|::ADMIT_OP_ZEXT && ext_w == 8u64 -> |selected_ir|::SEL_OP_ZEXT_U8,
+                                                op_kind == |abstract_ir|::ADMIT_OP_ZEXT && ext_w == 16u64 -> |selected_ir|::SEL_OP_ZEXT_U16,
+                                                op_kind == |abstract_ir|::ADMIT_OP_ZEXT -> |selected_ir|::SEL_OP_ZEXT_U32,
+                                                ext_w == 8u64 -> |selected_ir|::SEL_OP_SEXT_I8,
+                                                ext_w == 16u64 -> |selected_ir|::SEL_OP_SEXT_I16,
+                                                _ -> |selected_ir|::SEL_OP_SEXT_I32
+                                            };
+                                            let emitted: bool = emit_instruction(
+                                                out_selected,
+                                                |selected_ir|::SelectedInstructionEntry {
+                                                    opcode: unary_opc,
+                                                    register_class: operation.register_class,
+                                                    destination_vreg: operation.result_value_id,
+                                                    source_left_vreg: operation.left_value_id,
+                                                    ..
+                                                }
+                                            );
+                                            match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
+                                                true -> |selected_ir|::SELECT_OK,
+                                                false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                                            }
                                         }
-                                    );
-                                    match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
-                                        true -> |selected_ir|::SELECT_OK,
-                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
                                     }
-                                }
                             }
                         },
                         false ->
