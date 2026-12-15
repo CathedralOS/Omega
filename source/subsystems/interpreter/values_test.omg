@@ -1,0 +1,50 @@
+use {psi_declaration_encoding}/places.omg;
+use values.omg as vals;
+
+public trait ValueTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_exact_left_shift_checks_the_result()
+    satisfies ValueTests::run
+    crashes? Trap
+{
+    let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
+    let signed: u8 = |places|::INT_WIRE_SIGNED;
+    let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64, 1, 0);
+    let max: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 8, 255, 0);
+    require_ok(|vals|::int_shift(max, one, unsigned, 8, false, false).status == |vals|::ARITH_TRAP);
+    let wrapped: |vals|::ArithResult = |vals|::int_shift(max, one, unsigned, 8, false, true);
+    require_ok(wrapped.status == |vals|::ARITH_OK && wrapped.val.lo == 254);
+    let right: |vals|::ArithResult = |vals|::int_shift(max, one, unsigned, 8, true, false);
+    require_ok(right.status == |vals|::ARITH_OK && right.val.lo == 127);
+    let high: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 128, 0, 9223372036854775808u64);
+    require_ok(|vals|::int_shift(high, one, unsigned, 128, false, false).status == |vals|::ARITH_TRAP);
+    let count: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64, 64, 0);
+    let across: |vals|::ArithResult = |vals|::int_shift(one, count, unsigned, 128, false, false);
+    require_ok(across.status == |vals|::ARITH_OK && across.val.lo == 0 && across.val.hi == 1);
+    require_ok(|vals|::int_shift(one, count, unsigned, 64, false, false).status == |vals|::ARITH_TRAP);
+
+    // Signed i8 limits for a one-bit shift are -64 through 63.
+    let negative: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 192, 0);
+    let below: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 191, 0);
+    let above: |vals|::ScalarVal = |vals|::normalize_int(signed, 8, 64, 0);
+    let min: |vals|::ArithResult = |vals|::int_shift(negative, one, signed, 8, false, false);
+    require_ok(min.status == |vals|::ARITH_OK && min.val.lo == 18446744073709551488u64 && min.val.hi == 18446744073709551615u64);
+    require_ok(|vals|::int_shift(below, one, signed, 8, false, false).status == |vals|::ARITH_TRAP);
+    require_ok(|vals|::int_shift(above, one, signed, 8, false, false).status == |vals|::ARITH_TRAP);
+}
