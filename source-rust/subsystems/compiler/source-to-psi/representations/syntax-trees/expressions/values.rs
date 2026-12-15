@@ -76,7 +76,8 @@ impl ExpressionTable {
         offset: u32,
         arm: TableMatchArm,
     ) {
-        rewrite_span_item(&mut self.match_arms, original, arms, offset, arm);
+        let slot = rewrite_slot(&mut self.match_arms, original, arms, offset);
+        self.set_match_arm(slot, arm);
     }
 
     pub(crate) fn set_match_arm(&mut self, slot: Handle<TableMatchArm>, arm: TableMatchArm) {
@@ -102,13 +103,8 @@ impl ExpressionTable {
         offset: u32,
         pattern: MatchPattern,
     ) {
-        rewrite_span_item(
-            &mut self.match_patterns,
-            original,
-            patterns,
-            offset,
-            pattern,
-        );
+        let slot = rewrite_slot(&mut self.match_patterns, original, patterns, offset);
+        self.set_match_pattern(slot, pattern);
     }
 
     pub(crate) fn set_match_pattern(&mut self, slot: Handle<MatchPattern>, pattern: MatchPattern) {
@@ -151,6 +147,17 @@ impl ExpressionTable {
 
     pub fn match_field(&self, field: Handle<TableMatchField>) -> &TableMatchField {
         self.match_fields.get(field)
+    }
+
+    pub fn rewrite_match_field_equality(
+        &mut self,
+        original: HandleSpan<TableMatchField>,
+        fields: &mut HandleSpan<TableMatchField>,
+        offset: u32,
+        value: ExpressionHandle,
+    ) {
+        let slot = rewrite_slot(&mut self.match_fields, original, fields, offset);
+        self.set_match_field_equality(slot, value);
     }
 
     pub(crate) fn set_match_field_equality(
@@ -317,6 +324,17 @@ impl ExpressionTable {
         self.expression_handles.insert_many(expressions)
     }
 
+    pub fn rewrite_expression_handle(
+        &mut self,
+        original: HandleSpan<ExpressionHandle>,
+        expressions: &mut HandleSpan<ExpressionHandle>,
+        offset: u32,
+        value: ExpressionHandle,
+    ) {
+        let slot = rewrite_slot(&mut self.expression_handles, original, expressions, offset);
+        self.set_expression_handle(slot, value);
+    }
+
     pub(crate) fn set_expression_handle(
         &mut self,
         slot: Handle<ExpressionHandle>,
@@ -330,6 +348,17 @@ impl ExpressionTable {
         fields: impl IntoIterator<Item = TableStructLiteralField>,
     ) -> HandleSpan<TableStructLiteralField> {
         self.struct_fields.insert_many(fields)
+    }
+
+    pub fn rewrite_struct_field_value(
+        &mut self,
+        original: HandleSpan<TableStructLiteralField>,
+        fields: &mut HandleSpan<TableStructLiteralField>,
+        offset: u32,
+        value: ExpressionHandle,
+    ) {
+        let slot = rewrite_slot(&mut self.struct_fields, original, fields, offset);
+        self.set_struct_field_value(slot, value);
     }
 
     pub(crate) fn set_struct_field_value(
@@ -468,22 +497,21 @@ impl ExpressionTable {
 
 // Finish the whole row before descending into another expression. Nested
 // rewrites can append to the same page without splitting this span.
-fn rewrite_span_item<T: Copy + Default>(
+fn rewrite_slot<T: Clone + Default>(
     arena: &mut arena::PagedArenaSet<T>,
     original: HandleSpan<T>,
     rewritten: &mut HandleSpan<T>,
     offset: u32,
-    value: T,
-) {
+) -> Handle<T> {
     if *rewritten == original {
         arena.reserve(original.len());
         let start = arena.frontier();
         for handle in original.handles() {
-            arena.append(*arena.get(handle));
+            arena.append(arena.get(handle).clone());
         }
         *rewritten = arena.span_since(start);
     }
-    *arena.get_mut(rewritten.handle_at(offset)) = value;
+    rewritten.handle_at(offset)
 }
 
 fn source_span_handle(handle: ExpressionHandle) -> Handle<SourceSpan> {

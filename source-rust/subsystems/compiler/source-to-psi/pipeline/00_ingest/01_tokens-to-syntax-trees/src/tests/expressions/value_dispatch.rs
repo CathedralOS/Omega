@@ -604,6 +604,67 @@ fn nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback() {
 }
 
 #[test]
+fn bound_values_keep_nested_fields_and_operands_contiguous() {
+    let trees = crate::tests::parse_source(
+        "machine pack() { match packet { selected -> Envelope { prefix: selected, payload: Pair { tag: 0, content: combine(selected, [selected, 1], selected), .. }, suffix: selected } } }",
+    );
+    let table = &trees.expressions;
+    let dispatch = table
+        .iter_expressions()
+        .find_map(|(_, node)| match node {
+            ExpressionNode::Match(dispatch) => Some(*dispatch),
+            _ => None,
+        })
+        .expect("match");
+    let capture = table.match_captures(dispatch)[0];
+    let literal = |handle| {
+        let ExpressionNode::StructLiteral(record) = table.expression(handle) else {
+            panic!("expected a record literal");
+        };
+        record
+    };
+    let envelope = literal(table.match_arms(dispatch.arms)[0].value);
+    let [prefix, payload, suffix] = table.struct_fields(envelope.fields) else {
+        panic!("expected three envelope fields");
+    };
+    let pair = literal(payload.value);
+    assert!(pair.zero_omitted_fields && !envelope.zero_omitted_fields);
+    let [tag, content] = table.struct_fields(pair.fields) else {
+        panic!("expected two pair fields");
+    };
+    assert_eq!(
+        [prefix, payload, suffix, tag, content].map(|field| field.name.as_str(&trees)),
+        ["prefix", "payload", "suffix", "tag", "content"]
+    );
+    let ExpressionNode::Call(call) = table.expression(content.value) else {
+        panic!("expected the nested call");
+    };
+    let [first, array, last] = table.expression_handles(call.arguments) else {
+        panic!("expected three arguments");
+    };
+    let ExpressionNode::ArrayLiteral(elements) = table.expression(*array) else {
+        panic!("expected an array in the middle argument");
+    };
+    let [element, constant] = table.expression_handles(*elements) else {
+        panic!("expected two array elements");
+    };
+    for handle in [prefix.value, *first, *element, *last, suffix.value] {
+        let ExpressionNode::SavedSubject(saved) = table.expression(handle) else {
+            panic!("expected a reference to the captured packet");
+        };
+        assert_eq!(saved.capture, capture);
+    }
+    assert!(matches!(
+        table.expression(tag.value),
+        ExpressionNode::Integer(_)
+    ));
+    assert!(matches!(
+        table.expression(*constant),
+        ExpressionNode::Integer(_)
+    ));
+}
+
+#[test]
 fn rewritten_match_rows_survive_a_nested_arm_between_changes() {
     let trees = crate::tests::parse_source(
         "machine choose() { match packet { selected -> match category { 0 -> 0, selected + 1 -> selected, 2 -> match flag { selected + 2 -> selected, _ -> 3 }, _ -> selected } } }",
