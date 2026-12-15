@@ -595,6 +595,26 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     require_true(assembled.imports[37].importer_source_id == 25 && assembled.imports[37].import_ordinal == 0 && assembled.imports[37].declaration_source_id == 25);
     require_true(assembled.imports[38].importer_source_id == 25 && assembled.imports[38].import_ordinal == 1 && assembled.imports[38].declaration_source_id == 26);
 
+    // The last optional catalog key is larger than the file table.
+    // With only this import it must still land just after the prelude.
+    mutable wire: |authored|::EntryImports;
+    let path_wire: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 30), name(31, 35)];
+    require_true(|authored|::request("use {omega}/language/core/wire/wire.omg;", 0, 1, root, @path_wire[..], 0, @mutable wire));
+    require_true(installed_slot(wire.edges[0].target) > files.length);
+    selection.flag_len = 1;
+    let short_list: |prelude|::PreparedSources = |prelude|::prepare_sources(
+        @wire,
+        decision,
+        0,
+        @mutable files[..26],
+        1,
+        @mutable pool[..],
+        0,
+        @mutable selection
+    );
+    require_true(short_list.units.status == |prelude|::PRELUDE_OK && short_list.file_count == 26 && short_list.import_count == 35);
+    require_true(short_list.imports[0].declaration_source_id == 25 && files[25].path.len == 27 && files[25].source.len > 0);
+
     let scheduler: @[u8] = "use {omega}/language/core/concurrency/task_scheduler.omg;";
     let exit_service: @[u8] = "use {omega}/language/core/process/process_exit.omg;";
     mutable parts: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 52)];
