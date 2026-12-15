@@ -126,6 +126,112 @@ machine encode_span_bytes(
     }
 }
 
+machine span_is_in_bounds(
+    pool_len: u64,
+    span: ByteSpan
+) -> bool {
+    span.len <= pool_len && span.offset <= pool_len - span.len
+}
+
+machine spans_all_in_bounds(
+    spans: @[ByteSpan],
+    pool_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= spans.length
+    terminates by spans.length - idx
+{
+    match idx < spans.length {
+        false -> true,
+        true ->
+            match span_is_in_bounds(pool_len, spans[idx]) {
+                false -> false,
+                true -> spans_all_in_bounds(spans, pool_len, idx + 1u64)
+            }
+    }
+}
+
+machine dependency_edge_valid(
+    edge: @|dg|::PackageDependencyEdge,
+    alias_pool_len: u64,
+    max_reach_services: @[ByteSpan],
+    service_pool_len: u64
+) -> bool {
+    let alias_span: ByteSpan = ByteSpan { offset: edge.alias_offset, len: edge.alias_len };
+    (edge.purpose == |dg|::PURPOSE_PRODUCT || edge.purpose == |dg|::PURPOSE_BUILD) && span_is_in_bounds(alias_pool_len, alias_span) && spans_all_in_bounds(
+        max_reach_services,
+        service_pool_len,
+        0u64
+    )
+}
+
+machine closure_edges_with_reach_valid(
+    edges: @[|dg|::PackageDependencyEdge],
+    alias_pool_len: u64,
+    edge_service_ranges: @[ByteSpan],
+    service_spans: @[ByteSpan],
+    service_pool_len: u64,
+    edge_index: u64
+) -> bool
+    requires edge_index <= edges.length
+    requires edge_service_ranges.length == edges.length
+    terminates by edges.length - edge_index
+{
+    match edge_index < edges.length {
+        false -> true,
+        true -> {
+            let range: ByteSpan = edge_service_ranges[edge_index];
+            match range.offset <= service_spans.length && range.len <= service_spans.length - range.offset {
+                false -> false,
+                true ->
+                    match dependency_edge_valid(@edges[edge_index], alias_pool_len, @service_spans[range.offset..range.offset + range.len], service_pool_len) {
+                        false -> false,
+                        true -> closure_edges_with_reach_valid(edges, alias_pool_len, edge_service_ranges, service_spans, service_pool_len, edge_index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine closure_edges_valid(
+    edges: @[|dg|::PackageDependencyEdge],
+    alias_pool_len: u64,
+    empty_services: @[ByteSpan],
+    edge_index: u64
+) -> bool
+    requires edge_index <= edges.length
+    terminates by edges.length - edge_index
+{
+    match edge_index < edges.length {
+        false -> true,
+        true ->
+            match dependency_edge_valid(@edges[edge_index], alias_pool_len, empty_services, 0u64) {
+                false -> false,
+                true -> closure_edges_valid(edges, alias_pool_len, empty_services, edge_index + 1u64)
+            }
+    }
+}
+
+machine metadata_rows_valid(
+    rows: @[MetadataRowRecord],
+    path_pool_len: u64,
+    row_index: u64
+) -> bool
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length {
+        false -> true,
+        true -> {
+            let row: MetadataRowRecord = rows[row_index];
+            match row.kind <= 2u8 && span_is_in_bounds(path_pool_len, row.path) {
+                false -> false,
+                true -> metadata_rows_valid(rows, path_pool_len, row_index + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `input_identity.rs::hash_edge`.
 public machine encode_dependency_edge(
     enc: @mutable |de|::DomainDigestEncoder,
@@ -134,7 +240,7 @@ public machine encode_dependency_edge(
     max_reach_services: @[ByteSpan],
     service_pool: @[u8]
 ) -> bool {
-    match edge.purpose == |dg|::PURPOSE_PRODUCT || edge.purpose == |dg|::PURPOSE_BUILD {
+    match dependency_edge_valid(edge, alias_pool.length, max_reach_services, service_pool.length) {
         false -> false,
         true -> {
             |de|::dde_raw(enc, @edge.requester.bytes[..]);
@@ -253,16 +359,20 @@ public machine encode_dependency_closure_with_reach(
     service_spans: @[ByteSpan],
     service_pool: @[u8]
 ) -> bool {
-    match edge_service_ranges.length == edges.length {
+    match root_role <= |dg|::DECL_SHARED_LIBRARY && edge_service_ranges.length == edges.length {
         false -> false,
-        true -> {
-            |de|::dde_raw(enc, @root.bytes[..]);
-            |de|::dde_byte(enc, root_role);
-            |de|::dde_u64(enc, packages.length);
-            encode_package_digests(enc, packages, 0u64);
-            |de|::dde_u64(enc, edges.length);
-            encode_closure_edges_with_reach(enc, edges, alias_pool, edge_service_ranges, service_spans, service_pool, 0u64)
-        }
+        true ->
+            match closure_edges_with_reach_valid(edges, alias_pool.length, edge_service_ranges, service_spans, service_pool.length, 0u64) {
+                false -> false,
+                true -> {
+                    |de|::dde_raw(enc, @root.bytes[..]);
+                    |de|::dde_byte(enc, root_role);
+                    |de|::dde_u64(enc, packages.length);
+                    encode_package_digests(enc, packages, 0u64);
+                    |de|::dde_u64(enc, edges.length);
+                    encode_closure_edges_with_reach(enc, edges, alias_pool, edge_service_ranges, service_spans, service_pool, 0u64)
+                }
+            }
     }
 }
 
@@ -275,14 +385,19 @@ public machine encode_dependency_closure(
     edges: @[|dg|::PackageDependencyEdge],
     alias_pool: @[u8]
 ) -> bool {
-    |de|::dde_raw(enc, @root.bytes[..]);
-    |de|::dde_byte(enc, root_role);
-    |de|::dde_u64(enc, packages.length);
-    encode_package_digests(enc, packages, 0u64);
-    |de|::dde_u64(enc, edges.length);
     let empty_spans: [ByteSpan; 1] = [ByteSpan { offset: 0u64, len: 0u64 }];
     let empty_pool: [u8; 1] = [0u8];
-    encode_closure_edges(enc, edges, alias_pool, @empty_spans[0..0], @empty_pool[0..0], 0u64)
+    match root_role <= |dg|::DECL_SHARED_LIBRARY && closure_edges_valid(edges, alias_pool.length, @empty_spans[0..0], 0u64) {
+        false -> false,
+        true -> {
+            |de|::dde_raw(enc, @root.bytes[..]);
+            |de|::dde_byte(enc, root_role);
+            |de|::dde_u64(enc, packages.length);
+            encode_package_digests(enc, packages, 0u64);
+            |de|::dde_u64(enc, edges.length);
+            encode_closure_edges(enc, edges, alias_pool, @empty_spans[0..0], @empty_pool[0..0], 0u64)
+        }
+    }
 }
 
 // Mirrors `input_identity.rs::hash_metadata_index`.
@@ -293,10 +408,15 @@ public machine encode_metadata_index(
     rows: @[MetadataRowRecord],
     path_pool: @[u8]
 ) -> bool {
-    |de|::dde_u32(enc, policy_version);
-    |de|::dde_raw(enc, @source_content_commitment[..]);
-    |de|::dde_u64(enc, rows.length);
-    encode_metadata_rows(enc, rows, path_pool, 0u64)
+    match metadata_rows_valid(rows, path_pool.length, 0u64) {
+        false -> false,
+        true -> {
+            |de|::dde_u32(enc, policy_version);
+            |de|::dde_raw(enc, @source_content_commitment[..]);
+            |de|::dde_u64(enc, rows.length);
+            encode_metadata_rows(enc, rows, path_pool, 0u64)
+        }
+    }
 }
 
 machine encode_metadata_rows(
@@ -350,10 +470,15 @@ public machine encode_component_description(
     suppliers: @[|dg|::PackageKeyDigest],
     desc_pool: @[u8]
 ) -> bool {
-    |de|::dde_raw(enc, @record.package.bytes[..]);
-    |de|::dde_u64(enc, record.vocabulary_marker);
-    |de|::dde_raw(enc, @record.program_fingerprint[..]);
-    |de|::dde_u64(enc, suppliers.length);
-    encode_package_digests(enc, suppliers, 0u64);
-    encode_span_bytes(enc, desc_pool, record.description)
+    match span_is_in_bounds(desc_pool.length, record.description) {
+        false -> false,
+        true -> {
+            |de|::dde_raw(enc, @record.package.bytes[..]);
+            |de|::dde_u64(enc, record.vocabulary_marker);
+            |de|::dde_raw(enc, @record.program_fingerprint[..]);
+            |de|::dde_u64(enc, suppliers.length);
+            encode_package_digests(enc, suppliers, 0u64);
+            encode_span_bytes(enc, desc_pool, record.description)
+        }
+    }
 }

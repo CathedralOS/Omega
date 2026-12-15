@@ -973,8 +973,50 @@ public data MergeProgramsResult [copy] {
     count: u64;
 }
 
+machine count_new_programs(
+    existing_table: @[ProgramLaunchGrantSummary],
+    existing_count: u64,
+    source_grants: @[ProgramLaunchGrantSummary],
+    source_count: u64,
+    source_index: u64,
+    distinct_new: u64
+) -> u64
+    requires existing_count <= existing_table.length
+    requires source_count <= source_grants.length
+    requires source_index <= source_count
+    requires distinct_new <= source_index
+    ensures result <= source_count
+    terminates by source_count - source_index
+{
+    match source_index < source_count {
+        true -> {
+            let candidate_grant: ProgramLaunchGrantSummary = source_grants[source_index];
+            let in_existing: bool = program_table_contains_path(existing_table, existing_count, candidate_grant.logical_path_hash, 0u64);
+            let in_prior_source: bool = program_table_contains_path(source_grants, source_index, candidate_grant.logical_path_hash, 0u64);
+            match in_existing || in_prior_source {
+                true -> count_new_programs(existing_table, existing_count, source_grants, source_count, source_index + 1u64, distinct_new),
+                false -> count_new_programs(existing_table, existing_count, source_grants, source_count, source_index + 1u64, distinct_new + 1u64)
+            }
+        },
+        false -> distinct_new
+    }
+}
+
+machine merge_used_programs_fits(
+    destination_table: @[ProgramLaunchGrantSummary],
+    existing_count: u64,
+    source_grants: @[ProgramLaunchGrantSummary],
+    source_count: u64
+) -> bool
+    requires existing_count <= destination_table.length
+    requires source_count <= source_grants.length
+{
+    let needed: u64 = count_new_programs(destination_table, existing_count, source_grants, source_count, 0u64, 0u64);
+    needed <= destination_table.length - existing_count
+}
+
 // Merges `source_grants` into `destination_table`, keeping the first grant per logical path.
-// Fails closed with `ok: false` if a new program grant does not fit in `destination_table`.
+// Fails closed with `ok: false` without mutating `destination_table` if new program grants do not fit.
 // Mirrors `project_build.rs:332-340` and `project_build.rs:423-431`.
 public machine merge_used_programs(
     destination_table: @mutable [ProgramLaunchGrantSummary],
@@ -986,7 +1028,10 @@ public machine merge_used_programs(
     requires source_count <= source_grants.length
     ensures result.count <= destination_table.length
 {
-    merge_loop(destination_table, existing_count, source_grants, source_count, 0u64)
+    match merge_used_programs_fits(@destination_table[..], existing_count, source_grants, source_count) {
+        false -> MergeProgramsResult { ok: false, count: existing_count },
+        true -> merge_loop(destination_table, existing_count, source_grants, source_count, 0u64)
+    }
 
     machine merge_loop(
         target_table: @mutable [ProgramLaunchGrantSummary],
@@ -1086,20 +1131,13 @@ public machine finish_successor(
                 failure: refusal(BUILD_ERR_SUCCESSOR_MISSING_SOURCE),
                 successor: empty_prepared_successor()
             },
-        false -> {
-            let merged_programs: MergeProgramsResult = merge_used_programs(
-                preparation_programs,
-                stage.preparations.used_program_count,
-                evaluation_programs,
-                evaluation_program_count
-            );
-            match !merged_programs.ok {
+        false ->
+            match !merge_used_programs_fits(@preparation_programs[..], stage.preparations.used_program_count, evaluation_programs, evaluation_program_count) {
                 true -> FinishSuccessorOutcome {
                         failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
                         successor: empty_prepared_successor()
                     },
-                false -> {
-                    let merged_program_count: u64 = merged_programs.count;
+                false ->
                     match !stage.returned.complete_successor_ok {
                         true -> FinishSuccessorOutcome {
                                 failure: refusal(BUILD_ERR_SUCCESSOR_COMPLETE_FAILED),
@@ -1162,46 +1200,61 @@ public machine finish_successor(
                                                                 successor: empty_prepared_successor()
                                                             },
                                                         false -> {
-                                                            let next_stage_count: u64 = stage.preparations.stage_count + 1u64;
-                                                            let next_entry_count: u64 = stage.preparations.entry_count + 1u64;
-                                                            let next_first_stage: u64 = match switched_package_directory {
-                                                                true -> next_stage_count,
-                                                                false -> stage.preparations.first_stage_in_package
-                                                            };
-                                                            preparation_stages[stage.preparations.stage_count] = BuildStageRecord {
-                                                                entry_path_hash: stage.returned.successor_entry_path_hash,
-                                                                configuration_digest: stage.evaluation.configuration_digest,
-                                                                dependency_validation_count: successor_input.stage_dependency_validation_count,
-                                                                has_independent_composition_request: successor_input.stage_has_independent_composition_request,
-                                                                validation_start: successor_input.stage_validation_start,
-                                                                validation_count: successor_input.stage_validation_count,
-                                                                restricted_start: successor_input.stage_restricted_start,
-                                                                restricted_count: successor_input.stage_restricted_count
-                                                            };
-                                                            preparation_entries[stage.preparations.entry_count] = candidate_entry;
-                                                            let updated_preparations: BuildPreparations = BuildPreparations {
-                                                                file_import_advisory_count: stage.source.file_import_advisory_count,
-                                                                declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
-                                                                package_capture: next_package_capture,
-                                                                first_stage_in_package: next_first_stage,
-                                                                used_program_count: merged_program_count,
-                                                                stage_count: next_stage_count,
-                                                                retained_file_count: next_retained_file_count,
-                                                                entry_count: next_entry_count
-                                                            };
-                                                            FinishSuccessorOutcome {
-                                                                failure: build_ok(),
-                                                                successor: PreparedSuccessor {
-                                                                    directories_digest: stage.returned.successor_directories_digest,
-                                                                    issuer: issuer_capture,
-                                                                    enabled_unsafe_atoms: enabled_atoms,
-                                                                    has_source_owner: successor_input.has_source_owner,
-                                                                    source_owner_digest: successor_input.source_owner_digest,
-                                                                    providers_digest: successor_input.computed_providers_digest,
-                                                                    capture: next_capture,
-                                                                    path_hash: successor_input.computed_path_hash,
-                                                                    libraries_digest: successor_input.libraries_digest,
-                                                                    preparations: updated_preparations
+                                                            let merged_programs: MergeProgramsResult = merge_used_programs(
+                                                                preparation_programs,
+                                                                stage.preparations.used_program_count,
+                                                                evaluation_programs,
+                                                                evaluation_program_count
+                                                            );
+                                                            match !merged_programs.ok {
+                                                                true ->
+                                                                    FinishSuccessorOutcome {
+                                                                        failure: refusal(BUILD_ERR_CAPACITY_EXHAUSTED),
+                                                                        successor: empty_prepared_successor()
+                                                                    },
+                                                                false -> {
+                                                                    let next_stage_count: u64 = stage.preparations.stage_count + 1u64;
+                                                                    let next_entry_count: u64 = stage.preparations.entry_count + 1u64;
+                                                                    let next_first_stage: u64 = match switched_package_directory {
+                                                                        true -> next_stage_count,
+                                                                        false -> stage.preparations.first_stage_in_package
+                                                                    };
+                                                                    preparation_stages[stage.preparations.stage_count] = BuildStageRecord {
+                                                                        entry_path_hash: stage.returned.successor_entry_path_hash,
+                                                                        configuration_digest: stage.evaluation.configuration_digest,
+                                                                        dependency_validation_count: successor_input.stage_dependency_validation_count,
+                                                                        has_independent_composition_request: successor_input.stage_has_independent_composition_request,
+                                                                        validation_start: successor_input.stage_validation_start,
+                                                                        validation_count: successor_input.stage_validation_count,
+                                                                        restricted_start: successor_input.stage_restricted_start,
+                                                                        restricted_count: successor_input.stage_restricted_count
+                                                                    };
+                                                                    preparation_entries[stage.preparations.entry_count] = candidate_entry;
+                                                                    let updated_preparations: BuildPreparations = BuildPreparations {
+                                                                        file_import_advisory_count: stage.source.file_import_advisory_count,
+                                                                        declaration_usage_advisory_count: stage.source.declaration_usage_advisory_count,
+                                                                        package_capture: next_package_capture,
+                                                                        first_stage_in_package: next_first_stage,
+                                                                        used_program_count: merged_programs.count,
+                                                                        stage_count: next_stage_count,
+                                                                        retained_file_count: next_retained_file_count,
+                                                                        entry_count: next_entry_count
+                                                                    };
+                                                                    FinishSuccessorOutcome {
+                                                                        failure: build_ok(),
+                                                                        successor: PreparedSuccessor {
+                                                                            directories_digest: stage.returned.successor_directories_digest,
+                                                                            issuer: issuer_capture,
+                                                                            enabled_unsafe_atoms: enabled_atoms,
+                                                                            has_source_owner: successor_input.has_source_owner,
+                                                                            source_owner_digest: successor_input.source_owner_digest,
+                                                                            providers_digest: successor_input.computed_providers_digest,
+                                                                            capture: next_capture,
+                                                                            path_hash: successor_input.computed_path_hash,
+                                                                            libraries_digest: successor_input.libraries_digest,
+                                                                            preparations: updated_preparations
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -1213,9 +1266,7 @@ public machine finish_successor(
                             }
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1238,10 +1289,17 @@ public machine returned_stage_used_programs(
     requires evaluation_program_count <= evaluation_programs.length
     ensures result.count <= combined_programs.length
 {
-    let after_preparations: MergeProgramsResult = merge_used_programs(combined_programs, 0u64, preparation_programs, preparation_program_count);
-    match after_preparations.ok {
-        true -> merge_used_programs(combined_programs, after_preparations.count, evaluation_programs, evaluation_program_count),
-        false -> after_preparations
+    let prep_needed: u64 = count_new_programs(preparation_programs, 0u64, preparation_programs, preparation_program_count, 0u64, 0u64);
+    let eval_needed: u64 = count_new_programs(preparation_programs, preparation_program_count, evaluation_programs, evaluation_program_count, 0u64, 0u64);
+    match prep_needed > combined_programs.length || eval_needed > combined_programs.length - prep_needed {
+        true -> MergeProgramsResult { ok: false, count: 0u64 },
+        false -> {
+            let after_preparations: MergeProgramsResult = merge_used_programs(combined_programs, 0u64, preparation_programs, preparation_program_count);
+            match after_preparations.ok {
+                true -> merge_used_programs(combined_programs, after_preparations.count, evaluation_programs, evaluation_program_count),
+                false -> after_preparations
+            }
+        }
     }
 }
 
@@ -1434,11 +1492,243 @@ machine append_unique_digests(
     }
 }
 
+machine contains_digest_range(
+    digests: @[u64],
+    cur_index: u64,
+    end_index: u64,
+    target_digest: u64
+) -> bool
+    requires cur_index <= end_index
+    requires end_index <= digests.length
+    terminates by end_index - cur_index
+{
+    match cur_index < end_index {
+        true ->
+            match digests[cur_index] == target_digest {
+                true -> true,
+                false -> contains_digest_range(digests, cur_index + 1u64, end_index, target_digest)
+            },
+        false -> false
+    }
+}
+
+machine earlier_stages_contain_digest(
+    stages: @[BuildStageRecord],
+    stage_limit: u64,
+    pool: @[u64],
+    use_restricted: bool,
+    target_digest: u64,
+    stage_index: u64
+) -> bool
+    requires stage_limit <= stages.length
+    requires stage_index <= stage_limit
+    terminates by stage_limit - stage_index
+{
+    match stage_index < stage_limit {
+        true -> {
+            let rec: BuildStageRecord = stages[stage_index];
+            let s_start: u64 = match use_restricted {
+                true -> rec.restricted_start,
+                false -> rec.validation_start
+            };
+            let s_count: u64 = match use_restricted {
+                true -> rec.restricted_count,
+                false -> rec.validation_count
+            };
+            let found_here: bool = match s_start <= pool.length && s_count <= pool.length - s_start {
+                true -> contains_digest_range(pool, s_start, s_start + s_count, target_digest),
+                false -> false
+            };
+            match found_here {
+                true -> true,
+                false -> earlier_stages_contain_digest(stages, stage_limit, pool, use_restricted, target_digest, stage_index + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+data DigestFitResult [copy] {
+    ok: bool;
+    remaining: u64;
+}
+
+machine check_one_stage_digests_fit(
+    stages: @[BuildStageRecord],
+    stage_index: u64,
+    pool: @[u64],
+    use_restricted: bool,
+    range_start: u64,
+    range_count: u64,
+    offset_index: u64,
+    existing_out: @[u64],
+    existing_count: u64,
+    remaining: u64
+) -> DigestFitResult
+    requires stage_index <= stages.length
+    requires range_start <= pool.length
+    requires range_count <= pool.length - range_start
+    requires offset_index <= range_count
+    requires existing_count <= existing_out.length
+    terminates by range_count - offset_index
+{
+    match offset_index < range_count {
+        true -> {
+            let cur_pos: u64 = range_start + offset_index;
+            let candidate: u64 = pool[cur_pos];
+            let seen_in_out: bool = contains_digest(existing_out, existing_count, candidate, 0u64);
+            let seen_in_stage: bool = contains_digest_range(pool, range_start, cur_pos, candidate);
+            let seen_earlier: bool = earlier_stages_contain_digest(stages, stage_index, pool, use_restricted, candidate, 0u64);
+            match seen_in_out || seen_in_stage || seen_earlier {
+                true ->
+                    check_one_stage_digests_fit(
+                        stages,
+                        stage_index,
+                        pool,
+                        use_restricted,
+                        range_start,
+                        range_count,
+                        offset_index + 1u64,
+                        existing_out,
+                        existing_count,
+                        remaining
+                    ),
+                false ->
+                    match remaining == 0u64 {
+                        true -> DigestFitResult { ok: false, remaining: 0u64 },
+                        false ->
+                            check_one_stage_digests_fit(
+                                stages,
+                                stage_index,
+                                pool,
+                                use_restricted,
+                                range_start,
+                                range_count,
+                                offset_index + 1u64,
+                                existing_out,
+                                existing_count,
+                                remaining - 1u64
+                            )
+                    }
+            }
+        },
+        false -> DigestFitResult { ok: true, remaining: remaining }
+    }
+}
+
+machine check_stages_digests_fit(
+    stages: @[BuildStageRecord],
+    stage_count: u64,
+    stage_index: u64,
+    pool: @[u64],
+    use_restricted: bool,
+    existing_out: @[u64],
+    existing_count: u64,
+    remaining: u64
+) -> bool
+    requires stage_count <= stages.length
+    requires stage_index <= stage_count
+    requires existing_count <= existing_out.length
+    terminates by stage_count - stage_index
+{
+    match stage_index < stage_count {
+        true -> {
+            let rec: BuildStageRecord = stages[stage_index];
+            let s_start: u64 = match use_restricted {
+                true -> rec.restricted_start,
+                false -> rec.validation_start
+            };
+            let s_count: u64 = match use_restricted {
+                true -> rec.restricted_count,
+                false -> rec.validation_count
+            };
+            match s_start <= pool.length && s_count <= pool.length - s_start {
+                false -> false,
+                true -> {
+                    let step_fit: DigestFitResult = check_one_stage_digests_fit(
+                        stages,
+                        stage_index,
+                        pool,
+                        use_restricted,
+                        s_start,
+                        s_count,
+                        0u64,
+                        existing_out,
+                        existing_count,
+                        remaining
+                    );
+                    match step_fit.ok {
+                        false -> false,
+                        true ->
+                            check_stages_digests_fit(
+                                stages,
+                                stage_count,
+                                stage_index + 1u64,
+                                pool,
+                                use_restricted,
+                                existing_out,
+                                existing_count,
+                                step_fit.remaining
+                            )
+                    }
+                }
+            }
+        },
+        false -> true
+    }
+}
+
+machine retain_preparations_fits(
+    preparation_stages: @[BuildStageRecord],
+    preparation_stage_count: u64,
+    stage_validation_subjects: @[u64],
+    stage_restricted_requests: @[u64],
+    product_preparations: @[BuildStageRecord],
+    initial_preparation_count: u64,
+    product_validations: @[u64],
+    initial_validation_count: u64,
+    product_restricted: @[u64],
+    initial_restricted_count: u64
+) -> bool
+    requires preparation_stage_count <= preparation_stages.length
+    requires initial_preparation_count <= product_preparations.length
+    requires initial_validation_count <= product_validations.length
+    requires initial_restricted_count <= product_restricted.length
+{
+    match preparation_stage_count <= product_preparations.length - initial_preparation_count {
+        false -> false,
+        true ->
+            match check_stages_digests_fit(
+                    preparation_stages,
+                    preparation_stage_count,
+                    0u64,
+                    stage_validation_subjects,
+                    false,
+                    product_validations,
+                    initial_validation_count,
+                    product_validations.length - initial_validation_count
+                ) {
+                false -> false,
+                true ->
+                    check_stages_digests_fit(
+                        preparation_stages,
+                        preparation_stage_count,
+                        0u64,
+                        stage_restricted_requests,
+                        true,
+                        product_restricted,
+                        initial_restricted_count,
+                        product_restricted.length - initial_restricted_count
+                    )
+            }
+    }
+}
+
 // Mirrors `fn retain_preparations` (`project_build.rs:561-582`):
 // preserves every preparation stage's `(entry, configuration)` and deduplicates
 // `dependency_validation` subjects and `restricted_build_requests` onto the product.
-// Fails closed with `BUILD_ERR_CAPACITY_EXHAUSTED` if any output buffer overflows
-// or any stage's validation/restricted range exceeds its pool.
+// Fails closed with `BUILD_ERR_CAPACITY_EXHAUSTED` without mutating any output buffer
+// if any output buffer overflows or any stage's validation/restricted range exceeds its pool.
 public machine retain_preparations(
     preparation_stages: @[BuildStageRecord],
     preparation_stage_count: u64,
@@ -1456,19 +1746,40 @@ public machine retain_preparations(
     requires initial_validation_count <= product_validations.length
     requires initial_restricted_count <= product_restricted.length
 {
-    retain_loop(
-        preparation_stages,
-        preparation_stage_count,
-        0u64,
-        stage_validation_subjects,
-        stage_restricted_requests,
-        product_preparations,
-        initial_preparation_count,
-        product_validations,
-        initial_validation_count,
-        product_restricted,
-        initial_restricted_count
-    )
+    match retain_preparations_fits(
+            preparation_stages,
+            preparation_stage_count,
+            stage_validation_subjects,
+            stage_restricted_requests,
+            @product_preparations[..],
+            initial_preparation_count,
+            @product_validations[..],
+            initial_validation_count,
+            @product_restricted[..],
+            initial_restricted_count
+        ) {
+        false ->
+            RetainedPreparationCounts {
+                status: BUILD_ERR_CAPACITY_EXHAUSTED,
+                preparation_count: initial_preparation_count,
+                dependency_validation_count: initial_validation_count,
+                restricted_build_request_count: initial_restricted_count
+            },
+        true ->
+            retain_loop(
+                preparation_stages,
+                preparation_stage_count,
+                0u64,
+                stage_validation_subjects,
+                stage_restricted_requests,
+                product_preparations,
+                initial_preparation_count,
+                product_validations,
+                initial_validation_count,
+                product_restricted,
+                initial_restricted_count
+            )
+    }
 
     machine retain_loop(
         stages: @[BuildStageRecord],
@@ -1574,6 +1885,12 @@ public machine retain_preparations(
     }
 }
 
+machine stage_evaluated_tags_valid(
+    stage: ReturnedPlanningStage
+) -> bool {
+    stage.evaluation.default_subject_validation <= SUBJECT_VALIDATION_CHECKED && stage.returned.product_selection_composition <= COMPOSITION_MODE_INDEPENDENT
+}
+
 machine build_evaluated_from_stage(
     stage: ReturnedPlanningStage,
     retained: RetainedPreparationCounts
@@ -1588,6 +1905,70 @@ machine build_evaluated_from_stage(
         dependency_validation_count: retained.dependency_validation_count,
         restricted_build_request_count: retained.restricted_build_request_count,
         has_independent_composition_request: stage.returned.product_selection_composition == COMPOSITION_MODE_INDEPENDENT
+    }
+}
+
+machine check_complete_activation(
+    stage: ReturnedPlanningStage,
+    has_inputs: bool,
+    preparation_stages: @[BuildStageRecord],
+    stage_validation_subjects: @[u64],
+    stage_restricted_requests: @[u64],
+    product_preparations: @[BuildStageRecord],
+    initial_preparation_count: u64,
+    product_validations: @[u64],
+    initial_validation_count: u64,
+    product_restricted: @[u64],
+    initial_restricted_count: u64
+) -> BuildFailureRecord
+    requires stage.preparations.stage_count <= preparation_stages.length
+    requires initial_preparation_count <= product_preparations.length
+    requires initial_validation_count <= product_validations.length
+    requires initial_restricted_count <= product_restricted.length
+{
+    let accounting_steps: u64 = stage.evaluation.source_completion_accounting_steps;
+    let verification_error: u8 = match stage.returned.declaration_kind > BUILD_DECLARATION_WORKSPACE {
+        true -> BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED,
+        false ->
+            match stage.returned.declaration_kind == BUILD_DECLARATION_WORKSPACE {
+                true -> BUILD_ERR_WORKSPACE_HAS_NO_PRODUCT,
+                false ->
+                    match has_inputs {
+                        true ->
+                            match !stage.returned.join_preacquired_ok {
+                                true -> BUILD_ERR_JOIN_PREACQUIRED_SOURCES_FAILED,
+                                false -> BUILD_STATUS_OK
+                            },
+                        false ->
+                            match stage.returned.declaration_kind != BUILD_DECLARATION_NONE {
+                                true -> BUILD_ERR_NAMED_BUILD_REQUIRES_SOURCE_GRAPH,
+                                false -> BUILD_STATUS_OK
+                            }
+                    }
+            }
+    };
+    match verification_error != BUILD_STATUS_OK {
+        true -> failure_with_source_accounting(refusal(verification_error), accounting_steps),
+        false ->
+            match !stage.returned.complete_with_sources_ok || !stage_evaluated_tags_valid(stage) {
+                true -> failure_with_source_accounting(refusal(BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED), accounting_steps),
+                false ->
+                    match retain_preparations_fits(
+                            preparation_stages,
+                            stage.preparations.stage_count,
+                            stage_validation_subjects,
+                            stage_restricted_requests,
+                            product_preparations,
+                            initial_preparation_count,
+                            product_validations,
+                            initial_validation_count,
+                            product_restricted,
+                            initial_restricted_count
+                        ) {
+                        false -> failure_with_source_accounting(refusal(BUILD_ERR_CAPACITY_EXHAUSTED), accounting_steps),
+                        true -> build_ok()
+                    }
+            }
     }
 }
 
@@ -1611,61 +1992,46 @@ public machine complete_activation(
     requires initial_restricted_count <= product_restricted.length
 {
     let accounting_steps: u64 = stage.evaluation.source_completion_accounting_steps;
-    let verification_error: u8 = match stage.returned.declaration_kind == BUILD_DECLARATION_WORKSPACE {
-        true -> BUILD_ERR_WORKSPACE_HAS_NO_PRODUCT,
-        false ->
-            match has_inputs {
-                true ->
-                    match !stage.returned.join_preacquired_ok {
-                        true -> BUILD_ERR_JOIN_PREACQUIRED_SOURCES_FAILED,
-                        false -> BUILD_STATUS_OK
-                    },
-                false ->
-                    match stage.returned.declaration_kind != BUILD_DECLARATION_NONE {
-                        true -> BUILD_ERR_NAMED_BUILD_REQUIRES_SOURCE_GRAPH,
-                        false -> BUILD_STATUS_OK
-                    }
-            }
-    };
-    match verification_error != BUILD_STATUS_OK {
-        true ->
-            CompleteBuildOutcome {
-                failure: failure_with_source_accounting(refusal(verification_error), accounting_steps),
-                evaluated: empty_evaluated_build()
-            },
-        false ->
-            match !stage.returned.complete_with_sources_ok {
+    let pre_failure: BuildFailureRecord = check_complete_activation(
+        stage,
+        has_inputs,
+        preparation_stages,
+        stage_validation_subjects,
+        stage_restricted_requests,
+        @product_preparations[..],
+        initial_preparation_count,
+        @product_validations[..],
+        initial_validation_count,
+        @product_restricted[..],
+        initial_restricted_count
+    );
+    match pre_failure.status != BUILD_STATUS_OK {
+        true -> CompleteBuildOutcome { failure: pre_failure, evaluated: empty_evaluated_build() },
+        false -> {
+            let retained: RetainedPreparationCounts = retain_preparations(
+                preparation_stages,
+                stage.preparations.stage_count,
+                stage_validation_subjects,
+                stage_restricted_requests,
+                product_preparations,
+                initial_preparation_count,
+                product_validations,
+                initial_validation_count,
+                product_restricted,
+                initial_restricted_count
+            );
+            match retained.status != BUILD_STATUS_OK {
                 true ->
                     CompleteBuildOutcome {
-                        failure: failure_with_source_accounting(refusal(BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED), accounting_steps),
+                        failure: failure_with_source_accounting(refusal(retained.status), accounting_steps),
                         evaluated: empty_evaluated_build()
                     },
-                false -> {
-                    let retained: RetainedPreparationCounts = retain_preparations(
-                        preparation_stages,
-                        stage.preparations.stage_count,
-                        stage_validation_subjects,
-                        stage_restricted_requests,
-                        product_preparations,
-                        initial_preparation_count,
-                        product_validations,
-                        initial_validation_count,
-                        product_restricted,
-                        initial_restricted_count
-                    );
-                    match retained.status != BUILD_STATUS_OK {
-                        true ->
-                            CompleteBuildOutcome {
-                                failure: failure_with_source_accounting(refusal(retained.status), accounting_steps),
-                                evaluated: empty_evaluated_build()
-                            },
-                        false -> CompleteBuildOutcome {
-                                failure: build_ok(),
-                                evaluated: build_evaluated_from_stage(stage, retained)
-                            }
+                false -> CompleteBuildOutcome {
+                        failure: build_ok(),
+                        evaluated: build_evaluated_from_stage(stage, retained)
                     }
-                }
             }
+        }
     }
 }
 
@@ -1689,41 +2055,59 @@ public machine returned_stage_open_product(
     requires initial_validation_count <= product_validations.length
     requires initial_restricted_count <= product_restricted.length
 {
-    let completed: CompleteBuildOutcome = complete_activation(
+    let pre_failure: BuildFailureRecord = check_complete_activation(
         stage,
         has_inputs,
         preparation_stages,
         stage_validation_subjects,
         stage_restricted_requests,
-        product_preparations,
+        @product_preparations[..],
         initial_preparation_count,
-        product_validations,
+        @product_validations[..],
         initial_validation_count,
-        product_restricted,
+        @product_restricted[..],
         initial_restricted_count
     );
-    match completed.failure.status != BUILD_STATUS_OK {
-        true -> OpenProductOutcome { failure: completed.failure, product: empty_planned_product() },
+    match pre_failure.status != BUILD_STATUS_OK {
+        true -> OpenProductOutcome { failure: pre_failure, product: empty_planned_product() },
         false ->
             match !stage.source.open_product_ok {
                 true -> OpenProductOutcome {
                         failure: refusal(BUILD_ERR_OPEN_PENDING_FAILED),
                         product: empty_planned_product()
                     },
-                false ->
-                    OpenProductOutcome {
-                        failure: build_ok(),
-                        product: PlannedProductSummary {
-                            evaluated: completed.evaluated,
-                            planning_source_id: stage.source.planning_source_id,
-                            has_inputs: has_inputs,
-                            inputs_source_digest: match has_inputs {
-                                true -> inputs.source_inputs_digest,
-                                false -> 0u64
-                            },
-                            settled_recheck: false
-                        }
+                false -> {
+                    let completed: CompleteBuildOutcome = complete_activation(
+                        stage,
+                        has_inputs,
+                        preparation_stages,
+                        stage_validation_subjects,
+                        stage_restricted_requests,
+                        product_preparations,
+                        initial_preparation_count,
+                        product_validations,
+                        initial_validation_count,
+                        product_restricted,
+                        initial_restricted_count
+                    );
+                    match completed.failure.status != BUILD_STATUS_OK {
+                        true -> OpenProductOutcome { failure: completed.failure, product: empty_planned_product() },
+                        false ->
+                            OpenProductOutcome {
+                                failure: build_ok(),
+                                product: PlannedProductSummary {
+                                    evaluated: completed.evaluated,
+                                    planning_source_id: stage.source.planning_source_id,
+                                    has_inputs: has_inputs,
+                                    inputs_source_digest: match has_inputs {
+                                        true -> inputs.source_inputs_digest,
+                                        false -> 0u64
+                                    },
+                                    settled_recheck: false
+                                }
+                            }
                     }
+                }
             }
     }
 }
@@ -1748,42 +2132,60 @@ public machine returned_stage_open_pending(
     requires initial_validation_count <= product_validations.length
     requires initial_restricted_count <= product_restricted.length
 {
-    let completed: CompleteBuildOutcome = complete_activation(
+    let pre_failure: BuildFailureRecord = check_complete_activation(
         stage,
         has_inputs,
         preparation_stages,
         stage_validation_subjects,
         stage_restricted_requests,
-        product_preparations,
+        @product_preparations[..],
         initial_preparation_count,
-        product_validations,
+        @product_validations[..],
         initial_validation_count,
-        product_restricted,
+        @product_restricted[..],
         initial_restricted_count
     );
-    match completed.failure.status != BUILD_STATUS_OK {
-        true -> OpenPendingOutcome { failure: completed.failure, pending: empty_pending_product() },
+    match pre_failure.status != BUILD_STATUS_OK {
+        true -> OpenPendingOutcome { failure: pre_failure, pending: empty_pending_product() },
         false ->
             match !stage.source.open_pending_ok {
                 true -> OpenPendingOutcome {
                         failure: refusal(BUILD_ERR_OPEN_PENDING_FAILED),
                         pending: empty_pending_product()
                     },
-                false ->
-                    OpenPendingOutcome {
-                        failure: build_ok(),
-                        pending: PendingProductPlan {
-                            evaluated: completed.evaluated,
-                            planning_source_id: stage.source.planning_source_id,
-                            has_inputs: has_inputs,
-                            inputs_source_digest: match has_inputs {
-                                true -> inputs.source_inputs_digest,
-                                false -> 0u64
-                            },
-                            handoff_only: false,
-                            recheck_owed: completed.evaluated.subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
-                        }
+                false -> {
+                    let completed: CompleteBuildOutcome = complete_activation(
+                        stage,
+                        has_inputs,
+                        preparation_stages,
+                        stage_validation_subjects,
+                        stage_restricted_requests,
+                        product_preparations,
+                        initial_preparation_count,
+                        product_validations,
+                        initial_validation_count,
+                        product_restricted,
+                        initial_restricted_count
+                    );
+                    match completed.failure.status != BUILD_STATUS_OK {
+                        true -> OpenPendingOutcome { failure: completed.failure, pending: empty_pending_product() },
+                        false ->
+                            OpenPendingOutcome {
+                                failure: build_ok(),
+                                pending: PendingProductPlan {
+                                    evaluated: completed.evaluated,
+                                    planning_source_id: stage.source.planning_source_id,
+                                    has_inputs: has_inputs,
+                                    inputs_source_digest: match has_inputs {
+                                        true -> inputs.source_inputs_digest,
+                                        false -> 0u64
+                                    },
+                                    handoff_only: false,
+                                    recheck_owed: completed.evaluated.subject_validation == SUBJECT_VALIDATION_NEEDS_OWNER_CHECK
+                                }
+                            }
                     }
+                }
             }
     }
 }
@@ -1814,7 +2216,7 @@ public machine returned_stage_settle_dependency(
                 settled: settled_dependency_from_restored_bundled(empty_evaluated_build(), empty_package_inputs())
             },
         false ->
-            match !stage.returned.complete_with_sources_ok {
+            match !stage.returned.complete_with_sources_ok || !stage_evaluated_tags_valid(stage) {
                 true ->
                     SettleDependencyOutcome {
                         failure: refusal(BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED),
@@ -1873,7 +2275,7 @@ public machine returned_stage_complete(
     requires initial_validation_count <= product_validations.length
     requires initial_restricted_count <= product_restricted.length
 {
-    match !stage.returned.complete_with_sources_ok {
+    match !stage.returned.complete_with_sources_ok || !stage_evaluated_tags_valid(stage) {
         true -> CompleteBuildOutcome {
                 failure: refusal(BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED),
                 evaluated: empty_evaluated_build()
@@ -1906,7 +2308,7 @@ public machine returned_stage_complete(
 }
 
 // Finds the `target_ordinal`-th issued `BuildRequest::Dependency` whose purpose matches
-// `target_purpose` (`project_build.rs:708-722`).
+// `target_purpose` (`project_build.rs:708-722`). Fails closed on unknown purpose tags.
 public machine find_registered_dependency_alias(
     issued_requests: @[IssuedBuildRequestSummary],
     issued_count: u64,
@@ -1915,7 +2317,14 @@ public machine find_registered_dependency_alias(
 ) -> RegisteredAliasLookup
     requires issued_count <= issued_requests.length
 {
-    scan_requests(issued_requests, issued_count, target_purpose, target_ordinal, 0u64, 0u64)
+    match target_purpose != DEPENDENCY_PURPOSE_PRODUCT && target_purpose != DEPENDENCY_PURPOSE_BUILD {
+        true -> RegisteredAliasLookup {
+                found: false,
+                has_explicit_alias: false,
+                explicit_alias_hash: 0u64
+            },
+        false -> scan_requests(issued_requests, issued_count, target_purpose, target_ordinal, 0u64, 0u64)
+    }
 
     machine scan_requests(
         requests: @[IssuedBuildRequestSummary],

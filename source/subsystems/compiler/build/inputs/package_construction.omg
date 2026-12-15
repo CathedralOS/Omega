@@ -328,10 +328,15 @@ machine capture_nodes_equal(
                             |handoffs|::compare_digest_bytes(@parent_entry.content_digest, @child_entry.content_digest) == 0i8
                         },
                         _ -> {
-                            parent_entry.executable == child_entry.executable && |handoffs|::compare_digest_bytes(
-                                @parent_entry.content_digest,
-                                @child_entry.content_digest
-                            ) == 0i8
+                            transition parent_entry.node_kind == NODE_FILE {
+                                true -> {
+                                    parent_entry.executable == child_entry.executable && |handoffs|::compare_digest_bytes(
+                                        @parent_entry.content_digest,
+                                        @child_entry.content_digest
+                                    ) == 0i8
+                                },
+                                _ -> false
+                            }
                         }
                     }
                 }
@@ -582,7 +587,7 @@ public machine validate_package_construction(
 ) -> ConstructionValidationResult
     reaches none
 {
-    transition root_role == |graph|::DECL_WORKSPACE {
+    transition root_role == |graph|::DECL_WORKSPACE || root_role > |graph|::DECL_SHARED_LIBRARY {
         true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_ROOT_ROLE, failing_index: 0u64 },
         _ -> {
             transition packages.length > MAX_CONSTRUCTION_PACKAGES {
@@ -1029,11 +1034,12 @@ public machine validate_package_construction(
                                                     failing_index: edge_index
                                                 },
                                             _ -> {
+                                                let invalid_purpose: bool = edge.purpose != |graph|::PURPOSE_PRODUCT && edge.purpose != |graph|::PURPOSE_BUILD;
                                                 let non_root_build: bool = edge.purpose == |graph|::PURPOSE_BUILD && |handoffs|::compare_digest_bytes(
                                                     @edge.requester,
                                                     root_package
                                                 ) != 0i8;
-                                                transition non_root_build {
+                                                transition invalid_purpose || non_root_build {
                                                     true ->
                                                         ConstructionValidationResult {
                                                             status: CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY,
