@@ -77,6 +77,39 @@ machine push_cursor(
     scratch.visits.entered = scratch.visits.entered | (1u64 << slot);
 }
 
+machine find_type_slot_unique(
+    types: @[CallingTypeRow],
+    position: u64,
+    count: u64,
+    identity: u32,
+    found_count: u64,
+    first_slot: u64
+) -> u64
+    requires position <= count
+    requires count <= types.length
+    terminates by count - position
+{
+    transition position == count {
+        true -> {
+            transition found_count == 1u64 {
+                true -> first_slot,
+                false -> count
+            }
+        },
+        false -> {
+            transition types[position].type_id == identity {
+                false -> find_type_slot_unique(types, position + 1u64, count, identity, found_count, first_slot),
+                true -> {
+                    transition found_count == 0u64 {
+                        true -> find_type_slot_unique(types, position + 1u64, count, identity, 1u64, position),
+                        false -> count
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_type_slot(
     types: @[CallingTypeRow],
     position: u64,
@@ -85,12 +118,10 @@ machine find_type_slot(
 ) -> u64
     requires position <= count
     requires count <= types.length
-    terminates by count - position
 {
-    transition {
-        position == count || identity == 0u32 -> count,
-        types[position].type_id == identity -> position,
-        _ -> find_type_slot(types, position + 1u64, count, identity)
+    transition identity == 0u32 {
+        true -> count,
+        false -> find_type_slot_unique(types, position, count, identity, 0u64, count)
     }
 }
 
@@ -147,6 +178,7 @@ machine next_record_child(
                 child.status != CS_OK -> child,
                 child.next_field == 0u64 -> next_record_child(types, visits, fields, next, query),
                 child.slot >= types.length -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
+                callbacks && types[child.slot].shape > CS_SHAPE_SUM -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
                 callbacks && types[child.slot].shape != CS_SHAPE_RECORD -> next_record_child(types, visits, fields, next, query),
                 _ -> child
             }
@@ -448,6 +480,30 @@ machine dedup_u32_step(
     }
 }
 
+data ExtentScratch {
+    apps: [u32; 64];
+}
+
+machine copy_u32_loop(
+    src: @[u32],
+    dst: @mutable [u32],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len
+    requires len <= src.length
+    requires len <= dst.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {},
+        false -> {
+            dst[idx] = src[idx];
+            copy_u32_loop(src, dst, idx + 1u64, len)
+        }
+    }
+}
+
 // Mirrors `foreign_storage_extent_dependencies`.
 public machine collect_foreign_extent_dependencies(
     types: @[CallingTypeRow],
@@ -465,15 +521,38 @@ public machine collect_foreign_extent_dependencies(
         types_len > 64u64 -> ExtentDepsResult { status: CS_ERR_CAPACITY, .. },
         _ -> {
             mutable scratch: StorageScratch = StorageScratch { .. };
-            let result: ExtentDepsResult = walk_roots(@types[..types_len], fields, @roots[..roots_len], 0u64, @mutable scratch, out_apps, 0u64);
+            mutable staged: ExtentScratch = ExtentScratch { .. };
+            let cap: u64 = match out_apps.length < 64u64 {
+                true -> out_apps.length,
+                false -> 64u64
+            };
+            let result: ExtentDepsResult = walk_roots(
+                @types[..types_len],
+                fields,
+                @roots[..roots_len],
+                0u64,
+                @mutable scratch,
+                @mutable staged.apps[..cap],
+                0u64
+            );
             let count: u64 = result.count;
             transition {
-                result.status != CS_OK || count <= 1u64 -> result,
-                count > out_apps.length -> ExtentDepsResult { status: CS_ERR_CAPACITY, .. },
+                result.status != CS_OK -> ExtentDepsResult { status: result.status, count: 0u64 },
+                count > cap -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: 0u64 },
+                count <= 1u64 -> {
+                    copy_u32_loop(@staged.apps[..], out_apps, 0u64, count);
+                    ExtentDepsResult { status: CS_OK, count: count }
+                },
                 _ -> {
-                    sort_u32_heapsort(out_apps, count);
-                    let unique_count: u64 = dedup_u32_step(out_apps, 1u64, 1u64, count);
-                    ExtentDepsResult { status: CS_OK, count: unique_count }
+                    sort_u32_heapsort(@mutable staged.apps[..], count);
+                    let unique_count: u64 = dedup_u32_step(@mutable staged.apps[..], 1u64, 1u64, count);
+                    transition unique_count <= out_apps.length && unique_count <= staged.apps.length {
+                        true -> {
+                            copy_u32_loop(@staged.apps[..], out_apps, 0u64, unique_count);
+                            ExtentDepsResult { status: CS_OK, count: unique_count }
+                        },
+                        false -> ExtentDepsResult { status: CS_ERR_CAPACITY, count: 0u64 }
+                    }
                 }
             }
         }
@@ -536,16 +615,21 @@ public machine callback_storage_has_slots(
 ) -> u8
     requires types_len <= types.length
 {
-    let slot: u64 = find_type_slot(types, 0u64, types_len, root_type_id);
-    transition {
-        slot >= types_len -> CB_ERR_MISSING_DECL,
-        types[slot].shape != CS_SHAPE_RECORD -> CB_NO_SLOTS,
-        types[slot].has_private_cb_demands -> CB_HAS_SLOTS,
-        types_len > 64u64 -> CB_ERR_MISSING_DECL,
-        _ -> {
-            mutable scratch: StorageScratch = StorageScratch { .. };
-            push_cursor(@mutable scratch, 0u64, slot);
-            walk_callbacks(@types[..types_len], fields, @mutable scratch, 1u64, 2u64 * types_len)
+    transition types_len > 64u64 {
+        true -> CB_ERR_MISSING_DECL,
+        false -> {
+            let slot: u64 = find_type_slot(types, 0u64, types_len, root_type_id);
+            transition {
+                slot >= types_len -> CB_ERR_MISSING_DECL,
+                types[slot].shape > CS_SHAPE_SUM -> CB_ERR_MISSING_DECL,
+                types[slot].shape != CS_SHAPE_RECORD -> CB_NO_SLOTS,
+                types[slot].has_private_cb_demands -> CB_HAS_SLOTS,
+                _ -> {
+                    mutable scratch: StorageScratch = StorageScratch { .. };
+                    push_cursor(@mutable scratch, 0u64, slot);
+                    walk_callbacks(@types[..types_len], fields, @mutable scratch, 1u64, 2u64 * types_len)
+                }
+            }
         }
     }
 }

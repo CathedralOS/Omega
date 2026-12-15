@@ -543,4 +543,114 @@ machine run_custody_contracts_and_zero_initializable_test()
     expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 5u32) == |rc|::ZERO_OK);
     expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 6u32) == |rc|::ZERO_ERR_CYCLE);
     expect(|rc|::validate_zero_initializable_type(@types[..], 8u64, @fields[..], 8u32) == |rc|::ZERO_ERR_RESTRICTED);
+
+    // Unknown shape >= 6 must fail closed rather than falling through to an empty record.
+    mutable bad_types: [|rc|::ZeroInitTypeRow; 2];
+    bad_types[0u64] = |rc|::ZeroInitTypeRow {
+        type_id: 1u32,
+        is_plain_unrestricted: true,
+        shape: 99u8,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    bad_types[1u64] = |rc|::ZeroInitTypeRow {
+        type_id: 2u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_RECORD,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0xffffffffffffffffu64
+    };
+    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 1u64, @fields[..], 1u32) == |rc|::ZERO_ERR_UNSUPPORTED_SHAPE);
+
+    // Wrapping u64 work count must saturate past 1_000_000 rather than wrap back below it.
+    bad_types[0u64] = |rc|::ZeroInitTypeRow {
+        type_id: 1u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_RECORD,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 1u64
+    };
+    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 2u64, @fields[..], 1u32) == |rc|::ZERO_ERR_CYCLE);
+
+    // Duplicate non-zero type_id in run_custody fails closed.
+    bad_types[1u64] = |rc|::ZeroInitTypeRow {
+        type_id: 1u32,
+        is_plain_unrestricted: true,
+        shape: |rc|::RC_SHAPE_SCALAR_ZEROABLE,
+        array_elem_type_id: 0u32,
+        first_case_present: false,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    expect(|rc|::validate_zero_initializable_type(@bad_types[..], 2u64, @fields[..], 1u32) == |rc|::ZERO_ERR_MISSING_DECL);
+
+    // Partial mutation on extent error must leave out_apps untouched and return count 0.
+    let err_types: [|cs|::CallingTypeRow; 2] = [
+        |cs|::CallingTypeRow {
+            type_id: 1u32,
+            shape: |cs|::CS_SHAPE_FIXED_ARRAY,
+            has_extent_app: true,
+            extent_app_id: 42u32,
+            element_type_id: 2u32,
+            ..
+        },
+        |cs|::CallingTypeRow { type_id: 2u32, shape: |cs|::CS_SHAPE_OPAQUE, .. }
+    ];
+    let dummy_fields: [|cs|::CallingFieldRow; 1] = [|cs|::CallingFieldRow { .. }];
+    let err_roots: [u32; 1] = [1u32];
+    mutable sentinel_apps: [u32; 2] = [999u32, 888u32];
+    let err_res: |cs|::ExtentDepsResult = |cs|::collect_foreign_extent_dependencies(
+        @err_types[..],
+        2u64,
+        @dummy_fields[..],
+        @err_roots[..],
+        1u64,
+        @mutable sentinel_apps[..]
+    );
+    expect(err_res.status == |cs|::CS_ERR_OPAQUE && err_res.count == 0u64 && sentinel_apps[0u64] == 999u32 && sentinel_apps[1u64] == 888u32);
+
+    // Unknown callback shape and duplicate type IDs fail closed.
+    let bad_cb_types: [|cs|::CallingTypeRow; 2] = [
+        |cs|::CallingTypeRow { type_id: 1u32, shape: 99u8, .. },
+        |cs|::CallingTypeRow { type_id: 2u32, shape: |cs|::CS_SHAPE_SCALAR_OR_REF, .. }
+    ];
+    expect(|cs|::callback_storage_has_slots(@bad_cb_types[..], 2u64, @dummy_fields[..], 1u32) == |cs|::CB_ERR_MISSING_DECL);
+
+    // Duplicate carrier or identical field IDs fail closed in program_storage_entry.
+    mutable dup_carriers: [|pse|::ExtentCarrierRow; 2];
+    dup_carriers[0u64] = |pse|::ExtentCarrierRow {
+        type_id: 10u32,
+        owns_linear_claim: true,
+        multiplicity: |pse|::MULT_LINEAR,
+        decl_identity_matches_extent: true,
+        identity_matches_carrier: true,
+        identity_id: 500u32,
+        is_record: true,
+        field_count: 2u8,
+        base_field: |pse|::ExtentFieldSpec {
+            field_id: 1u32,
+            is_erased: false,
+            name_id: 101u32,
+            is_addr64: true,
+            is_u64: false
+        },
+        length_field: |pse|::ExtentFieldSpec {
+            field_id: 2u32,
+            is_erased: false,
+            name_id: 102u32,
+            is_addr64: false,
+            is_u64: true
+        }
+    };
+    dup_carriers[1u64] = dup_carriers[0u64];
+    let valid_domains: [|pse|::GrantDomainRow; 1] = [|pse|::GrantDomainRow { domain_id: 20u32, identity_id: 700u32, carrier_type_id: 10u32, subject_identity_id: 500u32, authorizes_requirement: true, complete_predicate_theory: true, has_matching_no_wrap: true }];
+    expect(|pse|::resolve_program_storage_grant(@valid_domains[..], 1u64, @dup_carriers[..], 2u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_CARRIER_OR_ISSUER);
+    dup_carriers[0u64].length_field.field_id = 1u32;
+    expect(|pse|::resolve_program_storage_grant(@valid_domains[..], 1u64, @dup_carriers[..], 1u64, 700u32, 101u32, 102u32).status == |pse|::GRANT_ERR_EXTENT_LAYOUT);
 }
