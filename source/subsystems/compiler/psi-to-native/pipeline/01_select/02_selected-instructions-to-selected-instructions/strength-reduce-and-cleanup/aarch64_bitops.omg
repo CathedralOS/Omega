@@ -148,18 +148,35 @@ public machine fold_packed_bitop(
     requires generation != 0u32
     requires position != NO_TRANSFER
 {
+    let dst: u64 = row.dst as u64;
+    let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
+        stamp: 0u32,
+        tag: 0u8,
+        prod_idx: 0u32,
+        src0: 0u32,
+        src1: 0u32,
+        shift_count: 0u8
+    };
     match !is_aarch64 || row.multi_def_any {
-        true -> unchanged(row),
+        true -> {
+            match dst < producers.length {
+                true -> {
+                    producers[dst] = empty;
+                },
+                false -> {}
+            };
+            unchanged(row)
+        },
         false -> {
             let rewrite: BitopRewrite = match {
-                row.kind == PACKED_XOR && has_bsl_row -> {
+                row.kind == PACKED_XOR && has_bsl_row && row.op0 != row.op1 -> {
                     let first: BitopRewrite = blend_order(row, row.op0, row.op1, @producers, generation);
                     match first.transfer_first != NO_TRANSFER {
                         true -> first,
                         false -> blend_order(row, row.op1, row.op0, @producers, generation)
                     }
                 },
-                row.kind == PACKED_AND && has_bic_row -> {
+                row.kind == PACKED_AND && has_bic_row && row.op0 != row.op1 -> {
                     let first: BitopRewrite = clear_order(row, row.op0, row.op1, @producers, generation);
                     match first.transfer_first != NO_TRANSFER {
                         true -> first,
@@ -168,22 +185,26 @@ public machine fold_packed_bitop(
                 },
                 _ -> unchanged(row)
             };
-            let dst: u64 = row.dst as u64;
             let all_ones: bool = row.kind == PACKED_INTEGER_EQ && row.op0 == row.op1;
             let single_use_bitop: bool = (row.kind == PACKED_XOR || row.kind == PACKED_AND) && row.single_use_dst && !row.has_edges;
-            match dst < producers.length && rewrite.transfer_first == NO_TRANSFER && (all_ones || single_use_bitop) {
-                true -> {
-                    producers[dst] = |cp|::ProducerEntry {
-                        stamp: generation,
-                        tag: row.kind,
-                        prod_idx: position,
-                        src0: row.op0,
-                        src1: row.op1,
-                        shift_count: 0u8
-                    };
-                },
-                false -> {
-                }
+            match dst < producers.length {
+                true ->
+                    match rewrite.transfer_first == NO_TRANSFER && (all_ones || single_use_bitop) {
+                        true -> {
+                            producers[dst] = |cp|::ProducerEntry {
+                                stamp: generation,
+                                tag: row.kind,
+                                prod_idx: position,
+                                src0: row.op0,
+                                src1: row.op1,
+                                shift_count: 0u8
+                            };
+                        },
+                        false -> {
+                            producers[dst] = empty;
+                        }
+                    },
+                false -> {}
             };
             rewrite
         }

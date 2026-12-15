@@ -14,8 +14,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -258,6 +257,59 @@ public machine test_packed_reg_fusion_and_compare_zero_branch_fusion()
         term_kind: 1u8,
         term_has_operands: false
     }) == 0u8);
+
+    // 3. Negative twins: self-aliased operand Add(v10, v10) and overwritten producer must not fuse.
+    mutable neg_insts: [|cp|::PackedInstRow; 4] = [
+        |cp|::PackedInstRow {
+            kind: 1u8,
+            op0: 1u32,
+            op1: 2u32,
+            op2: 0u32,
+            dst: 10u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        // Add(v10, v10) must not fuse into Mla32(v1, v2, v10).
+        |cp|::PackedInstRow {
+            kind: 8u8,
+            op0: 10u32,
+            op1: 10u32,
+            op2: 0u32,
+            dst: 11u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        },
+        // Redefine v10 with an unhandled/non-recordable op -> must clear stale Mul32 producer.
+        |cp|::PackedInstRow {
+            kind: 0u8,
+            op0: 3u32,
+            op1: 0u32,
+            op2: 0u32,
+            dst: 10u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: false,
+            multi_def_any: true
+        },
+        // Add(v4, v10) must not fuse stale Mul32 producer of v10.
+        |cp|::PackedInstRow {
+            kind: 8u8,
+            op0: 4u32,
+            op1: 10u32,
+            op2: 0u32,
+            dst: 12u32,
+            shift_count: 0u8,
+            has_edges: false,
+            single_use_dst: true,
+            multi_def_any: false
+        }
+    ];
+    let neg_stats: |cp|::PackedFusionStats = |cp|::fuse_packed_reg_ops_in_block(true, @mutable neg_insts[..], @mutable producers[..], 2u32);
+    require_true(neg_stats.fused_count == 0u32 && neg_insts[1u64].kind == 8u8 && neg_insts[3u64].kind == 8u8);
 }
 
 machine bitop(
@@ -325,6 +377,29 @@ public machine test_packed_bsl_and_bic()
     );
     require_true(bic.row.kind == |neon|::PACKED_BIC_16B && bic.row.op0 == 3u32 && bic.row.op1 == 1u32);
     require_true(bic.transfer_first == 1u32 && bic.transfer_second == |neon|::NO_TRANSFER);
+
+    // Negative twins: self-aliased And(v5, v5) must not fold to BIC, and redefining v5 clears its producer.
+    let self_and: |neon|::BitopRewrite = |neon|::fold_packed_bitop(
+        true,
+        true,
+        true,
+        bitop(|neon|::PACKED_AND, 5u32, 5u32, 7u32, false, false),
+        3u32,
+        @mutable producers[..],
+        2u32
+    );
+    require_true(self_and.row.kind == |neon|::PACKED_AND && self_and.transfer_first == |neon|::NO_TRANSFER);
+    _ = |neon|::fold_packed_bitop(true, true, true, bitop(0u8, 0u32, 0u32, 5u32, false, true), 4u32, @mutable producers[..], 2u32);
+    let stale_bic: |neon|::BitopRewrite = |neon|::fold_packed_bitop(
+        true,
+        true,
+        true,
+        bitop(|neon|::PACKED_AND, 1u32, 5u32, 8u32, false, false),
+        5u32,
+        @mutable producers[..],
+        2u32
+    );
+    require_true(stale_bic.row.kind == |neon|::PACKED_AND && stale_bic.transfer_first == |neon|::NO_TRANSFER);
 
     _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_INTEGER_EQ, 9u32, 8u32, 4u32, false, false), 0u32, @mutable producers[..], 3u32);
     _ = |neon|::fold_packed_bitop(true, true, true, bitop(|neon|::PACKED_XOR, 4u32, 3u32, 5u32, true, false), 1u32, @mutable producers[..], 3u32);
