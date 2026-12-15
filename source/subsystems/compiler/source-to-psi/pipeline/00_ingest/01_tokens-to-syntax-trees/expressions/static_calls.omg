@@ -74,8 +74,7 @@ public machine try_applied_requirement_head(
                 false -> RequirementHead::Absent,
                 true -> {
                     transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, separator)) {
-                        |input|::StaticArgumentEnd::Closed { closing, rest } ->
-                            called_member(stream, rest, generation, separator.pos, closing +| 1, closing +| 1, |tokens|::COMPACT_MAX_TOKENS),
+                        |input|::StaticArgumentEnd::Closed { closing, rest } -> applied_requirement_member(stream, separator, closing, rest, generation),
                         _ -> RequirementHead::Absent
                     }
                 }
@@ -116,6 +115,19 @@ machine after_static_path(
             _ -> PathEnd::Found { rest: rest, single_member: single_member }
         }
     }
+}
+
+// Start at the end of the first application. Both a primary expression and
+// a static value operand can call a member further along the same path.
+machine applied_requirement_member(
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    closing: u64,
+    rest: |input|::ParserCursor,
+    generation: u32
+) -> RequirementHead {
+    let head_end: u64 = closing +| 1;
+    called_member(stream, rest, generation, separator.pos, head_end, head_end, |tokens|::COMPACT_MAX_TOKENS)
 }
 
 machine called_member(
@@ -431,10 +443,11 @@ machine path_route(
                 },
                 at_expression_arguments(stream, rest) -> {
                     transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)) {
-                        |input|::StaticArgumentEnd::Closed { rest as after,.. } ->
-                            match |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
-                                true -> Route::Value,
-                                false -> Route::Inline
+                        |input|::StaticArgumentEnd::Closed { closing, rest as after } ->
+                            match {
+                                |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN -> Route::Value,
+                                applied_requirement_member(stream, rest, closing, after, generation) in RequirementHead::Called -> Route::Value,
+                                _ -> Route::Inline
                             },
                         _ -> Route::Inline
                     }
