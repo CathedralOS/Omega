@@ -38,7 +38,11 @@ public machine parse_ranked_subjects(
     item.ranking_view = |spans|::PageHandleSpan { .. };
     item.ranking_view_arguments = |spans|::PageHandleSpan { .. };
     item.ranking_range = |spans|::PageHandle { .. };
-    let subjects: Result = expression_list(source, stream, first, generation, tuple, table, @mutable item.ranking_subjects);
+    let kind: ListKind = match tuple {
+        true -> ListKind::Tuple,
+        false -> ListKind::Subject
+    };
+    let subjects: Result = expression_list(source, stream, first, generation, kind, table, @mutable item.ranking_subjects);
     transition subjects {
         Result::Parsed { rest } -> {
             let view: Result = take_view(source, stream, rest, item, table);
@@ -76,7 +80,7 @@ machine take_view(
                                 stream,
                                 |input|::cursor_advance(stream, rest),
                                 generation,
-                                true,
+                                ListKind::Tuple,
                                 table,
                                 @mutable item.ranking_view_arguments
                             )
@@ -87,21 +91,37 @@ machine take_view(
     }
 }
 
-machine expression_list(
+// The closing delimiter and expression grammar belong to the enclosing
+// syntax. Only a lexicographic measure permits an empty list or trailing comma.
+public data ListKind [copy] {
+    case Subject;
+    case Tuple;
+    case Computed;
+    case Lexicographic;
+}
+
+public machine expression_list(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    tuple: bool,
+    kind: ListKind,
     table: @mutable |trees|::SyntaxTreeTables,
     result_span: @mutable |spans|::PageHandleSpan
 ) -> Result {
     mutable parser: |refs|::Stack;
-    parser.expressions.goal = match tuple {
-        true -> |expressions|::Goal::NoStructLiteral { logical: false },
-        false -> |expressions|::Goal::NoStructLiteralOrMembership
+    parser.expressions.goal = match kind {
+        ListKind::Tuple -> |expressions|::Goal::NoStructLiteral { logical: false },
+        ListKind::Subject -> |expressions|::Goal::NoStructLiteralOrMembership,
+        _ -> |expressions|::Goal::Expression
     };
-    collect(source, stream, cursor, generation, tuple, table, result_span, @mutable parser, |values|::EXPRESSION_HANDLE_CAPACITY)
+    transition (kind in ListKind::Lexicographic) && |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE {
+        true -> {
+            $result_span = |spans|::PageHandleSpan { .. };
+            Result::Parsed { rest: |input|::cursor_advance(stream, cursor) }
+        },
+        false -> collect(source, stream, cursor, generation, kind, table, result_span, @mutable parser, |values|::EXPRESSION_HANDLE_CAPACITY)
+    }
 }
 
 // Nested calls publish their own suffix above the preceding ranking operands.
@@ -111,7 +131,7 @@ machine collect(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
-    tuple: bool,
+    kind: ListKind,
     table: @mutable |trees|::SyntaxTreeTables,
     result_span: @mutable |spans|::PageHandleSpan,
     parser: @mutable |refs|::Stack,
@@ -136,16 +156,23 @@ machine collect(
         |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expressions|::ExpressionResult::Parsed { handle, rest } -> {
-            let code: u8 = |input|::cursor_code(stream, rest);
+            let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+            let stop: |input|::ParserCursor = match comma && (kind in ListKind::Lexicographic) {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> rest
+            };
+            let code: u8 = |input|::cursor_code(stream, stop);
             transition {
                 !|expressions|::push_value(@mutable parser.expressions.lists, @mutable parser.expressions.pending[..], handle) -> Result::Incomplete,
-                tuple && code == |input|::PUNCT_COMMA -> {
+                comma && ((kind in ListKind::Tuple) || ((kind in ListKind::Lexicographic) && code != |input|::PUNCT_RIGHT_BRACE)) -> {
                     transition remaining > 1 {
                         false -> Result::Incomplete,
-                        true -> collect(source, stream, |input|::cursor_advance(stream, rest), generation, tuple, table, result_span, parser, remaining - 1)
+                        true -> collect(source, stream, |input|::cursor_advance(stream, rest), generation, kind, table, result_span, parser, remaining - 1)
                     }
                 },
-                tuple && code != |input|::PUNCT_RIGHT_PAREN -> Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest },
+                (kind in ListKind::Tuple) && code != |input|::PUNCT_RIGHT_PAREN -> Result::Expected { code: |input|::PUNCT_RIGHT_PAREN, site: rest },
+                ((kind in ListKind::Computed) || (kind in ListKind::Lexicographic)) && code != |input|::PUNCT_RIGHT_BRACE ->
+                    Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: stop },
                 _ -> {
                     let count: u64 = parser.expressions.lists.pending_count;
                     let used: u64 = table.expressions.handle_count as u64;
@@ -165,9 +192,9 @@ machine collect(
                                 generation
                             );
                             table.expressions.handle_count = lists.page_used;
-                            let after: |input|::ParserCursor = match tuple {
-                                true -> |input|::cursor_advance(stream, rest),
-                                false -> rest
+                            let after: |input|::ParserCursor = match kind {
+                                ListKind::Subject -> rest,
+                                _ -> |input|::cursor_advance(stream, stop)
                             };
                             Result::Parsed { rest: after }
                         }
