@@ -2,9 +2,77 @@ use equations.omg;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/math/exponential.omg;
 
-// Independently sum the series forward. Each step checks its own
-// cross-products before advancing the partial sums and divisor.
+// An executable row records all four fields of exponential_series.Steps::Next.
+public data Row {
+    lower: u64;
+    upper: u64;
+    discarded: u64;
+    added: u64;
+}
+
 public machine accepts(
+    answer: u64,
+    index: u64
+) -> bool
+    requires index <= 512, answer <= 9000000000
+{
+    mutable rows: [Row; 16];
+    let built: bool = collect(@mutable rows, index, 16, 1000000000000000, 1000000000000000);
+    transition {
+        !built -> false,
+        _ -> validates(@rows, answer, index)
+    }
+}
+
+machine collect(
+    rows: @mutable [Row; 16],
+    index: u64,
+    remaining: u64,
+    previous_low: u64,
+    previous_high: u64
+) -> bool
+    requires index <= 512, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000
+    terminates by remaining
+{
+    let divisor: u64 = (17 - remaining) * 512;
+    let low: u64 = previous_low * index / divisor;
+    let high: u64 = (previous_high * index + (divisor - 1)) / divisor;
+    transition {
+        low > 2000000000000000 -> false,
+        high > 2000000000000000 -> false,
+        low * divisor > previous_low * index -> false,
+        previous_high * index > high * divisor -> false,
+        _ -> store(rows, index, remaining, previous_low, previous_high, divisor, low, high)
+    }
+    machine store(
+        rows: @mutable [Row; 16],
+        index: u64,
+        remaining: u64,
+        previous_low: u64,
+        previous_high: u64,
+        divisor: u64,
+        low: u64,
+        high: u64
+    ) -> bool
+        requires index <= 512, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor
+    {
+        let pair: Remainders = remainders(previous_low, previous_high, index, divisor, low, high);
+        rows[16 - remaining] = Row {
+            lower: low,
+            upper: high,
+            discarded: pair.discarded,
+            added: pair.added
+        };
+        transition {
+            remaining == 1 -> true,
+            _ -> collect(rows, index, remaining - 1, low, high)
+        }
+    }
+}
+
+// Check a supplied trace without trusting the producer's divisions.
+public machine validates(
+    rows: @[Row; 16],
     answer: u64,
     index: u64
 ) -> bool
@@ -12,36 +80,38 @@ public machine accepts(
 {
     let fixed: u64 = 1000000000000000;
     transition {
-        _ -> audit(answer, index, 16, fixed, fixed, fixed, fixed)
+        _ -> audit(rows, answer, index, 16, fixed, fixed, fixed, fixed, 512)
     }
 }
 
 machine audit(
+    rows: @[Row; 16],
     answer: u64,
     index: u64,
     remaining: u64,
     previous_low: u64,
     previous_high: u64,
     lower_sum: u64,
-    upper_sum: u64
+    upper_sum: u64,
+    divisor: u64
 ) -> bool
-    requires index <= 512, answer <= 9000000000, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000
+    requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, divisor > 0, divisor <= 8192
     terminates by remaining
 {
-    let divisor: u64 = (17 - remaining) * 512;
-    let low: u64 = previous_low * index / divisor;
-    let high: u64 = (previous_high * index + (divisor - 1)) / divisor;
+    let row: @Row = @rows[16 - remaining];
+    let low: u64 = row.lower;
+    let high: u64 = row.upper;
     transition {
-        remaining == 0 -> check_range(lower_sum as u128, (upper_sum + previous_high) as u128, answer as u128),
         low > 2000000000000000 -> false,
         high > 2000000000000000 -> false,
         low * divisor > previous_low * index -> false,
         previous_high * index > high * divisor -> false,
         lower_sum + low > 100000000000000000 -> false,
         upper_sum + high > 100000000000000000 -> false,
-        _ -> step(answer, index, remaining, previous_low, previous_high, lower_sum, upper_sum, divisor, low, high)
+        _ -> step(rows, answer, index, remaining, previous_low, previous_high, lower_sum, upper_sum, divisor, low, high, row.discarded, row.added)
     }
     machine step(
+        rows: @[Row; 16],
         answer: u64,
         index: u64,
         remaining: u64,
@@ -51,14 +121,20 @@ machine audit(
         upper_sum: u64,
         divisor: u64,
         low: u64,
-        high: u64
+        high: u64,
+        discarded: u64,
+        added: u64
     ) -> bool
-        requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, divisor == (17 - remaining) * 512, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor, lower_sum + low <= 100000000000000000, upper_sum + high <= 100000000000000000
+        requires index <= 512, answer <= 9000000000, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, lower_sum <= 100000000000000000, upper_sum <= 100000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor, lower_sum + low <= 100000000000000000, upper_sum + high <= 100000000000000000
     {
-        let row: Remainders = remainders(previous_low, previous_high, index, divisor, low, high);
-        let next: Sums = advance(previous_low, previous_high, index, divisor, low, high, row, lower_sum, upper_sum);
+        let pair: Remainders = remainders(previous_low, previous_high, index, divisor, low, high);
+        let matches: bool = discarded == pair.discarded && added == pair.added;
+        let next: Sums = advance(previous_low, previous_high, index, divisor, low, high, pair, lower_sum, upper_sum);
         transition {
-            _ -> audit(answer, index, remaining - 1, low, high, next.lower, next.upper)
+            !matches -> false,
+            remaining == 1 -> check_range(next.lower as u128, (next.upper + high) as u128, answer as u128),
+            divisor > 7680 -> false,
+            _ -> audit(rows, answer, index, remaining - 1, low, high, next.lower, next.upper, divisor + 512)
         }
     }
 }

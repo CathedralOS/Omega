@@ -89,10 +89,11 @@ natural-number identities with nonnegative remainders to express inequalities.
   after order one. Each row holds both rounded terms and both remainders.
   Equality of `actual_products` and `expected_products` checks each pair
   separately, including the divisor increment.
-* `trace_rounding` starts with the two equations for order one, applies
-  `sum_trace` through `audit_prefix`, then uses the margins on the computed
-  endpoints. The grid uses fifteen further rows. The result bounds every
-  later square without assuming prefix bounds.
+* `trace_rounding` takes a single equality between the two product lists
+  for the entire nonempty trace. It extracts the order-one equations and
+  the equality for the remaining rows. `twice_stride` identifies the second
+  divisor with the starting divisor in `audit_prefix`. The result bounds
+  every later square using the margins on the computed endpoints.
 * `squared_enclosure` uses `bounded` through `extend_enclosure`. Take the
   partial sum to be lower + below, its upper bound to be that sum + above,
   and the upper bound on its last term to be term + term_room. After clearing
@@ -120,15 +121,17 @@ comparisons as a gap of at least one in mathematical integers. The accepted endp
 keeps each square below 10^34 + 1, well inside u128.
 
 [equations.omg](equations.omg) defines the shared product, sum and margin
-identities. The executable starts `audit` with 16 rows left. With r rows
-left, the divisor is (17 − r) × 512. The two cross-product checks allow
-`remainders` to compute both differences without unsigned underflow.
-`advance` requires the identities for those exact differences before it
-updates both sums. The recursive call carries the two new terms and sums.
-At zero rows, the audit adds one more copy of the last upper term and
-checks the resulting interval. Build uses the unrolled interval calculation
-to stay within its evaluation budget. Every printed value goes through
-the recursive audit.
+identities. For each answer, `collect` writes a sixteen-row certificate.
+Each row stores the lower and upper terms and both remainders. The producer
+uses (17 − remaining) × 512 as its divisor.
+
+`validates` reads the certificate from the start with both initial terms and
+sums set to 10^15. It starts the divisor at 512 and adds 512 after each row.
+It checks both cross-products before subtraction, compares both stored
+remainders with the exact differences and accumulates the terms through
+`advance`. It never repeats the producer’s divisions. The last upper term
+is counted once more for the tail before the margin check. Build keeps its
+unrolled interval check to stay within its evaluation budget.
 
 `inside` excludes ties on both sides. Before accepting, it calls `margins`. Its two u128
 fields are the predecessors of the strict gaps. Omega checks both
@@ -137,9 +140,11 @@ one to each field gives the positive margin used by `stable_rounding`.
 
 The rounding theorem and the convergence proof now refer to the same
 sequence. The proof composes any trace satisfying the step equations.
-Omega checks the local row obligations in both settings. The executable
-does not yet produce a proof object for the whole trace. Omega defines the
-exponential by its Taylor limit on this interval. The Lean theorem uses
+The executable array and the proof sequence have the same row fields.
+The checker verifies the executable contracts and the theorem separately.
+It does not yet convert an array borrow into a proof of the product-list
+equality. Omega defines the exponential by its Taylor limit on this interval.
+The Lean theorem uses
 Mathlib’s independently defined exponential.
 The independent theorem below covers the real-valued error of the full grid.
 
