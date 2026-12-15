@@ -1,0 +1,269 @@
+// Canonical publication transaction staging, commit-intent journal encoding &
+// recovery, forward-completing file replacement verification, and proposal
+// target / resume update validation.
+// Composes:
+//   - `{pm_publication_transaction}/publication_transaction.omg`
+//   - `{package_manager_transaction_review_and_state}/publication_journal.omg`
+//   - `{package_manager_transaction_review_and_state}/transaction_review_and_state.omg`
+//   - `{package_manager_transaction_primitives}/proposal_validation.omg`
+
+use {package_manager_transaction_primitives}/proposal_validation.omg as txn_proposal;
+use {package_manager_transaction_review_and_state}/publication_journal.omg as pub_journal;
+use {package_manager_transaction_review_and_state}/transaction_review_and_state.omg as txn_state;
+use {pm_publication_transaction}/publication_transaction.omg as publication_txn;
+
+public const PUBLICATION_PLAN_READY: u8 = 0u8;
+public const PUBLICATION_PLAN_INVALID_TARGETS: u8 = 1u8;
+public const PUBLICATION_PLAN_RESUME_MISMATCH: u8 = 2u8;
+public const PUBLICATION_PLAN_DECISIONS_BLOCKED: u8 = 3u8;
+public const PUBLICATION_PLAN_DECISIONS_ERROR: u8 = 4u8;
+public const PUBLICATION_PLAN_RECOVERY_REQUIRED: u8 = 5u8;
+public const PUBLICATION_PLAN_CONCURRENT_EDIT: u8 = 6u8;
+
+public data PublicationPlanSummary [copy] {
+    status: u8;
+    inspection_mode: |publication_txn|::ProjectInspectionMode;
+    publish_precondition: |publication_txn|::PublishPreconditionStatus;
+    matched_resume_count: u64;
+    reviewed_target_count: u64;
+    review_document_bytes: u64;
+    recovery_source_path: u64;
+}
+
+public data PublicationApplySummary [copy] {
+    apply_status: |publication_txn|::ApplyPreconditionStatus;
+    build_replace_action: |publication_txn|::ReplaceAction;
+    lock_replace_action: |publication_txn|::ReplaceAction;
+    next_step: |publication_txn|::PublicationStep;
+    read_only_verify: |publication_txn|::ReadOnlyVerifyStatus;
+    admitted: bool;
+}
+
+public data PublicationJournalVerificationSummary [copy] {
+    valid: bool;
+    journal_status: u64;
+    command_kind: u8;
+    has_before_lock: bool;
+    before_build_length: u64;
+    after_build_length: u64;
+    after_lock_length: u64;
+}
+
+public machine select_project_inspection_mode(
+    state_directory_exists: bool
+) -> |publication_txn|::ProjectInspectionMode {
+    |publication_txn|::select_inspection_mode(state_directory_exists)
+}
+
+// Plans and gates a publication transaction by validating strict target order,
+// resume update parity, multi-target review decision budgets, baseline source
+// recovery routing, and concurrent-edit publish preconditions.
+public machine plan_publication_transaction(
+    targets: @[u64],
+    source_target: u64,
+    has_refresh_selection: bool,
+    requested_update_keys: @[u64],
+    has_accepted_graph: bool,
+    accepted_package_keys: @[u64],
+    review_rows: @[|txn_state|::TargetReviewRow; 8],
+    review_row_count: u64,
+    is_resume: bool,
+    review_byte_limit: u64,
+    old_source_input: |txn_state|::OldSourceRecoveryInput,
+    state_directory_exists: bool,
+    has_pending_journal: bool,
+    build_matches_before: bool,
+    lock_matches_before: bool,
+    proposal_present: bool,
+    proposal_digest_matches: bool
+) -> PublicationPlanSummary {
+    let inspection_mode: |publication_txn|::ProjectInspectionMode = |publication_txn|::select_inspection_mode(state_directory_exists);
+    let target_status: |txn_proposal|::TargetValidationStatus = |txn_proposal|::validate_targets(targets, targets.length, source_target);
+    let targets_ok: bool = match target_status {
+        |txn_proposal|::TargetValidationStatus::Valid -> true,
+        _ -> false
+    };
+    let publish_precondition: |publication_txn|::PublishPreconditionStatus = |publication_txn|::evaluate_publish_preconditions(
+        has_pending_journal,
+        build_matches_before,
+        lock_matches_before,
+        proposal_present,
+        proposal_digest_matches
+    );
+    let old_source_plan: |txn_state|::OldSourceRecoveryResult = |txn_state|::plan_old_source_recovery(old_source_input);
+    match !targets_ok {
+        true ->
+            PublicationPlanSummary {
+                status: PUBLICATION_PLAN_INVALID_TARGETS,
+                inspection_mode: inspection_mode,
+                publish_precondition: publish_precondition,
+                matched_resume_count: 0u64,
+                reviewed_target_count: 0u64,
+                review_document_bytes: 0u64,
+                recovery_source_path: old_source_plan.source_path
+            },
+        false -> {
+            mutable matched_keys: [u64; 16];
+            let resume_outcome: |txn_proposal|::ResumeMatchResult = |txn_proposal|::match_resume_updates(
+                has_refresh_selection,
+                requested_update_keys,
+                requested_update_keys.length,
+                has_accepted_graph,
+                accepted_package_keys,
+                accepted_package_keys.length,
+                @mutable matched_keys[..]
+            );
+            let resume_ok: bool = match resume_outcome.status {
+                |txn_proposal|::ResumeMatchStatus::RefreshAll -> true,
+                |txn_proposal|::ResumeMatchStatus::SelectedMatched -> true,
+                _ -> false
+            };
+            match !resume_ok {
+                true ->
+                    PublicationPlanSummary {
+                        status: PUBLICATION_PLAN_RESUME_MISMATCH,
+                        inspection_mode: inspection_mode,
+                        publish_precondition: publish_precondition,
+                        matched_resume_count: resume_outcome.matched_count,
+                        reviewed_target_count: 0u64,
+                        review_document_bytes: 0u64,
+                        recovery_source_path: old_source_plan.source_path
+                    },
+                false -> {
+                    let decisions_outcome: |txn_state|::DecisionsOutcome = |txn_state|::prepare_change_decisions(
+                        review_rows,
+                        review_row_count,
+                        is_resume,
+                        review_byte_limit
+                    );
+                    transition decisions_outcome.status != |txn_state|::STATUS_OK {
+                        true ->
+                            PublicationPlanSummary {
+                                status: PUBLICATION_PLAN_DECISIONS_ERROR,
+                                inspection_mode: inspection_mode,
+                                publish_precondition: publish_precondition,
+                                matched_resume_count: resume_outcome.matched_count,
+                                reviewed_target_count: decisions_outcome.reads_count,
+                                review_document_bytes: decisions_outcome.total_bytes,
+                                recovery_source_path: old_source_plan.source_path
+                            },
+                        false -> {
+                            transition decisions_outcome.blocked {
+                                true ->
+                                    PublicationPlanSummary {
+                                        status: PUBLICATION_PLAN_DECISIONS_BLOCKED,
+                                        inspection_mode: inspection_mode,
+                                        publish_precondition: publish_precondition,
+                                        matched_resume_count: resume_outcome.matched_count,
+                                        reviewed_target_count: decisions_outcome.reads_count,
+                                        review_document_bytes: decisions_outcome.total_bytes,
+                                        recovery_source_path: old_source_plan.source_path
+                                    },
+                                false -> {
+                                    let final_status: u8 = match publish_precondition {
+                                        |publication_txn|::PublishPreconditionStatus::ReadyToRecordIntent -> PUBLICATION_PLAN_READY,
+                                        |publication_txn|::PublishPreconditionStatus::RecoveryRequired -> PUBLICATION_PLAN_RECOVERY_REQUIRED,
+                                        _ -> PUBLICATION_PLAN_CONCURRENT_EDIT
+                                    };
+                                    PublicationPlanSummary {
+                                        status: final_status,
+                                        inspection_mode: inspection_mode,
+                                        publish_precondition: publish_precondition,
+                                        matched_resume_count: resume_outcome.matched_count,
+                                        reviewed_target_count: decisions_outcome.reads_count,
+                                        review_document_bytes: decisions_outcome.total_bytes,
+                                        recovery_source_path: old_source_plan.source_path
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_publication_commit_journal(
+    command_kind: u8,
+    proposal_digest_hex: @[u8],
+    before_build: @[u8],
+    after_build: @[u8],
+    has_before_lock: bool,
+    before_lock: @[u8],
+    after_lock: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64,
+    output_buffer: @mutable [u8]
+) -> |pub_journal|::JournalEncodeResult {
+    |pub_journal|::encode_publication_journal(
+        command_kind,
+        proposal_digest_hex,
+        before_build,
+        after_build,
+        has_before_lock,
+        before_lock,
+        after_lock,
+        maximum_file_bytes,
+        maximum_journal_bytes,
+        output_buffer
+    )
+}
+
+public machine verify_publication_journal_bytes(
+    journal_bytes: @[u8],
+    maximum_file_bytes: u64,
+    maximum_journal_bytes: u64
+) -> PublicationJournalVerificationSummary {
+    let recovered: |pub_journal|::RecoveredJournalView = |pub_journal|::recover_publication_journal(journal_bytes, maximum_file_bytes, maximum_journal_bytes);
+    PublicationJournalVerificationSummary {
+        valid: recovered.status == |pub_journal|::JOURNAL_OK,
+        journal_status: recovered.status,
+        command_kind: recovered.command_kind,
+        has_before_lock: recovered.has_before_lock,
+        before_build_length: recovered.before_build.length,
+        after_build_length: recovered.after_build.length,
+        after_lock_length: recovered.after_lock.length
+    }
+}
+
+public machine verify_publication_apply_and_replace(
+    proposal_present: bool,
+    build_present: bool,
+    build_match: |publication_txn|::FileContentMatch,
+    lock_present: bool,
+    lock_match: |publication_txn|::FileContentMatch,
+    current_step: |publication_txn|::PublicationStep,
+    same_directory: bool,
+    state_directory_appeared: bool
+) -> PublicationApplySummary {
+    let apply_status: |publication_txn|::ApplyPreconditionStatus = |publication_txn|::evaluate_apply_preconditions(proposal_present, build_match, lock_match);
+    let build_replace_action: |publication_txn|::ReplaceAction = |publication_txn|::evaluate_file_replace(build_present, build_match);
+    let lock_replace_action: |publication_txn|::ReplaceAction = |publication_txn|::evaluate_file_replace(lock_present, lock_match);
+    let next_step: |publication_txn|::PublicationStep = |publication_txn|::next_publication_step(current_step);
+    let read_only_verify: |publication_txn|::ReadOnlyVerifyStatus = |publication_txn|::evaluate_read_only_verify(same_directory, state_directory_appeared);
+    let apply_ok: bool = match apply_status {
+        |publication_txn|::ApplyPreconditionStatus::Admitted -> true,
+        _ -> false
+    };
+    let build_ok: bool = match build_replace_action {
+        |publication_txn|::ReplaceAction::ConcurrentEdit -> false,
+        _ -> true
+    };
+    let lock_ok: bool = match lock_replace_action {
+        |publication_txn|::ReplaceAction::ConcurrentEdit -> false,
+        _ -> true
+    };
+    let verify_ok: bool = match read_only_verify {
+        |publication_txn|::ReadOnlyVerifyStatus::Valid -> true,
+        _ -> false
+    };
+    PublicationApplySummary {
+        apply_status: apply_status,
+        build_replace_action: build_replace_action,
+        lock_replace_action: lock_replace_action,
+        next_step: next_step,
+        read_only_verify: read_only_verify,
+        admitted: apply_ok && build_ok && lock_ok && verify_ok
+    }
+}

@@ -1,0 +1,322 @@
+// Canonical cache custody, storage/LRU eviction, reviewed host package
+// admission, and restricted Build grant policy checks.
+// Composes:
+//   - `{package_manager_cache_custody_and_snapshot_address}/cache_custody_and_snapshot_address.omg`
+//   - `{package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg`
+//   - `{package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg`
+//   - `{pm_restricted_build_grants}/restricted_build_grants.omg`
+//   - `{pm_reviewed_host_packages}/reviewed_host_packages.omg`
+
+use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
+use {package_manager_cache_custody_and_snapshot_address}/cache_custody_and_snapshot_address.omg as cache_custody;
+use {package_manager_cache_custody_locks_and_platform}/cache_custody_locks_and_platform.omg as cache_locks;
+use {pm_restricted_build_grants}/restricted_build_grants.omg as build_grants;
+use {pm_reviewed_host_packages}/reviewed_host_packages.omg as host_packages;
+
+public const CACHE_POLICY_OK: u8 = 0u8;
+public const CACHE_POLICY_INVALID_CHILD_NAME: u8 = 1u8;
+public const CACHE_POLICY_ANCESTOR_UNSAFE: u8 = 2u8;
+public const CACHE_POLICY_PRIVATE_DIR_UNSAFE: u8 = 3u8;
+public const CACHE_POLICY_OWNER_OR_MODE_UNSAFE: u8 = 4u8;
+public const CACHE_POLICY_ACL_UNSAFE: u8 = 5u8;
+public const CACHE_POLICY_LOCK_IDENTITY_UNSAFE: u8 = 6u8;
+public const CACHE_POLICY_CAPACITY_EXCEEDED: u8 = 7u8;
+public const CACHE_POLICY_STORAGE_BASE_REJECTED: u8 = 8u8;
+public const CACHE_POLICY_READ_METADATA_REJECTED: u8 = 9u8;
+
+public data CacheCustodyPolicyInput [copy] {
+    is_unix: bool;
+    ancestor_is_symlink: bool;
+    ancestor_is_dir: bool;
+    ancestor_uid: u64;
+    effective_uid: u64;
+    ancestor_mode: u64;
+    private_dir_is_dir: bool;
+    private_dir_identity_matches: bool;
+    private_dir_mode: u64;
+    lock_is_symlink: bool;
+    lock_is_regular_file: bool;
+    lock_handle_is_file: bool;
+    lock_handle_identity: |cache_locks|::FileIdentity;
+    lock_path_identity: |cache_locks|::FileIdentity;
+    lock_owner_uid: u64;
+    lock_mode: u64;
+    has_extended_acl: bool;
+    acl_tags: [u64; 8];
+    acl_tag_count: u64;
+    parent_identity_matches: bool;
+    observed_entries: u64;
+    pending_entries: u64;
+    has_storage_override: bool;
+    override_absolute: bool;
+    has_storage_fallback: bool;
+    fallback_absolute: bool;
+    artifact_exists: bool;
+    artifact_is_symlink: bool;
+    artifact_is_regular_file: bool;
+    artifact_declared_bytes: u64;
+    artifact_read_bytes: u64;
+    artifact_max_bytes: u64;
+}
+
+public data CacheCustodyPolicySummary [copy] {
+    status: u8;
+    git_byte_limit: u64;
+    local_byte_limit: u64;
+    high_water_bytes: u64;
+    skipped_chmod_fast_path: bool;
+    eviction_count: u64;
+    evicted_bytes: u64;
+}
+
+public data HostAndBuildAuditPolicySummary [copy] {
+    host_lock_status: u8;
+    host_providers_status: u8;
+    product_package_count: u64;
+    root_grant_count: u64;
+    build_grants_selected: bool;
+    build_request_admitted: bool;
+    review_decision_tag: u8;
+    review_document_valid: bool;
+}
+
+machine copy_bytes_to_fixed64_loop(
+    source: @[u8],
+    byte_index: u64,
+    destination: @mutable [u8; 64]
+)
+    requires source.length <= 64u64 && byte_index <= source.length
+    terminates by source.length - byte_index
+{
+    transition byte_index < source.length {
+        false -> {},
+        true -> {
+            destination[byte_index] = source[byte_index];
+            copy_bytes_to_fixed64_loop(source, byte_index + 1u64, destination)
+        }
+    }
+}
+
+public machine is_safe_direct_cache_child_name(
+    child_name: @[u8]
+) -> bool {
+    transition child_name.length == 0u64 || child_name.length > 64u64 {
+        true -> false,
+        false -> {
+            mutable fixed_name: [u8; 64];
+            copy_bytes_to_fixed64_loop(child_name, 0u64, @mutable fixed_name);
+            |cache_custody|::is_direct_cache_child_name(@fixed_name, child_name.length)
+        }
+    }
+}
+
+machine failed_cache_policy_summary(
+    status: u8
+) -> CacheCustodyPolicySummary {
+    CacheCustodyPolicySummary {
+        status: status,
+        git_byte_limit: 0u64,
+        local_byte_limit: 0u64,
+        high_water_bytes: 0u64,
+        skipped_chmod_fast_path: false,
+        eviction_count: 0u64,
+        evicted_bytes: 0u64
+    }
+}
+
+// Evaluates cache custody, storage base admission, private directory retention,
+// lockfile inode/ACL safety, artifact metadata checks, and LRU eviction planning.
+public machine evaluate_cache_custody_policy(
+    child_entry_name: @[u8],
+    policy_input: @CacheCustodyPolicyInput,
+    lru_entries: @[|artifact_store|::LruEntry; 8],
+    lru_entry_count: u64,
+    cache_max_bytes: u64
+) -> CacheCustodyPolicySummary {
+    let storage_base: |artifact_store|::StorageBaseOutcome = |artifact_store|::resolve_user_storage_base(
+        policy_input.has_storage_override,
+        match policy_input.has_storage_override {
+            true -> 1u64,
+            false -> 0u64
+        },
+        policy_input.override_absolute,
+        policy_input.has_storage_fallback,
+        policy_input.fallback_absolute
+    );
+    let storage_base_ok: bool = storage_base.kind == |artifact_store|::STORAGE_BASE_USE_OVERRIDE || storage_base.kind == |artifact_store|::STORAGE_BASE_USE_FALLBACK;
+    transition !storage_base_ok {
+        true -> failed_cache_policy_summary(CACHE_POLICY_STORAGE_BASE_REJECTED),
+        false -> {
+            transition !is_safe_direct_cache_child_name(child_entry_name) {
+                true -> failed_cache_policy_summary(CACHE_POLICY_INVALID_CHILD_NAME),
+                false -> {
+                    let ancestor_status: u64 = |cache_custody|::verify_unix_ancestor_custody(
+                        policy_input.ancestor_is_symlink,
+                        policy_input.ancestor_is_dir,
+                        policy_input.ancestor_uid,
+                        policy_input.effective_uid,
+                        policy_input.ancestor_mode
+                    );
+                    transition policy_input.is_unix && ancestor_status != |cache_custody|::ANCESTOR_OK {
+                        true -> failed_cache_policy_summary(CACHE_POLICY_ANCESTOR_UNSAFE),
+                        false -> {
+                            let retain_plan: |cache_custody|::RetainPrivateDirResult = |cache_custody|::retain_private_cache_directory_plan(
+                                policy_input.private_dir_is_dir,
+                                policy_input.private_dir_identity_matches,
+                                policy_input.private_dir_mode,
+                                policy_input.private_dir_identity_matches,
+                                policy_input.private_dir_mode
+                            );
+                            transition retain_plan.err != |cache_custody|::RETAIN_OK {
+                                true -> failed_cache_policy_summary(CACHE_POLICY_PRIVATE_DIR_UNSAFE),
+                                false -> {
+                                    let owner_mode_status: u64 = |cache_locks|::verify_owner_and_mode(
+                                        policy_input.is_unix,
+                                        policy_input.lock_owner_uid,
+                                        policy_input.effective_uid,
+                                        policy_input.lock_mode,
+                                        policy_input.lock_is_symlink
+                                    );
+                                    transition owner_mode_status != |cache_locks|::OWNER_MODE_OK {
+                                        true -> failed_cache_policy_summary(CACHE_POLICY_OWNER_OR_MODE_UNSAFE),
+                                        false -> {
+                                            let acl_status: u64 = |cache_locks|::verify_extended_acl_tags(
+                                                @policy_input.acl_tags,
+                                                policy_input.acl_tag_count,
+                                                policy_input.has_extended_acl
+                                            );
+                                            transition acl_status != |cache_locks|::ACL_OK {
+                                                true -> failed_cache_policy_summary(CACHE_POLICY_ACL_UNSAFE),
+                                                false -> {
+                                                    let lock_status: u64 = |cache_locks|::verify_lock_open_and_identity(
+                                                        policy_input.lock_handle_is_file,
+                                                        policy_input.lock_is_symlink,
+                                                        policy_input.lock_is_regular_file,
+                                                        policy_input.lock_handle_identity,
+                                                        policy_input.lock_path_identity,
+                                                        true,
+                                                        true,
+                                                        policy_input.parent_identity_matches
+                                                    );
+                                                    transition lock_status != |cache_locks|::LOCK_VERIFY_OK {
+                                                        true -> failed_cache_policy_summary(CACHE_POLICY_LOCK_IDENTITY_UNSAFE),
+                                                        false -> {
+                                                            transition !|cache_custody|::cache_custody_has_capacity(
+                                                                    policy_input.observed_entries,
+                                                                    policy_input.pending_entries
+                                                                ) {
+                                                                true -> failed_cache_policy_summary(CACHE_POLICY_CAPACITY_EXCEEDED),
+                                                                false -> {
+                                                                    let read_status: u64 = |artifact_store|::validate_read_entry_metadata(
+                                                                        policy_input.artifact_exists,
+                                                                        policy_input.artifact_is_symlink,
+                                                                        policy_input.artifact_is_regular_file,
+                                                                        true,
+                                                                        true,
+                                                                        policy_input.artifact_is_regular_file,
+                                                                        policy_input.artifact_declared_bytes,
+                                                                        policy_input.artifact_read_bytes,
+                                                                        policy_input.artifact_max_bytes
+                                                                    );
+                                                                    let read_ok: bool = read_status == |artifact_store|::READ_STATUS_VALID || read_status == |artifact_store|::READ_STATUS_MISSING;
+                                                                    transition !read_ok {
+                                                                        true -> failed_cache_policy_summary(CACHE_POLICY_READ_METADATA_REJECTED),
+                                                                        false -> {
+                                                                            let eviction_plan: |artifact_store|::LruEvictionPlan = |artifact_store|::plan_lru_eviction(
+                                                                                lru_entries,
+                                                                                lru_entry_count,
+                                                                                cache_max_bytes
+                                                                            );
+                                                                            CacheCustodyPolicySummary {
+                                                                                status: CACHE_POLICY_OK,
+                                                                                git_byte_limit: |cache_custody|::git_cache_custody_byte_limit(cache_max_bytes),
+                                                                                local_byte_limit: |cache_custody|::local_cache_custody_byte_limit(cache_max_bytes),
+                                                                                high_water_bytes: |artifact_store|::cache_high_water_bytes(cache_max_bytes),
+                                                                                skipped_chmod_fast_path: retain_plan.skipped_chmod_and_recheck,
+                                                                                eviction_count: eviction_plan.evicted_count,
+                                                                                evicted_bytes: eviction_plan.evicted_bytes
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Evaluates reviewed host package lock/provider admission and restricted Build
+// grant decisions together for audit enforcement.
+public machine evaluate_host_and_build_audit_policy(
+    host_lock_is_absolute: bool,
+    host_lock_expected_hex: @[u8],
+    host_lock_byte_count: u64,
+    host_lock_maximum_bytes: u64,
+    host_lock_actual_digest: @[u8; 32],
+    host_lock_valid_utf8: bool,
+    has_target_profile: bool,
+    root_role: u8,
+    root_package: u64,
+    occurrences: @[|host_packages|::ReviewedOccurrenceRow],
+    semantic_grants: @[|host_packages|::SemanticGrantRow],
+    build_sections: @[|build_grants|::SectionOriginMatch],
+    phase_admitted: bool,
+    required_build_grant_bit: u64,
+    build_review_document: @[u8],
+    build_decision_line: @[u8],
+    expected_build_key: @[u8; 32]
+) -> HostAndBuildAuditPolicySummary {
+    let open_status: u8 = |host_packages|::validate_host_lock_open(
+        host_lock_is_absolute,
+        host_lock_expected_hex,
+        host_lock_byte_count,
+        host_lock_maximum_bytes,
+        host_lock_actual_digest,
+        host_lock_valid_utf8
+    );
+    mutable product_packages_scratch: [u64; 16];
+    mutable seen_roles_scratch: [u64; 16];
+    let providers_outcome: |host_packages|::HostProvidersValidationOutcome = |host_packages|::validate_host_providers(
+        has_target_profile,
+        root_role,
+        root_package,
+        occurrences,
+        semantic_grants,
+        @mutable product_packages_scratch[..],
+        @mutable seen_roles_scratch[..]
+    );
+    mutable deployment_masks: [u64; 8];
+    let grants_selection: |build_grants|::SelectGrantsResult = |build_grants|::select_occurrence_build_grants(
+        build_sections,
+        build_sections.length,
+        @mutable deployment_masks
+    );
+    let build_admitted: bool = match grants_selection.selected && grants_selection.deployment_count <= deployment_masks.length {
+        true ->
+            |build_grants|::occurrence_build_grants_admits(phase_admitted, @deployment_masks[..], grants_selection.deployment_count, required_build_grant_bit),
+        false -> phase_admitted && required_build_grant_bit != 0u64
+    };
+    let document_valid: bool = |build_grants|::review_doc_format_valid(build_review_document);
+    let decision_tag: u8 = |build_grants|::parse_decision_line(build_decision_line, expected_build_key);
+    HostAndBuildAuditPolicySummary {
+        host_lock_status: open_status,
+        host_providers_status: providers_outcome.status,
+        product_package_count: providers_outcome.product_package_count,
+        root_grant_count: providers_outcome.root_grant_count,
+        build_grants_selected: grants_selection.selected,
+        build_request_admitted: build_admitted,
+        review_decision_tag: decision_tag,
+        review_document_valid: document_valid
+    }
+}

@@ -279,6 +279,43 @@ machine read_file_bounded(
     }
 }
 
+machine report_pending_journal_file(
+    journal_path: @[u8],
+    scratch: @mutable PackageAuditScratch
+)
+    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let journal_read: FileReadStatus = blocks? read_file_bounded(journal_path, @mutable scratch.lockfile_bytes[..], MAX_LOCKFILE_READ_BYTES);
+    match journal_read {
+        FileReadStatus::Ok { length } -> {
+            transition length <= MAX_LOCKFILE_READ_BYTES {
+                true -> {
+                    match |pm_driver|::is_pending_publication_journal_valid(
+                            @scratch.lockfile_bytes[0u64..length],
+                            MAX_LOCKFILE_READ_BYTES,
+                            MAX_LOCKFILE_READ_BYTES
+                        ) {
+                        true -> {
+                            |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
+                        },
+                        false -> {
+                            |err|::ErrorConsole::write_line("cannot inspect packages: invalid pending publication recovery journal");
+                        }
+                    };
+                },
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
+                }
+            }
+        },
+        _ -> {
+            |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
+        }
+    };
+}
+
 // =========================================================================
 // Project audit (`omega packages audit [--project <dir>] [--details]`)
 // =========================================================================
@@ -294,9 +331,13 @@ machine audit_project_in_scratch(
 {
     mutable build_path_buf: [u8; 4096];
     mutable lock_path_buf: [u8; 4096];
+    mutable state_dir_buf: [u8; 4096];
+    mutable journal_path_buf: [u8; 4096];
     let build_path_len: u64 = join_child_path(project_path, "build.omg", @mutable build_path_buf[..]);
     let lock_path_len: u64 = join_child_path(project_path, "omega.lock", @mutable lock_path_buf[..]);
-    transition build_path_len == 0u64 || lock_path_len == 0u64 {
+    let state_dir_len: u64 = join_child_path(project_path, "build/package-manager", @mutable state_dir_buf[..]);
+    let journal_path_len: u64 = join_child_path(project_path, "build/package-manager/pending", @mutable journal_path_buf[..]);
+    transition build_path_len == 0u64 || lock_path_len == 0u64 || state_dir_len == 0u64 || journal_path_len == 0u64 {
         true -> {
             |err|::ErrorConsole::write_line("cannot inspect packages: project path exceeds hosted buffer");
             |command_policies|::package_audit_exit_status(false, false)
@@ -304,6 +345,20 @@ machine audit_project_in_scratch(
         false -> {
             let build_presence: PathPresence = blocks? probe_path_presence(@build_path_buf[0u64..build_path_len]);
             let lock_presence: PathPresence = blocks? probe_path_presence(@lock_path_buf[0u64..lock_path_len]);
+            let state_dir_presence: PathPresence = blocks? probe_path_presence(@state_dir_buf[0u64..state_dir_len]);
+            let has_state_dir: bool = match state_dir_presence {
+                PathPresence::Directory -> true,
+                _ -> false
+            };
+            let locked_inspection: bool = |pm_driver|::is_locked_project_inspection_mode(has_state_dir);
+            let journal_presence: PathPresence = match locked_inspection {
+                true -> blocks? probe_path_presence(@journal_path_buf[0u64..journal_path_len]),
+                false -> PathPresence::Missing
+            };
+            let has_pending_journal: bool = match journal_presence {
+                PathPresence::Missing -> false,
+                _ -> true
+            };
             let has_build: bool = match build_presence {
                 PathPresence::File -> true,
                 _ -> false
@@ -312,13 +367,20 @@ machine audit_project_in_scratch(
                 PathPresence::File -> true,
                 _ -> false
             };
-            match |pm_driver|::check_project_files_state(false, has_lock, has_build) {
+            match |pm_driver|::check_project_files_state(has_pending_journal, has_lock, has_build) {
                 |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> {
                     |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock is present without build.omg");
                     |command_policies|::package_audit_exit_status(false, false)
                 },
                 |pm_driver|::ProjectFilesVerdict::RecoveryRequired -> {
-                    |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
+                    match journal_presence {
+                        PathPresence::File -> {
+                            blocks? report_pending_journal_file(@journal_path_buf[0u64..journal_path_len], scratch);
+                        },
+                        _ -> {
+                            |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
+                        }
+                    };
                     |command_policies|::package_audit_exit_status(false, false)
                 },
                 |pm_driver|::ProjectFilesVerdict::Valid ->
@@ -476,8 +538,9 @@ machine account_local_file(
                     false
                 },
                 true -> {
+                    let file_commitment: [u8; 32] = |pm_driver|::hash_source_file_commitment(@scratch.lockfile_bytes[0u64..length]);
                     mix_digest_bytes_loop(entry_name, 0u64, @mutable scratch.digest_bytes);
-                    mix_digest_bytes_loop(@scratch.lockfile_bytes[0u64..length], 0u64, @mutable scratch.digest_bytes);
+                    mix_digest_bytes_loop(@file_commitment[..], 0u64, @mutable scratch.digest_bytes);
                     scratch.file_count = scratch.file_count + 1u64;
                     scratch.byte_count = scratch.byte_count + length;
                     true
@@ -518,35 +581,44 @@ machine scan_source_dir_entries(
                     transition excluded {
                         true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch),
                         false -> {
-                            mutable child_buf: [u8; 4096];
-                            let child_len: u64 = join_child_path(dir_path, entry_name, @mutable child_buf[..]);
-                            transition child_len > 0u64 && child_len <= child_buf.length {
-                                false -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect package source: child path exceeds hosted buffer");
+                            match !|pm_driver|::is_valid_snapshot_entry_name(entry_name) {
+                                true -> {
+                                    |err|::ErrorConsole::write("cannot inspect package source: noncanonical snapshot entry ");
+                                    |err|::ErrorConsole::write_line(entry_name);
                                     false
                                 },
-                                true -> {
-                                    let child_path: @[u8] = @child_buf[0u64..child_len];
-                                    let next_logical_len: u64 = match logical_dir_len <= 1000000u64 && entry_name.length <= 1000000u64 {
-                                        true -> logical_dir_len + entry_name.length + 1u64,
-                                        false -> 1000000u64
-                                    };
-                                    let step_ok: bool = match entry.is_dir {
-                                        true -> enqueue_source_dir(child_path, next_logical_len, scratch),
-                                        false ->
-                                            match entry.is_file {
-                                                true -> blocks? account_local_file(child_path, entry_name, scratch),
+                                false -> {
+                                    mutable child_buf: [u8; 4096];
+                                    let child_len: u64 = join_child_path(dir_path, entry_name, @mutable child_buf[..]);
+                                    transition child_len > 0u64 && child_len <= child_buf.length {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect package source: child path exceeds hosted buffer");
+                                            false
+                                        },
+                                        true -> {
+                                            let child_path: @[u8] = @child_buf[0u64..child_len];
+                                            let next_logical_len: u64 = match logical_dir_len <= 1000000u64 && entry_name.length <= 1000000u64 {
+                                                true -> logical_dir_len + entry_name.length + 1u64,
+                                                false -> 1000000u64
+                                            };
+                                            let step_ok: bool = match entry.is_dir {
+                                                true -> enqueue_source_dir(child_path, next_logical_len, scratch),
                                                 false ->
-                                                    match blocks? probe_path_presence(child_path) {
-                                                        PathPresence::Directory -> enqueue_source_dir(child_path, next_logical_len, scratch),
-                                                        PathPresence::File -> blocks? account_local_file(child_path, entry_name, scratch),
-                                                        _ -> true
+                                                    match entry.is_file {
+                                                        true -> blocks? account_local_file(child_path, entry_name, scratch),
+                                                        false ->
+                                                            match blocks? probe_path_presence(child_path) {
+                                                                PathPresence::Directory -> enqueue_source_dir(child_path, next_logical_len, scratch),
+                                                                PathPresence::File -> blocks? account_local_file(child_path, entry_name, scratch),
+                                                                _ -> true
+                                                            }
                                                     }
+                                            };
+                                            match step_ok {
+                                                false -> false,
+                                                true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch)
                                             }
-                                    };
-                                    match step_ok {
-                                        false -> false,
-                                        true -> blocks? scan_source_dir_entries(directory, dir_path, logical_dir_len, scratch)
+                                        }
                                     }
                                 }
                             }
@@ -794,10 +866,18 @@ public machine run_source_audit(
                     |err|::ErrorConsole::write_line("invalid package source request");
                     |process_exit|::ProcessExit::exit_process(64);
                 },
-                false -> {
-                    |err|::ErrorConsole::write_line("cannot inspect package source: git source acquisition is not available in the hosted compiler");
-                    |process_exit|::ProcessExit::exit_process(1);
-                }
+                false ->
+                    match !|pm_driver|::is_git_source_locator_valid(locator) {
+                        true -> {
+                            |err|::ErrorConsole::write("invalid package source request: ");
+                            |err|::ErrorConsole::write_line(|pm_driver|::git_source_locator_error_message(locator));
+                            |process_exit|::ProcessExit::exit_process(64);
+                        },
+                        false -> {
+                            |err|::ErrorConsole::write_line("cannot inspect package source: git source acquisition is not available in the hosted compiler");
+                            |process_exit|::ProcessExit::exit_process(1);
+                        }
+                    }
             };
         },
         false -> {
@@ -851,9 +931,13 @@ public machine run_package_command(
     };
     mutable build_path_buf: [u8; 4096];
     mutable lock_path_buf: [u8; 4096];
+    mutable state_dir_buf: [u8; 4096];
+    mutable journal_path_buf: [u8; 4096];
     let build_path_len: u64 = join_child_path(effective_path, "build.omg", @mutable build_path_buf[..]);
     let lock_path_len: u64 = join_child_path(effective_path, "omega.lock", @mutable lock_path_buf[..]);
-    transition build_path_len == 0u64 || lock_path_len == 0u64 {
+    let state_dir_len: u64 = join_child_path(effective_path, "build/package-manager", @mutable state_dir_buf[..]);
+    let journal_path_len: u64 = join_child_path(effective_path, "build/package-manager/pending", @mutable journal_path_buf[..]);
+    transition build_path_len == 0u64 || lock_path_len == 0u64 || state_dir_len == 0u64 || journal_path_len == 0u64 {
         true -> {
             |err|::ErrorConsole::write_line("omega packages: project path exceeds hosted buffer");
             |process_exit|::ProcessExit::exit_process(1);
@@ -861,6 +945,20 @@ public machine run_package_command(
         false -> {
             let build_presence: PathPresence = blocks? probe_path_presence(@build_path_buf[0u64..build_path_len]);
             let lock_presence: PathPresence = blocks? probe_path_presence(@lock_path_buf[0u64..lock_path_len]);
+            let state_dir_presence: PathPresence = blocks? probe_path_presence(@state_dir_buf[0u64..state_dir_len]);
+            let has_state_dir: bool = match state_dir_presence {
+                PathPresence::Directory -> true,
+                _ -> false
+            };
+            let locked_inspection: bool = |pm_driver|::is_locked_project_inspection_mode(has_state_dir);
+            let journal_presence: PathPresence = match locked_inspection {
+                true -> blocks? probe_path_presence(@journal_path_buf[0u64..journal_path_len]),
+                false -> PathPresence::Missing
+            };
+            let has_pending_journal: bool = match journal_presence {
+                PathPresence::Missing -> false,
+                _ -> true
+            };
             let has_build: bool = match build_presence {
                 PathPresence::File -> true,
                 _ -> false
@@ -869,7 +967,7 @@ public machine run_package_command(
                 PathPresence::File -> true,
                 _ -> false
             };
-            match |pm_driver|::check_project_files_state(false, has_lock, has_build) {
+            match |pm_driver|::check_project_files_state(has_pending_journal, has_lock, has_build) {
                 |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> {
                     |err|::ErrorConsole::write_line("omega packages: omega.lock is present without build.omg");
                     |process_exit|::ProcessExit::exit_process(1);
