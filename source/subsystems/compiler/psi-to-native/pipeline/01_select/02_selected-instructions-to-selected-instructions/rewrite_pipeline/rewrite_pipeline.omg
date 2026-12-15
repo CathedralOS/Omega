@@ -5275,6 +5275,159 @@ machine build_if_convert_select_inst(
     }
 }
 
+machine classify_arm64_unary_return_arm(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    ret_vreg: u64
+) -> u8 {
+    // Returns SEL_CSEL_NEG / SEL_CSEL_INV / SEL_CSEL_INC when `inst` is a pure single-instruction
+    // wrapping NEG / ~x / x+1 defining `ret_vreg`; otherwise SEL_CSEL_PLAIN (0).
+    match !inst.writes_flags && inst.destination_vreg == ret_vreg {
+        false -> |selected_ir|::SEL_CSEL_PLAIN,
+        true ->
+            match {
+                inst.opcode == |selected_ir|::SEL_OP_NEG && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING -> |selected_ir|::SEL_CSEL_NEG,
+                inst.opcode == |selected_ir|::SEL_OP_XOR_RI && inst.immediate_value == ALL_ONES_U64 -> |selected_ir|::SEL_CSEL_INV,
+                inst.opcode == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.immediate_value == 1u64 ->
+                    |selected_ir|::SEL_CSEL_INC,
+                _ -> |selected_ir|::SEL_CSEL_PLAIN
+            }
+    }
+}
+
+machine try_if_convert_arm64_unary_return_diamond(
+    target: @mutable |selected_ir|::SelectedInstructionProgram,
+    range_start: u64,
+    block_cursor: u64,
+    range_end: u64,
+    taken_slot: u64,
+    fall_slot: u64,
+    is_fused_cmp: bool,
+    is_cond_branch: bool
+)
+    requires range_start <= block_cursor && block_cursor < range_end && range_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    requires taken_slot < |selected_ir|::MAX_SELECTED_BLOCKS
+    requires fall_slot < |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    let term: |selected_ir|::SelectedTerminatorEntry = target.terminators[block_cursor];
+    let taken_blk: |selected_ir|::SelectedBlockEntry = target.blocks[taken_slot];
+    let fall_blk: |selected_ir|::SelectedBlockEntry = target.blocks[fall_slot];
+    let taken_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[taken_slot];
+    let fall_term: |selected_ir|::SelectedTerminatorEntry = target.terminators[fall_slot];
+    let arms_return: bool = target.target_arch == |selected_ir|::SEL_ARCH_AARCH64 && (is_fused_cmp || is_cond_branch) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
+        && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE;
+    match arms_return {
+        false -> {},
+        true -> {
+            let fall_unary_var: u8 = match taken_blk.instructions_len == 0u64 && fall_blk.instructions_len == 1u64 && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                true -> classify_arm64_unary_return_arm(target.instructions[fall_blk.instructions_start], fall_term.condition_vreg),
+                false -> |selected_ir|::SEL_CSEL_PLAIN
+            };
+            let taken_unary_var: u8 = match fall_blk.instructions_len == 0u64 && taken_blk.instructions_len == 1u64 && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+                true -> classify_arm64_unary_return_arm(target.instructions[taken_blk.instructions_start], taken_term.condition_vreg),
+                false -> |selected_ir|::SEL_CSEL_PLAIN
+            };
+            let match_fall: bool = fall_unary_var != |selected_ir|::SEL_CSEL_PLAIN && fall_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
+            let match_taken: bool = !match_fall && taken_unary_var != |selected_ir|::SEL_CSEL_PLAIN && taken_blk.instructions_start < |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
+            match match_fall || match_taken {
+                false -> {},
+                true -> {
+                    let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
+                    let istart: u64 = cur_blk.instructions_start;
+                    let ilen: u64 = cur_blk.instructions_len;
+                    let need_cmp: u64 = match is_fused_cmp {
+                        true -> 0u64,
+                        false -> 1u64
+                    };
+                    let total_ins: u64 = need_cmp +% 1u64;
+                    let block_end_pos: u64 = istart +% ilen;
+                    let last_idx: u64 = match ilen > 0u64 {
+                        true -> block_end_pos -% 1u64,
+                        false -> 0u64
+                    };
+                    let span_ok: bool = istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart;
+                    let fused_ready: bool = is_fused_cmp && span_ok && ilen > 0u64 && last_idx < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && target.instructions[last_idx].writes_flags;
+                    let cond_ready: bool = !is_fused_cmp && is_cond_branch && span_ok;
+                    let max_v: u64 = max_vreg_in_block_range(target, range_start, range_end);
+                    match (fused_ready || cond_ready) && target.instruction_count <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - total_ins && max_v < MAX_REWRITE_VREGS - 1u64 {
+                        false -> {},
+                        true -> {
+                            let res_vreg: u64 = max_v +% 1u64;
+                            let cond_u8: u8 = (term.branch_condition_kind & 255u64) as u8;
+                            let csel_lhs: u64 = match match_fall {
+                                true -> taken_term.condition_vreg,
+                                false -> fall_term.condition_vreg
+                            };
+                            let csel_rhs: u64 = match match_fall {
+                                true -> target.instructions[fall_blk.instructions_start].source_left_vreg,
+                                false -> target.instructions[taken_blk.instructions_start].source_left_vreg
+                            };
+                            let csel_cond: u8 = match match_fall {
+                                true -> cond_u8,
+                                false -> invert_csel_cond_kind(cond_u8)
+                            };
+                            let csel_var: u8 = match match_fall {
+                                true -> fall_unary_var,
+                                false -> taken_unary_var
+                            };
+                            let ok_cmp: bool = match !is_fused_cmp {
+                                false -> true,
+                                true ->
+                                    insert_instruction_at_block_end(
+                                        target,
+                                        block_cursor,
+                                        block_end_pos,
+                                        |selected_ir|::SelectedInstructionEntry {
+                                            opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                            destination_vreg: 0u64,
+                                            source_left_vreg: term.condition_vreg,
+                                            writes_flags: true,
+                                            ..
+                                        }
+                                    )
+                            };
+                            let ok_csel: bool = match ok_cmp {
+                                false -> false,
+                                true ->
+                                    insert_instruction_at_block_end(
+                                        target,
+                                        block_cursor,
+                                        block_end_pos +% need_cmp,
+                                        |selected_ir|::SelectedInstructionEntry {
+                                            opcode: |selected_ir|::SEL_OP_CSEL,
+                                            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                                            destination_vreg: res_vreg,
+                                            source_left_vreg: csel_lhs,
+                                            source_right_vreg: csel_rhs,
+                                            auxiliary_kind: csel_cond,
+                                            shift_amount: csel_var,
+                                            reads_flags: true,
+                                            ..
+                                        }
+                                    )
+                            };
+                            match ok_csel {
+                                true -> {
+                                    target.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+                                        condition_vreg: res_vreg,
+                                        branch_condition_kind: 0u64,
+                                        taken_target_block: 0u64,
+                                        fallthrough_target_block: 0u64,
+                                        inverted_condition_code: 0u8
+                                    };
+                                    target.redundant_copies_removed = saturating_inc_u64(target.redundant_copies_removed);
+                                },
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
+
 machine if_convert_return_branches_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     block_start: u64,
@@ -5325,7 +5478,17 @@ machine if_convert_return_branches_in_range(
                         };
                         transition (taken_is_empty || taken_is_imm) && (fall_is_empty || fall_is_imm) && taken_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE
                                 && fall_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
-                            false -> {},
+                            false ->
+                                try_if_convert_arm64_unary_return_diamond(
+                                    target,
+                                    range_start,
+                                    block_cursor,
+                                    range_end,
+                                    taken_slot,
+                                    fall_slot,
+                                    is_fused_cmp,
+                                    is_cond_branch
+                                ),
                             true -> {
                                 let cur_blk: |selected_ir|::SelectedBlockEntry = target.blocks[block_cursor];
                                 let istart: u64 = cur_blk.instructions_start;
