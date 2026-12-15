@@ -909,3 +909,134 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
         }
     }
 }
+
+public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    // 1. Unknown block effect or OOB CFG edge marks all live_in = true; unknown suffix_effect returns live = true.
+    let bad_eff: [u8; 2] = [|ul|::EFFECT_KILLS, 9u8];
+    let ok_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 1u32 }];
+    mutable live_in: [bool; 2] = [false, false];
+    |ul|::compute_unit_liveness_worklist(@bad_eff[..], @ok_edges[..], @mutable live_in[..]);
+    require_ok(live_in[0u64] && live_in[1u64]);
+
+    let ok_eff: [u8; 2] = [|ul|::EFFECT_KILLS, |ul|::EFFECT_KILLS];
+    let bad_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 7u32 }];
+    mutable live_in2: [bool; 2] = [false, false];
+    |ul|::compute_unit_liveness_worklist(@ok_eff[..], @bad_edges[..], @mutable live_in2[..]);
+    require_ok(live_in2[0u64] && live_in2[1u64]);
+
+    let dead_live_in: [bool; 2] = [false, false];
+    require_ok(|ul|::is_live_after_instruction(0u32, 9u8, @ok_edges[..], @dead_live_in[..]));
+
+    // 2. Unknown op.access fails closed in resolve_operand_footprint.
+    let homes: [|pl|::VirtualRegisterHome; 1] = [|pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 1u16, view_id: 0u16 }];
+    let views: [|pl|::PhysicalViewDesc; 1] = [|pl|::PhysicalViewDesc { view_id: 0u16, class_id: 1u16, storage_units_mask: 1u64, write_units_mask: 1u64, write_semantics: 0u8 }];
+    let bad_op: |pl|::SelectedOperandDesc = |pl|::SelectedOperandDesc {
+        operand: 0u16,
+        virtual_register: 0u32,
+        class_id: 1u16,
+        access: 9u8,
+        has_fixed_view: false,
+        fixed_view: 0u16
+    };
+    let bad_fp: |pl|::OperandResolutionResult = |pl|::resolve_operand_footprint(bad_op, @homes[..], @views[..]);
+    require_ok(bad_fp.status.error_code == |pl|::ERR_HOME_CLASS_MISMATCH);
+
+    // 3. Unknown physical view in negated applicability check fails closed with ERR_UNKNOWN_VIEW instead of applicable=true,
+    //    and unknown appl.kind fails closed with ERR_NO_APPLICABLE_ALTERNATIVE.
+    let fps: [|pl|::PhysicalOperandFootprint; 2] = [
+        |pl|::PhysicalOperandFootprint {
+            operand: 0u16,
+            virtual_register: 0u32,
+            class_id: 1u16,
+            view_id: 0u16,
+            access: |pl|::ACCESS_DEF,
+            storage_units_mask: 1u64,
+            read_units_mask: 0u64,
+            write_units_mask: 1u64,
+            has_write_semantics: true,
+            write_semantics: 0u8
+        },
+        |pl|::PhysicalOperandFootprint {
+            operand: 1u16,
+            virtual_register: 1u32,
+            class_id: 1u16,
+            view_id: 99u16,
+            access: |pl|::ACCESS_USE,
+            storage_units_mask: 2u64,
+            read_units_mask: 2u64,
+            write_units_mask: 0u64,
+            has_write_semantics: false,
+            write_semantics: 0u8
+        }
+    ];
+    let unk_view_appl: |pl|::AlternativeApplicability = |pl|::AlternativeApplicability {
+        kind: |pl|::APPL_AT_LEAST_ONE_NOT_ALIAS_VIEW,
+        arg0: 0u16,
+        arg1: 1u16,
+        arg2: 77u16
+    };
+    let unk_view_res: |pl|::ApplicabilityResult = |pl|::is_applicable(1u32, @fps[..], unk_view_appl, @views[..]);
+    require_ok(unk_view_res.status.error_code == |pl|::ERR_UNKNOWN_VIEW && !unk_view_res.applicable);
+
+    let unk_three_appl: |pl|::AlternativeApplicability = |pl|::AlternativeApplicability {
+        kind: |pl|::APPL_RESULT_DISTINCT_FROM_OPERANDS,
+        arg0: 0u16,
+        arg1: 1u16,
+        arg2: 0u16
+    };
+    let unk_three_res: |pl|::ApplicabilityResult = |pl|::is_applicable(1u32, @fps[..], unk_three_appl, @views[..]);
+    require_ok(unk_three_res.status.error_code == |pl|::ERR_UNKNOWN_VIEW && !unk_three_res.applicable);
+
+    let bad_kind_appl: |pl|::AlternativeApplicability = |pl|::AlternativeApplicability { kind: 99u8, arg0: 0u16, arg1: 1u16, arg2: 0u16 };
+    let bad_kind_res: |pl|::ApplicabilityResult = |pl|::is_applicable(1u32, @fps[..], bad_kind_appl, @views[..]);
+    require_ok(bad_kind_res.status.error_code == |pl|::ERR_NO_APPLICABLE_ALTERNATIVE && !bad_kind_res.applicable);
+
+    // 4. Extra function in effects plan or mismatched instruction_id fails closed with OPT_ERR_ROSTER_MISMATCH without mutating plan.
+    let flags_bit: u64 = 1u64;
+    mutable plan: |opt|::PostAllocationPlan;
+    mutable effects: |opt|::PreAllocationEffectPlan;
+    plan.target_architecture = |opt|::ARCH_X86_64;
+    plan.function_count = 1u64;
+    plan.functions[0u64].machine_id = 1u32;
+    plan.functions[0u64].block_count = 1u64;
+    plan.functions[0u64].successor_block_count = 1u64;
+    plan.functions[0u64].blocks[0u64].block_id = 0u32;
+    plan.functions[0u64].blocks[0u64].instruction_count = 1u64;
+    plan.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(10u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
+
+    effects.function_count = 2u64;
+    effects.functions[0u64].machine_id = 1u32;
+    effects.functions[0u64].block_count = 1u64;
+    effects.functions[0u64].blocks[0u64].block_id = 0u32;
+    effects.functions[0u64].blocks[0u64].instruction_count = 1u64;
+    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(10u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
+
+    let rules: [u16; 4] = [
+        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
+        0u16,
+        0u16,
+        0u16
+    ];
+    let run_fn_cnt: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan,
+        @effects,
+        @rules,
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_fn_cnt.status == |opt|::OPT_ERR_ROSTER_MISMATCH && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
+
+    effects.function_count = 1u64;
+    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(99u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
+    let run_inst_id: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan,
+        @effects,
+        @rules,
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_inst_id.status == |opt|::OPT_ERR_ROSTER_MISMATCH && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
+}

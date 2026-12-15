@@ -379,14 +379,41 @@ public machine find_view(
     }
 }
 
+data ViewAliasCheck [copy] {
+    both_found: bool;
+    missing_view: u16;
+    aliases: bool;
+}
+
+machine check_views_alias(
+    views: @[PhysicalViewDesc],
+    left_id: u16,
+    right_id: u16
+) -> ViewAliasCheck {
+    let lv: ViewLookupResult = find_view(views, left_id);
+    match lv.found {
+        false -> ViewAliasCheck { both_found: false, missing_view: left_id, aliases: false },
+        true -> {
+            let rv: ViewLookupResult = find_view(views, right_id);
+            match rv.found {
+                false -> ViewAliasCheck { both_found: false, missing_view: right_id, aliases: false },
+                true -> ViewAliasCheck {
+                        both_found: true,
+                        missing_view: 0u16,
+                        aliases: (lv.view.storage_units_mask & rv.view.storage_units_mask) != 0u64
+                    }
+            }
+        }
+    }
+}
+
 public machine views_alias(
     views: @[PhysicalViewDesc],
     left_id: u16,
     right_id: u16
 ) -> bool {
-    let lv: ViewLookupResult = find_view(views, left_id);
-    let rv: ViewLookupResult = find_view(views, right_id);
-    lv.found && rv.found && (lv.view.storage_units_mask & rv.view.storage_units_mask) != 0u64
+    let chk: ViewAliasCheck = check_views_alias(views, left_id, right_id);
+    chk.both_found && chk.aliases
 }
 
 public machine operand_reads(
@@ -449,56 +476,66 @@ public machine resolve_operand_footprint(
     sorted_homes: @[VirtualRegisterHome],
     views: @[PhysicalViewDesc]
 ) -> OperandResolutionResult {
-    let hres: HomeLookupResult = lookup_home_sorted(sorted_homes, op.virtual_register);
-    match hres.found {
-        false -> OperandResolutionResult {
-                status: plan_err(ERR_MISSING_HOME, op.virtual_register, 0u32),
+    match op.access > ACCESS_USE_DEF {
+        true -> OperandResolutionResult {
+                status: plan_err(ERR_HOME_CLASS_MISMATCH, op.virtual_register, op.access as u32),
                 footprint: empty_footprint()
             },
-        _ -> {
-            let home: VirtualRegisterHome = hres.home;
-            let vres: ViewLookupResult = find_view(views, home.view_id);
-            match vres.found {
+        false -> {
+            let hres: HomeLookupResult = lookup_home_sorted(sorted_homes, op.virtual_register);
+            match hres.found {
                 false -> OperandResolutionResult {
-                        status: plan_err(ERR_UNKNOWN_VIEW, op.virtual_register, home.view_id as u32),
+                        status: plan_err(ERR_MISSING_HOME, op.virtual_register, 0u32),
                         footprint: empty_footprint()
                     },
                 _ -> {
-                    let view: PhysicalViewDesc = vres.view;
-                    let class_mismatch: bool = home.class_id != op.class_id || view.class_id != op.class_id || (op.has_fixed_view && op.fixed_view != home.view_id);
-                    match class_mismatch {
-                        true -> OperandResolutionResult {
-                                status: plan_err(ERR_HOME_CLASS_MISMATCH, op.virtual_register, 0u32),
+                    let home: VirtualRegisterHome = hres.home;
+                    let vres: ViewLookupResult = find_view(views, home.view_id);
+                    match vres.found {
+                        false ->
+                            OperandResolutionResult {
+                                status: plan_err(ERR_UNKNOWN_VIEW, op.virtual_register, home.view_id as u32),
                                 footprint: empty_footprint()
                             },
                         _ -> {
-                            let does_read: bool = operand_reads(op.access);
-                            let does_write: bool = operand_writes(op.access);
-                            let read_mask: u64 = match does_read {
-                                true -> view.storage_units_mask,
-                                _ -> 0u64
-                            };
-                            let write_mask: u64 = match does_write {
-                                true -> view.write_units_mask,
-                                _ -> 0u64
-                            };
-                            let write_sem: u8 = match does_write {
-                                true -> view.write_semantics,
-                                _ -> 0u8
-                            };
-                            OperandResolutionResult {
-                                status: plan_ok(),
-                                footprint: PhysicalOperandFootprint {
-                                    operand: op.operand,
-                                    virtual_register: op.virtual_register,
-                                    class_id: op.class_id,
-                                    view_id: home.view_id,
-                                    access: op.access,
-                                    storage_units_mask: view.storage_units_mask,
-                                    read_units_mask: read_mask,
-                                    write_units_mask: write_mask,
-                                    has_write_semantics: does_write,
-                                    write_semantics: write_sem
+                            let view: PhysicalViewDesc = vres.view;
+                            let class_mismatch: bool = home.class_id != op.class_id || view.class_id != op.class_id || (op.has_fixed_view && op.fixed_view != home.view_id);
+                            match class_mismatch {
+                                true ->
+                                    OperandResolutionResult {
+                                        status: plan_err(ERR_HOME_CLASS_MISMATCH, op.virtual_register, 0u32),
+                                        footprint: empty_footprint()
+                                    },
+                                _ -> {
+                                    let does_read: bool = operand_reads(op.access);
+                                    let does_write: bool = operand_writes(op.access);
+                                    let read_mask: u64 = match does_read {
+                                        true -> view.storage_units_mask,
+                                        _ -> 0u64
+                                    };
+                                    let write_mask: u64 = match does_write {
+                                        true -> view.write_units_mask,
+                                        _ -> 0u64
+                                    };
+                                    let write_sem: u8 = match does_write {
+                                        true -> view.write_semantics,
+                                        _ -> 0u8
+                                    };
+                                    OperandResolutionResult {
+                                        status: plan_ok(),
+                                        footprint: PhysicalOperandFootprint {
+                                            operand: op.operand,
+                                            virtual_register: op.virtual_register,
+                                            class_id: op.class_id,
+                                            view_id: home.view_id,
+                                            access: op.access,
+                                            storage_units_mask: view.storage_units_mask,
+                                            read_units_mask: read_mask,
+                                            write_units_mask: write_mask,
+                                            has_write_semantics: does_write,
+                                            write_semantics: write_sem
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -598,10 +635,16 @@ public machine is_applicable(
                                 status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg1 as u32),
                                 applicable: false
                             },
-                        _ -> ApplicabilityResult {
-                                status: plan_ok(),
-                                applicable: views_alias(views, rv.view_id, ov.view_id)
+                        _ -> {
+                            let chk: ViewAliasCheck = check_views_alias(views, rv.view_id, ov.view_id);
+                            match chk.both_found {
+                                false -> ApplicabilityResult {
+                                        status: plan_err(ERR_UNKNOWN_VIEW, instruction_id, chk.missing_view as u32),
+                                        applicable: false
+                                    },
+                                true -> ApplicabilityResult { status: plan_ok(), applicable: chk.aliases }
                             }
+                        }
                     }
                 }
             }
@@ -614,28 +657,49 @@ public machine is_applicable(
                         applicable: false
                     },
                 _ -> {
-                    let left_not_excluded: bool = !views_alias(views, lv.view_id, appl.arg2);
-                    match left_not_excluded {
-                        true -> ApplicabilityResult { status: plan_ok(), applicable: true },
-                        _ -> {
-                            let rv: OperandViewLookup = find_operand_view(operands, appl.arg1);
-                            match rv.found {
-                                false ->
-                                    ApplicabilityResult {
-                                        status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg1 as u32),
-                                        applicable: false
-                                    },
-                                _ -> ApplicabilityResult {
-                                        status: plan_ok(),
-                                        applicable: !views_alias(views, rv.view_id, appl.arg2)
+                    let chk_left: ViewAliasCheck = check_views_alias(views, lv.view_id, appl.arg2);
+                    match chk_left.both_found {
+                        false -> ApplicabilityResult {
+                                status: plan_err(ERR_UNKNOWN_VIEW, instruction_id, chk_left.missing_view as u32),
+                                applicable: false
+                            },
+                        true ->
+                            match !chk_left.aliases {
+                                true -> ApplicabilityResult { status: plan_ok(), applicable: true },
+                                _ -> {
+                                    let rv: OperandViewLookup = find_operand_view(operands, appl.arg1);
+                                    match rv.found {
+                                        false ->
+                                            ApplicabilityResult {
+                                                status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg1 as u32),
+                                                applicable: false
+                                            },
+                                        _ -> {
+                                            let chk_right: ViewAliasCheck = check_views_alias(views, rv.view_id, appl.arg2);
+                                            match chk_right.both_found {
+                                                false ->
+                                                    ApplicabilityResult {
+                                                        status: plan_err(ERR_UNKNOWN_VIEW, instruction_id, chk_right.missing_view as u32),
+                                                        applicable: false
+                                                    },
+                                                true -> ApplicabilityResult { status: plan_ok(), applicable: !chk_right.aliases }
+                                            }
+                                        }
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }
         },
-        _ -> is_applicable_three_operand(instruction_id, operands, appl, views)
+        _ ->
+            match appl.kind == 2u8 || appl.kind == 3u8 || appl.kind == 4u8 {
+                true -> is_applicable_three_operand(instruction_id, operands, appl, views),
+                false -> ApplicabilityResult {
+                        status: plan_err(ERR_NO_APPLICABLE_ALTERNATIVE, instruction_id, appl.kind as u32),
+                        applicable: false
+                    }
+            }
     }
 }
 
@@ -659,32 +723,49 @@ machine is_applicable_three_operand(
                         applicable: false
                     },
                 _ -> {
-                    let alias_first: bool = views_alias(views, rv.view_id, av.view_id);
-                    // Short-circuit mirrors Rust `&&` so second operand is only queried
-                    // when the first predicate half holds.
-                    let need_second: bool = match appl.kind {
-                        2u8 -> alias_first,
-                        3u8 -> alias_first,
-                        4u8 -> !alias_first,
-                        _ -> false
-                    };
-                    match need_second {
-                        false -> ApplicabilityResult { status: plan_ok(), applicable: false },
-                        _ -> {
-                            let bv: OperandViewLookup = find_operand_view(operands, appl.arg2);
-                            match bv.found {
-                                false ->
-                                    ApplicabilityResult {
-                                        status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg2 as u32),
-                                        applicable: false
-                                    },
+                    let chk_first: ViewAliasCheck = check_views_alias(views, rv.view_id, av.view_id);
+                    match chk_first.both_found {
+                        false -> ApplicabilityResult {
+                                status: plan_err(ERR_UNKNOWN_VIEW, instruction_id, chk_first.missing_view as u32),
+                                applicable: false
+                            },
+                        true -> {
+                            // Short-circuit mirrors Rust `&&` so second operand is only queried
+                            // when the first predicate half holds.
+                            let need_second: bool = match appl.kind {
+                                2u8 -> chk_first.aliases,
+                                3u8 -> chk_first.aliases,
+                                4u8 -> !chk_first.aliases,
+                                _ -> false
+                            };
+                            match need_second {
+                                false -> ApplicabilityResult { status: plan_ok(), applicable: false },
                                 _ -> {
-                                    let alias_second: bool = views_alias(views, rv.view_id, bv.view_id);
-                                    let ok: bool = match appl.kind == 3u8 {
-                                        true -> alias_second,
-                                        _ -> !alias_second
-                                    };
-                                    ApplicabilityResult { status: plan_ok(), applicable: ok }
+                                    let bv: OperandViewLookup = find_operand_view(operands, appl.arg2);
+                                    match bv.found {
+                                        false ->
+                                            ApplicabilityResult {
+                                                status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg2 as u32),
+                                                applicable: false
+                                            },
+                                        _ -> {
+                                            let chk_second: ViewAliasCheck = check_views_alias(views, rv.view_id, bv.view_id);
+                                            match chk_second.both_found {
+                                                false ->
+                                                    ApplicabilityResult {
+                                                        status: plan_err(ERR_UNKNOWN_VIEW, instruction_id, chk_second.missing_view as u32),
+                                                        applicable: false
+                                                    },
+                                                true -> {
+                                                    let ok: bool = match appl.kind == 3u8 {
+                                                        true -> chk_second.aliases,
+                                                        _ -> !chk_second.aliases
+                                                    };
+                                                    ApplicabilityResult { status: plan_ok(), applicable: ok }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -185,6 +185,60 @@ machine worklist_loop(
     }
 }
 
+machine block_effects_valid_loop(
+    block_effects: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= block_effects.length
+    terminates by block_effects.length - idx
+{
+    transition idx < block_effects.length {
+        false -> true,
+        true ->
+            match block_effects[idx] <= EFFECT_READS {
+                true -> block_effects_valid_loop(block_effects, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine cfg_edges_valid_loop(
+    block_count: u64,
+    edges: @[CfgEdge],
+    idx: u64
+) -> bool
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        false -> true,
+        true -> {
+            let e: CfgEdge = edges[idx];
+            match (e.src as u64) < block_count && (e.dst as u64) < block_count {
+                true -> cfg_edges_valid_loop(block_count, edges, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine fill_all_live_loop(
+    live_in_out: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires len <= live_in_out.length && idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> {},
+        true -> {
+            live_in_out[idx] = true;
+            fill_all_live_loop(live_in_out, len, idx + 1u64)
+        }
+    }
+}
+
 public machine compute_unit_liveness_worklist(
     block_effects: @[u8],
     edges: @[CfgEdge],
@@ -192,30 +246,37 @@ public machine compute_unit_liveness_worklist(
 )
     requires block_effects.length <= 16u64 && block_effects.length <= live_in_out.length
 {
-    mutable worklist: [u32; 16] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
-    ];
-    let wl_len: u64 = seed_reads_loop(block_effects, 0u64, live_in_out, @mutable worklist[..], 0u64);
-    match wl_len > 0u64 && edges.length > 0u64 {
+    match !block_effects_valid_loop(block_effects, 0u64) || !cfg_edges_valid_loop(block_effects.length, edges, 0u64) {
         true -> {
-            worklist_loop(block_effects, edges, live_in_out, @mutable worklist[..], 0u64, wl_len);
+            fill_all_live_loop(live_in_out, block_effects.length, 0u64);
         },
-        false -> {}
+        false -> {
+            mutable worklist: [u32; 16] = [
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32,
+                0u32
+            ];
+            let wl_len: u64 = seed_reads_loop(block_effects, 0u64, live_in_out, @mutable worklist[..], 0u64);
+            match wl_len > 0u64 && edges.length > 0u64 {
+                true -> {
+                    worklist_loop(block_effects, edges, live_in_out, @mutable worklist[..], 0u64, wl_len);
+                },
+                false -> {}
+            };
+        }
     };
 }
 
@@ -253,11 +314,14 @@ public machine is_live_after_instruction(
 ) -> bool {
     match suffix_effect == EFFECT_READS {
         true -> true,
-        _ -> {
+        _ ->
             match suffix_effect == EFFECT_KILLS {
                 true -> false,
-                _ -> any_succ_live_loop(block_id, edges, live_in, 0u64)
+                _ ->
+                    match suffix_effect == EFFECT_TRANSPARENT {
+                        true -> any_succ_live_loop(block_id, edges, live_in, 0u64),
+                        _ -> true
+                    }
             }
-        }
     }
 }
