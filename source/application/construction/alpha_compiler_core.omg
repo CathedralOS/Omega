@@ -1569,6 +1569,15 @@ public machine check_word_return(
         _ -> {}
     };
     let kind: u64 = st.cur_result_slot;
+    match st.err == 0 && st.tok_kind == TK_LBRACE && st.v_count > 0 && kind == SCALAR_U8 {
+        true -> {
+            let saved: u64 = st.tok_start;
+            check_byte_cast(st, clauses);
+            st.pos = saved;
+            next_tok(st);
+        },
+        _ -> {}
+    };
     match st.err == 0 && st.tok_kind == TK_LBRACE && st.v_count > 0 && (kind == SCALAR_U32 || kind == SCALAR_U64) {
         true -> {
             let saved: u64 = st.tok_start;
@@ -1603,6 +1612,43 @@ public machine check_word_return(
             };
             st.pos = saved;
             next_tok(st);
+        },
+        _ -> {}
+    };
+}
+
+// Only a direct cast of the original parameter still carries the entry
+// bound. A local copy, a field or a larger expression needs other facts.
+machine check_byte_cast(
+    st: @mutable CompilerState,
+    clauses: u64
+) {
+    rank_token(st, PKT_CAP, MAX_OPS);
+    let slot: u64 = match st.tok_kind == TK_IDENT {
+        true -> find_var(st, st.tok_start, st.tok_len),
+        _ -> MAX_VARS
+    };
+    rank_token(st, PKT_CAP, MAX_OPS);
+    match slot < MAX_VARS && tok_is2(st, 97, 115) {
+        true -> {
+            let source: u64 = st.v_kind[slot];
+            next_tok(st);
+            let byte: bool = scalar_type(st) == SCALAR_U8;
+            rank_token(st, PKT_CAP, MAX_OPS);
+            match byte && st.tok_kind == TK_RBRACE && (source == SCALAR_U32 || source == SCALAR_U64) {
+                true -> {
+                    let limit: u64 = match source == SCALAR_U32 {
+                        true -> 4294967295,
+                        _ -> 18446744073709551615
+                    };
+                    let hi: u64 = word_extreme(st, clauses, slot, 0, false, limit);
+                    match hi > 255 {
+                        true -> set_err(st, ERR_CHECKING),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
         },
         _ -> {}
     };
