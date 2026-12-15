@@ -5,6 +5,8 @@ use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
+use source-syntax/type_source_batch.omg as type_batch;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public trait DomainPolicyTests {
     machine run()
@@ -155,5 +157,49 @@ public machine test_access_policy_selects_only_the_declared_implementation()
         122,
         true,
         true
+    );
+}
+
+machine typed_domain(
+    bytes: @[u8],
+    status: u32,
+    name_start: u32
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    match status == 0 {
+        true -> check(|types|::is_ok(@typed)),
+        false -> {
+            check(typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+            check(typed.refusal.expected_type == status);
+            check(typed.refusal.span_start == (name_start as u64) && typed.refusal.span_end == (name_start as u64) + 4);
+        }
+    };
+}
+
+public machine test_progress_profile_requires_policy_and_forbids_predicates()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    typed_domain(
+        "trait Permit {} Policy satisfies Permit {} public data Token [copy] { id: u64; } public domain Token::Fair satisfies ProgressProfile access Policy;",
+        0,
+        102
+    );
+    typed_domain("public data Token [copy] { id: u64; } public domain Token::Fair;", 0, 59);
+    typed_domain("public data Token [copy] { id: u64; } public domain Token::Fair requires self.id > 0u64;", 0, 59);
+    typed_domain("public data Token [copy] { id: u64; } public domain Token::Fair satisfies ProgressProfile;", 3, 59);
+    typed_domain("public data Token [copy] { id: u64; } public domain Token::Fair satisfies ProgressProfile requires self.id > 0u64;", 2, 59);
+    typed_domain(
+        "trait Permit {} Policy satisfies Permit {} public data Token [copy] { id: u64; } public domain Token::Fair satisfies ProgressProfile requires self.id > 0u64 access Policy;",
+        2,
+        102
     );
 }
