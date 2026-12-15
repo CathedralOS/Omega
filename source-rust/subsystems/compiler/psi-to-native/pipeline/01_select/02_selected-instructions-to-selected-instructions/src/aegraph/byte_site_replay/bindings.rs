@@ -4,6 +4,7 @@
 pub(super) mod arguments;
 pub(super) mod expansions;
 mod flow;
+pub(super) mod image;
 pub(super) mod incoming;
 mod shifts;
 mod stack;

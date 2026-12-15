@@ -638,6 +638,41 @@ for this comparison. Effects, argument bounds and proofs named by the
 references need separate evidence. These counts never change the
 correspondence verdict.
 
+### Checking literal bytes in a published library
+
+An image address may still name the right operation after a change to
+the literal pool or its displacement. Supply one direct x86-64 Mach-O
+dylib and its matching capture to the offline test. For example, after
+capturing with coverage, Psi, call, invocation and final operand evidence,
+run
+
+```sh
+OMEGA_DAG_TRACES=/tmp/selection.trace OMEGA_DAG_MACHO_IMAGE=/tmp/output.dylib \
+OMEGA_DAG_COVERAGE=1 OMEGA_DAG_CALLS=1 OMEGA_DAG_PSI_ENTRIES=1 \
+timeout 300 mbx test -p selected-instructions-to-selected-instructions \
+  --features dag-bytes --lib aegraph::byte_replay::compare_production_traces \
+  -- --nocapture < /dev/null
+```
+
+The image option requires sealed invocation, visit and final operand
+checks. For each recorded image address, recover the literal from the
+owning machine and place in Psi. Supported payloads are nonempty byte
+sequences and fixed arrays of local unsigned 8, 16, 32 or 64-bit constants.
+The test independently decodes instructions from the start of a single
+read-only executable text section through the start of its trailing pool.
+Only RIP-relative 64-bit LEAs may reference the pool in this domain.
+Ambiguous payload prefixes, unknown producers and unsupported layouts fail.
+
+`DAG image literals` reports selected addresses, decoded references,
+distinct stored payloads, payload bytes excluding padding and addresses in
+ordered runs. Each payload needs at least as many references as selections.
+Rematerialization can raise the count. Consecutive selections must match a
+unique consecutive sequence of LEAs with distinct destination registers.
+Single selections have content and count checks only. This comparison
+cannot prove subsequent register uses, the provenance of every extra
+reference, trace-to-image build identity or the rest of the executable.
+It does not change the semantic correspondence totals.
+
 ### Final call operands
 
 Set `OMEGA_DAG_REQUIRE_FINAL_OPERANDS=1` with

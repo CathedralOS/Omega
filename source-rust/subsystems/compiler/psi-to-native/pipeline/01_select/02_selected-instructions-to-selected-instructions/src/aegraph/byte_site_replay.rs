@@ -1,6 +1,7 @@
 //! Reconstruct maximal spans from the admission roster before considering
 //! costs. Never infer the population from the number of price observations.
 mod bindings;
+mod image;
 mod origins;
 mod outputs;
 mod paired;
@@ -251,6 +252,16 @@ fn instructions(sites: &str) -> impl Iterator<Item = (u8, impl Iterator<Item = u
 }
 
 impl Coverage {
+    pub(super) fn require_image(&mut self, path: std::path::PathBuf) {
+        self.require_sealed_invocations();
+        if self.calls.is_none() {
+            self.require_call_rosters();
+        }
+        if self.outputs.is_none() {
+            self.require_final_operands();
+        }
+        self.outputs.as_mut().unwrap().image = Some((path, Vec::new()));
+    }
     pub(super) fn require_retained_calls(&mut self) {
         self.require_sealed_invocations();
         self.require_call_rosters();
@@ -358,6 +369,14 @@ impl Coverage {
             .iter()
             .any(|tag| line.starts_with(tag))
         {
+            if line.starts_with("DAGEXEC")
+                && self
+                    .outputs
+                    .as_ref()
+                    .is_some_and(|outputs| outputs.image.is_some())
+            {
+                assert!(line.ends_with("NativeTarget { architecture: X86_64, object_format: MachO, pointer_size: 8, pointer_alignment: 8 }"),"wrong image target");
+            }
             self.sealed.record(line);
             return None;
         }
@@ -857,6 +876,19 @@ impl Coverage {
                 &self.source,
                 self.outputs.as_mut(),
             );
+        }
+        if let Some((path, quotes)) = self
+            .outputs
+            .as_mut()
+            .and_then(|outputs| outputs.image.take())
+        {
+            assert_eq!(self.plans.len(), 2, "expected one compilation");
+            let module = &self.source.decode().0;
+            let literals = quotes
+                .iter()
+                .map(|quote| quote.literal(module))
+                .collect::<Vec<_>>();
+            image::check(&std::fs::read(path).unwrap(), &literals);
         }
         std::mem::take(&mut self.sealed).finish();
         let final_gaps = self
