@@ -202,6 +202,36 @@ public machine catalog_push_owned_sequence_bound(
     }
 }
 
+machine witnesses_strictly_ascending_step(
+    arr: @[u64; 64],
+    n: u64,
+    i: u64
+) -> bool
+    requires 1u64 <= i && i <= n && n <= CATALOG_MAX_WITNESSES
+    terminates by n - i
+{
+    transition i < n {
+        true ->
+            match arr[i - 1u64] < arr[i] {
+                true -> witnesses_strictly_ascending_step(arr, n, i + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine witnesses_strictly_ascending(
+    arr: @[u64; 64],
+    n: u64
+) -> bool
+    requires n <= CATALOG_MAX_WITNESSES
+{
+    match n <= 1u64 {
+        true -> true,
+        _ -> witnesses_strictly_ascending_step(arr, n, 1u64)
+    }
+}
+
 // Insert a sorted unique package witness id so `is_package_witness` uses binary search.
 public machine catalog_insert_package_witness(
     c: @mutable StructuralTypeCatalog,
@@ -209,22 +239,26 @@ public machine catalog_insert_package_witness(
 ) -> bool {
     let n: u64 = c.layout_facts.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
-        true -> {
-            let pos: u64 = lower_bound(@c.layout_facts.package_witnesses, n, witness_id);
-            match pos < n && c.layout_facts.package_witnesses[pos] == witness_id {
-                true -> true,
-                _ ->
-                    match n < CATALOG_MAX_WITNESSES {
-                        true -> {
-                            shift_right(@mutable c.layout_facts, n, pos);
-                            c.layout_facts.package_witnesses[pos] = witness_id;
-                            c.layout_facts.package_witness_count = n + 1u64;
-                            true
-                        },
-                        _ -> false
+        true ->
+            match witnesses_strictly_ascending(@c.layout_facts.package_witnesses, n) {
+                false -> false,
+                true -> {
+                    let pos: u64 = lower_bound(@c.layout_facts.package_witnesses, n, witness_id);
+                    match pos < n && c.layout_facts.package_witnesses[pos] == witness_id {
+                        true -> true,
+                        _ ->
+                            match n < CATALOG_MAX_WITNESSES {
+                                true -> {
+                                    shift_right(@mutable c.layout_facts, n, pos);
+                                    c.layout_facts.package_witnesses[pos] = witness_id;
+                                    c.layout_facts.package_witness_count = n + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
                     }
-            }
-        },
+                }
+            },
         _ -> false
     }
 
@@ -241,8 +275,7 @@ public machine catalog_insert_package_witness(
                 lf.package_witnesses[idx] = lf.package_witnesses[idx - 1u64];
                 shift_right(lf, idx - 1u64, pos)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -297,8 +330,7 @@ public machine catalog_set_quotients_canonical(
                 c.quotient_canonical[i] = src[i];
                 copy_q(c, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -338,8 +370,7 @@ public machine catalog_set_access_lifecycles_canonical(
                 c.access_lifecycle_canonical[i] = src[i];
                 copy_l(c, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -385,10 +416,14 @@ public machine is_package_witness(
 ) -> bool {
     let n: u64 = lf.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
-        true -> {
-            let pos: u64 = lower_bound(@lf.package_witnesses, n, id);
-            pos < n && lf.package_witnesses[pos] == id
-        },
+        true ->
+            match witnesses_strictly_ascending(@lf.package_witnesses, n) {
+                false -> false,
+                true -> {
+                    let pos: u64 = lower_bound(@lf.package_witnesses, n, id);
+                    pos < n && lf.package_witnesses[pos] == id
+                }
+            },
         _ -> false
     }
 }
@@ -399,7 +434,7 @@ public machine owned_sequence_bound(
 ) -> OwnedSequenceBoundResult {
     let n: u64 = lf.owned_sequence_count;
     match n <= CATALOG_MAX_OWNED_SEQS {
-        true -> scan(lf, n, id, 0u64),
+        true -> scan(lf, n, id, 0u64, false, 0u64),
         _ -> OwnedSequenceBoundResult { found: false, bound: 0u64 }
     }
 
@@ -407,7 +442,9 @@ public machine owned_sequence_bound(
         lf: @LayoutFacts,
         n: u64,
         id: u64,
-        i: u64
+        i: u64,
+        seen: bool,
+        found_bound: u64
     ) -> OwnedSequenceBoundResult
         requires i <= n && n <= CATALOG_MAX_OWNED_SEQS
         terminates by n - i
@@ -415,10 +452,14 @@ public machine owned_sequence_bound(
         transition i < n {
             true ->
                 match lf.owned_sequences[i].structural_type == id {
-                    true -> OwnedSequenceBoundResult { found: true, bound: lf.owned_sequences[i].bound },
-                    _ -> scan(lf, n, id, i + 1u64)
+                    true ->
+                        match seen {
+                            true -> OwnedSequenceBoundResult { found: false, bound: 0u64 },
+                            _ -> scan(lf, n, id, i + 1u64, true, lf.owned_sequences[i].bound)
+                        },
+                    _ -> scan(lf, n, id, i + 1u64, seen, found_bound)
                 },
-            _ -> OwnedSequenceBoundResult { found: false, bound: 0u64 }
+            _ -> OwnedSequenceBoundResult { found: seen, bound: found_bound }
         }
     }
 }
@@ -563,8 +604,8 @@ public machine access_parameter_demand(
     parameter: StructuralParameterDeclaration
 ) -> AccessParameterDemandResult {
     let none: AccessParameterDemandResult = AccessParameterDemandResult { found: false, input_index: 0u64, plan_index: 0u64 };
-    // Fast-path fail-closed on owned parameters or catalogs without access views/inputs.
-    match parameter.access == ACCESS_OWNED || c.access_view_input_count == 0u64 || c.access_view_count == 0u64 {
+    // Fast-path fail-closed on owned/unknown parameters or catalogs without access views/inputs.
+    match parameter.access < ACCESS_SHARED_BORROW || parameter.access > ACCESS_WRITE_ONLY_BORROW || c.access_view_input_count == 0u64 || c.access_view_count == 0u64 {
         true -> none,
         _ ->
             match c.access_view_input_count <= CATALOG_MAX_ACCESS_INPUTS && c.decl_count <= CATALOG_MAX_DECLS && c.access_view_count <= CATALOG_MAX_ACCESS_VIEWS {
