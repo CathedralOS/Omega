@@ -1,5 +1,5 @@
 use {omega}/language/core/math/exponential.omg;
-use arithmetic.omg;
+use row_snapshot.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
@@ -22,7 +22,7 @@ machine emit(
 {
     let index: u64 = 512 - remaining;
     let value: u64 = |exponential|::exp_q8_billionths(index);
-    let valid: bool = |arithmetic|::accepts(value, index);
+    let valid: bool = |row_snapshot|::accepts(value, index);
     present(value, valid);
     transition {
         remaining == 0 -> done(),

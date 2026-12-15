@@ -155,12 +155,20 @@ It invokes `trace_rounding` with the first row and the remaining fifteen.
 Its two conclusions place every later squared sample strictly inside
 the cell for the supplied answer, with the original positive margins.
 
-Omega checks the executable postconditions and the mathematical theorem
-in separate declarations. The theorem takes the equations as premises.
-The compiler does not automatically cite the theorem when `certify`
-returns. In particular, the executable uses literal divisors while the
-proof adds the stride repeatedly. Build keeps its unrolled interval check
-within its evaluation budget.
+On success, `validates` calls `discharge` with the original certificate,
+index, answer, the evidence returned by `certify` and a step of 512.
+The executable checker requires all 37 equations at that call. It reads
+the bundled unsigned projections as exact integer embeddings. The kernel
+reads the same premises over naturals and checks the explicit citation
+of `certificate_rounding` at zero additional terms, which is order 16.
+No premise depends on the additional depth, so the same certificate also
+meets the hypotheses of the general theorem for every continuation.
+The running call receives no new assumptions from the proof.
+
+A failed check returns false before reaching the citation. The proof
+is conditional on validation succeeding. The 513-line execution check
+covers success for this implementation on the full grid. Build keeps its
+separate unrolled interval check within its evaluation budget.
 
 Omega defines the exponential by its Taylor limit on this interval.
 The independent theorem below uses Mathlib’s real exponential.

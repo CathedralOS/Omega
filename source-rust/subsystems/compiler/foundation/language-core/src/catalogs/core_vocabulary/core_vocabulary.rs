@@ -31,6 +31,9 @@ pub enum CoreVocabulary {
     ProofNatural,
     NaturalAddition,
     NaturalMultiplication,
+    NaturalOne,
+    NaturalFromU64,
+    NaturalFromU128,
     /// `succ_of_sub_between` in core nat.omg, cited by fuel sufficiency laws
     /// for machines recursing on a computed natural.
     NaturalFuelBound,
@@ -580,6 +583,24 @@ const ROWS: &[CoreVocabularyRow] = &[
         "mul",
         BundledFile::CoreNat,
         CoreVocabulary::NaturalMultiplication,
+    ),
+    row(
+        "math/natural_projection.omg",
+        "one",
+        BundledFile::CoreNaturalProjection,
+        CoreVocabulary::NaturalOne,
+    ),
+    row(
+        "math/natural_projection.omg",
+        "from_u64",
+        BundledFile::CoreNaturalProjection,
+        CoreVocabulary::NaturalFromU64,
+    ),
+    row(
+        "math/natural_projection.omg",
+        "from_u128",
+        BundledFile::CoreNaturalProjection,
+        CoreVocabulary::NaturalFromU128,
     ),
     row(
         "math/nat.omg",

@@ -10,21 +10,7 @@ public data Row {
     added: u64;
 }
 
-public machine accepts(
-    answer: u64,
-    index: u64
-) -> bool
-    requires index <= 512, answer <= 9000000000
-{
-    mutable rows: [Row; 16];
-    let built: bool = collect(@mutable rows, index, 16, 1000000000000000, 1000000000000000);
-    transition {
-        !built -> false,
-        _ -> validates(@rows, answer, index)
-    }
-}
-
-machine collect(
+public machine collect(
     rows: @mutable [Row; 16],
     index: u64,
     remaining: u64,
@@ -135,20 +121,6 @@ public machine snapshot(
     }
 }
 
-public machine validates(
-    rows: @[Row; 16],
-    answer: u64,
-    index: u64
-) -> bool
-    requires index <= 512, answer <= 9000000000
-{
-    let cert: Certificate = snapshot(rows);
-    let checked: Checked = certify(@cert, index, answer);
-    transition {
-        _ -> checked.valid
-    }
-}
-
 public data Checked {
     valid: bool;
     evidence: Evidence;
@@ -189,38 +161,22 @@ public machine certify(
     requires index <= 512, answer <= 9000000000
     ensures !result.valid
         || |equations|::Accumulated(embed(index) as |nat|::Nat, embed(result.evidence.gap) as |nat|::Nat, 512 as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(1000000000000000 as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.first.lower) as |nat|::Nat, 512 as |nat|::Nat, embed(cert.first.first.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(1000000000000000 as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.first.upper) as |nat|::Nat, 512 as |nat|::Nat, embed(cert.first.first.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.first.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.second.lower) as |nat|::Nat, 1024 as |nat|::Nat, embed(cert.first.second.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.first.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.second.upper) as |nat|::Nat, 1024 as |nat|::Nat, embed(cert.first.second.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.first.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.third.lower) as |nat|::Nat, 1536 as |nat|::Nat, embed(cert.first.third.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.first.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.third.upper) as |nat|::Nat, 1536 as |nat|::Nat, embed(cert.first.third.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.first.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.fourth.lower) as |nat|::Nat, 2048 as |nat|::Nat, embed(cert.first.fourth.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.first.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.fourth.upper) as |nat|::Nat, 2048 as |nat|::Nat, embed(cert.first.fourth.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.first.fourth.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.first.lower) as |nat|::Nat, 2560 as |nat|::Nat, embed(cert.second.first.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.first.fourth.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.first.upper) as |nat|::Nat, 2560 as |nat|::Nat, embed(cert.second.first.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.second.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.second.lower) as |nat|::Nat, 3072 as |nat|::Nat, embed(cert.second.second.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.second.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.second.upper) as |nat|::Nat, 3072 as |nat|::Nat, embed(cert.second.second.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.second.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.third.lower) as |nat|::Nat, 3584 as |nat|::Nat, embed(cert.second.third.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.second.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.third.upper) as |nat|::Nat, 3584 as |nat|::Nat, embed(cert.second.third.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.second.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.fourth.lower) as |nat|::Nat, 4096 as |nat|::Nat, embed(cert.second.fourth.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.second.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.fourth.upper) as |nat|::Nat, 4096 as |nat|::Nat, embed(cert.second.fourth.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.second.fourth.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.first.lower) as |nat|::Nat, 4608 as |nat|::Nat, embed(cert.third.first.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.second.fourth.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.first.upper) as |nat|::Nat, 4608 as |nat|::Nat, embed(cert.third.first.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.third.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.second.lower) as |nat|::Nat, 5120 as |nat|::Nat, embed(cert.third.second.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.third.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.second.upper) as |nat|::Nat, 5120 as |nat|::Nat, embed(cert.third.second.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.third.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.third.lower) as |nat|::Nat, 5632 as |nat|::Nat, embed(cert.third.third.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.third.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.third.upper) as |nat|::Nat, 5632 as |nat|::Nat, embed(cert.third.third.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.third.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.fourth.lower) as |nat|::Nat, 6144 as |nat|::Nat, embed(cert.third.fourth.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.third.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.fourth.upper) as |nat|::Nat, 6144 as |nat|::Nat, embed(cert.third.fourth.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.third.fourth.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.first.lower) as |nat|::Nat, 6656 as |nat|::Nat, embed(cert.fourth.first.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.third.fourth.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.first.upper) as |nat|::Nat, 6656 as |nat|::Nat, embed(cert.fourth.first.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.fourth.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.second.lower) as |nat|::Nat, 7168 as |nat|::Nat, embed(cert.fourth.second.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.fourth.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.second.upper) as |nat|::Nat, 7168 as |nat|::Nat, embed(cert.fourth.second.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.fourth.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.third.lower) as |nat|::Nat, 7680 as |nat|::Nat, embed(cert.fourth.third.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.fourth.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.third.upper) as |nat|::Nat, 7680 as |nat|::Nat, embed(cert.fourth.third.added) as |nat|::Nat), !result.valid
-        || |equations|::LowerStep(embed(cert.fourth.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.fourth.lower) as |nat|::Nat, 8192 as |nat|::Nat, embed(cert.fourth.fourth.discarded) as |nat|::Nat), !result.valid
-        || |equations|::UpperStep(embed(cert.fourth.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.fourth.upper) as |nat|::Nat, 8192 as |nat|::Nat, embed(cert.fourth.fourth.added) as |nat|::Nat), !result.valid
+        || (|equations|::LowerStep(1000000000000000 as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.first.lower) as |nat|::Nat, 512 as |nat|::Nat, embed(cert.first.first.discarded) as |nat|::Nat) && |equations|::UpperStep(1000000000000000 as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.first.upper) as |nat|::Nat, 512 as |nat|::Nat, embed(cert.first.first.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.first.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.second.lower) as |nat|::Nat, 1024 as |nat|::Nat, embed(cert.first.second.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.first.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.second.upper) as |nat|::Nat, 1024 as |nat|::Nat, embed(cert.first.second.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.first.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.third.lower) as |nat|::Nat, 1536 as |nat|::Nat, embed(cert.first.third.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.first.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.third.upper) as |nat|::Nat, 1536 as |nat|::Nat, embed(cert.first.third.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.first.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.fourth.lower) as |nat|::Nat, 2048 as |nat|::Nat, embed(cert.first.fourth.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.first.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.first.fourth.upper) as |nat|::Nat, 2048 as |nat|::Nat, embed(cert.first.fourth.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.first.fourth.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.first.lower) as |nat|::Nat, 2560 as |nat|::Nat, embed(cert.second.first.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.first.fourth.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.first.upper) as |nat|::Nat, 2560 as |nat|::Nat, embed(cert.second.first.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.second.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.second.lower) as |nat|::Nat, 3072 as |nat|::Nat, embed(cert.second.second.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.second.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.second.upper) as |nat|::Nat, 3072 as |nat|::Nat, embed(cert.second.second.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.second.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.third.lower) as |nat|::Nat, 3584 as |nat|::Nat, embed(cert.second.third.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.second.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.third.upper) as |nat|::Nat, 3584 as |nat|::Nat, embed(cert.second.third.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.second.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.fourth.lower) as |nat|::Nat, 4096 as |nat|::Nat, embed(cert.second.fourth.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.second.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.second.fourth.upper) as |nat|::Nat, 4096 as |nat|::Nat, embed(cert.second.fourth.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.second.fourth.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.first.lower) as |nat|::Nat, 4608 as |nat|::Nat, embed(cert.third.first.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.second.fourth.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.first.upper) as |nat|::Nat, 4608 as |nat|::Nat, embed(cert.third.first.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.third.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.second.lower) as |nat|::Nat, 5120 as |nat|::Nat, embed(cert.third.second.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.third.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.second.upper) as |nat|::Nat, 5120 as |nat|::Nat, embed(cert.third.second.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.third.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.third.lower) as |nat|::Nat, 5632 as |nat|::Nat, embed(cert.third.third.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.third.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.third.upper) as |nat|::Nat, 5632 as |nat|::Nat, embed(cert.third.third.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.third.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.fourth.lower) as |nat|::Nat, 6144 as |nat|::Nat, embed(cert.third.fourth.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.third.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.third.fourth.upper) as |nat|::Nat, 6144 as |nat|::Nat, embed(cert.third.fourth.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.third.fourth.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.first.lower) as |nat|::Nat, 6656 as |nat|::Nat, embed(cert.fourth.first.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.third.fourth.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.first.upper) as |nat|::Nat, 6656 as |nat|::Nat, embed(cert.fourth.first.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.fourth.first.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.second.lower) as |nat|::Nat, 7168 as |nat|::Nat, embed(cert.fourth.second.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.fourth.first.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.second.upper) as |nat|::Nat, 7168 as |nat|::Nat, embed(cert.fourth.second.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.fourth.second.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.third.lower) as |nat|::Nat, 7680 as |nat|::Nat, embed(cert.fourth.third.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.fourth.second.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.third.upper) as |nat|::Nat, 7680 as |nat|::Nat, embed(cert.fourth.third.added) as |nat|::Nat)), !result.valid
+        || (|equations|::LowerStep(embed(cert.fourth.third.lower) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.fourth.lower) as |nat|::Nat, 8192 as |nat|::Nat, embed(cert.fourth.fourth.discarded) as |nat|::Nat) && |equations|::UpperStep(embed(cert.fourth.third.upper) as |nat|::Nat, embed(index) as |nat|::Nat, embed(cert.fourth.fourth.upper) as |nat|::Nat, 8192 as |nat|::Nat, embed(cert.fourth.fourth.added) as |nat|::Nat)), !result.valid
         || embed(result.evidence.lower) == 1000000000000000 + embed(cert.first.first.lower) + embed(cert.first.second.lower) + embed(cert.first.third.lower) + embed(cert.first.fourth.lower) + embed(cert.second.first.lower) + embed(cert.second.second.lower) + embed(cert.second.third.lower) + embed(cert.second.fourth.lower) + embed(cert.third.first.lower) + embed(cert.third.second.lower) + embed(cert.third.third.lower) + embed(cert.third.fourth.lower) + embed(cert.fourth.first.lower) + embed(cert.fourth.second.lower) + embed(cert.fourth.third.lower) + embed(cert.fourth.fourth.lower), !result.valid
         || embed(result.evidence.upper) == 1000000000000000 + embed(cert.first.first.upper) + embed(cert.first.second.upper) + embed(cert.first.third.upper) + embed(cert.first.fourth.upper) + embed(cert.second.first.upper) + embed(cert.second.second.upper) + embed(cert.second.third.upper) + embed(cert.second.fourth.upper) + embed(cert.third.first.upper) + embed(cert.third.second.upper) + embed(cert.third.third.upper) + embed(cert.third.fourth.upper) + embed(cert.fourth.first.upper) + embed(cert.fourth.second.upper) + embed(cert.fourth.third.upper) + embed(cert.fourth.fourth.upper) + embed(cert.fourth.fourth.upper), !result.valid
         || |equations|::LowerMargin(embed(result.evidence.lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.left)) as |nat|::Nat), !result.valid
