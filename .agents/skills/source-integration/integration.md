@@ -183,3 +183,9 @@ For hosted entries, compare the argument identity, access and storage
 declaration at every ordinal. Two addresses can share a structural type
 while retaining different identities. Check signed and unsigned results
 separately and reject an unknown carrier without consuming a table slot.
+
+When refreshing a scoped copy from Git, include rename destinations.
+Use `git diff --no-renames --name-only --diff-filter=AM BASE HEAD -- source`
+and compare copied files with the worktree before compiling. A plain AM
+filter skipped the move from division_evidence.omg to integer_evidence.omg
+and the application failed before scheduling any tests.
