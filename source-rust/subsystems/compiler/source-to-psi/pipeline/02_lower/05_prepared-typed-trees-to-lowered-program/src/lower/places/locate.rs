@@ -1164,21 +1164,39 @@ impl<'a> Lowering<'a> {
                         window_end: Some((end, obligation)),
                         stored_scalar: None,
                     })
+                } else if let Some(byte_offset) = static_offset {
+                    let stored_scalar = match self.record_type(referent)?.shape {
+                        StorageShape::PrimitiveScalar { scalar_type, .. } if window.is_none() => {
+                            let stored = place.result.and_then(ValueType::scalar);
+                            // Descriptor analysis needs a valid scalar projection even
+                            // before the checker measures the actual backing. Otherwise
+                            // a later load or store loses the origin of the bad cast.
+                            if let Some(codec) = stored
+                                && terminal_semantics::reference_storage_byte_width(codec).is_some()
+                                && terminal_semantics::reference_storage_byte_width(scalar_type)
+                                    .is_some()
+                                && !terminal_semantics::reference_storage_view_is_compatible(
+                                    codec,
+                                    scalar_type,
+                                )
+                            {
+                                return Err(crate::reject(
+                                    self.id,
+                                    expression.source,
+                                    "source and target types are not representation-compatible",
+                                ));
+                            }
+                            stored
+                        }
+                        _ => None,
+                    };
+                    Some(terminal_psi::ReferenceStorageView {
+                        byte_offset,
+                        window_end: None,
+                        stored_scalar,
+                    })
                 } else {
-                    if let Some(byte_offset) = static_offset {
-                        Some(terminal_psi::ReferenceStorageView {
-                            byte_offset,
-                            window_end: None,
-                            stored_scalar: match self.record_type(referent)?.shape {
-                                StorageShape::PrimitiveScalar { .. } if window.is_none() => {
-                                    place.result.and_then(ValueType::scalar)
-                                }
-                                _ => None,
-                            },
-                        })
-                    } else {
-                        None
-                    }
+                    None
                 };
                 let mut path = self.storage_path(
                     &lent.argument.1,

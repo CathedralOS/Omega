@@ -316,6 +316,60 @@ machine initialize() -> u8 {{
 }
 
 #[test]
+fn chained_scalar_views_release_each_parent_at_the_last_use() {
+    let source = r#"
+machine initialize() -> u8 {
+    mutable byte: u8 = 0u8;
+    let parent: @mutable u8 = @mutable byte;
+    let view: @mutable i8 = parent as @mutable i8;
+    let second: @mutable u8 = view as @mutable u8;
+    $second = 6u8;
+    $parent
+}
+"#;
+    let write = "$second = 6u8;";
+    for body in [
+        write,
+        "$second = 4u8; $view = 6i8;",
+        "let third: @mutable i8 = second as @mutable i8; $third = 6i8;",
+    ] {
+        assert_eq!(verdict(&source.replace(write, body)), "accepted", "{body}");
+    }
+    let moved = source
+        .replace(
+            "let second:",
+            "let saved: @mutable i8 = move view; let second:",
+        )
+        .replace("view as", "saved as");
+    assert_eq!(verdict(&moved), "accepted");
+    for conflict in ["$view = 4i8;", "$parent = 4u8;"] {
+        let invalid = source.replace(write, &format!("{conflict} {write}"));
+        assert_eq!(verdict(&invalid), "rejected", "{conflict}");
+    }
+    let wider = source.replace(
+        "@mutable u8 = view as @mutable u8",
+        "@mutable u16 = view as @mutable u16",
+    );
+    for usage in ["$second = 6u16;", "let read: u16 = $second;", ""] {
+        let invalid = wider.replace(write, usage);
+        let judged = crate::tests::entryless::judged(&invalid, false);
+        let RouteVerdict::Rejected { violations, .. } = judged else {
+            panic!("expected a width error with '{usage}', got {judged:?}");
+        };
+        assert_eq!(violations.len(), 1, "{usage}: {violations:?}");
+        let problem = &violations[0];
+        assert!(
+            problem
+                .statement
+                .starts_with("source and target types are not representation-compatible"),
+            "{usage}: {problem:?}"
+        );
+        let span = problem.site.expect("the recast site").span;
+        assert_eq!(span.start, invalid.rfind("as @mutable u16").unwrap());
+    }
+}
+
+#[test]
 fn a_record_view_of_a_scalar_field_needs_no_other_scalar_loan() {
     let source = r#"
 data Back { before: u8; item: u8; after: u8; }
