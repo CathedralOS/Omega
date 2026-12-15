@@ -727,20 +727,21 @@ public machine test_lower_terminal_boolean_dispatch()
     // transition true { false -> { crash Abort; }, true -> {} }
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Boolean { value: true };
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: false };
     tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: true };
     tables.expressions.nodes[3] = |exprs|::ExpressionNode::Block {
         value: |exprs|::TableBlockExpression { statements: make_span(0, 1), .. }
     };
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Block { value: |exprs|::TableBlockExpression { .. } };
-    tables.expressions.count = 5;
+    tables.expressions.count = 6;
     tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture {
         purpose: |exprs|::SubjectCapturePurpose::Transition,
-        subject: make_handle(0)
+        subject: make_handle(5)
     };
     tables.expressions.subject_count = 1;
-    typed.expr_types[0] = |tside|::TYPE_BOOL;
+    typed.expr_types[5] = |tside|::TYPE_BOOL;
     typed.expr_types[3] = |tside|::TYPE_UNIT;
     typed.expr_types[4] = |tside|::TYPE_UNIT;
     tables.statements.targets[0] = |flow|::TransitionTargetNode::Terminal;
@@ -761,7 +762,7 @@ public machine test_lower_terminal_boolean_dispatch()
     tables.statements.count = 2;
     tables.statements.handles[0] = make_handle(1);
     tables.statements.handle_count = 1;
-    tables.statements.dispatches.subjects[0] = make_handle(0);
+    tables.statements.dispatches.subjects[0] = make_handle(5);
     tables.statements.dispatches.patterns[0] = |flow|::DispatchPattern {
         pattern: |exprs|::MatchPattern::Value { value: make_handle(1) },
         ..
@@ -783,7 +784,7 @@ public machine test_lower_terminal_boolean_dispatch()
         ..
     };
     tables.statements.dispatches.items[0] = |flow|::TableDispatch { subjects: make_span(0, 1), arms: make_span(0, 2), .. };
-    tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, subjects: 1, arms: 2, patterns: 2 };
+    tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, subjects: 1, arms: 2, patterns: 2, .. };
 
     let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
     mutable params: |machines|::ParameterPage;
@@ -810,6 +811,17 @@ public machine test_lower_terminal_boolean_dispatch()
     tables.statements.dispatches.items[0].arms.count = 2;
 
     tables.statements.dispatches.arms[0].guard = |flow|::TransitionGuardNode::When { condition: make_handle(0) };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+
+    // A plain terminal crash also carries the cause through Stage 05.
+    tables.statements.handles[0] = make_handle(0);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.block_count == 1 && program.blocks[0].terminator_kind == |lpir|::TERM_CRASH && program.blocks[0].term_val_a == 2);
+
+    tables.statements.targets[0] = |flow|::TransitionTargetNode::Value { expression: make_handle(4) };
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
     require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);

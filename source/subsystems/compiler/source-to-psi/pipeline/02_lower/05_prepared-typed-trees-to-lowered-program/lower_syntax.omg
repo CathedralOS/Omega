@@ -362,38 +362,30 @@ machine expand_boolean_dispatch(
                 s == 0 || s > page.used.subjects as u64 || s > page.subjects.length -> false,
                 a == 0 || a >= page.used.arms as u64 || a >= page.arms.length -> false,
                 _ -> {
-                    let captured: |rel|::PageHandle = page.subjects[s - 1];
-                    let c: u64 = captured.arena_index as u64;
+                    // The dispatch page stores expression handles, not indices into match captures.
+                    let subject: |rel|::PageHandle = page.subjects[s - 1];
+                    let first: BooleanExit = dispatch_exit(tables, page.arms[a - 1], generation);
+                    let second: BooleanExit = dispatch_exit(tables, page.arms[a], generation);
                     transition {
-                        captured.generation != generation || c == 0 || c > tables.expressions.subject_count as u64 || c > tables.expressions.subjects.length ->
+                        subject.arena_index == 0 || subject.arena_index as u64 > tables.expressions.count || subject.generation != generation || get_expr_type(typed, subject) != |tside|::TYPE_BOOL ->
                             false,
+                        first.selector == 0 || second.selector == 0 || first.selector == second.selector -> false,
                         _ -> {
-                            let capture: |exprs|::MatchSubjectCapture = tables.expressions.subjects[c - 1];
-                            let subject: |rel|::PageHandle = capture.subject;
-                            let first: BooleanExit = dispatch_exit(tables, page.arms[a - 1], generation);
-                            let second: BooleanExit = dispatch_exit(tables, page.arms[a], generation);
-                            transition {
-                                !(capture.purpose in |exprs|::SubjectCapturePurpose::Transition) || subject.generation != generation || get_expr_type(typed, subject) != |tside|::TYPE_BOOL ->
-                                    false,
-                                first.selector == 0 || second.selector == 0 || first.selector == second.selector -> false,
-                                _ -> {
-                                    let when_true: |rel|::PageHandle = match first.selector == 2 {
-                                        true -> first.target,
-                                        false -> second.target
-                                    };
-                                    let when_false: |rel|::PageHandle = match first.selector == 2 {
-                                        true -> second.target,
-                                        false -> first.target
-                                    };
-                                    let yes: u32 = |lpir|::append_block(program);
-                                    let no: u32 = |lpir|::append_block(program);
-                                    schedule_exit(when_false, no, stack, program);
-                                    schedule_exit(when_true, yes, stack, program);
-                                    push_work_ext(stack, WORK_MATCH_BRANCH, subject, |rel|::PageHandle { .. }, yes, no, program);
-                                    push_work(stack, WORK_EXPR_EXPAND, subject, 0, program);
-                                    true
-                                }
-                            }
+                            let when_true: |rel|::PageHandle = match first.selector == 2 {
+                                true -> first.target,
+                                false -> second.target
+                            };
+                            let when_false: |rel|::PageHandle = match first.selector == 2 {
+                                true -> second.target,
+                                false -> first.target
+                            };
+                            let yes: u32 = |lpir|::append_block(program);
+                            let no: u32 = |lpir|::append_block(program);
+                            schedule_exit(when_false, no, stack, program);
+                            schedule_exit(when_true, yes, stack, program);
+                            push_work_ext(stack, WORK_MATCH_BRANCH, subject, |rel|::PageHandle { .. }, yes, no, program);
+                            push_work(stack, WORK_EXPR_EXPAND, subject, 0, program);
+                            true
                         }
                     }
                 }
@@ -1671,9 +1663,9 @@ machine drain_lower_worklist(
                         },
                         work.kind == WORK_RETURN_EXPR -> {
                             // A block-valued arm may already have terminated in a crash.
-                            match block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_NONE {
-                                true -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, get_expr_val(val_map, work.handle), 0, 0, 0),
-                                false -> {}
+                            match block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_CRASH {
+                                true -> {},
+                                false -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, get_expr_val(val_map, work.handle), 0, 0, 0)
                             };
                             block_id
                         },
