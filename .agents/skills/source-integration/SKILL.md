@@ -45,6 +45,13 @@ keep the root tests, real implementations and provider grants unchanged.
 Omit unrelated test registrations and probes only after checking all callers.
 Check the compiler and bundled library match before starting a large run.
 
+After rebasing, rebuild the temporary dependency list from the new imports.
+Filtering the test group alone still loads packages declared in transitive
+Build files. For SourceToNativeTests, check the source-to-psi manifest as
+well as the application manifest. Preserve system provider selection and
+compare the focused test body byte for byte with the rebased source. Report
+the file count from the compiler and which registrations were omitted.
+
 ## Work one layer at a time
 
 Start with a real project on both commands. Use the [focused baseline](integration.md#focused-baseline)
