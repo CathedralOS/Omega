@@ -4,6 +4,7 @@ use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -249,4 +250,62 @@ public machine test_type_alias_cycle_refusal()
     |typer|::type_type_alias(@tables, @resolved, @signatures, @parameters, alias_def, loop_sym, @mutable typed);
     require_ok(!|typer|::is_ok(@typed));
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ALIAS_CYCLE);
+}
+
+public machine test_dispatch_subjects_are_expression_handles()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "choose");
+    let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 6);
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Earlier expressions put the subjects at different slots from their captures.
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = 3;
+    tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture {
+        purpose: |exprs|::SubjectCapturePurpose::Transition,
+        subject: make_handle(1)
+    };
+    tables.expressions.subjects[1] = |exprs|::MatchSubjectCapture {
+        purpose: |exprs|::SubjectCapturePurpose::Transition,
+        subject: make_handle(2)
+    };
+    tables.expressions.subject_count = 2;
+    tables.statements.dispatches.subjects[0] = make_handle(1);
+    tables.statements.dispatches.subjects[1] = make_handle(2);
+    tables.statements.dispatches.items[0] = |flow|::TableDispatch { subjects: make_span(0, 2), .. };
+    tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, subjects: 2, .. };
+    tables.statements.statements[0] = |flow|::StatementNode::Dispatch { handle: make_handle(0) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(|typer|::is_ok(@typed));
+    require_ok(typed.expr_types[0] == |tside|::TYPE_NONE);
+    require_ok(typed.expr_types[1] == |tside|::TYPE_BOOL && typed.expr_types[2] == |tside|::TYPE_BOOL);
+
+    tables.statements.dispatches.subjects[1] = |rel|::PageHandle { .. };
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+    tables.statements.dispatches.subjects[1] = make_handle(3);
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+
+    tables.statements.dispatches.subjects[1] = make_handle(2);
+    tables.statements.dispatches.used.subjects = 1;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }

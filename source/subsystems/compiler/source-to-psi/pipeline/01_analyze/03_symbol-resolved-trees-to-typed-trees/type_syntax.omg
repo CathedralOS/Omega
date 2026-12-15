@@ -2268,16 +2268,19 @@ machine push_dispatch_children(
         false -> {}
     };
     let subjects: |rel|::PageHandleSpan = dispatch_item.subjects;
-    match subjects.count > 0u32 && subjects.start.arena_index != 0u32 {
-        true -> {
+    match {
+        subjects.count == 0 -> {},
+        subjects.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
             let sbase: u64 = (subjects.start.arena_index - 1u32) as u64;
             let scount: u64 = subjects.count as u64;
-            match sbase <= tables.statements.dispatches.subjects.length && scount <= tables.statements.dispatches.subjects.length - sbase {
+            let used: u64 = tables.statements.dispatches.used.subjects as u64;
+            match sbase <= tables.statements.dispatches.subjects.length && scount <= tables.statements.dispatches.subjects.length - sbase && sbase <= used
+                    && scount <= used - sbase {
                 true -> subj_loop(tables, sbase, 0u64, scount, stack, typed),
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             };
-        },
-        false -> {}
+        }
     };
 
     machine subj_loop(
@@ -2293,16 +2296,11 @@ machine push_dispatch_children(
     {
         transition offset < count && |tside|::is_ok(typed) {
             true -> {
-                let cap_handle: |rel|::PageHandle = tables.statements.dispatches.subjects[base + offset];
-                match cap_handle.arena_index != 0u32 {
-                    true -> {
-                        let cslot: u64 = (cap_handle.arena_index - 1u32) as u64;
-                        match cslot < tables.expressions.subjects.length {
-                            true -> push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.subjects[cslot].subject, 0u32, 0u32, typed),
-                            false -> {}
-                        };
-                    },
-                    false -> {}
+                // Stage 01 copies the expression handle out of each transition capture.
+                let subject: |rel|::PageHandle = tables.statements.dispatches.subjects[base + offset];
+                match subject.arena_index != 0 {
+                    true -> push_expr_work(stack, WORK_EXPR_EXPAND, subject, 0, 0, typed),
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                 };
                 subj_loop(tables, base, offset + 1u64, count, stack, typed)
             },
