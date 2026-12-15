@@ -761,7 +761,9 @@ public machine append_toolchain_entry(
     physical_source_digest: [u8; 32],
     declaration: @[u8],
     application: @[u8],
-    surface: @[u8]
+    surface: @[u8],
+    physical: |entry_signatures|::Formals,
+    storage: |entry_signatures|::Formals
 ) -> bool {
     let index: u64 = input.interfaces.schema_count;
     let owner_start: u64 = reserved_end(input.name_len, target.length);
@@ -771,7 +773,7 @@ public machine append_toolchain_entry(
         index >= input.interfaces.schemas.length || declaration.length == 0 || application.length == 0 -> false,
         surface_start >= CANONICAL_MAX_NAMES || surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - surface_start -> false,
         _ -> {
-            let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start);
+            let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start, physical, storage);
             // Reserve the index for the entry. No schema or name bytes are
             // written on refusal, including a duplicate target.
             input.interfaces.schema_count = index + 1;
