@@ -180,6 +180,25 @@ pub fn experiment<T: std::any::Any + Send + Sync>() -> Option<Arc<T>> {
         .ok()
 }
 impl Experiment {
+    /// Buffer one trial's events until its result is accepted. The caller joins
+    /// all work for the trial before returning from the closure.
+    pub fn capture_events<T>(&self, run: impl FnOnce() -> T) -> (T, EventCounts) {
+        if !self.0.reporting.load(Ordering::Acquire) {
+            return (run(), EventCounts::new());
+        }
+        *self.0.trial_events.lock().unwrap() = Some(EventCounts::new());
+        let result = run();
+        let events = self.0.trial_events.lock().unwrap().take().unwrap();
+        (result, events)
+    }
+
+    pub fn publish_events(&self, captured: EventCounts) {
+        let mut events = self.0.events.lock().unwrap();
+        for (key, count) in captured {
+            *events.entry(key).or_default() += count;
+        }
+    }
+
     pub fn publish(&self) {
         self.0.probing.store(false, Ordering::Release);
     }
@@ -187,6 +206,11 @@ impl Experiment {
 impl Drop for Experiment {
     fn drop(&mut self) {
         let mut slot = self.0.context.lock().unwrap_or_else(|e| e.into_inner());
+        self.0
+            .trial_events
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take();
         self.publish();
         *slot = None;
     }
@@ -224,8 +248,18 @@ pub fn record_event(id: u64, event: fmt::Arguments<'_>) {
         let pool = cell.borrow();
         if let Some(pool) = pool
             .as_ref()
-            .filter(|p| p.reporting.load(Ordering::Relaxed) && !p.probing.load(Ordering::Acquire))
+            .filter(|p| p.reporting.load(Ordering::Relaxed))
         {
+            if pool.probing.load(Ordering::Acquire) {
+                let mut trial = pool
+                    .trial_events
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if let Some(events) = trial.as_mut() {
+                    *events.entry((id, event.to_string())).or_default() += 1;
+                }
+                return;
+            }
             let mut events = pool.events.lock().unwrap_or_else(|e| e.into_inner());
             *events.entry((id, event.to_string())).or_default() += 1;
         }
@@ -237,6 +271,7 @@ pub(crate) struct PoolState {
     probing: AtomicBool,
     reporting: AtomicBool,
     events: Mutex<EventCounts>,
+    trial_events: Mutex<Option<EventCounts>>,
     workers: usize,
     queued: AtomicUsize,
     push_epoch: AtomicU64,
@@ -252,6 +287,7 @@ impl PoolState {
             probing: AtomicBool::new(false),
             reporting: AtomicBool::new(false),
             events: Mutex::default(),
+            trial_events: Mutex::default(),
             queued: AtomicUsize::new(0),
             push_epoch: AtomicU64::new(1),
             state: Mutex::new(QueueState {
@@ -1394,6 +1430,29 @@ mod tests {
             "ancestor join worker should cooperatively help descendant par_iter tasks"
         );
     }
+}
+
+#[test]
+fn only_accepted_trial_events_join_existing_counts() {
+    let pool = ExecutionBudget::with_workers(2).unwrap();
+    pool.run(|| {
+        let report = begin_event_report().unwrap();
+        record_event(1, format_args!("retained"));
+        let guard = begin_experiment(Arc::new(42u32)).unwrap();
+        let (_, accepted) = guard.capture_events(|| {
+            join(
+                || record_event(1, format_args!("retained")),
+                || record_event(1, format_args!("retained")),
+            )
+        });
+        record_event(2, format_args!("ordinary"));
+        guard.publish();
+        guard.publish_events(accepted);
+        drop(guard);
+        let events = report.counts();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[&(1, "retained".into())], 3);
+    });
 }
 
 #[test]

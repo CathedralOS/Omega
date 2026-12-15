@@ -40,6 +40,15 @@ struct State {
 #[derive(Default)]
 pub struct Comparison(Mutex<State>);
 impl Comparison {
+    /// Identify private trial measurements without exposing the decision state.
+    pub fn probe_name(&self) -> Option<&'static str> {
+        match self.0.lock().unwrap().phase {
+            Phase::Candidate => Some("candidate"),
+            Phase::Ordinary => Some("ordinary"),
+            Phase::Publish => None,
+        }
+    }
+
     pub fn finalist(&self, id: u64) {
         let mut s = self.0.lock().unwrap();
         if s.phase == Phase::Candidate {
@@ -100,6 +109,7 @@ impl Comparison {
 #[test]
 fn compare_only_complete_unambiguous_pairs() {
     let s = Comparison::default();
+    assert_eq!(s.probe_name(), Some("candidate"));
     let a = Cost {
         instructions: 5,
         ..Cost::default()
@@ -114,11 +124,13 @@ fn compare_only_complete_unambiguous_pairs() {
     }
     s.record(2, a);
     assert!(s.baseline());
+    assert_eq!(s.probe_name(), Some("ordinary"));
     assert!(s.prefer_ordinary(1));
     assert!(!s.prefer_ordinary(2));
     s.record(1, a);
     s.record(4, b);
     assert_eq!(s.finish(), [(1, b, a), (4, b, b)]);
+    assert_eq!(s.probe_name(), None);
     assert!(s.prefer_ordinary(1) && s.prefer_ordinary(4));
     assert!(!s.prefer_ordinary(3));
 }

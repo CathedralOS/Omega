@@ -65,7 +65,14 @@ after scheduling and branch patching, then measures ordinary recovery for
 machines with a scored alternative. Only complete, unambiguous pairs can
 override the first choice. An equal emitted score favors ordinary recovery.
 Compilation without a budget or a failed probe retains the original search.
-The extra compilations use private receipts and suppress their event reports.
+The driver publishes the candidate image directly when no machine needs
+ordinary recovery. This takes one native compilation without a scored
+finalist and two when the emitted comparison keeps the candidate. It
+publishes that image's scalar receipts, stage timings and optimization
+events once. An ordinary win on any machine still requires a fresh
+compilation with the per-machine decisions. Correspondence audits and
+allocation CSV captures also keep the separate final compilation.
+Discarded trials never supply receipts or optimization events.
 
 The estimated cost per block is four units per nonempty instruction span,
 two more per decoded load, four more per decoded store and one per cycle

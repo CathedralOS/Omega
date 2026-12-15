@@ -135,7 +135,7 @@ pub(crate) fn compile(
                     | Optimization::SimultaneousObstructionCoverage
             )
         });
-    let probe = || {
+    let probe = |timings: &observations::NativeTimings| {
         let mut receipts = Vec::new();
         let trial = NativeCompileRequest {
             policy_source: request.policy_source,
@@ -154,7 +154,8 @@ pub(crate) fn compile(
             retain_native_stage_inputs: false,
             scalar_receipts: &mut receipts,
         };
-        compile_once(retained, trial, &Default::default())
+        let image = compile_once(retained, trial, timings);
+        (image, receipts)
     };
     #[cfg(feature = "graph-probes")]
     if let Some(modes) = std::env::var_os("OMEGA_GRAPH_PROBES") {
@@ -171,7 +172,7 @@ pub(crate) fn compile(
                 )]
             })?;
             eprintln!("probe begin {mode}");
-            let (image, _) = probe()?;
+            let (image, _) = probe(&Default::default()).0?;
             let bytes = match image.parts().0 {
                 RequestedNativeArtifact::Direct(artifact) => &artifact.image().output().bytes[..],
                 RequestedNativeArtifact::DynamicElf(artifact) => {
@@ -189,18 +190,69 @@ pub(crate) fn compile(
     if enabled {
         let state = std::sync::Arc::new(optimization_core::emission::Comparison::default());
         if let Some(guard) = worker_budget::begin_experiment(state.clone()) {
-            if probe().is_ok() && state.baseline() && probe().is_ok() {
-                let results = state.finish();
-                guard.publish();
-                for (id, c, o) in results {
-                    worker_budget::record_event(
-                        id,
-                        format_args!(
-                            "emitted candidate={c:?} ordinary={o:?} prefer_ordinary={}",
-                            o.score() <= c.score()
-                        ),
+            // A trial omits audit inputs and starts with private receipts. Only
+            // an equivalent request may publish the completed image directly.
+            let reusable = !request.retain_native_stage_inputs
+                && request.scalar_receipts.is_empty()
+                && !allocation::requires_publication_capture();
+            let stages = if reusable {
+                clock.child()
+            } else {
+                Default::default()
+            };
+            let candidate_time = clock.child();
+            let ((candidate, receipts), events) = candidate_time.measure_counted(
+                StageMeta::new("Native spill candidate", "BoundProgram", "TrialImage"),
+                || {
+                    if reusable {
+                        guard.capture_events(|| probe(&stages))
+                    } else {
+                        (probe(&stages), Default::default())
+                    }
+                },
+                |((image, _), _)| {
+                    BoundaryCounts::new(1, "attempts", u64::from(image.is_ok()), "images")
+                },
+            );
+            let mut compared = false;
+            if let Ok(image) = candidate {
+                let mut unchanged = true;
+                if state.baseline() {
+                    let ordinary = clock.measure_counted(
+                        StageMeta::new("Native spill ordinary", "BoundProgram", "TrialImage"),
+                        || probe(&Default::default()).0.is_ok(),
+                        |success| BoundaryCounts::new(1, "attempts", u64::from(*success), "images"),
                     );
+                    if ordinary {
+                        let results = state.finish();
+                        compared = true;
+                        guard.publish();
+                        for (id, candidate_cost, ordinary_cost) in results {
+                            let prefer_ordinary = ordinary_cost.score() <= candidate_cost.score();
+                            unchanged &= !prefer_ordinary;
+                            worker_budget::record_event(
+                                id,
+                                format_args!(
+                                    "emitted candidate={candidate_cost:?} ordinary={ordinary_cost:?} prefer_ordinary={prefer_ordinary}",
+                                ),
+                            );
+                        }
+                    } else {
+                        // A failed trial cannot authorize a recovery override.
+                        unchanged = false;
+                    }
                 }
+                if reusable && unchanged {
+                    guard.publish_events(events);
+                    request.scalar_receipts.extend(receipts);
+                    clock.include(stages);
+                    return Ok(image);
+                }
+                drop(image);
+            }
+            clock.include(candidate_time);
+            // Only a completed comparison can guide a fresh publication.
+            if compared {
                 return compile_once(retained, request, clock);
             }
         }

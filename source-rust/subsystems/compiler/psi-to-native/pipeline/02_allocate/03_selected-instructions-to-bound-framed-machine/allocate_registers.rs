@@ -54,6 +54,12 @@ extern crate selected_instruction_analyses;
 mod measurements;
 #[cfg(feature = "allocation-research")]
 use measurements::record;
+
+/// Research captures distinguish private trials from a fresh final allocation.
+pub fn requires_publication_capture() -> bool {
+    cfg!(feature = "allocation-research") && std::env::var_os("OMEGA_ALLOCATION_DIR").is_some()
+}
+
 #[path = "src/spill_cost.rs"]
 mod spill_cost;
 #[cfg(feature = "allocation-research")]

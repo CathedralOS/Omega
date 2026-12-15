@@ -18,6 +18,20 @@ use artifacts::compile_timings::{BoundaryCounts, CompileTimings, StageMeta};
 pub(crate) struct NativeTimings(Option<std::sync::Arc<std::sync::Mutex<CompileTimings>>>);
 
 impl NativeTimings {
+    pub(crate) fn child(&self) -> Self {
+        Self(
+            self.0
+                .as_ref()
+                .map(|_| std::sync::Arc::new(std::sync::Mutex::new(CompileTimings::enabled()))),
+        )
+    }
+
+    pub(crate) fn include(&self, child: Self) {
+        if let Some(rows) = &self.0 {
+            child.report(&mut rows.lock().expect("native stage timings"));
+        }
+    }
+
     pub(crate) fn for_request(timings: &CompileTimings) -> Self {
         Self(
             timings
