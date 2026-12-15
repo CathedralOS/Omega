@@ -272,8 +272,7 @@ machine attribute_loop(
     terminates by diag_count - idx
 {
     transition idx == diag_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let d: DiagnosticRecord = diagnostics[idx];
             transition d.has_resolved_location || !d.has_source_span || d.is_default_span {
@@ -312,7 +311,7 @@ machine attribute_loop(
 }
 
 // Mirrors `source_loading::load_source_files`: preserves input order & distinct scopes,
-// sums total bytes, and reports the first unreadable entry.
+// sums total bytes, and fails closed without mutating `out_loaded` on error or overflow.
 public machine load_frontier_batch(
     requests: @[FrontierRequest],
     req_count: u64,
@@ -327,19 +326,26 @@ public machine load_frontier_batch(
                 total_bytes: 0u64,
                 failed_index: 0u64
             },
-        false -> load_frontier_loop(requests, req_count, 0u64, out_loaded, 0u64)
+        false -> {
+            let checked: LoadFrontierOutcome = validate_frontier_loop(requests, req_count, 0u64, 0u64);
+            match checked.status == LOAD_OK {
+                false -> checked,
+                true -> {
+                    write_frontier_loop(requests, req_count, 0u64, out_loaded);
+                    checked
+                }
+            }
+        }
     }
 }
 
-machine load_frontier_loop(
+machine validate_frontier_loop(
     requests: @[FrontierRequest],
     req_count: u64,
     idx: u64,
-    out_loaded: @mutable [LoadedFrontierEntry],
     total_bytes: u64
 ) -> LoadFrontierOutcome
     requires req_count <= requests.length
-    requires req_count <= out_loaded.length
     requires idx <= req_count
     terminates by req_count - idx
 {
@@ -352,23 +358,48 @@ machine load_frontier_loop(
             },
         false -> {
             let r: FrontierRequest = requests[idx];
-            transition !r.readable {
+            let valid_scope: bool = r.scope == SCOPE_PRODUCT || r.scope == SCOPE_BUILD;
+            transition !r.readable || !valid_scope {
                 true -> LoadFrontierOutcome {
                         status: LOAD_ERR_UNREADABLE,
-                        loaded_count: idx,
-                        total_bytes: total_bytes,
+                        loaded_count: 0u64,
+                        total_bytes: 0u64,
                         failed_index: idx
                     },
                 false -> {
-                    out_loaded[idx] = LoadedFrontierEntry { path_id: r.path_id, scope: r.scope, byte_len: r.byte_len };
                     let max_rem: u64 = 18446744073709551615u64 - total_bytes;
-                    let next_total: u64 = match r.byte_len <= max_rem {
-                        true -> total_bytes + r.byte_len,
-                        _ -> 18446744073709551615u64
-                    };
-                    load_frontier_loop(requests, req_count, idx + 1u64, out_loaded, next_total)
+                    transition r.byte_len > max_rem {
+                        true -> LoadFrontierOutcome {
+                                status: LOAD_ERR_CAPACITY,
+                                loaded_count: 0u64,
+                                total_bytes: 0u64,
+                                failed_index: idx
+                            },
+                        false -> validate_frontier_loop(requests, req_count, idx + 1u64, total_bytes + r.byte_len)
+                    }
                 }
             }
+        }
+    }
+}
+
+machine write_frontier_loop(
+    requests: @[FrontierRequest],
+    req_count: u64,
+    idx: u64,
+    out_loaded: @mutable [LoadedFrontierEntry]
+)
+    requires req_count <= requests.length
+    requires req_count <= out_loaded.length
+    requires idx <= req_count
+    terminates by req_count - idx
+{
+    transition idx == req_count {
+        true -> {},
+        false -> {
+            let r: FrontierRequest = requests[idx];
+            out_loaded[idx] = LoadedFrontierEntry { path_id: r.path_id, scope: r.scope, byte_len: r.byte_len };
+            write_frontier_loop(requests, req_count, idx + 1u64, out_loaded)
         }
     }
 }

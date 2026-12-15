@@ -62,8 +62,7 @@ machine copy_literal(
     terminates by src.length - idx
 {
     transition idx == src.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             pool[dst + idx] = src[idx];
             copy_literal(pool, dst, src, idx + 1u64)
@@ -176,8 +175,42 @@ public machine test_canonical_fs_diagnostics_and_loading()
             byte_len: 0u64
         }
     ];
+    loaded[0u64] = |cfs|::LoadedFrontierEntry {
+        path_id: 777u64,
+        scope: |cfs|::SCOPE_PRODUCT,
+        byte_len: 99u64
+    };
     let ld_err: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@bad_reqs[..], 2u64, @mutable loaded[..]);
-    require_true(ld_err.status == |cfs|::LOAD_ERR_UNREADABLE && ld_err.failed_index == 1u64);
+    require_true(ld_err.status == |cfs|::LOAD_ERR_UNREADABLE && ld_err.loaded_count == 0u64 && ld_err.total_bytes == 0u64 && ld_err.failed_index == 1u64);
+    require_true(loaded[0u64].path_id == 777u64);
+
+    // Unknown scope tag fails closed without mutating out_loaded.
+    let bad_scope_reqs: [|cfs|::FrontierRequest; 2] = [
+        reqs[0u64],
+        |cfs|::FrontierRequest { path_id: 7u64, scope: 99u8, readable: true, byte_len: 10u64 }
+    ];
+    let ld_scope: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@bad_scope_reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_scope.status == |cfs|::LOAD_ERR_UNREADABLE && ld_scope.loaded_count == 0u64 && ld_scope.failed_index == 1u64);
+    require_true(loaded[0u64].path_id == 777u64);
+
+    // Total byte length overflow fails closed with LOAD_ERR_CAPACITY instead of saturating.
+    let overflow_reqs: [|cfs|::FrontierRequest; 2] = [
+        |cfs|::FrontierRequest {
+            path_id: 8u64,
+            scope: |cfs|::SCOPE_BUILD,
+            readable: true,
+            byte_len: 18446744073709551610u64
+        },
+        |cfs|::FrontierRequest {
+            path_id: 9u64,
+            scope: |cfs|::SCOPE_PRODUCT,
+            readable: true,
+            byte_len: 10u64
+        }
+    ];
+    let ld_ovf: |cfs|::LoadFrontierOutcome = |cfs|::load_frontier_batch(@overflow_reqs[..], 2u64, @mutable loaded[..]);
+    require_true(ld_ovf.status == |cfs|::LOAD_ERR_CAPACITY && ld_ovf.loaded_count == 0u64 && ld_ovf.total_bytes == 0u64 && ld_ovf.failed_index == 1u64);
+    require_true(loaded[0u64].path_id == 777u64);
 }
 
 public machine test_stage_entry_roots_and_spelling()
@@ -211,6 +244,10 @@ public machine test_stage_entry_roots_and_spelling()
     ];
     require_true(|entry|::named_source_selected_by(44u64, @bindings[..], 2u64));
     require_true(!|entry|::named_source_selected_by(45u64, @bindings[..], 2u64));
+
+    // Unknown binding kind fails closed even when authored flags would otherwise match.
+    let bad_binding: [|entry|::RootBindingItem; 1] = [|entry|::RootBindingItem { kind: 99u8, described_path_id: 44u64, authored_is_build: false, has_matching_free_machine: true }];
+    require_true(!|entry|::named_source_selected_by(44u64, @bad_binding[..], 1u64));
 
     require_true(|entry|::select_product_main(false, 1u64) == |entry|::ENTRY_NONE);
     require_true(|entry|::select_product_main(true, 1u64) == |entry|::ENTRY_OK);

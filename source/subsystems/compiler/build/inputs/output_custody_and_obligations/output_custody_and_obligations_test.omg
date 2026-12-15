@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -76,6 +75,23 @@ public machine test_output_custody_settlement_and_metadata_verification()
     let obs_mut: [|oc|::ObligationRecord; 1] = [|oc|::ObligationRecord { root_id: 2u32, path_id: 10u32, state: 1u8, receipt_idx: 0u64, post_mutation_count: 1u64 }];
     require_true(|oc|::settle_build_output_obligations(2u32, @obs_mut[..], @receipts[..], @staged[..], @mutable out[..]).status == 6u8);
 
+    // Unknown obligation state (>= 3) on second entry fails closed without mutating out[0].
+    let sentinel_s: |oc|::SettlementRecord = |oc|::SettlementRecord { path_id: 777u32, staged_path_id: 888u32, sealed_at: 999u64 };
+    out[0u64] = sentinel_s;
+    let obs_unknown_state: [|oc|::ObligationRecord; 2] = [
+        obs_ok[0u64],
+        |oc|::ObligationRecord {
+            root_id: 2u32,
+            path_id: 20u32,
+            state: 99u8,
+            receipt_idx: 1u64,
+            post_mutation_count: 0u64
+        }
+    ];
+    let bad_state_res: |oc|::SettleResult = |oc|::settle_build_output_obligations(2u32, @obs_unknown_state[..], @receipts[..], @staged[..], @mutable out[..]);
+    require_true(bad_state_res.status == 3u8 && bad_state_res.count == 0u64 && bad_state_res.offending_idx == 1u64);
+    require_true(out[0u64].path_id == 777u32 && out[0u64].staged_path_id == 888u32);
+
     // Completed-output file metadata verification.
     let m_ok: |oc|::EntryMetadata = |oc|::EntryMetadata {
         dev: 1u64,
@@ -119,10 +135,25 @@ public machine test_output_custody_settlement_and_metadata_verification()
         is_file: true,
         is_dir: false
     };
+    let m_contradictory_dir: |oc|::EntryMetadata = |oc|::EntryMetadata {
+        dev: 1u64,
+        ino: 42u64,
+        ctime_sec: 100i64,
+        ctime_nsec: 500u32,
+        mtime_sec: 100i64,
+        mtime_nsec: 500u32,
+        len: 128u64,
+        mode: 493u32,
+        nlink: 1u64,
+        is_symlink: false,
+        is_file: true,
+        is_dir: true
+    };
     require_true(|oc|::verify_file_metadata(m_ok, m_ok, 128u64, true) == 0u8);
     require_true(|oc|::verify_file_metadata(m_ok, m_swapped, 128u64, true) == 2u8);
     require_true(|oc|::verify_file_metadata(m_ok, m_ok, 64u64, true) == 3u8);
     require_true(|oc|::verify_file_metadata(m_hardlink, m_hardlink, 128u64, true) == 4u8);
+    require_true(|oc|::verify_file_metadata(m_contradictory_dir, m_contradictory_dir, 128u64, true) == 1u8);
 }
 
 public machine test_obligation_path_collision_and_single_pass_completion()
@@ -208,8 +239,8 @@ public machine test_flat_expected_entry_table_verification()
     ];
     require_true(|oc|::expected_entries_strictly_sorted(@entries[..], 4u64));
 
-    // Negative twin: unsorted table is rejected by strict-order check.
-    let unsorted: [|oc|::ExpectedEntrySlot; 2] = [
+    // Negative twin: unsorted table is rejected by strict-order check and take_expected_entry without mutation.
+    mutable unsorted: [|oc|::ExpectedEntrySlot; 2] = [
         |oc|::ExpectedEntrySlot {
             path_key: 30u64,
             kind: 1u8,
@@ -224,6 +255,13 @@ public machine test_flat_expected_entry_table_verification()
         }
     ];
     require_true(!|oc|::expected_entries_strictly_sorted(@unsorted[..], 2u64));
+    require_true(!|oc|::take_expected_entry(@mutable unsorted[..], 2u64, 30u64).found);
+    require_true(unsorted[0u64].remaining);
+
+    // Negative twin: unknown slot kind (> 2) fails closed without consuming the entry.
+    mutable bad_kind: [|oc|::ExpectedEntrySlot; 1] = [|oc|::ExpectedEntrySlot { path_key: 10u64, kind: 9u8, expected_len: 0u64, remaining: true }];
+    require_true(!|oc|::take_expected_entry(@mutable bad_kind[..], 1u64, 10u64).found);
+    require_true(bad_kind[0u64].remaining);
 
     // First missing starts at canonical smallest key (10).
     let m0: |oc|::ExpectedMissingResult = |oc|::first_missing_expected_entry(@entries[..], 4u64);
