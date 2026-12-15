@@ -205,9 +205,17 @@ data Frame [copy] {
     case Binary(left: |rel|::PageHandle, infix: |operators|::Infix, span: |rel|::SyntaxSourceSpan);
 }
 
+// An invoked call already has a callee. An uninvoked application can
+// become a literal, so keep its provisional name off the expression page
+// while the operand parser publishes child expressions.
+data StaticHead [copy] {
+    case Published(purpose: ArgumentsPurpose);
+    case Pending(name: |identifiers|::Identifier, members: |rel|::PageHandleSpan);
+}
+
 public data StaticTypeCall [copy] {
     operand: |generic|::TypeOperand;
-    purpose: ArgumentsPurpose;
+    head: StaticHead;
     separator: |input|::ParserCursor;
     depth: u64;
 }
@@ -224,7 +232,14 @@ public data Step [copy] {
     case Block(opening: |input|::ParserCursor, depth: u64);
     case StaticType(call: StaticTypeCall);
     case ZeroValue(cursor: |input|::ParserCursor, depth: u64);
-    case AppliedRequirement(cursor: |input|::ParserCursor, head_end: u64, target: |identifiers|::Identifier, rest: |input|::ParserCursor, depth: u64);
+    case AppliedRequirement(
+        cursor: |input|::ParserCursor,
+        separator: u64,
+        head_end: u64,
+        target: |identifiers|::Identifier,
+        rest: |input|::ParserCursor,
+        depth: u64
+    );
     case Cast(value: |rel|::PageHandle, cursor: |input|::ParserCursor, depth: u64);
     case Operand(cursor: |input|::ParserCursor, depth: u64);
     case Value(result: ExpressionResult, depth: u64);
@@ -338,23 +353,27 @@ public machine advance(
                         pattern && depth == stack.base -> Step::Stop { result: result },
                         pattern -> begin_named_pattern(source, stream, rest, table, types, stack, depth, handle),
                         has_arguments -> {
-                            match |generic|::try_parse_static_machine_arguments(source, stream, rest, generation, @mutable stack.static_lists, table, handle) {
-                                |generic|::Result::TypeArgument { operand } ->
-                                    Step::StaticType {
-                                        call: StaticTypeCall {
-                                            operand: operand,
-                                            purpose: ArgumentsPurpose::Call { callee: handle },
-                                            separator: rest,
-                                            depth: depth
-                                        }
-                                    },
-                                |generic|::Result::Call { items, opening } ->
-                                    begin_arguments(source, stream, table, stack, depth, ArgumentsPurpose::Call { callee: handle }, items, opening),
-                                |generic|::Result::Uninvoked { application, end, after } ->
-                                    try_uninvoked_application(source, stream, table, types, stack, depth, handle, rest, application, end, after),
-                                |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, rest),
-                                |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
-                            }
+                            let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
+                                source,
+                                stream,
+                                rest,
+                                generation,
+                                @mutable stack.static_lists,
+                                table,
+                                handle
+                            );
+                            finish_static_arguments(
+                                source,
+                                stream,
+                                generation,
+                                table,
+                                types,
+                                stack,
+                                depth,
+                                StaticHead::Published { purpose: ArgumentsPurpose::Call { callee: handle } },
+                                rest,
+                                parsed
+                            )
                         },
                         code == |input|::PUNCT_LEFT_PAREN ->
                             begin_arguments(
@@ -819,10 +838,12 @@ public machine begin_applied_requirement(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
     stack: @mutable ExpressionStack,
     depth: u64,
     type_reference: |rel|::PageHandle,
     closing: u64,
+    separator: u64,
     target: |identifiers|::Identifier,
     rest: |input|::ParserCursor
 ) -> Step {
@@ -842,28 +863,20 @@ public machine begin_applied_requirement(
                 |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN ->
                     begin_arguments(source, stream, table, stack, depth, purpose, |generic|::StaticCallArguments { .. }, rest),
                 _ -> {
-                    transition |generic|::try_parse_static_machine_arguments(
-                            source,
-                            stream,
-                            rest,
-                            type_reference.generation,
-                            @mutable stack.static_lists,
-                            table,
-                            receiver
-                        ) {
-                        |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, depth, purpose, items, opening),
-                        |generic|::Result::TypeArgument { operand } ->
-                            Step::StaticType {
-                                call: StaticTypeCall {
-                                    operand: operand,
-                                    purpose: purpose,
-                                    separator: rest,
-                                    depth: depth
-                                }
-                            },
-                        |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
-                        _ -> refuse(ExpressionError::ExplicitArguments, rest)
-                    }
+                    let parsed: |generic|::Result = |generic|::try_parse_static_machine_arguments(
+                        source,
+                        stream,
+                        rest,
+                        type_reference.generation,
+                        @mutable stack.static_lists,
+                        table,
+                        receiver
+                    );
+                    // A rejected method list abandons the receiver probe.
+                    mutable fallback: |input|::ParserCursor = rest;
+                    fallback.pos = separator;
+                    let head: StaticHead = StaticHead::Published { purpose: purpose };
+                    finish_static_arguments(source, stream, type_reference.generation, table, types, stack, depth, head, fallback, parsed)
                 }
             }
         }
@@ -874,25 +887,103 @@ public machine resume_static_operand(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
     stack: @mutable ExpressionStack,
     call: StaticTypeCall,
     argument: |values|::StaticMachineArgument,
     generation: u32,
     rest: |input|::ParserCursor
 ) -> Step {
-    transition |generic|::finish_operand(source, stream, @mutable stack.static_lists, table, call.operand, argument, generation, rest) {
-        |generic|::Result::Call { items, opening } -> begin_arguments(source, stream, table, stack, call.depth, call.purpose, items, opening),
-        |generic|::Result::TypeArgument { operand } ->
+    let parsed: |generic|::Result = |generic|::finish_operand(source, stream, @mutable stack.static_lists, table, call.operand, argument, generation, rest);
+    finish_static_arguments(source, stream, generation, table, types, stack, call.depth, call.head, call.separator, parsed)
+}
+
+machine suspend_head(
+    table: @mutable |values|::ExpressionTable,
+    head: StaticHead
+) -> StaticHead {
+    transition head {
+        StaticHead::Published { purpose } -> {
+            transition purpose {
+                ArgumentsPurpose::Call { callee } -> {
+                    let slot: u64 = callee.arena_index as u64;
+                    transition slot > 0 && slot == table.count && slot <= table.nodes.length {
+                        false -> head,
+                        true -> {
+                            transition table.nodes[slot - 1] {
+                                |values|::ExpressionNode::Name { name, members, application } -> {
+                                    transition |values|::has_application(application) {
+                                        true -> head,
+                                        false -> {
+                                            table.count = slot - 1;
+                                            StaticHead::Pending { name: name, members: members }
+                                        }
+                                    }
+                                },
+                                _ -> head
+                            }
+                        }
+                    }
+                },
+                _ -> head
+            }
+        },
+        _ -> head
+    }
+}
+
+machine finish_static_arguments(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    types: @mutable |types|::TypeReferenceTable,
+    stack: @mutable ExpressionStack,
+    depth: u64,
+    head: StaticHead,
+    separator: |input|::ParserCursor,
+    parsed: |generic|::Result
+) -> Step {
+    transition parsed {
+        |generic|::Result::Call { items, opening } -> {
+            transition head {
+                StaticHead::Published { purpose } -> begin_arguments(source, stream, table, stack, depth, purpose, items, opening),
+                _ -> refuse(ExpressionError::ExplicitArguments, separator)
+            }
+        },
+        |generic|::Result::TypeArgument { operand } -> {
+            let target: StaticHead = match |generic|::is_expression_selection(operand) {
+                true -> suspend_head(table, head),
+                false -> head
+            };
             Step::StaticType {
                 call: StaticTypeCall {
                     operand: operand,
-                    purpose: call.purpose,
-                    separator: call.separator,
-                    depth: call.depth
+                    head: target,
+                    separator: separator,
+                    depth: depth
                 }
-            },
+            }
+        },
+        |generic|::Result::Uninvoked { application, end, after } -> {
+            let handle: |rel|::PageHandle = match head {
+                StaticHead::Pending { name, members } ->
+                    |values|::insert(table, generation, name.source_span, |values|::ExpressionNode::Name { name: name, members: members,.. }),
+                StaticHead::Published { purpose } ->
+                    match purpose {
+                        ArgumentsPurpose::Call { callee } -> callee,
+                        _ -> |rel|::PageHandle { .. }
+                    }
+            };
+            try_uninvoked_application(source, stream, table, types, stack, depth, handle, separator, application, end, after)
+        },
         |generic|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete },
-        _ -> refuse(ExpressionError::ExplicitArguments, call.separator)
+        |generic|::Result::InvalidMember { separator as position } -> {
+            mutable site: |input|::ParserCursor = separator;
+            site.pos = position;
+            refuse(ExpressionError::ExplicitArguments, site)
+        },
+        |generic|::Result::Invalid -> refuse(ExpressionError::ExplicitArguments, separator)
     }
 }
 
@@ -1124,11 +1215,12 @@ machine begin_primary(
                 false ->
                     match |generic|::try_applied_requirement_head(stream, cursor, generation) {
                         |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
-                        |generic|::RequirementHead::Called { head_end, receiver_end, target, rest } -> {
+                        |generic|::RequirementHead::Called { separator, head_end, receiver_end, target, rest } -> {
                             mutable receiver: |input|::ParserCursor = cursor;
                             receiver.end = receiver_end;
                             Step::AppliedRequirement {
                                 cursor: receiver,
+                                separator: separator,
                                 head_end: head_end,
                                 target: target,
                                 rest: rest,
