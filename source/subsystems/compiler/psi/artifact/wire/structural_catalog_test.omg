@@ -1,6 +1,7 @@
 use native_record_places.omg as homes;
 use layout_catalog.omg as layout;
 use {wire}/cursor.omg;
+use {wire}/codec_bytes.omg as storage;
 use semantic_prefix.omg as prefix;
 use structural_catalog.omg as catalog;
 use {psi_declaration_encoding}/structural_fields.omg as paths;
@@ -218,6 +219,66 @@ public machine test_structural_field_targets()
     require_true(missing.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && missing.type_count == 0 && missing.next == 0);
 }
 
+public machine test_returned_case_uses_only_its_own_payload()
+    satisfies StructuralCatalogTests::run
+    crashes? Trap
+{
+    // Two non-contiguous case IDs. Each has a payload field numbered 1,
+    // with distinct identities. Text lives outside the structural list.
+    mutable bytes: [u8; 121];
+    single_header(@mutable bytes[..], 3);
+    bytes[28] = 2;
+    bytes[36] = 3;
+    bytes[44] = 4;
+    bytes[48] = 1;
+    bytes[52] = 1;
+    bytes[60] = 3;
+    bytes[68] = 1;
+    bytes[70] = 1;
+    bytes[71] = 1;
+    bytes[76] = 12;
+    bytes[84] = 5;
+    bytes[88] = 1;
+    bytes[92] = 1;
+    bytes[100] = 2;
+    bytes[108] = 1;
+    bytes[110] = 1;
+    bytes[111] = 1;
+    require_true(|storage|::write_bytes(@mutable bytes[..], 112, "nameentry").ok);
+    mutable rows: [|catalog|::StructuralRow; 1];
+    mutable scratch: CatalogScratch;
+    let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
+    require_true(read.status == |codec|::CODEC_OK && read.next == 112);
+    mutable names: [|prefix|::IdentitySlot; 6];
+    names[3] = |prefix|::IdentitySlot { start: 112, end: 116 };
+    names[2] = |prefix|::IdentitySlot { start: 116, end: 121 };
+    let first: |catalog|::CaseLookup = |catalog|::find_case(@bytes[..], @rows[..], 1, 3);
+    let second: |catalog|::CaseLookup = |catalog|::find_case(@bytes[..], @rows[..], 1, 12);
+    match second {
+        |catalog|::CaseLookup::Found { identity, field_count, fields_start, fields_end } ->
+            require_true(identity == 5 && field_count == 1 && fields_start == 92 && fields_end == 112),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|catalog|::find_case_field(@bytes[..], @names[..], first, "name") in |catalog|::NamedField::Found);
+    require_true(|catalog|::find_case_field(@bytes[..], @names[..], first, "entry") in |catalog|::NamedField::Absent);
+    require_true(|catalog|::find_case_field(@bytes[..], @names[..], second, "name") in |catalog|::NamedField::Absent);
+    match |catalog|::find_case_field(@bytes[..], @names[..], second, "entry") {
+        |catalog|::NamedField::Found { value } -> require_true(value.header.field_id == 1 && value.header.identity == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|catalog|::find_case(@bytes[..], @rows[..], 1, 4) in |catalog|::CaseLookup::Absent);
+    require_true(|catalog|::find_case(@bytes[..], @rows[..], 2, 3) in |catalog|::CaseLookup::MissingType);
+    require_true(|catalog|::find_case(@bytes[..111], @rows[..], 1, 12) in |catalog|::CaseLookup::Invalid);
+    require_true(|catalog|::find_case_field(@bytes[..111], @names[..], second, "entry") in |catalog|::NamedField::Invalid);
+    require_true(|catalog|::find_case_field(@bytes[..], @names[..2], second, "entry") in |catalog|::NamedField::Invalid);
+    bytes[28] = 1;
+    require_true(|catalog|::find_case(@bytes[..], @rows[..], 1, 3) in |catalog|::CaseLookup::Invalid);
+}
+
 public machine test_nested_case_fields_and_requirements()
     satisfies StructuralCatalogTests::run
     crashes? Trap
@@ -259,6 +320,13 @@ public machine test_nested_case_fields_and_requirements()
     let read: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
     require_true(read.status == |codec|::CODEC_OK && read.next == 116 && read.type_count == 1);
     require_true(rows[0].case_count == 1 && rows[0].field_count == 2 && rows[0].payload_end == 107 && rows[0].clause_count == 1);
+    match |catalog|::find_case(@bytes[..], @rows[..], 1, 5) {
+        |catalog|::CaseLookup::Found { identity, field_count, fields_start, fields_end } ->
+            require_true(identity == 4 && field_count == 1 && fields_start == 80 && fields_end == 107),
+        _ -> {
+            crash Trap;
+        }
+    };
     bytes[93] = 1; // nested source declaration index 259
     let nested: |catalog|::CatalogResult = decode_catalog(@bytes[..], 0, @mutable rows[..], @mutable scratch);
     require_true(nested.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && nested.next == 0 && nested.type_count == 0);
