@@ -1187,7 +1187,17 @@ machine read_published_graph(
     mutable types: [u32; 1024];
     let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
     require_ok(module.status == 0 && module.counts.machine_count == count && module.identity_count <= ids.length);
-    require_ok(|scope|::bind_graph(bytes, module.first_table_offset, @ids[..module.identity_count], @mutable types[..], @tables, count, graph));
+    require_ok(|scope|::bind_graph(
+        bytes,
+        module.first_table_offset,
+        @ids[..module.identity_count],
+        @mutable types[..],
+        @tables,
+        @module.counts,
+        0,
+        @ids[..0],
+        graph
+    ));
 }
 
 // Both call sites must survive the envelope, including their distinct arguments.
