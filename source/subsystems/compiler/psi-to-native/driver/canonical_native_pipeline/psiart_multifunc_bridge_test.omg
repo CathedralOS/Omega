@@ -790,7 +790,9 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     );
     require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
 
-    // 1. Linux x86-64 ELF64: signed i64 compare produces SCALAR_TYPE_I64 (3) and signed TERM_COND_I64_LT (5).
+    // 1. Linux x86-64 ELF64: signed i64 compare produces SCALAR_TYPE_I64 (3); Stage 02 evaluates
+    //    `-1i64 < 0i64` as signed-true and folds the fused branch to `SEL_TERM_JUMP` (3) -> block 2
+    //    (unsigned `<` would have folded false to block 3).
     let elf_x64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_res.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -799,10 +801,10 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     );
     require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.input_program.operations[2].result_scalar_type == 3u8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].branch_condition_kind == 5u64);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].terminator_kind == 3u8 && bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].taken_target_block == 2u64);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8);
 
-    // 2. macOS ARM64 signed Mach-O: signed i64 compare preserves signed TERM_COND_I64_LT (5) through all 5 stages.
+    // 2. macOS ARM64 signed Mach-O: signed i64 compare also folds signed-true to block 2.
     let mac_arm64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_res.written],
         |target_profile_mod|::PROFILE_MACOS_ARM64,
@@ -810,7 +812,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
         @mutable bufs.image_output[..]
     );
     require_ok(mac_arm64.admitted && mac_arm64.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].branch_condition_kind == 5u64);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].terminator_kind == 3u8 && bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].taken_target_block == 2u64);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8);
 }
 
