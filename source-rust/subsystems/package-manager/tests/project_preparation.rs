@@ -252,10 +252,21 @@ fn discarded_dependency_products_still_validate_every_test_group() {
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Package { name: "client" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "library" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "sibling" }));
 }"#,
         "public machine value() -> i32 { 7 }",
     );
     let registration = "_ = builder.tests.group::<|app|::Tests::run>();";
+    write_package(
+        &client.join("sibling"),
+        r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "sibling" };
+    _ = builder.tests.group::<|app|::Tests::run>();
+}"#,
+        "public trait Tests { machine run(); }",
+    );
+    let target = TargetProfile::host_if_supported().unwrap();
     for duplicate in [false, true] {
         let second = if duplicate { registration } else { "" };
         write_package(
@@ -270,26 +281,45 @@ machine build(builder: @mutable BuildPlan) {{
             ),
             "public trait Tests { machine run(); }",
         );
-        let result = open_products(
-            ProjectInput::File(&client.join("build.omg")),
-            &[TargetProfile::host_if_supported().unwrap()],
-            true,
-            false,
-            &scratch.path().join("out"),
-            Default::default(),
-        );
+        let open = |workers| {
+            let budget = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+            budget.run(|| {
+                let products = open_products(
+                    ProjectInput::File(&client.join("build.omg")),
+                    &[target],
+                    true,
+                    false,
+                    &scratch.path().join("out"),
+                    Default::default(),
+                )
+                .map_err(|errors| {
+                    errors
+                        .into_iter()
+                        .map(|error| error.message)
+                        .collect::<Vec<_>>()
+                })?;
+                let planned = products.select(target).unwrap();
+                Ok::<_, Vec<String>>(
+                    planned
+                        .package_inputs()
+                        .unwrap()
+                        .dependency_build_handoffs()
+                        .map(|handoff| (handoff.package(), handoff.source_consumption_commitment()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+        };
+        let sequential = open(1);
+        assert_eq!(open(2), sequential);
         if duplicate {
-            let Err(errors) = result else {
-                panic!("accepted a duplicate test group in an unused dependency");
-            };
+            let errors = sequential.unwrap_err();
             assert!(
-                errors.iter().any(|error| error
-                    .message
+                errors.iter().any(|message| message
                     .contains("test group registration repeats the same requirement")),
                 "{errors:#?}"
             );
         } else {
-            result.unwrap();
+            assert_eq!(sequential.unwrap().len(), 2);
         }
     }
 }

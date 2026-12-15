@@ -764,6 +764,91 @@ enum PendingDependency {
     },
 }
 
+/// A Product whose inputs and imported handoffs have already been admitted.
+/// Only declaration capture may overlap. Assembly extends the shared source
+/// catalogue and must stay in walk order.
+struct OpenHandoff<'batch> {
+    package: semantic_vocabulary::PackageKeyIdentity,
+    purpose: DependencyPurpose,
+    deployment: target::TargetProfile,
+    product: Box<project_build::PendingProduct>,
+    keep_supplier: bool,
+    reuse: Option<super::check_handoffs::Request<'batch>>,
+    timings: artifacts::compile_timings::CompileTimings,
+}
+
+impl OpenHandoff<'_> {
+    fn form(&mut self) -> Result<PackageBuildHandoff, CompileFailure> {
+        if let Some(handoff) = self.reuse.as_ref().and_then(|request| request.lookup()) {
+            self.reuse = None;
+            return Ok(handoff);
+        }
+        self.timings.record_scope(
+            artifacts::compile_timings::StageMeta::new(
+                "dependency handoff / form",
+                "PendingProduct",
+                "PackageBuildHandoff",
+            ),
+            |timings| {
+                self.product
+                    .build_handoff_with_timings(self.deployment, timings)
+            },
+        )
+    }
+
+    fn commit(
+        self,
+        formed: Result<PackageBuildHandoff, CompileFailure>,
+        products: &mut DependencyProducts,
+    ) -> Result<PackageBuildHandoff, CompileFailure> {
+        products.extend_handoff_timings(&self.timings);
+        // Queue the check even on handoff failure so its refusal still wins.
+        if !self.keep_supplier || formed.is_err() {
+            let (opened, recheck) = self.product.release_for_check();
+            products.record_timings(&opened);
+            products
+                .pending
+                .extend(recheck.map(PendingDependency::Recheck));
+            let handoff = formed?;
+            if let Some(request) = self.reuse {
+                request.stage(&handoff);
+            }
+            products.record_completed(self.package, self.purpose, self.deployment, handoff.clone());
+            return Ok(handoff);
+        }
+        let handoff = formed?;
+        let row =
+            products.record_completed(self.package, self.purpose, self.deployment, handoff.clone());
+        products.pending.push(PendingDependency::Supplier {
+            product: self.product,
+            row,
+        });
+        Ok(handoff)
+    }
+}
+
+fn finish_handoffs(
+    ready: &mut Vec<OpenHandoff<'_>>,
+    products: &mut DependencyProducts,
+    bundles: &mut Vec<PackageBuildHandoff>,
+) -> Result<(), CompileFailure> {
+    use worker_budget::prelude::*;
+    if ready.len() <= 1 {
+        if let Some(mut job) = ready.pop() {
+            let formed = job.form();
+            bundles.push(job.commit(formed, products)?);
+        }
+        return Ok(());
+    }
+    // Indexed collection preserves the ordering of diagnostics, rechecks,
+    // staged cache writes and supplier indices regardless of worker order.
+    let formed = ready.par_iter_mut().map(OpenHandoff::form).collect_vec();
+    for (job, result) in ready.drain(..).zip(formed) {
+        bundles.push(job.commit(result, products)?);
+    }
+    Ok(())
+}
+
 /// In-flight Build rechecks for a Product and its dependency Products.
 /// Call [`Self::settle`] to wait for them before reporting anything about the Product.
 #[derive(Default)]
@@ -1125,95 +1210,103 @@ impl HandoffSources<'_> {
         };
         let required_instances = inputs.required_dependency_source_instances();
         let mut bundles = Vec::with_capacity(required_instances.len());
-        for (package, purpose) in required_instances {
-            let deployment = match purpose {
-                DependencyPurpose::Product => target,
-                DependencyPurpose::Build => self.profile,
-            };
-            if let Some(row) = products.find_completed(package, purpose, deployment) {
-                bundles.push(row.handoff.clone());
-                continue;
-            }
-            let child_index = self
-                .settled
-                .iter()
-                .position(|child| child.declaration.identity() == package)
-                .ok_or_else(|| refused("dependency graph has no corresponding settled Build"))?;
-            let child = &self.settled[child_index];
-            let child_inputs =
-                self.dependency_inputs(&child.build, purpose, deployment, products)?;
-            let keep_supplier = purpose == DependencyPurpose::Product
-                && products.independent_target == Some(deployment);
-            if !keep_supplier
-                && let Some(bundle) = stored_handoff(child, purpose, deployment, &child_inputs)?
-            {
-                products.record_completed(package, purpose, deployment, bundle.clone());
-                bundles.push(bundle.clone());
-                continue;
-            }
-            if !child.build.has_live_source() {
-                return Err(HandoffFailure::NeedsLiveBuild(child_index));
-            }
-            let reuse = products
-                .check_handoffs
-                .as_ref()
-                .filter(|_| !keep_supplier && purpose.is_product())
-                .and_then(|batch| batch.request(child, &child_inputs, self.profile, deployment));
-            let mut handoff_timings = super::planning_timings(self.timings);
-            let product = handoff_timings.record_result(
-                artifacts::compile_timings::StageMeta::new(
-                    "dependency handoff / open Product",
-                    "SettledDependency",
-                    "PendingProduct",
-                ),
-                || {
-                    if keep_supplier {
-                        child.build.open_pending(
-                            child_inputs,
-                            project_build::DependencyCheck::DemandedClosure,
-                        )
-                    } else {
-                        child.build.open_pending_for_handoff(child_inputs)
-                    }
-                },
-            )?;
-            let bundle = match reuse.as_ref().and_then(|request| request.lookup()) {
-                Some(handoff) => Ok(handoff),
-                None => {
-                    let formed = handoff_timings.record_scope(
-                        artifacts::compile_timings::StageMeta::new(
-                            "dependency handoff / form",
-                            "PendingProduct",
-                            "PackageBuildHandoff",
-                        ),
-                        |timings| product.build_handoff_with_timings(deployment, timings),
-                    );
-                    if let (Ok(handoff), Some(request)) = (&formed, reuse) {
-                        request.stage(handoff);
-                    }
-                    formed
+        // Limit live syntax and typed trees even on machines with many workers.
+        // Flush before recursing into a non-leaf, which can depend on an earlier sibling.
+        let width = if products.check_handoffs.is_some() || products.independent_target.is_some() {
+            // The offline check cache can evict entries on commit. Keep its lookup
+            // and write order, and avoid batching whole supplier Products.
+            1
+        } else {
+            worker_budget::current_workers().clamp(1, 4)
+        };
+        let mut ready = Vec::new();
+        let check_handoffs = products.check_handoffs.clone();
+        let walked = required_instances.into_iter().try_for_each(
+            |(package, purpose)| -> Result<(), HandoffFailure> {
+                let deployment = match purpose {
+                    DependencyPurpose::Product => target,
+                    DependencyPurpose::Build => self.profile,
+                };
+                if let Some(row) = products.find_completed(package, purpose, deployment) {
+                    let handoff = row.handoff.clone();
+                    finish_handoffs(&mut ready, products, &mut bundles)?;
+                    bundles.push(handoff);
+                    return Ok(());
                 }
-            };
-            products.extend_handoff_timings(&handoff_timings);
-            // Only a component supplier needs its assembled syntax after capture.
-            // Queue the check even on handoff failure so its refusal still wins.
-            let row = bundle.as_ref().ok().map(|handoff| {
-                products.record_completed(package, purpose, deployment, handoff.clone())
-            });
-            if let Some(row) = row.filter(|_| keep_supplier) {
-                products.pending.push(PendingDependency::Supplier {
+                let child_index = self
+                    .settled
+                    .iter()
+                    .position(|child| child.declaration.identity() == package)
+                    .ok_or_else(|| {
+                        refused("dependency graph has no corresponding settled Build")
+                    })?;
+                let child = &self.settled[child_index];
+                if !ready.is_empty()
+                    && !child
+                        .build
+                        .inputs()
+                        .required_dependency_source_instances()
+                        .is_empty()
+                {
+                    finish_handoffs(&mut ready, products, &mut bundles)?;
+                }
+                let child_inputs =
+                    self.dependency_inputs(&child.build, purpose, deployment, products)?;
+                let keep_supplier = purpose == DependencyPurpose::Product
+                    && products.independent_target == Some(deployment);
+                if !keep_supplier
+                    && let Some(bundle) = stored_handoff(child, purpose, deployment, &child_inputs)?
+                {
+                    finish_handoffs(&mut ready, products, &mut bundles)?;
+                    products.record_completed(package, purpose, deployment, bundle.clone());
+                    bundles.push(bundle.clone());
+                    return Ok(());
+                }
+                if !child.build.has_live_source() {
+                    return Err(HandoffFailure::NeedsLiveBuild(child_index));
+                }
+                let reuse = check_handoffs
+                    .as_ref()
+                    .filter(|_| !keep_supplier && purpose.is_product())
+                    .and_then(|batch| {
+                        batch.request(child, &child_inputs, self.profile, deployment)
+                    });
+                let mut handoff_timings = super::planning_timings(self.timings);
+                let product = handoff_timings.record_result(
+                    artifacts::compile_timings::StageMeta::new(
+                        "dependency handoff / open Product",
+                        "SettledDependency",
+                        "PendingProduct",
+                    ),
+                    || {
+                        if keep_supplier {
+                            child.build.open_pending(
+                                child_inputs,
+                                project_build::DependencyCheck::DemandedClosure,
+                            )
+                        } else {
+                            child.build.open_pending_for_handoff(child_inputs)
+                        }
+                    },
+                )?;
+                ready.push(OpenHandoff {
+                    package,
+                    purpose,
+                    deployment,
                     product: Box::new(product),
-                    row,
+                    keep_supplier,
+                    reuse,
+                    timings: handoff_timings,
                 });
-            } else {
-                let (opened, recheck) = product.release_for_check();
-                products.record_timings(&opened);
-                products
-                    .pending
-                    .extend(recheck.map(PendingDependency::Recheck));
-            }
-            bundles.push(bundle?);
-        }
+                if ready.len() >= width {
+                    finish_handoffs(&mut ready, products, &mut bundles)?;
+                }
+                Ok(())
+            },
+        );
+        // An earlier capture failure takes precedence over a later opening failure.
+        finish_handoffs(&mut ready, products, &mut bundles)?;
+        walked?;
         let inputs = inputs
             .with_complete_dependency_build_handoffs(bundles)
             .map_err(|errors| {
