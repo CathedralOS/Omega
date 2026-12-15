@@ -240,3 +240,60 @@ public machine test_semantic_dependency_and_domain_issuance_streaming()
     assert_true(uses_buf.bytes[16u64] == |enc|::DOMAIN_USE_PREDICATE);
     assert_true(uses_buf.bytes[17u64] == 1u8);
 }
+
+public machine test_rollback_and_sticky_overflow_status()
+    satisfies BaselineAndDomainEncodingTests::run
+    crashes? Trap
+{
+    // Overflow during wire_push_u64_le restores buf.len instead of leaving partial bytes.
+    mutable small_buf: |enc|::WireBuf = |enc|::wire_buf_new(5u64);
+    |enc|::wire_push_u8(@mutable small_buf, 0x11u8);
+    assert_true(small_buf.len == 1u64 && small_buf.status == |enc|::ENC_OK);
+    |enc|::wire_push_u64_le(@mutable small_buf, 0x0102030405060708u64);
+    assert_true(small_buf.status == |enc|::ENC_OVERFLOW);
+    assert_true(small_buf.len == 1u64);
+
+    // Subsequent invalid call on an already-overflowed buffer must not overwrite ENC_OVERFLOW.
+    mutable bad_classes: [u8; 16];
+    bad_classes[0u64] = 99u8;
+    |enc|::encode_physical_classes(@mutable small_buf, bad_classes, 1u64);
+    assert_true(small_buf.status == |enc|::ENC_OVERFLOW);
+    assert_true(small_buf.len == 1u64);
+
+    // Overflow before reaching an invalid tag in encode_domain_uses preserves ENC_OVERFLOW and rolls back buf.len.
+    mutable tiny_uses_buf: |enc|::WireBuf = |enc|::wire_buf_new(10u64);
+    |enc|::wire_push_u8(@mutable tiny_uses_buf, 0x22u8);
+    mutable bad_uses: [|enc|::DomainUse; 8];
+    bad_uses[0u64] = |enc|::DomainUse {
+        owner_nominal_id: 55u64,
+        position_tag: 99u8,
+        at_boundary_or_service: false
+    };
+    |enc|::encode_domain_uses(@mutable tiny_uses_buf, bad_uses, 1u64);
+    assert_true(tiny_uses_buf.status == |enc|::ENC_OVERFLOW);
+    assert_true(tiny_uses_buf.len == 1u64);
+
+    // Invalid tag with ample capacity sets ENC_INVALID and rolls back buf.len.
+    mutable roomy_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::wire_push_u8(@mutable roomy_buf, 0x33u8);
+    |enc|::encode_domain_uses(@mutable roomy_buf, bad_uses, 1u64);
+    assert_true(roomy_buf.status == |enc|::ENC_INVALID);
+    assert_true(roomy_buf.len == 1u64);
+
+    // Invalid exposure tag in encode_semantic_dependency rolls back all bytes written for that dependency.
+    mutable dep_buf: |enc|::WireBuf = |enc|::wire_buf_new(|enc|::MAX_WIRE_BYTES);
+    |enc|::wire_push_u8(@mutable dep_buf, 0x44u8);
+    let zero_sha: [u8; 32];
+    let bad_dep: |enc|::SemanticDependency = |enc|::SemanticDependency {
+        is_carried_type: true,
+        consumer_is_callable: false,
+        consumer_nominal_id: 0u64,
+        dependency_nominal_id: 99u64,
+        supplier_sources: zero_sha,
+        kind_tag: 0u8,
+        exposure_tag: 99u8
+    };
+    |enc|::encode_semantic_dependency(@mutable dep_buf, bad_dep);
+    assert_true(dep_buf.status == |enc|::ENC_INVALID);
+    assert_true(dep_buf.len == 1u64);
+}
