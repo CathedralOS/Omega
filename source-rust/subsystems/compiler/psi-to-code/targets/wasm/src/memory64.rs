@@ -1,4 +1,4 @@
-﻿//! M3 support for `wasm64` (`memory64`) address types, checked `wasm32`
+//! M3 support for `wasm64` (`memory64`) address types, checked `wasm32`
 //! narrowing traps, and `$__heap_cursor`-synchronized `memory.grow 0`.
 
 use crate::wasm::codec::module::{BlockType, Instruction, ValType};

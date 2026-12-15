@@ -1,4 +1,4 @@
-﻿//! Synthesizes Canonical ABI `cabi_realloc(old_ptr, old_size, align, new_size) -> i32`
+//! Synthesizes Canonical ABI `cabi_realloc(old_ptr, old_size, align, new_size) -> i32`
 //! advancing `GLOBAL_HEAP_CURSOR` (`global 1`) and growing `memory 0` cleanly so
 //! host Canonical ABI allocations and Omega's `VirtualMemoryHost`/`Bump` never collide.
 

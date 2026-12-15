@@ -94,7 +94,7 @@ impl WasiP2Interface {
 }
 
 /// Zero-allocation O(1) bitset over the 12 WASI Preview 2 interfaces.
-/// Mirrors `source/subsystems/compiler/psi-to-code/wasm/wit_and_wasi_p2.omg`.
+/// Mirrors `source/subsystems/compiler/psi-to-code/targets/wasm/wit_and_wasi_p2.omg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WasiP2InterfaceSet(u16);
 

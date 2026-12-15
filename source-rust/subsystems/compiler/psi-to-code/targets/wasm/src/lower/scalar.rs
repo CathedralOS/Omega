@@ -1,4 +1,4 @@
-﻿//! Portable scalar arithmetic, checked trapping integer operations, comparisons,
+//! Portable scalar arithmetic, checked trapping integer operations, comparisons,
 //! floating-point operations, and signed/unsigned/saturating conversions for Wasm.
 
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
