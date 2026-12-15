@@ -50,6 +50,12 @@ its eventual merge commit. If a call signature fails, compare the caller
 and callee against the same checkout before editing either. See the
 [resolver mismatch investigation](https://github.com/CathedralOS/Omega/pull/16944).
 
+When scoping manifests, confirm a free Build declaration in each candidate.
+Include generic declarations such as `source/library/system/build.omg`.
+Keep `source/application/commands/build.omg` as implementation source.
+The [shared planner preflight](https://github.com/CathedralOS/Omega/pull/16958)
+caught this file being replaced by a filename-only filter.
+
 ## Find the first broken handoff
 
 1. Start new work at the verified `origin/main` revision per AGENTS.md.
@@ -186,3 +192,10 @@ For explicit Build refusals compare a direct file, an authored Build selecting
 a renamed machine and a twin missing the third `Build::bind` argument. Check
 the stage that refused each one. A later publication error can conceal an
 accepted malformed binding. A profile mask cannot select a machine.
+
+For a missing prepared domain theory on `Run`, reduce the application to
+`size_of::<|run|::Run<Workspace in Other::Storage, Workspace>>()`. Keep
+the workspace fixed. Compare a domain owned by Workspace and a generic
+`domain<T> T::Placement` against the unrelated owner. Check the consumer
+with the correct domain and retain any remaining diagnostic issue separately.
+See the [rewrite workspace controls](https://github.com/CathedralOS/Omega/pull/16958).
