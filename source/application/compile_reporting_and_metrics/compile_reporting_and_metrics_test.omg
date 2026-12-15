@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -111,51 +110,44 @@ public machine test_rate_tiers_flows_and_saved_program_policy()
     crashes? Trap
 {
     match |crm|::classify_rate_tier(250000000u64) {
-        |crm|::RateDisplayTier::MillionsNoDecimal -> {
-        },
+        |crm|::RateDisplayTier::MillionsNoDecimal -> {},
         _ -> {
             crash Trap;
         }
     };
     match |crm|::classify_rate_tier(5000000u64) {
-        |crm|::RateDisplayTier::MillionsOneDecimal -> {
-        },
+        |crm|::RateDisplayTier::MillionsOneDecimal -> {},
         _ -> {
             crash Trap;
         }
     };
     match |crm|::classify_rate_tier(25000u64) {
-        |crm|::RateDisplayTier::ThousandsNoDecimal -> {
-        },
+        |crm|::RateDisplayTier::ThousandsNoDecimal -> {},
         _ -> {
             crash Trap;
         }
     };
     match |crm|::classify_rate_tier(2500u64) {
-        |crm|::RateDisplayTier::ThousandsOneDecimal -> {
-        },
+        |crm|::RateDisplayTier::ThousandsOneDecimal -> {},
         _ -> {
             crash Trap;
         }
     };
     match |crm|::classify_rate_tier(500u64) {
-        |crm|::RateDisplayTier::RawUnits -> {
-        },
+        |crm|::RateDisplayTier::RawUnits -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |crm|::classify_boundary_flow(true, true) {
-        |crm|::BoundaryFlowKind::InputAndOutput -> {
-        },
+        |crm|::BoundaryFlowKind::InputAndOutput -> {},
         _ -> {
             crash Trap;
         }
     };
     match |crm|::classify_boundary_flow(false, true) {
-        |crm|::BoundaryFlowKind::OutputOnly -> {
-        },
+        |crm|::BoundaryFlowKind::OutputOnly -> {},
         _ -> {
             crash Trap;
         }
@@ -169,10 +161,32 @@ public machine test_rate_tiers_flows_and_saved_program_policy()
     assert_true(|crm|::artifact_bytes_within_limit(500u64, 500u64, true, 1024u64));
     assert_true(!|crm|::artifact_bytes_within_limit(500u64, 1025u64, true, 1024u64));
     match |crm|::saved_program_error_outcome(|crm|::SavedProgramErrorKind::Internal) {
-        |crm|::CompilerOutcomeKind::InternalFailure -> {
-        },
+        |crm|::CompilerOutcomeKind::InternalFailure -> {},
         _ -> {
             crash Trap;
         }
     };
+}
+
+public machine test_reporting_metrics_rate_and_outcome_twins()
+    satisfies CompileReportingAndMetricsTests::run
+    crashes? Trap
+{
+    // Positive twins: exact throughput rates, tier classification, and saved-program exit codes.
+    assert_true(|crm|::compute_units_per_second(5000u64, 1000u64) == 5000000u64);
+    assert_true(|crm|::compute_units_per_second(250u64, 500000u64) == 500u64);
+    let high_tier: |crm|::RateDisplayTier = |crm|::classify_rate_tier(|crm|::compute_units_per_second(5000u64, 1000u64));
+    assert_true(|crm|::rate_tier_label(high_tier).length == 3u64);
+    assert_true(|crm|::boundary_flow_label(|crm|::classify_boundary_flow(true, true)).length == 6u64);
+    assert_true(|crm|::boundary_flow_label(|crm|::classify_boundary_flow(true, false)).length == 2u64);
+    assert_true(|crm|::saved_program_outcome_exit_status(|crm|::CompilerOutcomeKind::Complete) == 0i32);
+    assert_true(|crm|::saved_program_outcome_exit_status(|crm|::saved_program_error_outcome(|crm|::SavedProgramErrorKind::Diagnostics)) == 1i32);
+    assert_true(|crm|::saved_program_outcome_exit_status(|crm|::saved_program_error_outcome(|crm|::SavedProgramErrorKind::Internal)) == 200i32);
+
+    // Negative twins: zero duration or zero units produce 0 rate and suppress boundary rate emission; limit overflow fails closed.
+    assert_true(|crm|::compute_units_per_second(1000u64, 0u64) == 0u64);
+    assert_true(|crm|::compute_units_per_second(0u64, 1000u64) == 0u64);
+    assert_true(!|crm|::should_emit_boundary_rate(false, 100u64, 10u64));
+    assert_true(!|crm|::should_emit_boundary_rate(true, 0u64, 10u64));
+    assert_true(!|crm|::artifact_bytes_within_limit(1025u64, 500u64, true, 1024u64));
 }

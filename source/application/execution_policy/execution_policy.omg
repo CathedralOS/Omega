@@ -199,3 +199,20 @@ public machine contained_limits_consistent(
     limits.stdout_bytes > 0u64 && limits.stderr_bytes > 0u64 && limits.combined_bytes >= limits.stdout_bytes && limits.combined_bytes >= limits.stderr_bytes
         && limits.live_storage_cells > 0u64 && limits.live_payload_bytes > 0u64 && limits.live_wait_nanoseconds > 0u64
 }
+
+public machine validate_work_budget(
+    has_explicit_budget: bool,
+    explicit_budget: u64
+) -> bool {
+    match has_explicit_budget {
+        false -> true,
+        true -> explicit_budget > 0u64
+    }
+}
+
+public machine admit_contained_execution(
+    has_explicit_budget: bool,
+    explicit_budget: u64
+) -> bool {
+    validate_work_budget(has_explicit_budget, explicit_budget) && contained_limits_consistent(contained_default_limits())
+}

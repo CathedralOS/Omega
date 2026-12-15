@@ -9,6 +9,8 @@
 // Linux 8 MiB stack execution (`ulimit -s 8192`) succeeds cleanly.
 
 use saved_program/input.omg as saved;
+use {cli_subcommand_arguments}/cli_subcommand_arguments.omg as tokens;
+use {compile_reporting_and_metrics}/compile_reporting_and_metrics.omg as report_metrics;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -282,40 +284,19 @@ data TargetParsed [copy] {
 }
 
 machine bytes_eq(
-    a: @[u8],
-    b: @[u8]
+    left: @[u8],
+    right: @[u8]
 ) -> bool {
-    match a.length != b.length {
-        true -> false,
-        false -> bytes_eq_loop(a, b, 0u64)
-    }
-}
-
-machine bytes_eq_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
-) -> bool
-    requires a.length == b.length, idx <= a.length
-    terminates by a.length - idx
-{
-    match idx < a.length {
-        false -> true,
-        true ->
-            match a[idx] == b[idx] {
-                false -> false,
-                true -> bytes_eq_loop(a, b, idx + 1u64)
-            }
-    }
+    |tokens|::bytes_equal(left, right)
 }
 
 machine bytes_starts_with(
-    hay: @[u8],
-    pfx: @[u8]
+    haystack: @[u8],
+    prefix_bytes: @[u8]
 ) -> bool {
-    match hay.length < pfx.length {
+    match haystack.length < prefix_bytes.length {
         true -> false,
-        false -> bytes_eq(@hay[0..pfx.length], pfx)
+        false -> |tokens|::bytes_equal(@haystack[0..prefix_bytes.length], prefix_bytes)
     }
 }
 
@@ -5811,8 +5792,11 @@ machine execute_analyze(
                                     1i32
                                 },
                                 |saved|::Result::Ok { length as art_len } -> {
-                                    transition art_len > ws.artifact_bytes.length {
-                                        true -> 1i32,
+                                    transition !|report_metrics|::artifact_bytes_within_limit(art_len, art_len, req.has_max_bytes, req.max_bytes)
+                                            || !|report_metrics|::artifact_bytes_within_limit(art_len, art_len, true, ws.artifact_bytes.length)
+                                            || art_len > ws.artifact_bytes.length {
+                                        true ->
+                                            |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics)),
                                         false -> {
                                             let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
                                             let limits: |closed|::PsiLoadLimits = match req.has_max_bytes {
@@ -5844,7 +5828,10 @@ machine execute_analyze(
                                                     ),
                                                 other -> {
                                                     |inspection_error|::report(other);
-                                                    1i32
+                                                    |inspection_error|::refusal_exit_status(
+                                                        false,
+                                                        |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
+                                                    )
                                                 }
                                             }
                                         }
@@ -6136,10 +6123,15 @@ machine run_analysis_on_module(
                                         true -> blocks? emit_wire_report(req.wire_arg_index, header, scratch)
                                     };
                                     transition !wire_ok {
-                                        true -> 1i32,
+                                        true ->
+                                            |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output)),
                                         false -> {
+                                            match req.timings {
+                                                true -> emit_analysis_metrics_trace(artifact_bytes.length, req.has_wire, header.finding_count as u64),
+                                                false -> {}
+                                            };
                                             write_stdout_chunked(@scratch.render_buf[0..r_out.bytes_written], 0u64);
-                                            0i32
+                                            |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::CompilerOutcomeKind::Complete)
                                         }
                                     }
                                 }
@@ -6190,6 +6182,33 @@ machine write_err_u64(
             |err|::ErrorConsole::write(@ordered[0..count]);
         },
         false -> {}
+    }
+}
+
+machine emit_analysis_metrics_trace(
+    input_bytes: u64,
+    wrote_wire: bool,
+    finding_count: u64
+)
+    reaches |process|::StandardError
+    terminates?
+{
+    let boundary_flow: |report_metrics|::BoundaryFlowKind = |report_metrics|::classify_boundary_flow(true, wrote_wire);
+    let emits_rate: bool = |report_metrics|::should_emit_boundary_rate(true, input_bytes, 1u64);
+    let rate_units: u64 = |report_metrics|::compute_units_per_second(input_bytes, 1u64);
+    let rate_tier: |report_metrics|::RateDisplayTier = |report_metrics|::classify_rate_tier(rate_units);
+    |err|::ErrorConsole::write("analysis metrics flow=");
+    |err|::ErrorConsole::write(|report_metrics|::boundary_flow_label(boundary_flow));
+    |err|::ErrorConsole::write(" input_bytes=");
+    write_err_u64(input_bytes);
+    |err|::ErrorConsole::write(" findings=");
+    write_err_u64(finding_count);
+    match emits_rate {
+        true -> {
+            |err|::ErrorConsole::write(" rate_unit=");
+            |err|::ErrorConsole::write_line(|report_metrics|::rate_tier_label(rate_tier));
+        },
+        false -> |err|::ErrorConsole::write_line("")
     }
 }
 

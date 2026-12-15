@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -59,8 +58,7 @@ public machine test_rewrite_query_and_pending_decision_scan()
     assert_true(q.redundant_call_markers && !q.redundant_terminates && !q.redundant_effect_clauses && q.redundant_invokes);
 
     match |ccp|::finding_rule_for_kind(|ccp|::RewriteFindingKind::MachineBlocksOptOut) {
-        |ccp|::RewriteRuleKind::RedundantEffectClauses -> {
-        },
+        |ccp|::RewriteRuleKind::RedundantEffectClauses -> {},
         _ -> {
             crash Trap;
         }
@@ -147,4 +145,21 @@ public machine test_rewrite_query_and_pending_decision_scan()
     let scan2: |ccp|::PendingDecisionScan = |ccp|::scan_pending_decisions(@accepted[..]);
     assert_true(scan2.pending_count == 0u64);
     assert_true(scan2.lf_count == 1u64);
+}
+
+public machine test_usage_exit_and_rewrite_empty_query_twins()
+    satisfies CliCommandPoliciesTests::run
+    crashes? Trap
+{
+    // Positive twins: usage error exit is 64; empty rewrite plan exits 0 even in check mode; artifact error exits 1.
+    assert_true(|ccp|::USAGE_ERROR_EXIT == 64i32);
+    assert_true(|ccp|::rewrite_outcome_exit(true, 0u64) == 0i32);
+    assert_true(|ccp|::inspection_artifact_error_exit(false, 200i32) == 1i32);
+
+    // Negative twins: empty rewrite rule list produces all-false query flags; non-empty check-mode plan exits 1; diagnostics error preserves halt code.
+    let empty_rules: [|ccp|::RewriteRuleKind; 0] = [];
+    let empty_query: |ccp|::RewriteQueryFlags = |ccp|::build_rewrite_query(@empty_rules[..]);
+    assert_true(!empty_query.redundant_call_markers && !empty_query.redundant_terminates && !empty_query.redundant_effect_clauses && !empty_query.redundant_invokes);
+    assert_true(|ccp|::rewrite_outcome_exit(true, 1u64) == 1i32);
+    assert_true(|ccp|::inspection_artifact_error_exit(true, 2i32) == 2i32);
 }

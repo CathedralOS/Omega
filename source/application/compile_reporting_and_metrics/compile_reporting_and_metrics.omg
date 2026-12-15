@@ -386,3 +386,60 @@ public machine artifact_bytes_within_limit(
         true -> metadata_len <= limit && read_len <= limit
     }
 }
+
+machine scale_microsecond_units(
+    value: u64
+) -> u64 {
+    transition value <= 18446744073709u64 {
+        true -> value * 1000000u64,
+        false -> 18446744073709551615u64
+    }
+}
+
+public machine compute_units_per_second(
+    units: u64,
+    microseconds: u64
+) -> u64 {
+    transition microseconds == 0u64 || units == 0u64 {
+        true -> 0u64,
+        false -> {
+            transition units <= 18446744073709u64 {
+                true -> (units * 1000000u64) / microseconds,
+                false -> scale_microsecond_units(units / microseconds)
+            }
+        }
+    }
+}
+
+public machine rate_tier_label(
+    tier: RateDisplayTier
+) -> @[u8] {
+    match tier {
+        RateDisplayTier::MillionsNoDecimal -> "M/s",
+        RateDisplayTier::MillionsOneDecimal -> "M/s",
+        RateDisplayTier::ThousandsNoDecimal -> "K/s",
+        RateDisplayTier::ThousandsOneDecimal -> "K/s",
+        RateDisplayTier::RawUnits -> "/s"
+    }
+}
+
+public machine boundary_flow_label(
+    flow: BoundaryFlowKind
+) -> @[u8] {
+    match flow {
+        BoundaryFlowKind::InputAndOutput -> "in+out",
+        BoundaryFlowKind::InputOnly -> "in",
+        BoundaryFlowKind::OutputOnly -> "out",
+        BoundaryFlowKind::Neither -> "none"
+    }
+}
+
+public machine saved_program_outcome_exit_status(
+    outcome: CompilerOutcomeKind
+) -> i32 {
+    match outcome {
+        CompilerOutcomeKind::Complete -> 0i32,
+        CompilerOutcomeKind::Reject -> 1i32,
+        CompilerOutcomeKind::InternalFailure -> 200i32
+    }
+}

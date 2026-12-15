@@ -248,3 +248,124 @@ public machine type_shape_is_byte_sequence(
         _ -> false
     }
 }
+
+public data InspectionRefusalKind [copy] {
+    case UnsupportedDebugSection;
+    case InvalidEnvelope;
+    case InvalidSemanticHeader;
+    case MalformedModule;
+    case UnmatchedSeal;
+    case ReadError;
+    case BufferOverflow;
+    case ProfileError;
+}
+
+public data InspectionDiagnosticSummary [copy] {
+    refusal_kind: InspectionRefusalKind;
+    is_diagnostics_error: bool;
+    bypass_grouping: bool;
+    displayed_count: u64;
+    omitted_count: u64;
+    cause_summary: CauseNormalizeSummary;
+}
+
+public machine validate_semantic_section_bounds(
+    matched_seal_count: u64,
+    seal_count: u64,
+    semantic_start: u64,
+    semantic_length: u64,
+    artifact_length: u64,
+    buffer_capacity: u64
+) -> bool {
+    matched_seal_count == seal_count && semantic_start <= artifact_length && semantic_length <= artifact_length - semantic_start && semantic_start <= buffer_capacity
+        && semantic_length <= buffer_capacity - semantic_start
+}
+
+public machine classify_inspection_failure(
+    refusal_kind: InspectionRefusalKind,
+    is_diagnostics_error: bool,
+    diagnostic_count: u64,
+    verbose: bool,
+    message: @[u8]
+) -> InspectionDiagnosticSummary {
+    let bypass: bool = should_bypass_diagnostic_grouping(diagnostic_count, false);
+    let displayed: u64 = grouped_display_count(verbose, diagnostic_count);
+    let omitted: u64 = omitted_peer_count(verbose, diagnostic_count);
+    let cause: CauseNormalizeSummary = summarize_normalized_cause(message);
+    InspectionDiagnosticSummary {
+        refusal_kind: refusal_kind,
+        is_diagnostics_error: is_diagnostics_error,
+        bypass_grouping: bypass,
+        displayed_count: displayed,
+        omitted_count: omitted,
+        cause_summary: cause
+    }
+}
+
+machine append_escaped_pair(
+    output: @mutable [u8],
+    written: u64,
+    escaped_byte: u8
+) -> u64
+    requires written <= output.length
+    ensures result <= output.length
+{
+    transition output.length >= 2u64 && written <= output.length - 2u64 {
+        false -> written,
+        true -> {
+            output[written] = 92u8;
+            output[written + 1u64] = escaped_byte;
+            written + 2u64
+        }
+    }
+}
+
+machine format_diagnostic_line_safe_loop(
+    message: @[u8],
+    index: u64,
+    output: @mutable [u8],
+    written: u64
+) -> u64
+    requires index <= message.length
+    requires written <= output.length
+    ensures result <= output.length
+    terminates by message.length - index
+{
+    transition index < message.length && written < output.length {
+        false -> written,
+        true -> {
+            let current_byte: u8 = message[index];
+            transition {
+                current_byte == 10u8 -> {
+                    let next_written: u64 = append_escaped_pair(output, written, 110u8);
+                    format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                },
+                current_byte == 13u8 -> {
+                    let next_written: u64 = append_escaped_pair(output, written, 114u8);
+                    format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                },
+                current_byte == 9u8 -> {
+                    let next_written: u64 = append_escaped_pair(output, written, 116u8);
+                    format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                },
+                current_byte < 32u8 || current_byte == 127u8 -> {
+                    output[written] = 63u8;
+                    format_diagnostic_line_safe_loop(message, index + 1u64, output, written + 1u64)
+                },
+                _ -> {
+                    output[written] = current_byte;
+                    format_diagnostic_line_safe_loop(message, index + 1u64, output, written + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine format_diagnostic_line_safe(
+    message: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    format_diagnostic_line_safe_loop(message, 0u64, output, 0u64)
+}
