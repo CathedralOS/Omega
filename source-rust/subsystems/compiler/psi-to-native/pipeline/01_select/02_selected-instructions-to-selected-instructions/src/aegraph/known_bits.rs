@@ -19,6 +19,9 @@ impl KnownBits {
     }
 
     fn from_bounds(min: u64, max: u64) -> Self {
+        if min > max {
+            return Self::default();
+        }
         // The endpoints share a prefix; lower bits can vary inside the interval.
         let fixed = u64::MAX
             .checked_shl(64 - (min ^ max).leading_zeros())
@@ -239,7 +242,10 @@ pub(super) fn collect_with_scratch(
             result.known_ones |= bits.known_ones;
             collect_identities(node, class, get, equivs, unions);
         }
-        if result.known_zeros | result.known_ones == u64::MAX && eg.const_val(class).is_none() {
+        if result.known_zeros | result.known_ones == u64::MAX
+            && result.known_zeros & result.known_ones == 0
+            && eg.const_val(class).is_none()
+        {
             equivs.push((class, ENode::Const(result.known_ones)));
         }
         facts[class.0 as usize] = result;

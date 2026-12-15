@@ -178,6 +178,32 @@ public machine enode_select(
     }
 }
 
+public const SHIFT_LEFT: u8 = 0u8;
+public const SHIFT_RIGHT_U: u8 = 1u8;
+public const SHIFT_RIGHT_S: u8 = 2u8;
+
+public const SALU_ADD: u8 = 0u8;
+public const SALU_SUB: u8 = 1u8;
+public const SALU_AND: u8 = 2u8;
+public const SALU_OR: u8 = 3u8;
+public const SALU_XOR: u8 = 4u8;
+
+public machine enode_add_shifted_left(
+    base: u64,
+    index: u64,
+    shift: u64
+) -> ENode {
+    ENode {
+        kind: ENODE_ADD_SHIFTED_LEFT,
+        a: base,
+        b: index,
+        c: 0u64,
+        imm: shift,
+        aux: 0u8,
+        aux2: 0u8
+    }
+}
+
 public machine enode_shifted_alu(
     op: u8,
     dir: u8,

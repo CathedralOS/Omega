@@ -1082,3 +1082,119 @@ public machine test_reachability_fails_closed_on_overflow_and_epoch_wrap(
     };
     require_true(h0 != |en|::EMPTY_SLOT && h3 != |en|::EMPTY_SLOT);
 }
+
+public machine test_topo_shared_input_shifted_known_bits_and_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    // 1. Topological order must visit a shared input before its sibling consumer:
+    //    root = Add(input, double) where double = ShlImm(input, 1) -> [input, double, root].
+    _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
+    let m0: |eg|::AeGraphMeta = |eg|::meta_empty();
+    let r_root: |eg|::AddResult = |eg|::aegraph_add(
+        m0,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_const(3u64)
+    );
+    let r_input: |eg|::AddResult = |eg|::aegraph_add(
+        r_root.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_const(1u64)
+    );
+    let r_double: |eg|::AddResult = |eg|::aegraph_add(
+        r_input.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        |en|::enode_unary(|en|::ENODE_SHL_IMM, r_input.class_id, 1u64)
+    );
+    let r_eq: |eg|::MutBoolResult = |eg|::aegraph_add_equivalent(
+        r_double.meta,
+        @mutable bufs.nodes[..],
+        @mutable bufs.node_class[..],
+        @mutable bufs.node_next[..],
+        @mutable bufs.parent[..],
+        @mutable bufs.class_head[..],
+        @mutable bufs.class_tail[..],
+        @mutable bufs.const_has[..],
+        @mutable bufs.const_val[..],
+        @mutable bufs.is_vec_zero[..],
+        @mutable bufs.ranges[..],
+        @mutable bufs.hc_slots[..],
+        @mutable bufs.reach_marks[..],
+        @mutable bufs.reach_stack[..],
+        r_root.class_id,
+        |en|::enode_binary(|en|::ENODE_ADD, r_input.class_id, r_double.class_id)
+    );
+    require_true(r_eq.changed);
+    let order_len: u64 = |eg|::aegraph_topological_order(
+        r_eq.meta.class_count,
+        @bufs.parent[..],
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @mutable bufs.topo_state[..],
+        @mutable bufs.topo_class[..],
+        @mutable bufs.topo_nid[..],
+        @mutable bufs.topo_out[..]
+    );
+    require_true(order_len == 3u64);
+    require_true(bufs.topo_out[0u64] == r_input.class_id && bufs.topo_out[1u64] == r_double.class_id && bufs.topo_out[2u64] == r_root.class_id);
+
+    // 2. KnownBits transfer for ShiftedAlu and AddShiftedLeft + fail-closed from_bounds(min > max).
+    let inv_kb: |kb|::KnownBits = |kb|::from_bounds(10u64, 5u64);
+    require_true(inv_kb.known_zeros == 0u64 && inv_kb.known_ones == 0u64);
+    let byte_kb: |kb|::KnownBits = |kb|::from_bounds(0u64, 255u64);
+    let salu_and: |kb|::KnownBits = |kb|::transfer(|en|::enode_shifted_alu(|en|::SALU_AND, |en|::SHIFT_LEFT, 0u64, 1u64, 8u64), byte_kb, byte_kb);
+    require_true(salu_and.known_zeros == |kb|::ALL_BITS && salu_and.known_ones == 0u64);
+    let asl: |kb|::KnownBits = |kb|::transfer(|en|::enode_add_shifted_left(0u64, 1u64, 8u64), |kb|::constant(5u64), byte_kb);
+    require_true((asl.known_ones & 255u64) == 5u64 && (asl.known_zeros & 250u64) == 250u64);
+
+    // 3. Non-power-of-two hashcons table fails closed.
+    require_true(|eg|::hashcons_try_insert(@mutable bufs.hc_slots[0u64..3u64], @bufs.nodes[..], r_eq.meta.node_count, 0u64, 1u64) == |eg|::HASHCONS_FULL);
+    require_true(|eg|::hashcons_lookup_with_hash(@bufs.hc_slots[0u64..3u64], @bufs.nodes[..], r_eq.meta.node_count, |en|::enode_const(3u64), 1u64) == |en|::EMPTY_SLOT);
+
+    // 4. ENODE_SELECT with SelectArmTransform (aux2 != 0) fails closed; ENODE_SHR_U_IMM / ENODE_SHR_S_IMM derive tight bounds.
+    let sel_xform: |en|::ENode = |en|::ENode {
+        kind: |en|::ENODE_SELECT,
+        a: r_root.class_id,
+        b: r_input.class_id,
+        c: 0u64,
+        imm: 0u64,
+        aux: 0u8,
+        aux2: 1u8
+    };
+    require_true(!|eg|::derive_node_range(@bufs.parent[..], @bufs.ranges[..], sel_xform).has);
+    let shru_r: |eg|::ValueRange = |eg|::derive_node_range(@bufs.parent[..], @bufs.ranges[..], |en|::enode_unary(|en|::ENODE_SHR_U_IMM, r_root.class_id, 1u64));
+    require_true(shru_r.has && shru_r.min_v == 1i64 && shru_r.max_v == 1i64);
+}
