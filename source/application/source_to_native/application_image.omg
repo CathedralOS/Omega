@@ -8,6 +8,15 @@ use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
 
+// A portable batch owns a single unpublished product. Compare the complete
+// canonical bytes as well as the identity before the CLI touches its path.
+public data SharedPsi {
+    bytes: [u8; 65536];
+    length: u64;
+    manifest: [u8; 32];
+    disagree: bool;
+}
+
 public data Workspace {
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
@@ -82,6 +91,30 @@ public machine emit_default_application(
                     }
                 }
             }
+        }
+    }
+}
+
+public machine retain_portable(
+    retained: @mutable SharedPsi,
+    workspace: @Workspace,
+    length: u64,
+    manifest: [u8; 32]
+) -> bool {
+    transition {
+        length == 0 || length > workspace.artifact.length || length > retained.bytes.length -> false,
+        retained.length == 0 -> {
+            retained.length = length;
+            retained.manifest = manifest;
+            retained.bytes = workspace.artifact;
+            true
+        },
+        _ -> {
+            retained.disagree = retained.disagree || retained.length != length || !|closed|::digest32_eq(@retained.manifest, @manifest) || !|targets|::bytes_eq(
+                @retained.bytes[..length],
+                @workspace.artifact[..length]
+            );
+            true
         }
     }
 }

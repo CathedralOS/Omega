@@ -365,7 +365,11 @@ machine compile_in_slots(
                 },
                 false -> {}
             };
-            count == 0
+            transition {
+                count > 0 -> false,
+                request.psi.path_index != 0 -> blocks? |build|::save_portable(@slots[0], rows, request.psi),
+                _ -> true
+            }
         }
     }
 }
@@ -431,9 +435,9 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            let selected: |staged|::Preparation = match rows[index].destination {
-                |output|::Destination::Refused { .. } -> |staged|::Preparation::Unavailable,
-                _ -> result
+            let selected: |staged|::Preparation = match rows[index].destination in |output|::Destination::Refused {
+                true -> |staged|::Preparation::Unavailable,
+                false -> result
             };
             let ok: bool = match selected {
                 |staged|::Preparation::Ready { root_end as _, name_start, end } ->

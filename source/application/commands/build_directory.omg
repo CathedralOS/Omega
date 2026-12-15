@@ -7,6 +7,7 @@ use {product_publication}/output_directory.omg as output;
 use {product_publication}/components_wasm.omg as names;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use commands/build_lease.omg as lease;
+use {omega_package_manager}/driver/staged_entry.omg as paths_split;
 use host_target.omg as hosted;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -257,14 +258,53 @@ public machine publish_psi(
                     mutable pending: [u8; 4128];
                     let base: |wire|::WriteResult = |wire|::write_bytes(@mutable pending[..], 0, path);
                     let end: |wire|::WriteResult = |wire|::write_bytes(@mutable pending[..], base.next_pos, ".pending");
-                    transition base.ok && end.ok && end.next_pos <= pending.length {
-                        true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact),
+                    let host: u8 = |hosted|::HostTarget::profile();
+                    let windows: bool = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+                    let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
+                    transition base.ok && end.ok && end.next_pos <= pending.length && parts.parent_end <= path.length {
+                        true -> {
+                            let ready: bool = match parts.parent_end == 0 {
+                                true -> true,
+                                false -> blocks? ensure_parent(@path[..parts.parent_end])
+                            };
+                            transition ready {
+                                true -> blocks? validate_paths(@pending[..end.next_pos], path, false, artifact),
+                                false -> false
+                            }
+                        },
                         false -> false
                     }
                 }
             }
         },
         _ -> false
+    }
+}
+
+machine ensure_parent(
+    parent: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(parent) {
+        false -> false,
+        true -> blocks? create_parent(parent)
+    }
+}
+
+machine create_parent(
+    parent: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(parent)
+{
+    transition blocks? |fs|::Filesystem::create_dir_all(parent as + |paths|::Path) {
+        |fs|::UnitResult::Error { kind as _ } -> false,
+        |fs|::UnitResult::Ok -> true
     }
 }
 

@@ -26,6 +26,7 @@ public data Project {
     checked: bool;
     workspace: |frontend|::Stage06Workspace;
     emission: |executable|::Workspace;
+    portable: |executable|::SharedPsi;
     image: [u8; 65536];
     manifest: |planner|::ParsedBuildManifest;
 }
@@ -299,20 +300,9 @@ public machine plan_target(
                 |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
                 |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
                 |executable|::Outcome::Portable { length, manifest } -> {
-                    transition {
-                        length == 0 || length > project.emission.artifact.length -> failure("omega: invalid portable artifact length"),
-                        request.psi.limited && length > request.psi.limit -> quota_error(length, request.psi.limit),
-                        _ -> {
-                            transition blocks? |output|::publish_psi(directory, @project.emission.artifact[..length]) {
-                                false -> failure("omega: could not publish portable output"),
-                                true -> {
-                                    |out|::Console::write("Psi manifest ");
-                                    write_manifest(@manifest[..], 0);
-                                    |out|::Console::write_line("");
-                                    true
-                                }
-                            }
-                        }
+                    transition |executable|::retain_portable(@mutable project.portable, @project.emission, length, manifest) {
+                        true -> true,
+                        false -> failure("omega: invalid portable artifact length")
                     }
                 },
                 |executable|::Outcome::Ready { length } ->
@@ -322,6 +312,52 @@ public machine plan_target(
                     }
             }
         }
+    }
+}
+
+// Match save_shared_psi_with_quota. A failed target leaves no output,
+// and the first product determines the inclusive quota for the batch.
+public machine save_portable(
+    project: @Project,
+    rows: @[|output|::Directory],
+    psi: |compile|::PsiOutput
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let length: u64 = project.portable.length;
+    transition {
+        rows.length == 0 || length == 0 || length > project.portable.bytes.length -> failure("omega: invalid portable artifact length"),
+        psi.limited && length > psi.limit -> quota_error(length, psi.limit),
+        project.portable.disagree -> failure("\n  error: the requested targets produce different Psi programs and cannot share one output file"),
+        _ -> {
+            transition blocks? |output|::publish_psi(@rows[0], @project.portable.bytes[..length]) {
+                false -> failure("omega: could not publish portable output"),
+                true -> {
+                    report_manifests(@project.portable.manifest[..], rows.length);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine report_manifests(
+    digest: @[u8],
+    remaining: u64
+)
+    reaches |process|::StandardOutput
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            |out|::Console::write("Psi manifest ");
+            write_manifest(digest, 0);
+            |out|::Console::write_line("");
+            report_manifests(digest, remaining - 1)
+        },
+        false -> {}
     }
 }
 
@@ -354,8 +390,15 @@ machine write_manifest(
         true -> {
             let digits: @[u8] = "0123456789abcdef";
             let byte: u64 = digest[index] as u64;
-            |out|::Console::write_byte(digits[byte / 16] as i32);
-            |out|::Console::write_byte(digits[byte % 16] as i32);
+            let high: u64 = byte / 16;
+            let low: u64 = byte % 16;
+            match high < digits.length && low < digits.length {
+                true -> {
+                    |out|::Console::write_byte(digits[high] as i32);
+                    |out|::Console::write_byte(digits[low] as i32);
+                },
+                false -> {}
+            };
             write_manifest(digest, index + 1)
         }
     }

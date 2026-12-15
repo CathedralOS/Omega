@@ -14,6 +14,7 @@ public data SourceToNativeTestBuffers {
     workspace: |pipeline|::SourceToNativeWorkspace;
     canonical_backend: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     application_workspace: |application|::Workspace;
+    retained: |application|::SharedPsi;
     image_output: [u8; 65536];
 }
 
@@ -204,7 +205,15 @@ public machine test_checked_application_batch_and_entry_refusals(
             @mutable buffers.application_workspace,
             @mutable buffers.image_output[..0]
         ) {
-        |application|::Outcome::Portable { length, manifest as _ } -> {
+        |application|::Outcome::Portable { length, manifest } -> {
+            require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 0, manifest));
+            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+            require_ok(!buffers.retained.disagree);
+            buffers.application_workspace.artifact[0] = 0;
+            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+            require_ok(buffers.retained.disagree && buffers.retained.bytes[0] == 80);
+            buffers.application_workspace.artifact[0] = buffers.retained.bytes[0];
             require_ok(length > 8 && length <= buffers.application_workspace.artifact.length);
             require_ok(buffers.application_workspace.artifact[0] == 80 && buffers.application_workspace.artifact[8] == 4);
         },
