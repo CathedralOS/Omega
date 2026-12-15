@@ -108,9 +108,59 @@ public machine test_nested_match_arms_remain_contiguous()
     check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Unary);
     // Unsupported operands must not turn into false missing-comma diagnostics.
     check(!(|syntax|::parse_text("machine f() { match x { true -> value as u32, _ -> 0u32 } }", @mutable file) in |syntax|::ParseResult::Parse));
-    check(!(|syntax|::parse_text("machine f() { match (a,b) { _ -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse));
+    check(|syntax|::parse_text("machine choose() { match (left, right) { _ -> 0 } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f() { g(match x { _ -> 1 }, match { a > b -> a, _ -> b }) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.arm_count == 3 && file.roots.tables.expressions.handle_count == 2);
+}
+
+public machine test_nested_tuple_subjects_preserve_order_and_enclosing_arguments()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { collect(prefix, match (first, match (left, right) { _ -> middle }, last,) { _ if ready -> selected, _ -> fallback }, suffix) }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.subject_count == 5 && table.arm_count == 3 && table.pattern_count == 0);
+    check(table.handle_count == 3 && table.expression_handles[0].arena_index == 2 && table.expression_handles[2].arena_index == 13);
+    check(table.expression_handles[1].arena_index == 12);
+    match file.roots.tables.expressions.nodes[11] {
+        |values|::ExpressionNode::Match { value } -> {
+            check(value.subjects.start.arena_index == 3 && value.subjects.count == 3);
+            check(value.arms.start.arena_index == 2 && value.arms.count == 2);
+        },
+        _ -> check(false)
+    };
+    check(table.subjects[2].purpose in |values|::SubjectCapturePurpose::Match && table.subjects[2].subject.arena_index == 3);
+    check(table.subjects[3].subject.arena_index == 7 && table.subjects[4].subject.arena_index == 8);
+    match file.roots.tables.expressions.nodes[6] {
+        |values|::ExpressionNode::Match { value } -> check(value.subjects.start.arena_index == 1 && value.subjects.count == 2),
+        _ -> check(false)
+    };
+    check(table.subjects[0].subject.arena_index == 4 && table.subjects[1].subject.arena_index == 5);
+    check(table.arms[1].guard.arena_index == 9 && table.arms[2].guard.arena_index == 0);
+}
+
+public machine test_tuple_subject_delimiters_and_capture_capacity()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine choose() { match (packet,) { selected -> selected } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.subject_count == 1 && saved_capture(file.roots.tables.expressions.nodes[3]) == 1);
+    check(|syntax|::parse_text("machine choose() { match (left, right { _ -> 0 } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.count == 0);
+    let source: @[u8] = "match (left, right) { _ -> 0 }; }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    let capacity: u32 = |values|::SUBJECT_CAPTURE_CAPACITY as u32;
+    file.roots.tables.expressions.subject_count = capacity - 1u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.subject_count == capacity - 1u32 && file.roots.tables.expressions.count == 0);
+    file.roots.tables.expressions.subject_count = capacity - 2u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.expressions.subject_count == capacity && file.roots.tables.expressions.arms[0].patterns.count == 0);
 }
 
 public machine test_match_errors_rewind_nested_pages()
