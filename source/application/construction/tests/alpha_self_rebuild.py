@@ -231,6 +231,21 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
             247,
         ),
     }
+    for name, before, after in (
+        ("system", b'"system"', b'"syzzzz"'),
+        ("entry", b"alpha_bootstrap", b"alpha_bootstraP"),
+        ("input", b"StandardInput", b"StandardInpuT"),
+        ("output", b"StandardOutput", b"StandardOutpuT"),
+        ("exit", b"ProcessExit", b"ProcessExiT"),
+    ):
+        assert before in good_build
+        cases[f"reject_lookalike_{name}"] = (
+            encode_packet(
+                [("app", 0)], [], [(0, "main.omg", io_src)], 0, "entry_start",
+                build_sources=[(0, "build.omg", good_build.replace(before, after))], build_entries=[(0, 0)],
+            ),
+            247,
+        )
     # The first ByteRead arm must agree with the Unit result even when
     # the other arm exits the process. Exercise both emission paths.
     for label, pattern in (("byte", b"Byte { value }"), ("eof", b"Eof")):
@@ -724,6 +739,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
             assert nat_code == val and nat_out == b""
 
         verify_entry_units(binary, gen2_exe)
+        verify_service_imports(binary, gen2_exe)
         verify_file_calls(binary, gen2_exe)
         verify_file_records(binary, gen2_exe)
         verify_file_constants(binary, gen2_exe)
@@ -968,6 +984,74 @@ public machine main() -> u8 {
         f"PASS: Gen1 == Gen2 == Gen3 self-rebuild fixed point verified "
         f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)}) with bit-for-bit repeat identity"
     )
+
+
+def verify_service_imports(native: Path, rebuilt: Path) -> None:
+    """Resolve service calls through their actual file-local provider imports."""
+    source = b"""
+use {omega}/language/core/process/process_exit.omg as ender;
+use {omega}/language/core/authority/process_authority.omg as cap;
+use {system}/console.omg as io;
+machine entry_start()
+    reaches |cap|::StandardInput + |cap|::StandardOutput + |ender|::ProcessExit
+    blocks?
+{
+    let b: |io|::ByteRead = blocks? |io|::Console::read_byte();
+    |io|::Console::write_byte(65);
+    transition b {
+        |io|::ByteRead::Byte { value } -> |ender|::ProcessExit::exit_process(value),
+        _ -> |ender|::ProcessExit::exit_process(9)
+    }
+}
+"""
+    app = [("app", 0)]
+    units = [(0, "main.omg", source)]
+    console = ROOT / "tests/fixtures/bootstrap/compiler_cases/construction_codegen/emit-and-reject/system/console.omg"
+    core = ROOT / "source/library/core/process/process_exit.omg"
+    installed = units + [(1, "console.omg", console.read_bytes()), (2, "process/process_exit.omg", core.read_bytes())]
+    packages = app + [("vendor", 2), ("omega_language_core", 1)]
+    edges = [(0, 1, "system")]
+    for packet in (
+        encode_packet(app, [], units, 0, "entry_start"),
+        encode_packet(packages, edges, installed, 0, "entry_start"),
+        encode_packet(packages, [(0, 1, "tools")], [
+            (0, "main.omg", source.replace(b"{system}", b"{tools}")), *installed[1:]
+        ], 0, "entry_start"),
+    ):
+        tapes = []
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
+            assert (result.returncode, result.stderr) == (0, b""), compiler
+            assert run_alpha_native(result.stdout, b"*") == (42, b"A")
+            assert run_alpha_native(result.stdout) == (9, b"A")
+            tapes.append(result.stdout)
+        assert tapes[0] == tapes[1]
+
+    for before, after in (
+        (b"|io|::Console", b"|absent|::Console"),
+        (b"{system}/console.omg", b"console.omg"),
+        (b"{system}/console.omg", b"{system}/nested/console.omg"),
+        (b"{omega}/language/core", b"{other}/language/core"),
+        (b"::Console::", b"::ConsoLe::"),
+        (b"::read_byte", b"::read_bytE"),
+        (b"::write_byte", b"::w234567890"),
+        (b"|ender|::ProcessExit::", b"|io|::ProcessExit::"),
+        (b"::ProcessExit::", b"::ProcessExiT::"),
+        (b"|io|::ByteRead::", b"|ender|::ByteRead::"),
+        (b"::ByteRead::", b"::ByteRedd::"),
+        (b"::Byte {", b"::Bite {"),
+    ):
+        assert before in source
+        packet = encode_packet(app, [], [(0, "main.omg", source.replace(before, after))], 0, "entry_start")
+        check_resolution(native, rebuilt, packet, 248, None, after.decode())
+    for label, links, files in (
+        ("missing edge", [], installed),
+        ("wrong root", [(0, 1, "other")], installed),
+        ("missing console", edges, [units[0], installed[2]]),
+        ("missing exit", edges, installed[:2]),
+    ):
+        packet = encode_packet(packages, links, files, 0, "entry_start")
+        check_resolution(native, rebuilt, packet, 248, None, label)
 
 
 def check_resolution(
@@ -1463,6 +1547,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         assert nat_code == 42 and nat_out == b""
 
         verify_entry_units(binary, g2_exe)
+        verify_service_imports(binary, g2_exe)
         verify_file_calls(binary, g2_exe)
         verify_file_records(binary, g2_exe)
         verify_file_constants(binary, g2_exe)

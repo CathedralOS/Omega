@@ -577,7 +577,7 @@ machine expr_qualified(
     let l1: u64 = st.tok_len;
     |acor|::next_tok(st);
     transition st.tok_kind == |acor|::TK_DCOLON {
-        true -> expr_qual_service(st, base, fuel),
+        true -> expr_qual_service(st, base, unit, s1, l1, fuel),
         _ -> expr_qual_member(st, base, s1, l1, unit, fuel)
     }
 }
@@ -602,20 +602,26 @@ machine expr_qual_member(
 machine expr_qual_service(
     st: @mutable |acor|::CompilerState,
     base: u64,
+    unit: u64,
+    start: u64,
+    len: u64,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 13
 {
+    let console: bool = unit == |acor|::CONSOLE_PROVIDER && |acor|::span_is(st, start, len, "Console");
+    let process: bool = unit == |acor|::EXIT_PROVIDER && |acor|::span_is(st, start, len, "ProcessExit");
     |acor|::next_tok(st);
-    let is_read: bool = st.tok_kind == |acor|::TK_IDENT && st.tok_len == 9 && |acor|::pkt_at(st, st.tok_start) == 114;
-    let is_write: bool = st.tok_kind == |acor|::TK_IDENT && st.tok_len == 10 && |acor|::pkt_at(st, st.tok_start) == 119;
-    let is_exit: bool = |acor|::tok_is12(st, 101, 120, 105, 116, 95, 112, 114, 111, 99, 101, 115, 115);
+    let is_read: bool = console && |acor|::span_is(st, st.tok_start, st.tok_len, "read_byte");
+    let is_write: bool = console && |acor|::span_is(st, st.tok_start, st.tok_len, "write_byte");
+    let is_exit: bool = process && |acor|::span_is(st, st.tok_start, st.tok_len, "exit_process");
     |acor|::next_tok(st);
     |acor|::expect(st, |acor|::TK_LPAREN);
-    transition is_read {
-        true -> expr_qual_read(st, base, fuel),
-        _ -> expr_qual_arg(st, base, is_write, is_exit, fuel)
+    transition {
+        is_read -> expr_qual_read(st, base, fuel),
+        is_write || is_exit -> expr_qual_arg(st, base, is_write, fuel),
+        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
     }
 }
 
@@ -640,7 +646,6 @@ machine expr_qual_arg(
     st: @mutable |acor|::CompilerState,
     base: u64,
     is_write: bool,
-    is_exit: bool,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
@@ -652,15 +657,8 @@ machine expr_qual_arg(
             |acor|::op_push(st, |acor|::OPK_BUILTIN, 1, 0, 0);
         },
         _ -> {
-            match is_exit {
-                true -> {
-                    st.used_exit = 1;
-                    |acor|::op_push(st, |acor|::OPK_BUILTIN, 2, 0, 0);
-                },
-                _ -> {
-                    |acor|::set_err(st, |acor|::ERR_UNSUPPORTED);
-                }
-            };
+            st.used_exit = 1;
+            |acor|::op_push(st, |acor|::OPK_BUILTIN, 2, 0, 0);
         }
     };
     transition {
@@ -2219,10 +2217,16 @@ machine compile_byteread_transition(
     st: @mutable |acor|::CompilerState
 ) {
     |acor|::next_tok(st);
-    |acor|::next_tok(st);
+    match |acor|::qualified_unit(st) == |acor|::CONSOLE_PROVIDER {
+        true -> |acor|::expect(st, |acor|::TK_IDENT),
+        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
+    };
     |acor|::expect(st, |acor|::TK_PIPE);
     |acor|::expect(st, |acor|::TK_DCOLON);
-    |acor|::next_tok(st);
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "ByteRead") {
+        true -> |acor|::next_tok(st),
+        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
+    };
     |acor|::expect(st, |acor|::TK_DCOLON);
     match |acor|::tok_is3(st, 69, 111, 102) {
         true -> {
@@ -2256,6 +2260,10 @@ machine compile_byteread_transition(
             |acor|::patch_here(st, p_end);
         },
         _ -> {
+            match |acor|::span_is(st, st.tok_start, st.tok_len, "Byte") {
+                true -> {},
+                _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
+            };
             let val_off: u64 = st.frame_size;
             st.frame_size = ((st.frame_size as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping;
             |acor|::emit_slot_addr(st, 1, val_off);
@@ -3322,19 +3330,19 @@ machine skip_clause_tok(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 2 * fuel
 {
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 11 && |acor|::pkt_at(st, st.tok_start) == 80 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "ProcessExit") {
         true -> {
             st.used_exit = 1;
         },
         _ -> {}
     };
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 13 && |acor|::pkt_at(st, st.tok_start) == 83 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "StandardInput") {
         true -> {
             st.used_stdin = 1;
         },
         _ -> {}
     };
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 14 && |acor|::pkt_at(st, st.tok_start) == 83 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "StandardOutput") {
         true -> {
             st.used_stdout = 1;
         },
@@ -3539,10 +3547,7 @@ machine scan_build_tok(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 2 * fuel
 {
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 15 && |acor|::pkt_at(st, st.tok_start) == 97 && |acor|::pkt_at(
-            st,
-            ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping
-        ) == 98 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "alpha_bootstrap") {
         true -> {
             |acor|::next_tok(st);
             match st.tok_kind == |acor|::TK_DCOLON {
@@ -3560,28 +3565,19 @@ machine scan_build_tok(
         },
         _ -> {}
     };
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 13 && |acor|::pkt_at(st, st.tok_start) == 83 && |acor|::pkt_at(
-            st,
-            ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping
-        ) == 73 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "StandardInput") {
         true -> {
             st.has_svc_in = 1;
         },
         _ -> {}
     };
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 14 && |acor|::pkt_at(st, st.tok_start) == 83 && |acor|::pkt_at(
-            st,
-            ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping
-        ) == 79 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "StandardOutput") {
         true -> {
             st.has_svc_out = 1;
         },
         _ -> {}
     };
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 11 && |acor|::pkt_at(st, st.tok_start) == 80 && |acor|::pkt_at(
-            st,
-            ((st.tok_start as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping
-        ) == 69 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "ProcessExit") {
         true -> {
             st.has_svc_exit = 1;
         },
@@ -3593,19 +3589,14 @@ machine scan_build_tok(
         },
         _ -> {}
     };
-    match st.tok_kind == |acor|::TK_IDENT && st.tok_len == 17 && |acor|::pkt_at(st, st.tok_start) == 78 && |acor|::pkt_at(
-            st,
-            ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping
-        ) == 80 {
+    match |acor|::span_is(st, st.tok_start, st.tok_len, "NativeProcessExit") {
         true -> {
             st.has_alpha_exit = 1;
         },
         _ -> {}
     };
-    match st.tok_kind == |acor|::TK_STR && st.tok_len == 8 && |acor|::pkt_at(
-            st,
-            ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping
-        ) == 115 && |acor|::pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == 121 {
+    let quote: u64 = st.tok_start;
+    match st.tok_kind == |acor|::TK_STR && st.tok_len == 8 && quote < |acor|::PKT_CAP && |acor|::span_is(st, quote + 1, 6, "system") {
         true -> {
             st.has_alpha_console = 1;
             st.has_alpha_exit = 1;
@@ -3738,6 +3729,7 @@ machine parse_packet_layout(
             let utable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((pw as + |numeric_policy|::Wrapping) + ew) * 4)) as - |numeric_policy|::Wrapping;
             let edge_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((pw as + |numeric_policy|::Wrapping) * 4)) as - |numeric_policy|::Wrapping;
             collect_pkt_edges(st, hdr_bytes, edge_off, pkgs, buf_off, buf_len, 0, edges);
+            st.standalone = pkgs == 1 && edges == 0;
             collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, entry_unit, 0, units);
             match st.has_build == 1 {
                 true -> {
@@ -3827,6 +3819,8 @@ machine collect_pkt_units(
                 true -> {
                     let pkg_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((owner as + |numeric_policy|::Wrapping) * 12)) as - |numeric_policy|::Wrapping;
                     let role: u64 = |acor|::pkt_u32(st, ((pkg_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
+                    let path_start: u64 = ((buf_off as + |numeric_policy|::Wrapping) + start) as - |numeric_policy|::Wrapping;
+                    let path_end: u64 = ((buf_off as + |numeric_policy|::Wrapping) + end) as - |numeric_policy|::Wrapping;
                     match role == 0 {
                         true -> {
                             |acor|::add_src_unit(
@@ -3834,12 +3828,12 @@ machine collect_pkt_units(
                                 ((buf_off as + |numeric_policy|::Wrapping) + us) as - |numeric_policy|::Wrapping,
                                 ((buf_off as + |numeric_policy|::Wrapping) + ue) as - |numeric_policy|::Wrapping,
                                 owner,
-                                ((buf_off as + |numeric_policy|::Wrapping) + start) as - |numeric_policy|::Wrapping,
-                                ((buf_off as + |numeric_policy|::Wrapping) + end) as - |numeric_policy|::Wrapping,
+                                path_start,
+                                path_end,
                                 idx == entry_unit
                             );
                         },
-                        _ -> {}
+                        _ -> |acor|::add_provider(st, owner, role, path_start, path_end)
                     };
                 },
                 _ -> {

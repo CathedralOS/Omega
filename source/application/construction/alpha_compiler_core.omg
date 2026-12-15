@@ -17,6 +17,14 @@ public const TOP_SCOPE: u64 = 999999;
 public const MAX_SRC_UNITS: u64 = 64;
 const EDGE_CAP: u64 = 256;
 const NO_PACKAGE: u64 = 64;
+// Synthetic roots never overlap a package index.
+const SYSTEM_ROOT: u64 = 65;
+const CORE_ROOT: u64 = 66;
+// Qualified authored units are 1..MAX_SRC_UNITS. Keep missing imports
+// and the two built-in providers outside that range.
+const UNRESOLVED: u64 = 65;
+public const CONSOLE_PROVIDER: u64 = 66;
+public const EXIT_PROVIDER: u64 = 67;
 const ALIAS_CAP: u64 = 512;
 public const MAX_VARS: u64 = 48;
 public const MAX_OPS: u64 = 64;
@@ -301,6 +309,9 @@ public data CompilerState {
     edge_target: [u64; 256];
     root_start: [u64; 256];
     root_len: [u64; 256];
+    standalone: bool;
+    console_provider: [u8; 64];
+    core_exit: bool;
     alias_count: u64;
     alias_scope: [u64; 512];
     alias_start: [u64; 512];
@@ -749,6 +760,37 @@ machine emit_pop_args(
 }
 
 // --- Span comparison & keyword helpers ---
+
+public machine span_is(
+    st: @CompilerState,
+    start: u64,
+    len: u64,
+    expected: @[u8]
+) -> bool {
+    transition len == expected.length {
+        true -> scan(st, start, expected, 0),
+        _ -> false
+    }
+    machine scan(
+        st: @CompilerState,
+        start: u64,
+        expected: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= expected.length
+        terminates by expected.length - i
+    {
+        transition i < expected.length && start < PKT_CAP {
+            true -> {
+                transition pkt_at(st, start) == expected[i] {
+                    true -> scan(st, start + 1, expected, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> i == expected.length
+        }
+    }
+}
 
 machine span_eq(
     st: @CompilerState,
@@ -1859,6 +1901,34 @@ public machine add_edge(
     };
 }
 
+// Provider sources stay outside the authored source table. Record only
+// the installed files that supply operations recognized by this compiler.
+public machine add_provider(
+    st: @mutable CompilerState,
+    owner: u64,
+    role: u64,
+    start: u64,
+    end: u64
+) {
+    match start < end {
+        true -> {
+            match role == 2 && owner < NO_PACKAGE && span_is(st, start, end - start, "console.omg") {
+                true -> {
+                    st.console_provider[owner] = 1;
+                },
+                _ -> {}
+            };
+            match role == 1 && span_is(st, start, end - start, "process/process_exit.omg") {
+                true -> {
+                    st.core_exit = true;
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+}
+
 public machine add_src_unit(
     st: @mutable CompilerState,
     s: u64,
@@ -2001,8 +2071,8 @@ public machine intern_machine_in(
 }
 
 // Scope ids above TOP_SCOPE name files. Nested machines still use the
-// enclosing machine id. Unit numbers in imports are zero-based, with
-// MAX_SRC_UNITS reserved for imports unused by this compilation stage.
+// enclosing machine id. Source table indices are zero-based.
+// import_binding converts them to one-based qualified names.
 machine dependency(
     st: @CompilerState,
     requester: u64,
@@ -2065,6 +2135,41 @@ machine alias_row(
     }
 }
 
+// The six-file bootstrap packet has no provider packages or edges.
+// In that form only the canonical root names can stand in for them.
+machine import_owner(
+    st: @CompilerState
+) -> u64 {
+    let owner: u64 = dependency(st, st.file_owner, st.tok_start, st.tok_len, 0);
+    transition {
+        owner < NO_PACKAGE -> owner,
+        st.standalone && span_is(st, st.tok_start, st.tok_len, "system") -> SYSTEM_ROOT,
+        (st.standalone || st.core_exit) && span_is(st, st.tok_start, st.tok_len, "omega") -> CORE_ROOT,
+        _ -> NO_PACKAGE
+    }
+}
+
+machine import_binding(
+    st: @CompilerState,
+    owner: u64,
+    start: u64,
+    len: u64
+) -> u64 {
+    transition {
+        owner == CORE_ROOT && span_is(st, start, len, "language/core/process/process_exit.omg") -> EXIT_PROVIDER,
+        owner == SYSTEM_ROOT && span_is(st, start, len, "console.omg") -> CONSOLE_PROVIDER,
+        owner < NO_PACKAGE -> {
+            let unit: u64 = imported_unit(st, owner, start, len, 0);
+            transition {
+                unit < MAX_SRC_UNITS -> unit + 1,
+                st.console_provider[owner] == 1 && span_is(st, start, len, "console.omg") -> CONSOLE_PROVIDER,
+                _ -> UNRESOLVED
+            }
+        },
+        _ -> UNRESOLVED
+    }
+}
+
 public machine parse_import(
     st: @mutable CompilerState,
     collect: bool
@@ -2075,7 +2180,7 @@ public machine parse_import(
         true -> {
             next_tok(st);
             next_tok(st);
-            owner = dependency(st, st.file_owner, st.tok_start, st.tok_len, 0);
+            owner = import_owner(st);
             expect(st, TK_IDENT);
             expect(st, TK_RBRACE);
             match st.tok_kind == TK_SLASH {
@@ -2138,7 +2243,7 @@ machine finish_import(
     let end: u64 = st.pos;
     transition st.tok_start == dot + 1 && tok_is3(st, 111, 109, 103) && start < end {
         true -> {
-            let unit: u64 = imported_unit(st, owner, start, end - start, 0);
+            let unit: u64 = import_binding(st, owner, start, end - start);
             next_tok(st);
             match tok_is2(st, 97, 115) {
                 true -> {
@@ -2195,14 +2300,8 @@ public machine qualified_unit(
 ) -> u64 {
     let i: u64 = alias_row(st, st.tok_start, st.tok_len, 0);
     transition i < ALIAS_CAP {
-        true -> {
-            let unit: u64 = st.alias_unit[i];
-            transition unit < MAX_SRC_UNITS {
-                true -> unit + 1,
-                _ -> MAX_SRC_UNITS + 1
-            }
-        },
-        _ -> MAX_SRC_UNITS + 1
+        true -> st.alias_unit[i],
+        _ -> UNRESOLVED
     }
 }
 

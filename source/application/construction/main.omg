@@ -97,16 +97,16 @@ machine collect_authored_units(
     transition unit < packet.unit_count {
         true -> {
             let role: u32 = |build_sources|::unit_owner_role(packet, unit);
+            let owner: u64 = |build_sources|::unit_word(packet, unit, 0) as u64;
+            let start: u64 = |build_sources|::unit_word(packet, unit, 3) as u64;
+            let end: u64 = |build_sources|::unit_word(packet, unit, 4) as u64;
             match role == 0 {
                 true -> {
                     let us: u64 = |build_sources|::unit_source_start(packet, unit);
                     let ue: u64 = |build_sources|::unit_source_end(packet, unit);
-                    let owner: u64 = |build_sources|::unit_word(packet, unit, 0) as u64;
-                    let start: u64 = |build_sources|::unit_word(packet, unit, 3) as u64;
-                    let end: u64 = |build_sources|::unit_word(packet, unit, 4) as u64;
                     |acor|::add_src_unit(st, us, ue, owner, start, end, unit == packet.entry_unit);
                 },
-                _ -> {}
+                _ -> |acor|::add_provider(st, owner, role as u64, start, end)
             };
             collect_authored_units(packet, st, unit + 1)
         },
@@ -125,6 +125,7 @@ machine entry_start()
     mutable st: |acor|::CompilerState;
     copy_buffer(@packet, @mutable st, 0);
     st.pkt_len = packet.buffer_length as u64;
+    st.standalone = packet.package_count == 1 && packet.edge_count == 0;
     collect_edges(@packet, @mutable st, 0);
     collect_authored_units(@packet, @mutable st, 0);
     st.entry_start = packet.entry_name_start as u64;
