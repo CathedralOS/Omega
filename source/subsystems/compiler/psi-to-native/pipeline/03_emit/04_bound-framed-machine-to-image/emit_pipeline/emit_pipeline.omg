@@ -2118,6 +2118,7 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
+                    let is_lea_mul: bool = !inst.writes_flags && lhs != 4u8 && (imm_val == 3u64 || imm_val == 5u64 || imm_val == 9u64);
                     let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
                     let fits_imm32: bool = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
                     let rex: u8 = 72u8 | (
@@ -2133,6 +2134,39 @@ machine encode_x86_64_instruction(
                     );
                     let modrm: u8 = 192u8 | ((dst & 7u8) << 3u8) | (lhs & 7u8);
                     let next_len: u64 = match {
+                        is_lea_mul -> {
+                            // 1-cycle 3-operand `LEA dst, [lhs + lhs * scale]` for imm in {3, 5, 9} (scale in {2, 4, 8}).
+                            let lea_scale: u8 = match imm_val {
+                                3u64 -> 1u8,
+                                5u64 -> 2u8,
+                                _ -> 3u8
+                            };
+                            let lea_rex: u8 = 72u8 | (
+                                match dst >= 8u8 {
+                                    true -> 4u8,
+                                    false -> 0u8
+                                }
+                            ) | (
+                                match lhs >= 8u8 {
+                                    true -> 3u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let lea_sib: u8 = (lea_scale << 6u8) | ((lhs & 7u8) << 3u8) | (lhs & 7u8);
+                            match (lhs & 7u8) == 5u8 {
+                                true -> {
+                                    // RBP/R13 base requires mod=01 + disp8=0 with SIB.
+                                    let lea_modrm: u8 = 64u8 | ((dst & 7u8) << 3u8) | 4u8;
+                                    let seq: [u8; 5] = [lea_rex, 141u8, lea_modrm, lea_sib, 0u8];
+                                    append_text_slice(@seq[..], 5u64, cursor.text_len, @mutable workspace.text_bytes)
+                                },
+                                false -> {
+                                    let lea_modrm: u8 = ((dst & 7u8) << 3u8) | 4u8;
+                                    let seq: [u8; 4] = [lea_rex, 141u8, lea_modrm, lea_sib];
+                                    append_text_slice(@seq[..], 4u64, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            }
+                        },
                         fits_imm8 -> {
                             // `IMUL dst, lhs, imm8` (4 bytes: REX.W 0x6B /r imm8)
                             let seq: [u8; 4] = [rex, 107u8, modrm, (imm_val & 255u64) as u8];
@@ -3659,6 +3693,46 @@ machine encode_x86_64_instruction(
     }
 }
 
+machine aarch64_power_of_two_shift(
+    value: u64
+) -> u8 {
+    match value >= 2u64 && (value & (value -% 1u64)) == 0u64 {
+        false -> 0u8,
+        true -> {
+            let shift_32: u8 = match (value & 4294967295u64) == 0u64 {
+                true -> 32u8,
+                false -> 0u8
+            };
+            let remaining_32: u64 = value >>(shift_32 as u64);
+            let shift_16: u8 = match (remaining_32 & 65535u64) == 0u64 {
+                true -> 16u8,
+                false -> 0u8
+            };
+            let remaining_16: u64 = remaining_32 >>(shift_16 as u64);
+            let shift_8: u8 = match (remaining_16 & 255u64) == 0u64 {
+                true -> 8u8,
+                false -> 0u8
+            };
+            let remaining_8: u64 = remaining_16 >>(shift_8 as u64);
+            let shift_4: u8 = match (remaining_8 & 15u64) == 0u64 {
+                true -> 4u8,
+                false -> 0u8
+            };
+            let remaining_4: u64 = remaining_8 >>(shift_4 as u64);
+            let shift_2: u8 = match (remaining_4 & 3u64) == 0u64 {
+                true -> 2u8,
+                false -> 0u8
+            };
+            let remaining_2: u64 = remaining_4 >>(shift_2 as u64);
+            let shift_1: u8 = match (remaining_2 & 1u64) == 0u64 {
+                true -> 1u8,
+                false -> 0u8
+            };
+            shift_32 +% shift_16 +% shift_8 +% shift_4 +% shift_2 +% shift_1
+        }
+    }
+}
+
 machine encode_aarch64_mov_imm64(
     dst: u8,
     imm: u64,
@@ -3997,12 +4071,46 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let after_mov: u64 = encode_aarch64_mov_imm64(16u8, inst.immediate_value, cursor.text_len, @mutable workspace.text_bytes);
-                    let next_len: u64 = match after_mov > MAX_TEXT_BYTES {
-                        true -> after_mov,
-                        false -> {
-                            let word: u32 = ARM64_OPC_MUL_X | (16u32 << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
-                            append_u32_le_text(word, after_mov, @mutable workspace.text_bytes)
+                    let imm_val: u64 = inst.immediate_value;
+                    let pow2_shift: u8 = aarch64_power_of_two_shift(imm_val);
+                    let add_shift: u8 = aarch64_power_of_two_shift(imm_val -% 1u64);
+                    let sub_shift: u8 = aarch64_power_of_two_shift(1u64 -% imm_val);
+                    let next_len: u64 = match {
+                        imm_val == 0u64 -> encode_aarch64_mov_imm64(dst, 0u64, cursor.text_len, @mutable workspace.text_bytes),
+                        imm_val == 1u64 ->
+                            match dst == lhs {
+                                true -> cursor.text_len,
+                                false -> {
+                                    let mov_word: u32 = ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (dst as u32);
+                                    append_u32_le_text(mov_word, cursor.text_len, @mutable workspace.text_bytes)
+                                }
+                            },
+                        pow2_shift >= 1u8 && pow2_shift <= 63u8 -> {
+                            // `LSL Xd, Xlhs, #pow2_shift` = `UBFM Xd, Xlhs, #(64 - k), #(63 - k)` (1 instruction, 4 bytes).
+                            let immr: u32 = (64u8 - pow2_shift) as u32;
+                            let imms: u32 = (63u8 - pow2_shift) as u32;
+                            let lsl_word: u32 = ARM64_OPC_UBFM_X | (immr << 16u32) | (imms << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            append_u32_le_text(lsl_word, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        add_shift >= 1u8 && add_shift <= 63u8 -> {
+                            // `ADD Xd, Xlhs, Xlhs, LSL #add_shift` for `imm = 2^k + 1` (3, 5, 9, 17, ...) (1 instruction, 4 bytes).
+                            let add_word: u32 = ARM64_OPC_ADD_X | ((lhs as u32) << 16u32) | ((add_shift as u32) << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            append_u32_le_text(add_word, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        sub_shift >= 1u8 && sub_shift <= 63u8 -> {
+                            // `SUB Xd, Xlhs, Xlhs, LSL #sub_shift` for `imm = 1 - 2^k` (-1, -3, -7, -15, ...) (1 instruction, 4 bytes).
+                            let sub_word: u32 = ARM64_OPC_SUB_X | ((lhs as u32) << 16u32) | ((sub_shift as u32) << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            append_u32_le_text(sub_word, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        _ -> {
+                            let after_mov: u64 = encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, @mutable workspace.text_bytes);
+                            match after_mov > MAX_TEXT_BYTES {
+                                true -> after_mov,
+                                false -> {
+                                    let word: u32 = ARM64_OPC_MUL_X | (16u32 << 16u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                                    append_u32_le_text(word, after_mov, @mutable workspace.text_bytes)
+                                }
+                            }
                         }
                     };
                     match next_len > MAX_TEXT_BYTES {
