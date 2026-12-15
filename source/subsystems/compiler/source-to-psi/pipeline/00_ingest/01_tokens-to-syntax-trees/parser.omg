@@ -8,6 +8,8 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/machine_items.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/conformances.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/owner.omg;
+use {syntax_trees_text}/mathematics.omg as math;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/mathematical_bindings.omg as bindings;
 use {syntax_trees_text}/machine_declarations.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
@@ -25,6 +27,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
+    case Mathematical(declaration: |math|::Definition);
     case Domain(declaration: |declarations|::DomainDefinition);
     case Constant(declaration: |declarations|::ConstSyntax);
     case Conformance(declaration: |machine_declarations|::ConformanceItem);
@@ -41,6 +44,7 @@ public const ROOT_ITEM_CAPACITY: u64 = 320u64;
 
 public data ParsedRootItems {
     items: [Root; ROOT_ITEM_CAPACITY];
+    mathematics: |math|::Page;
     signatures: |machine_declarations|::MachinePage;
     conformances: |machine_declarations|::ConformancePage;
     clauses: |machine_declarations|::ClausePage;
@@ -67,6 +71,7 @@ public machine clear(
     ensures roots.count == 0, roots.used == 0u32, roots.import_count == 0
 {
     roots.count = 0;
+    roots.mathematics.used = |math|::Counts { .. };
     roots.signatures.used = 0;
     roots.conformances.used = 0;
     roots.clauses.used = 0;
@@ -170,11 +175,32 @@ machine parse_definition(
     generation: u32,
     visible: bool,
     word: u32,
+    boundary_let: bool,
     roots: @mutable ParsedRootItems
 ) -> DefinitionResult
     crashes? Trap
 {
     transition {
+        boundary_let || word == |items|::ITEM_WORD_LET -> {
+            transition |bindings|::parse_let_definition(
+                    source,
+                    stream,
+                    cursor,
+                    generation,
+                    visible,
+                    boundary_let,
+                    @mutable roots.mathematics,
+                    @mutable roots.tables
+                ) {
+                |bindings|::Result::Parsed { declaration, rest } ->
+                    DefinitionResult::Parsed {
+                        root: Root::Mathematical { declaration: declaration },
+                        rest: rest
+                    },
+                |bindings|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
+                |bindings|::Result::Incomplete -> DefinitionResult::Incomplete
+            }
+        },
         word == |items|::ITEM_WORD_CAPABILITY -> {
             transition |tc|::parse_capability(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.clauses, @mutable roots.tables) {
                 |tc|::CapabilityResult::Parsed { declaration, rest } ->
@@ -258,6 +284,7 @@ machine parse_input_items(
             let kind: u32 = |items|::classify_boundary_item_word(|input|::cursor_code(stream, after), next_word);
             let boundary_trait: bool = boundary && kind == |items|::BOUNDARY_ITEM_TRAIT && |keywords|::lexeme_equals(next_word, "trait");
             let boundary_machine: bool = boundary && kind == |items|::BOUNDARY_ITEM_MACHINE;
+            let boundary_let: bool = boundary && kind == |items|::BOUNDARY_ITEM_LET;
             let boundary_data: bool = boundary && kind == |items|::BOUNDARY_ITEM_DATA;
             let head: |input|::ParserCursor = match boundary {
                 true -> |input|::cursor_advance(stream, after),
@@ -290,9 +317,9 @@ machine parse_input_items(
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
+                boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
-                    let parsed: DefinitionResult = parse_definition(source, stream, head, generation, visible, word, roots);
+                    let parsed: DefinitionResult = parse_definition(source, stream, head, generation, visible, word, boundary_let, roots);
                     transition parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);

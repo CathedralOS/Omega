@@ -157,6 +157,17 @@ public machine resolve_parsed_file(
                         |stage02_resolve|::index_domain_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
                     |parser|::Root::Constant { declaration } ->
                         |stage02_resolve|::index_const_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |parser|::Root::Mathematical { declaration } -> {
+                        |rside|::record_refusal(
+                            resolved,
+                            |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
+                            declaration.name.source_span.span.start,
+                            declaration.name.source_span.span.end,
+                            0u32,
+                            0u32
+                        );
+                        |stage02_resolve|::SYMBOL_NONE
+                    },
                     |parser|::Root::Conformance { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                     |parser|::Root::Trait { declaration } ->
                         |stage02_resolve|::index_trait_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
@@ -993,30 +1004,60 @@ machine project_symbol_unit_roots(
     destination_roots: @mutable [|stage02_resolved_unit|::RootDeclaration; |parser|::ROOT_ITEM_CAPACITY],
     item_index: u64,
     item_count: u64
-)
+) -> bool
     requires item_index <= item_count && item_count <= source_roots.length
     terminates by item_count - item_index
 {
     transition item_index == item_count {
-        true -> {},
+        true -> true,
         false -> {
             let source_root: |parser|::Root = source_roots[item_index];
-            destination_roots[item_index] = match source_root {
-                |parser|::Root::Data { item } ->
-                    match item {
+            let supported: bool = match source_root {
+                |parser|::Root::Mathematical { .. } -> false,
+                |parser|::Root::Data { item } -> {
+                    destination_roots[item_index] = match item {
                         |records|::DataItem::Definition { definition } -> |stage02_resolved_unit|::RootDeclaration::DataDefinition { definition: definition },
                         |records|::DataItem::Alias { definition } -> |stage02_resolved_unit|::RootDeclaration::TypeAlias { definition: definition }
-                    },
-                |parser|::Root::Domain { declaration } -> |stage02_resolved_unit|::RootDeclaration::Domain { declaration: declaration },
-                |parser|::Root::Constant { declaration } -> |stage02_resolved_unit|::RootDeclaration::Constant { declaration: declaration },
-                |parser|::Root::Conformance { declaration } -> |stage02_resolved_unit|::RootDeclaration::Conformance { declaration: declaration },
-                |parser|::Root::Trait { declaration } -> |stage02_resolved_unit|::RootDeclaration::Trait { declaration: declaration },
-                |parser|::Root::Capability { declaration } -> |stage02_resolved_unit|::RootDeclaration::Capability { declaration: declaration },
-                |parser|::Root::Package { declaration } -> |stage02_resolved_unit|::RootDeclaration::Package { declaration: declaration },
-                |parser|::Root::Machine { declaration } -> |stage02_resolved_unit|::RootDeclaration::Machine { declaration: declaration },
-                |parser|::Root::Use { index } -> |stage02_resolved_unit|::RootDeclaration::Use { import_index: index }
+                    };
+                    true
+                },
+                |parser|::Root::Domain { declaration } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Domain { declaration: declaration };
+                    true
+                },
+                |parser|::Root::Constant { declaration } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Constant { declaration: declaration };
+                    true
+                },
+                |parser|::Root::Conformance { declaration } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Conformance { declaration: declaration };
+                    true
+                },
+                |parser|::Root::Trait { declaration } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Trait { declaration: declaration };
+                    true
+                },
+                |parser|::Root::Capability { declaration } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Capability { declaration: declaration };
+                    true
+                },
+                |parser|::Root::Package { declaration } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Package { declaration: declaration };
+                    true
+                },
+                |parser|::Root::Machine { declaration } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Machine { declaration: declaration };
+                    true
+                },
+                |parser|::Root::Use { index } -> {
+                    destination_roots[item_index] = |stage02_resolved_unit|::RootDeclaration::Use { import_index: index };
+                    true
+                }
             };
-            project_symbol_unit_roots(source_roots, destination_roots, item_index + 1u64, item_count)
+            transition supported {
+                false -> false,
+                true -> project_symbol_unit_roots(source_roots, destination_roots, item_index + 1u64, item_count)
+            }
         }
     }
 }
@@ -1064,31 +1105,41 @@ public machine resolve_parsed_text_to_symbol_unit(
         true -> {
             mutable projected_roots: [|stage02_resolved_unit|::RootDeclaration; |parser|::ROOT_ITEM_CAPACITY];
             mutable projected_imports: [|stage02_resolved_unit|::ImportDeclaration; 128];
-            project_symbol_unit_roots(@parsed.roots.items, @mutable projected_roots, 0u64, root_count);
-            project_symbol_unit_imports(@parsed.roots.imports, @mutable projected_imports, 0u64, import_count);
-            let summary: |stage02_resolved_unit|::ResolutionResult = |stage02_unit_resolve|::resolve_unit(
-                source,
-                @projected_roots[0..root_count],
-                @parsed.roots.members[0..member_count],
-                @projected_imports[0..import_count],
-                @parsed.roots.signatures,
-                @parsed.roots.clauses,
-                @parsed.roots.parameters,
-                @parsed.roots.tables,
-                1u32,
-                resolved
-            );
-            transition summary {
-                |stage02_resolved_unit|::ResolutionResult::Complete { symbol_count, declaration_count, import_count as resolved_imports, type_binding_count, name_binding_count } ->
-                    SymbolUnitOutcome::Complete {
-                        symbol_count: symbol_count,
-                        declaration_count: declaration_count,
-                        import_count: resolved_imports,
-                        type_binding_count: type_binding_count,
-                        name_binding_count: name_binding_count
-                    },
-                |stage02_resolved_unit|::ResolutionResult::Refused { first_code, diagnostic_count } ->
-                    SymbolUnitOutcome::Refused { first_code: first_code, diagnostic_count: diagnostic_count }
+            transition project_symbol_unit_roots(@parsed.roots.items, @mutable projected_roots, 0u64, root_count) {
+                false -> {
+                    |stage02_resolved_unit|::reset_resolved_unit(resolved);
+                    SymbolUnitOutcome::Refused {
+                        first_code: |stage02_resolved_unit|::DIAG_UNSUPPORTED_MATHEMATICS,
+                        diagnostic_count: 1u64
+                    }
+                },
+                true -> {
+                    project_symbol_unit_imports(@parsed.roots.imports, @mutable projected_imports, 0u64, import_count);
+                    let summary: |stage02_resolved_unit|::ResolutionResult = |stage02_unit_resolve|::resolve_unit(
+                        source,
+                        @projected_roots[0..root_count],
+                        @parsed.roots.members[0..member_count],
+                        @projected_imports[0..import_count],
+                        @parsed.roots.signatures,
+                        @parsed.roots.clauses,
+                        @parsed.roots.parameters,
+                        @parsed.roots.tables,
+                        1u32,
+                        resolved
+                    );
+                    transition summary {
+                        |stage02_resolved_unit|::ResolutionResult::Complete { symbol_count, declaration_count, import_count as resolved_imports, type_binding_count, name_binding_count } ->
+                            SymbolUnitOutcome::Complete {
+                                symbol_count: symbol_count,
+                                declaration_count: declaration_count,
+                                import_count: resolved_imports,
+                                type_binding_count: type_binding_count,
+                                name_binding_count: name_binding_count
+                            },
+                        |stage02_resolved_unit|::ResolutionResult::Refused { first_code, diagnostic_count } ->
+                            SymbolUnitOutcome::Refused { first_code: first_code, diagnostic_count: diagnostic_count }
+                    }
+                }
             }
         }
     }

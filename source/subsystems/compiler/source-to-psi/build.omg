@@ -20,6 +20,7 @@ use source-syntax/domain_suffix_test.omg;
 use source-syntax/generic_types_test.omg;
 use source-syntax/generic_parameters_test.omg;
 use source-syntax/constants_test.omg;
+use source-syntax/mathematics_test.omg;
 use source-syntax/data_test.omg;
 use source-syntax/namespaces_test.omg;
 use source-syntax/machines_test.omg;
@@ -144,6 +145,7 @@ machine build(
     _ = builder.tests.group::<|generic_types_test|::GenericTypeTests::run>();
     _ = builder.tests.group::<|generic_parameters_test|::GenericParameterTests::run>();
     _ = builder.tests.group::<|constants_test|::ConstantTests::run>();
+    _ = builder.tests.group::<|mathematics_test|::MathematicalTests::run>();
     _ = builder.tests.group::<|data_test|::DataTests::run>();
     _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
     _ = builder.tests.group::<|machines_test|::MachineTests::run>();

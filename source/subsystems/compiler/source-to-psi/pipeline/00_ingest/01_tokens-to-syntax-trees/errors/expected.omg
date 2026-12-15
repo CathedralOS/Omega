@@ -26,6 +26,13 @@ use {psi_tokens}/punctuation.omg as punct;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {syntax_trees_text}/relocation.omg as spans;
 
+public data MathError [copy] {
+    case Lifetimes;
+    case Body;
+    case Comma;
+    case Arrow;
+}
+
 public data DomainError [copy] {
     case Lifetimes;
     case SubjectBinder;
@@ -97,6 +104,7 @@ public data BindingSite [copy] {
 }
 
 data Reason [copy] {
+    case Mathematical(issue: MathError);
     case Contract(issue: |requirements|::Issue);
     case Generic(issue: |generics|::Issue);
     case Member(issue: MemberError);
@@ -313,6 +321,14 @@ public machine type_error(
         |refs|::TypeError::Expression { issue } -> expression_error(stream, cursor, issue),
         _ -> here(stream, cursor, Reason::TypeReference { issue: problem })
     }
+}
+
+public machine mathematical_error(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    issue: MathError
+) -> ParseError {
+    here(stream, cursor, Reason::Mathematical { issue: issue })
 }
 
 public machine domain_error(
@@ -939,6 +955,24 @@ public machine error_message(
         Reason::TypeReference { issue } -> |src|::append_bytes(out, 0, |refs|::error_message(issue)),
         Reason::Contract { issue } -> contract_message(source, issue, out),
         Reason::Generic { issue } -> generic_message(source, issue, out),
+        Reason::Mathematical { issue } ->
+            match issue {
+                MathError::Lifetimes ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "a mathematical `let` takes no lifetime parameters; universe binders are value-shaped `u: core::Level` entries in the same telescope"
+                    ),
+                MathError::Body ->
+                    |src|::append_bytes(out, 0, "a top-level `let` needs a body: `= term;`. The bodyless assumption form is spelled `boundary let`"),
+                MathError::Comma ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "a dependent binder names one domain type; curry further parameters through nested `->` domains, not a comma list"
+                    ),
+                MathError::Arrow -> |src|::append_bytes(out, 0, "a named domain binder `(x: T)` must be followed by `->`")
+            },
         Reason::Domain { issue } ->
             match issue {
                 DomainError::Lifetimes -> |src|::append_bytes(out, 0, "domain families take a base type and const parameters, not lifetime parameters"),

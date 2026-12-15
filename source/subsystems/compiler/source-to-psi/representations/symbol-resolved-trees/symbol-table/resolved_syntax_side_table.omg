@@ -60,6 +60,7 @@ public const REFUSAL_BINDING_NAME_CONFLICT: u8 = 8u8;
 public const REFUSAL_DUPLICATE_PARAMETER: u8 = 9u8;
 public const REFUSAL_AMBIGUOUS_MEMBERSHIP: u8 = 10u8;
 public const REFUSAL_DUPLICATE_MEMBER: u8 = 11u8;
+public const REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 12u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
