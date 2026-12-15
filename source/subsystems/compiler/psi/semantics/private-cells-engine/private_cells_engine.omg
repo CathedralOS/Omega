@@ -70,9 +70,15 @@ public machine normalize_blocked_cause(
     certain: bool,
     cause: u8
 ) -> u8 {
-    match !certain && cause == FAIL_DEADLOCK {
-        true -> FAIL_UNPROVED,
-        false -> cause
+    match cause {
+        0u8 ->
+            match certain {
+                true -> FAIL_DEADLOCK,
+                false -> FAIL_UNPROVED
+            },
+        1u8 -> FAIL_UNPROVED,
+        2u8 -> FAIL_UNPROVED_IMPORT,
+        _ -> FAIL_UNPROVED
     }
 }
 
@@ -118,6 +124,11 @@ public machine allow_callee_entry(
     }
 }
 
+data EnqueueOutcome [copy] {
+    next_tail: u64;
+    failed: bool;
+}
+
 machine enqueue_callees_loop(
     edges: @[CallEdgeSpec],
     caller: u64,
@@ -126,14 +137,14 @@ machine enqueue_callees_loop(
     visited: @mutable [bool],
     worklist: @mutable [u64],
     tail: u64
-) -> u64
+) -> EnqueueOutcome
     requires edge_idx <= edges.length
     requires tail <= worklist.length
-    ensures result <= worklist.length
+    ensures result.next_tail <= worklist.length
     terminates by edges.length - edge_idx
 {
     match edge_idx < edges.length {
-        false -> tail,
+        false -> EnqueueOutcome { next_tail: tail, failed: false },
         true -> {
             let caller_idx: u64 = edges[edge_idx].caller_idx;
             match caller_idx == caller {
@@ -141,13 +152,13 @@ machine enqueue_callees_loop(
                 true -> {
                     let callee: u64 = edges[edge_idx].callee_idx;
                     match callee < visited.length && callee < is_registrar.length {
-                        false -> enqueue_callees_loop(edges, caller, edge_idx + 1u64, is_registrar, visited, worklist, tail),
+                        false -> EnqueueOutcome { next_tail: tail, failed: true },
                         true ->
                             match visited[callee] {
                                 true -> enqueue_callees_loop(edges, caller, edge_idx + 1u64, is_registrar, visited, worklist, tail),
                                 false ->
                                     match tail < worklist.length {
-                                        false -> enqueue_callees_loop(edges, caller, edge_idx + 1u64, is_registrar, visited, worklist, tail),
+                                        false -> EnqueueOutcome { next_tail: tail, failed: true },
                                         true -> {
                                             visited[callee] = true;
                                             worklist[tail] = callee;
@@ -178,16 +189,25 @@ machine registrar_bfs_loop(
         true -> false,
         false -> {
             let cur: u64 = worklist[head];
-            match cur < is_registrar.length && is_registrar[cur] {
-                true -> true,
-                false -> {
-                    let next_tail: u64 = enqueue_callees_loop(edges, cur, 0u64, is_registrar, visited, worklist, tail);
-                    let next_head: u64 = head + 1u64;
-                    match next_head <= next_tail {
-                        true -> registrar_bfs_loop(edges, is_registrar, visited, worklist, next_head, next_tail),
-                        false -> false
+            match cur < is_registrar.length {
+                false -> true,
+                true ->
+                    match is_registrar[cur] {
+                        true -> true,
+                        false -> {
+                            let enq: EnqueueOutcome = enqueue_callees_loop(edges, cur, 0u64, is_registrar, visited, worklist, tail);
+                            match enq.failed {
+                                true -> true,
+                                false -> {
+                                    let next_head: u64 = head + 1u64;
+                                    match next_head <= enq.next_tail {
+                                        true -> registrar_bfs_loop(edges, is_registrar, visited, worklist, next_head, enq.next_tail),
+                                        false -> true
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
             }
         }
     }
@@ -201,24 +221,19 @@ public machine machine_reaches_async_registrar(
     worklist: @mutable [u64]
 ) -> bool {
     match worklist.length > 0u64 && entry_idx < visited.length && entry_idx < is_registrar.length {
-        false -> false,
+        false -> true,
         true ->
-            match visited[entry_idx] {
-                true -> false,
-                false -> {
-                    visited[entry_idx] = true;
-                    match is_registrar[entry_idx] {
-                        true -> true,
-                        false ->
-                            match edges.length == 0u64 {
-                                true -> false,
-                                false -> {
-                                    worklist[0u64] = entry_idx;
-                                    registrar_bfs_loop(edges, is_registrar, visited, worklist, 0u64, 1u64)
-                                }
-                            }
+            match is_registrar[entry_idx] {
+                true -> true,
+                false ->
+                    match visited[entry_idx] {
+                        true -> false,
+                        false -> {
+                            visited[entry_idx] = true;
+                            worklist[0u64] = entry_idx;
+                            registrar_bfs_loop(edges, is_registrar, visited, worklist, 0u64, 1u64)
+                        }
                     }
-                }
             }
     }
 }
@@ -263,8 +278,7 @@ machine intersect_loop(
                         true -> {
                             common[write_idx] = id;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     intersect_loop(common, common_len, other, read_idx + 1u64, write_idx + 1u64)
                 },
@@ -317,10 +331,10 @@ machine extract_bounds_loop(
     terminates by clauses.length - idx
 {
     match idx < clauses.length {
-        false -> UnsignedRange {
-                valid: cur_min > 0u64 || cur_max < U64_MAX,
-                min: cur_min,
-                max: cur_max
+        false ->
+            match cur_min <= cur_max && (cur_min > 0u64 || cur_max < U64_MAX) {
+                true -> UnsignedRange { valid: true, min: cur_min, max: cur_max },
+                false -> UnsignedRange { valid: false, min: 0u64, max: 0u64 }
             },
         true -> {
             let c: BoundClauseSpec = clauses[idx];
@@ -329,16 +343,17 @@ machine extract_bounds_loop(
                 1u8 ->
                     match c.constant_val > 0u64 {
                         true -> extract_bounds_loop(clauses, idx + 1u64, cur_min, min_u64(cur_max, c.constant_val - 1u64)),
-                        false -> extract_bounds_loop(clauses, idx + 1u64, cur_min, cur_max)
+                        false -> UnsignedRange { valid: false, min: 0u64, max: 0u64 }
                     },
                 2u8 ->
                     match c.constant_val < U64_MAX {
                         true -> extract_bounds_loop(clauses, idx + 1u64, max_u64(cur_min, c.constant_val + 1u64), cur_max),
-                        false -> extract_bounds_loop(clauses, idx + 1u64, cur_min, cur_max)
+                        false -> UnsignedRange { valid: false, min: 0u64, max: 0u64 }
                     },
                 3u8 -> extract_bounds_loop(clauses, idx + 1u64, cur_min, min_u64(cur_max, c.constant_val)),
                 4u8 -> extract_bounds_loop(clauses, idx + 1u64, max_u64(cur_min, c.constant_val), cur_max),
-                _ -> extract_bounds_loop(clauses, idx + 1u64, cur_min, cur_max)
+                5u8 -> extract_bounds_loop(clauses, idx + 1u64, cur_min, cur_max),
+                _ -> UnsignedRange { valid: false, min: 0u64, max: 0u64 }
             }
         }
     }

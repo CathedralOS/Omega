@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_bool(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -193,4 +191,137 @@ public machine test_opaque_provider_normal_return_and_loan_clobbering()
     let unk: |pcao|::OpaqueReturnOutcome = |pcao|::frame_opaque_normal_return(reach_spec, @params, 2u64);
     assert_eq_u64(unk.kind, |pcao|::RETURN_UNKNOWN_SERVICE_EFFECTS);
     assert_eq_u64(unk.clobbered_loans, 0u64);
+}
+
+public machine test_fail_closed_case_dispatch_and_opaque_tags()
+    satisfies PrivateCellsAggregateAndOpaqueTests::run
+    crashes? Trap
+{
+    let pad: |pcao|::CaseEdgeSpec = |pcao|::CaseEdgeSpec {
+        case_id: 0u64,
+        payload_field_count: 0u64,
+        dest_param_count: 0u64
+    };
+    let valid_cases: [|pcao|::CaseEdgeSpec; 8] = [
+        |pcao|::CaseEdgeSpec {
+            case_id: 1u64,
+            payload_field_count: 0u64,
+            dest_param_count: 0u64
+        },
+        |pcao|::CaseEdgeSpec {
+            case_id: 2u64,
+            payload_field_count: 0u64,
+            dest_param_count: 0u64
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let dup_cases: [|pcao|::CaseEdgeSpec; 8] = [
+        |pcao|::CaseEdgeSpec {
+            case_id: 1u64,
+            payload_field_count: 0u64,
+            dest_param_count: 0u64
+        },
+        |pcao|::CaseEdgeSpec {
+            case_id: 1u64,
+            payload_field_count: 0u64,
+            dest_param_count: 0u64
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+
+    // Oversized count, zero count, duplicate case IDs, and out-of-range admitted_mask bits must fail closed.
+    assert_eq_u64(|pcao|::dispatch_structural_case(@valid_cases, 0u64, false, 0u64, false, 0u64, 0u64, true).kind, |pcao|::DISPATCH_NONE);
+    assert_eq_u64(|pcao|::dispatch_structural_case(@valid_cases, 9u64, false, 0u64, true, 1u64, 0u64, true).kind, |pcao|::DISPATCH_NONE);
+    assert_eq_u64(|pcao|::dispatch_structural_case(@dup_cases, 2u64, false, 0u64, true, 1u64, 0u64, true).kind, |pcao|::DISPATCH_NONE);
+    assert_eq_u64(|pcao|::dispatch_structural_case(@valid_cases, 2u64, false, 0u64, false, 0u64, 4u64, true).kind, |pcao|::DISPATCH_NONE);
+
+    // Unknown result_kind must be refused.
+    let bad_result_spec: |pcao|::OpaqueCallSpec = |pcao|::OpaqueCallSpec {
+        is_callable_role: true,
+        is_provider_exec: true,
+        has_required_contract: false,
+        scalar_arity_matches: true,
+        structural_arity_matches: true,
+        reference_outputs_empty: true,
+        local_root_introductions_empty: true,
+        published_sync_entries_empty: true,
+        result_kind: 99u64,
+        result_plain_or_affine: true,
+        result_ref_regions_empty: true,
+        result_no_code_cleanup_and_no_linear: true,
+        result_has_borrowed_storage: false,
+        fixed_service_reach_empty: true,
+        published_service_ceiling_empty: true,
+        pending_provider: false,
+        unconditional_termination: true,
+        requires_and_crashes_empty: true,
+        may_suspend_or_block: false
+    };
+    assert_eq_bool(|pcao|::returns_without_escaping_loans(bad_result_spec), false);
+
+    let ok_spec: |pcao|::OpaqueCallSpec = |pcao|::OpaqueCallSpec {
+        is_callable_role: true,
+        is_provider_exec: true,
+        has_required_contract: false,
+        scalar_arity_matches: true,
+        structural_arity_matches: true,
+        reference_outputs_empty: true,
+        local_root_introductions_empty: true,
+        published_sync_entries_empty: true,
+        result_kind: |pcao|::RESULT_UNIT,
+        result_plain_or_affine: true,
+        result_ref_regions_empty: true,
+        result_no_code_cleanup_and_no_linear: true,
+        result_has_borrowed_storage: false,
+        fixed_service_reach_empty: true,
+        published_service_ceiling_empty: true,
+        pending_provider: false,
+        unconditional_termination: true,
+        requires_and_crashes_empty: true,
+        may_suspend_or_block: false
+    };
+    let bad_access_param: |pcao|::StructuralParamPair = |pcao|::StructuralParamPair {
+        formal_access: 9u64,
+        actual_access: 9u64,
+        has_borrowed_storage: false,
+        located: true
+    };
+    let ok_param: |pcao|::StructuralParamPair = |pcao|::StructuralParamPair {
+        formal_access: |pcao|::ACCESS_OWNED,
+        actual_access: |pcao|::ACCESS_OWNED,
+        has_borrowed_storage: false,
+        located: true
+    };
+    let bad_params: [|pcao|::StructuralParamPair; 8] = [
+        bad_access_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param
+    ];
+    assert_eq_u64(|pcao|::frame_opaque_normal_return(ok_spec, @bad_params, 1u64).kind, |pcao|::RETURN_NONE);
+    let ok_params: [|pcao|::StructuralParamPair; 8] = [
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param,
+        ok_param
+    ];
+    assert_eq_u64(|pcao|::frame_opaque_normal_return(ok_spec, @ok_params, 9u64).kind, |pcao|::RETURN_NONE);
 }
