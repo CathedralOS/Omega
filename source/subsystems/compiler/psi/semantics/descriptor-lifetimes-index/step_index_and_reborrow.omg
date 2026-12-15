@@ -70,14 +70,59 @@ machine out_of_order(
     order == LocationOrder::After || order == LocationOrder::Descendant || order == LocationOrder::Invalid
 }
 
+machine preflight_sorted_locations(
+    rows: @[LocationKey],
+    segments: @[u64],
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position == rows.length {
+        true -> true,
+        false -> {
+            let current: LocationKey = rows[position];
+            transition {
+                !valid_location(current, segments) -> false,
+                position > 0u64 && out_of_order(rows[position - 1u64], current, segments) -> false,
+                _ -> preflight_sorted_locations(rows, segments, position + 1u64)
+            }
+        }
+    }
+}
+
+machine locations_strictly_before_and_valid(
+    rows: @[LocationKey],
+    segments: @[u64],
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position == rows.length {
+        true -> true,
+        false -> {
+            let current: LocationKey = rows[position];
+            transition {
+                !valid_location(current, segments) -> false,
+                position > 0u64 && compare_locations(rows[position - 1u64], current, segments) != LocationOrder::Before -> false,
+                _ -> locations_strictly_before_and_valid(rows, segments, position + 1u64)
+            }
+        }
+    }
+}
+
 // A sorted parent precedes all of its descendants. Keep only the parent
 // for containment and overlap queries. Derivation pairs need every row.
-// Discard the partially compacted rows on invalid input.
+// Preflights all rows before mutating in place so invalid input leaves rows untouched.
 public machine compact_sorted_locations(
     rows: @mutable [LocationKey],
     segments: @[u64]
 ) -> LocationCoverage {
-    scan(rows, segments, 0u64, 0u64)
+    transition preflight_sorted_locations(@rows[..], segments, 0u64) {
+        false -> LocationCoverage::Invalid,
+        true -> scan(rows, segments, 0u64, 0u64)
+    }
 
     machine scan(
         rows: @mutable [LocationKey],
@@ -122,7 +167,10 @@ public machine location_covered(
     target: LocationKey,
     include_descendants: bool
 ) -> bool {
-    search(rows, segments, target, include_descendants, 0u64, rows.length)
+    transition valid_location(target, segments) && locations_strictly_before_and_valid(rows, segments, 0u64) {
+        false -> false,
+        true -> search(rows, segments, target, include_descendants, 0u64, rows.length)
+    }
 
     machine search(
         rows: @[LocationKey],
@@ -171,13 +219,13 @@ public machine should_build_step_index(
 }
 
 // Mirrors borrowed_successor: exactly one matching edge to target, binding
-// descriptor with non-Owned access (access != 0).
+// descriptor with SharedBorrow (1) or MutableBorrow (2) access.
 public machine borrowed_successor_valid(
     matching_edge_count: u64,
     binds_descriptor: bool,
     binding_access: u64
 ) -> bool {
-    matching_edge_count == 1u64 && binds_descriptor && binding_access != 0u64
+    matching_edge_count == 1u64 && binds_descriptor && (binding_access == 1u64 || binding_access == 2u64)
 }
 
 // Mirrors is_fresh_definition.
@@ -201,8 +249,8 @@ public machine final_view_reborrow_eligible(
     previous_live_at_birth: bool,
     previous_live_is_empty: bool
 ) -> bool {
-    let shape_ok: bool = derivation_count == 1u64 && view_reborrow_access != 0u64 && child_matches_result && !source_overlaps_result && defs_contains_result
-        && birth_demanded_only_source;
+    let valid_access: bool = view_reborrow_access == 1u64 || view_reborrow_access == 2u64;
+    let shape_ok: bool = derivation_count == 1u64 && valid_access && child_matches_result && !source_overlaps_result && defs_contains_result && birth_demanded_only_source;
     let prev_ok: bool = !previous_escaped && !previous_live_at_birth && (view_reborrow_access == 1u64 || previous_live_is_empty);
     shape_ok && prev_ok
 }

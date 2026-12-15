@@ -45,39 +45,37 @@ machine find_type_node(
     requires types_len <= types.length
     ensures result <= types_len
 {
-    match target_id >= 1u64 {
-        false -> find_type_node_step(types, 0u64, types_len, target_id),
-        true -> {
-            let dense_slot: u64 = target_id - 1u64;
-            match dense_slot < types_len {
-                false -> find_type_node_step(types, 0u64, types_len, target_id),
-                true ->
-                    match types[dense_slot].id == target_id {
-                        true -> dense_slot,
-                        false -> find_type_node_step(types, 0u64, types_len, target_id)
-                    }
-            }
-        }
-    }
+    find_type_node_step(types, 0u64, types_len, target_id, 0u64, types_len)
 }
 
 machine find_type_node_step(
     types: @[StructuralTypeNode],
     node_cursor: u64,
     types_len: u64,
-    target_id: u64
+    target_id: u64,
+    hits: u64,
+    found_slot: u64
 ) -> u64
     requires node_cursor <= types_len
     requires types_len <= types.length
+    requires found_slot <= types_len
     ensures result <= types_len
     terminates by types_len - node_cursor
 {
     transition node_cursor == types_len {
-        true -> types_len,
+        true ->
+            match hits == 1u64 {
+                true -> found_slot,
+                false -> types_len
+            },
         false -> {
             transition types[node_cursor].id == target_id {
-                true -> node_cursor,
-                false -> find_type_node_step(types, node_cursor + 1u64, types_len, target_id)
+                false -> find_type_node_step(types, node_cursor + 1u64, types_len, target_id, hits, found_slot),
+                true ->
+                    match hits == 0u64 {
+                        true -> find_type_node_step(types, node_cursor + 1u64, types_len, target_id, 1u64, node_cursor),
+                        false -> types_len
+                    }
             }
         }
     }
@@ -254,10 +252,90 @@ machine enqueue_children(
 {
     let start: u64 = node.fields_start;
     match {
+        node.shape_kind > SHAPE_PRIMITIVE_SCALAR -> PendingTypes { head: 0, status: EXTENT_ERR_FIELDS },
         node.shape_kind == SHAPE_FIXED_ARRAY -> enqueue_type(types, links, head, node.child_or_referent),
         node.fields_len == 0u64 -> PendingTypes { head: head, status: EXTENT_OK },
         start > fields.length || node.fields_len > fields.length - start -> PendingTypes { head: 0, status: EXTENT_ERR_FIELDS },
         _ -> enqueue_fields(@fields[start..start + node.fields_len], 0u64, types, links, PendingTypes { head: head, status: EXTENT_OK })
+    }
+}
+
+machine preflight_walk_extents(
+    types: @[StructuralTypeNode],
+    fields: @[FieldChildEdge],
+    links: @mutable [u64],
+    pending: PendingTypes,
+    remaining: u64
+) -> u8
+    requires types.length == links.length
+    terminates by remaining
+{
+    match {
+        pending.status != EXTENT_OK -> pending.status,
+        pending.head == 0u64 -> EXTENT_OK,
+        remaining == 0u64 || pending.head > types.length -> EXTENT_ERR_SCRATCH,
+        _ -> {
+            let slot: u64 = pending.head - 1u64;
+            let node: StructuralTypeNode = types[slot];
+            let next: u64 = match links[slot] == pending.head {
+                true -> 0u64,
+                false -> links[slot]
+            };
+            let children: PendingTypes = enqueue_children(node, fields, types, links, next);
+            preflight_walk_extents(types, fields, links, children, remaining - 1u64)
+        }
+    }
+}
+
+machine app_seen_in_earlier_visited(
+    types: @[StructuralTypeNode],
+    links: @[u64],
+    limit: u64,
+    scan: u64,
+    app_id: u64
+) -> bool
+    requires types.length == links.length && scan <= limit && limit <= types.length
+    terminates by limit - scan
+{
+    match scan == limit {
+        true -> false,
+        false -> {
+            let n: StructuralTypeNode = types[scan];
+            match links[scan] != 0u64 && n.shape_kind == SHAPE_FIXED_ARRAY && n.has_extent_app && n.extent_app_id == app_id {
+                true -> true,
+                false -> app_seen_in_earlier_visited(types, links, limit, scan + 1u64, app_id)
+            }
+        }
+    }
+}
+
+machine preflight_distinct_apps_fit(
+    types: @[StructuralTypeNode],
+    links: @[u64],
+    slot: u64,
+    counted: u64,
+    cap: u64
+) -> bool
+    requires types.length == links.length && slot <= types.length && counted <= cap
+    terminates by types.length - slot
+{
+    match slot == types.length {
+        true -> true,
+        false -> {
+            let n: StructuralTypeNode = types[slot];
+            match links[slot] != 0u64 && n.shape_kind == SHAPE_FIXED_ARRAY && n.has_extent_app {
+                false -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted, cap),
+                true ->
+                    match app_seen_in_earlier_visited(types, links, slot, 0u64, n.extent_app_id) {
+                        true -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted, cap),
+                        false ->
+                            match counted < cap {
+                                false -> false,
+                                true -> preflight_distinct_apps_fit(types, links, slot + 1u64, counted + 1u64, cap)
+                            }
+                    }
+            }
+        }
     }
 }
 
@@ -298,7 +376,8 @@ machine collect_extents(
 }
 
 // One scratch link per declaration. Each type is queued at most once.
-// Only EXTENT_OK publishes a sorted, duplicate-free prefix of out_apps.
+// Preflights reachability, valid shape kinds/spans, and output capacity before
+// mutating out_apps; only EXTENT_OK publishes a sorted, duplicate-free prefix.
 public machine inline_storage_extent_dependencies(
     roots: @[u64],
     types: @[StructuralTypeNode],
@@ -312,8 +391,20 @@ public machine inline_storage_extent_dependencies(
         _ -> {
             clear_links(@mutable links[..types.length], 0u64);
             let empty: PendingTypes = PendingTypes { head: 0, status: EXTENT_OK };
-            let pending: PendingTypes = enqueue_roots(roots, 0u64, types, @mutable links[..types.length], empty);
-            collect_extents(types, fields, @mutable links[..types.length], pending, out_apps, 0u64, types.length)
+            let pre_pending: PendingTypes = enqueue_roots(roots, 0u64, types, @mutable links[..types.length], empty);
+            let pre_status: u8 = preflight_walk_extents(types, fields, @mutable links[..types.length], pre_pending, types.length);
+            match pre_status != EXTENT_OK {
+                true -> ExtentDepsResult { status: pre_status, count: 0 },
+                false ->
+                    match preflight_distinct_apps_fit(types, @links[..types.length], 0u64, 0u64, out_apps.length) {
+                        false -> ExtentDepsResult { status: EXTENT_ERR_OUTPUT, count: 0 },
+                        true -> {
+                            clear_links(@mutable links[..types.length], 0u64);
+                            let pending: PendingTypes = enqueue_roots(roots, 0u64, types, @mutable links[..types.length], empty);
+                            collect_extents(types, fields, @mutable links[..types.length], pending, out_apps, 0u64, types.length)
+                        }
+                    }
+            }
         }
     }
 }
