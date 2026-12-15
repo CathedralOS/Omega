@@ -506,3 +506,190 @@ public machine test_service_reach_well_formedness_and_parent_closure()
     require_true(|op|::validate_service_row(@bad_parent[..], 2u64, @decls[..], 3u64, @parents[..], true) == 3u8);
     require_true(|op|::validate_service_row(@bad_parent[..], 2u64, @decls[..], 3u64, @parents[..], false) == 0u8);
 }
+
+public machine test_effects_check_fail_closed_on_overflow_and_invalid_spans()
+    satisfies Stage06EffectsCheckTests::run
+    crashes? Trap
+{
+    // 1. GS regime: 1-slot worklist overflowing on a 2-successor branch must refuse with GS_ERR_ANALYSIS_INCOMPLETE (7).
+    let gs_ops: [|gs|::GsOp; 1] = [|gs|::GsOp { kind: |gs|::GS_OP_SWAPGS, op_id: 1u32 }];
+    let gs_succs: [u32; 2] = [1u32, 2u32];
+    let gs_blocks: [|gs|::GsBlock; 3] = [
+        |gs|::GsBlock {
+            op_start: 0u32,
+            op_end: 1u32,
+            term_kind: |gs|::GS_TERM_BRANCH,
+            edge_id: 10u32,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |gs|::GsBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: |gs|::GS_TERM_CRASH,
+            edge_id: 11u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        },
+        |gs|::GsBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: |gs|::GS_TERM_RETURN,
+            edge_id: 12u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    mutable gs_states: [u8; 3] = [0u8, 0u8, 0u8];
+    mutable tiny_wl: [u32; 1] = [0u32];
+    let gs_ov: |gs|::GsCheckResult = |gs|::validate_gs_regime(
+        3u64,
+        0u64,
+        false,
+        @gs_blocks[..],
+        @gs_ops[..],
+        @gs_succs[..],
+        @mutable gs_states[..],
+        @mutable tiny_wl[..]
+    );
+    require_true(gs_ov.error_code == |gs|::GS_ERR_ANALYSIS_INCOMPLETE);
+
+    let gs_bad_entry: |gs|::GsCheckResult = |gs|::validate_gs_regime(
+        3u64,
+        5u64,
+        true,
+        @gs_blocks[..],
+        @gs_ops[..],
+        @gs_succs[..],
+        @mutable gs_states[..],
+        @mutable tiny_wl[..]
+    );
+    require_true(gs_bad_entry.error_code == |gs|::GS_ERR_ANALYSIS_INCOMPLETE);
+
+    // 2. FX control: 1-slot worklist overflowing on a 2-successor branch must refuse with FX_ERR_ANALYSIS_INCOMPLETE (3).
+    let fx_ops: [|fx|::FxOp; 1] = [|fx|::FxOp { kind: |fx|::FX_OP_FXRSTOR, op_id: 20u32, image_slot: 0u32, root_mask: 0u64, is_exclusive_static: false }];
+    let fx_blocks: [|fx|::FxBlock; 3] = [
+        |fx|::FxBlock {
+            op_start: 0u32,
+            op_end: 1u32,
+            term_kind: |fx|::FX_TERM_BRANCH,
+            edge_id: 30u32,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |fx|::FxBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: |fx|::FX_TERM_NON_RETURN,
+            edge_id: 31u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        },
+        |fx|::FxBlock {
+            op_start: 0u32,
+            op_end: 0u32,
+            term_kind: |fx|::FX_TERM_RETURN,
+            edge_id: 32u32,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    let ef: |fx|::FxState = |fx|::empty_fx_state();
+    mutable fx_states: [|fx|::FxState; 3] = [ef, ef, ef];
+    let fx_ov: |fx|::FxCheckResult = |fx|::validate_fx_control(
+        3u64,
+        0u64,
+        @fx_blocks[..],
+        @fx_ops[..],
+        @gs_succs[..],
+        @mutable fx_states[..],
+        @mutable tiny_wl[..]
+    );
+    require_true(fx_ov.error_code == |fx|::FX_ERR_ANALYSIS_INCOMPLETE);
+
+    // 3. has_reachable_normal_return: 1-slot stack overflowing on a 2-successor branch must conservatively return true.
+    let op_blocks: [|op|::OpEffectBlock; 3] = [
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 1u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 2u32
+        },
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 0u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 0u32
+        },
+        |op|::OpEffectBlock {
+            is_return: true,
+            body_must_mask: 0u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    mutable op_reach: [bool; 3] = [false, false, false];
+    require_true(|op|::has_reachable_normal_return(3u64, 0u64, @op_blocks[..], @gs_succs[..], @mutable op_reach[..], @mutable tiny_wl[..]));
+
+    // 4. compute_machine_must: malformed succ_end > succs.length must conservatively return 0 (MUST_NONE).
+    let bad_must_blocks: [|op|::OpEffectBlock; 2] = [
+        |op|::OpEffectBlock {
+            is_return: false,
+            body_must_mask: 3u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 9u32
+        },
+        |op|::OpEffectBlock {
+            is_return: true,
+            body_must_mask: 0u8,
+            edge_must_mask: 0u8,
+            succ_start: 0u32,
+            succ_end: 0u32
+        }
+    ];
+    mutable must_reach: [bool; 2] = [false, false];
+    mutable must_in: [u8; 2] = [0u8, 0u8];
+    mutable must_in_wl: [bool; 2] = [false, false];
+    mutable must_wl: [u32; 2] = [0u32, 0u32];
+    let bad_must: u8 = |op|::compute_machine_must(
+        2u64,
+        0u64,
+        @bad_must_blocks[..],
+        @gs_succs[..],
+        @mutable must_reach[..],
+        @mutable must_in[..],
+        @mutable must_in_wl[..],
+        @mutable must_wl[..]
+    );
+    require_true(bad_must == 0u8);
+
+    // 5. propagate_inferred_operational_worklist: malformed reverse_offsets must report non-zero (did not converge cleanly).
+    let bad_specs: [|op|::OpMachineContractSpec; 2] = [
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 1u8
+        },
+        |op|::OpMachineContractSpec {
+            declared_known_mask: 0u8,
+            declared_value_mask: 0u8,
+            base_flags_mask: 0u8
+        }
+    ];
+    let bad_rev_offsets: [u32; 3] = [0u32, 9u32, 9u32];
+    let bad_rev_callers: [u32; 1] = [1u32];
+    let bad_leftover: u64 = |op|::propagate_inferred_operational_worklist(
+        2u64,
+        @bad_specs[..],
+        @bad_rev_offsets[..],
+        @bad_rev_callers[..],
+        @mutable must_in[..],
+        @mutable must_in_wl[..],
+        @mutable must_wl[..]
+    );
+    require_true(bad_leftover != 0u64);
+}

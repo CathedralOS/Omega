@@ -25,6 +25,7 @@ public const GS_ERR_USER_AT_RETURN: u8 = 3u8;
 public const GS_ERR_CONFLICT_AT_RETURN: u8 = 4u8;
 public const GS_ERR_CONFLICT_AT_PRIV_EXIT: u8 = 5u8;
 public const GS_ERR_KERNEL_AT_SYSRET: u8 = 6u8;
+public const GS_ERR_ANALYSIS_INCOMPLETE: u8 = 7u8;
 
 public data GsOp [copy] {
     kind: u8;
@@ -74,6 +75,11 @@ data OpsWalkResult [copy] {
     halted: bool;
     error_code: u8;
     site_id: u32;
+}
+
+data GsPushResult [copy] {
+    ok: bool;
+    len: u64;
 }
 
 machine walk_gs_ops(
@@ -129,19 +135,20 @@ machine propagate_gs_succs(
     entry_states: @mutable [u8],
     worklist: @mutable [u32],
     w_len: u64
-) -> u64
+) -> GsPushResult
     requires s_end <= succs.length
     requires s_idx <= s_end
     requires block_count <= entry_states.length
     requires w_len <= worklist.length
+    ensures result.len <= worklist.length
     terminates by s_end - s_idx
 {
     transition s_idx == s_end {
-        true -> w_len,
+        true -> GsPushResult { ok: true, len: w_len },
         false -> {
             let target: u64 = succs[s_idx] as u64;
             match target < block_count && target < entry_states.length {
-                false -> propagate_gs_succs(s_idx + 1u64, s_end, block_count, regime, succs, entry_states, worklist, w_len),
+                false -> GsPushResult { ok: false, len: w_len },
                 true -> {
                     let cur: u8 = entry_states[target];
                     let joined: u8 = join_gs(cur, regime);
@@ -153,7 +160,7 @@ machine propagate_gs_succs(
                                     worklist[w_len] = target as u32;
                                     propagate_gs_succs(s_idx + 1u64, s_end, block_count, regime, succs, entry_states, worklist, w_len + 1u64)
                                 },
-                                false -> propagate_gs_succs(s_idx + 1u64, s_end, block_count, regime, succs, entry_states, worklist, w_len)
+                                false -> GsPushResult { ok: false, len: w_len }
                             }
                         },
                         false -> propagate_gs_succs(s_idx + 1u64, s_end, block_count, regime, succs, entry_states, worklist, w_len)
@@ -199,51 +206,33 @@ machine gs_worklist_loop(
     requires w_len <= worklist.length
     terminates by budget
 {
-    transition w_len == 0u64 || budget == 0u64 {
-        true -> GsCheckResult { error_code: 0u8, site_id: 0u32 },
-        false -> {
-            let rem_len: u64 = w_len - 1u64;
-            let idx: u64 = worklist[rem_len] as u64;
-            match idx < block_count && idx < entry_states.length && idx < blocks.length {
-                false -> gs_worklist_loop(budget - 1u64, rem_len, block_count, enters_with_user_gs, blocks, ops, succs, entry_states, worklist),
-                true -> {
-                    let init_regime: u8 = entry_states[idx];
-                    match init_regime == 0u8 {
-                        true -> gs_worklist_loop(budget - 1u64, rem_len, block_count, enters_with_user_gs, blocks, ops, succs, entry_states, worklist),
-                        false -> {
-                            let blk: GsBlock = blocks[idx];
-                            let os: u64 = blk.op_start as u64;
-                            let oe: u64 = blk.op_end as u64;
-                            let wr: OpsWalkResult = match os <= oe && oe <= ops.length {
-                                true -> walk_gs_ops(os, oe, ops, init_regime),
-                                false -> OpsWalkResult {
-                                        regime: init_regime,
-                                        halted: false,
-                                        error_code: 0u8,
-                                        site_id: 0u32
-                                    }
-                            };
-                            match wr.error_code != 0u8 {
-                                true -> GsCheckResult { error_code: wr.error_code, site_id: wr.site_id },
-                                false ->
-                                    match wr.halted {
-                                        true ->
-                                            gs_worklist_loop(
-                                                budget - 1u64,
-                                                rem_len,
-                                                block_count,
-                                                enters_with_user_gs,
-                                                blocks,
-                                                ops,
-                                                succs,
-                                                entry_states,
-                                                worklist
-                                            ),
-                                        false ->
-                                            match blk.term_kind {
-                                                0u8 ->
-                                                    match wr.regime {
-                                                        1u8 ->
+    transition w_len == 0u64 {
+        true -> GsCheckResult { error_code: GS_OK, site_id: 0u32 },
+        false ->
+            match budget == 0u64 {
+                true -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: 0u32 },
+                false -> {
+                    let rem_len: u64 = w_len - 1u64;
+                    let idx: u64 = worklist[rem_len] as u64;
+                    match idx < block_count && idx < entry_states.length && idx < blocks.length {
+                        false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: 0u32 },
+                        true -> {
+                            let init_regime: u8 = entry_states[idx];
+                            match init_regime == 0u8 {
+                                true -> gs_worklist_loop(budget - 1u64, rem_len, block_count, enters_with_user_gs, blocks, ops, succs, entry_states, worklist),
+                                false -> {
+                                    let blk: GsBlock = blocks[idx];
+                                    let os: u64 = blk.op_start as u64;
+                                    let oe: u64 = blk.op_end as u64;
+                                    match os <= oe && oe <= ops.length {
+                                        false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: blk.edge_id },
+                                        true -> {
+                                            let wr: OpsWalkResult = walk_gs_ops(os, oe, ops, init_regime);
+                                            match wr.error_code != 0u8 {
+                                                true -> GsCheckResult { error_code: wr.error_code, site_id: wr.site_id },
+                                                false ->
+                                                    match wr.halted {
+                                                        true ->
                                                             gs_worklist_loop(
                                                                 budget - 1u64,
                                                                 rem_len,
@@ -255,16 +244,112 @@ machine gs_worklist_loop(
                                                                 entry_states,
                                                                 worklist
                                                             ),
-                                                        2u8 -> GsCheckResult { error_code: 3u8, site_id: blk.edge_id },
-                                                        _ -> GsCheckResult { error_code: 4u8, site_id: blk.edge_id }
-                                                    },
-                                                1u8 ->
-                                                    match wr.regime {
-                                                        3u8 -> GsCheckResult { error_code: 5u8, site_id: blk.edge_id },
-                                                        1u8 ->
-                                                            match enters_with_user_gs {
-                                                                true -> GsCheckResult { error_code: 6u8, site_id: blk.edge_id },
-                                                                false ->
+                                                        false ->
+                                                            match blk.term_kind {
+                                                                0u8 ->
+                                                                    match wr.regime {
+                                                                        1u8 ->
+                                                                            gs_worklist_loop(
+                                                                                budget - 1u64,
+                                                                                rem_len,
+                                                                                block_count,
+                                                                                enters_with_user_gs,
+                                                                                blocks,
+                                                                                ops,
+                                                                                succs,
+                                                                                entry_states,
+                                                                                worklist
+                                                                            ),
+                                                                        2u8 -> GsCheckResult { error_code: 3u8, site_id: blk.edge_id },
+                                                                        _ -> GsCheckResult { error_code: 4u8, site_id: blk.edge_id }
+                                                                    },
+                                                                1u8 ->
+                                                                    match wr.regime {
+                                                                        3u8 -> GsCheckResult { error_code: 5u8, site_id: blk.edge_id },
+                                                                        1u8 ->
+                                                                            match enters_with_user_gs {
+                                                                                true -> GsCheckResult { error_code: 6u8, site_id: blk.edge_id },
+                                                                                false ->
+                                                                                    gs_worklist_loop(
+                                                                                        budget - 1u64,
+                                                                                        rem_len,
+                                                                                        block_count,
+                                                                                        enters_with_user_gs,
+                                                                                        blocks,
+                                                                                        ops,
+                                                                                        succs,
+                                                                                        entry_states,
+                                                                                        worklist
+                                                                                    )
+                                                                            },
+                                                                        _ ->
+                                                                            gs_worklist_loop(
+                                                                                budget - 1u64,
+                                                                                rem_len,
+                                                                                block_count,
+                                                                                enters_with_user_gs,
+                                                                                blocks,
+                                                                                ops,
+                                                                                succs,
+                                                                                entry_states,
+                                                                                worklist
+                                                                            )
+                                                                    },
+                                                                2u8 ->
+                                                                    match wr.regime == 3u8 {
+                                                                        true -> GsCheckResult { error_code: 5u8, site_id: blk.edge_id },
+                                                                        false ->
+                                                                            gs_worklist_loop(
+                                                                                budget - 1u64,
+                                                                                rem_len,
+                                                                                block_count,
+                                                                                enters_with_user_gs,
+                                                                                blocks,
+                                                                                ops,
+                                                                                succs,
+                                                                                entry_states,
+                                                                                worklist
+                                                                            )
+                                                                    },
+                                                                4u8 -> {
+                                                                    let ss: u64 = blk.succ_start as u64;
+                                                                    let se: u64 = blk.succ_end as u64;
+                                                                    match ss <= se && se <= succs.length {
+                                                                        false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: blk.edge_id },
+                                                                        true -> {
+                                                                            let pushed: GsPushResult = propagate_gs_succs(
+                                                                                ss,
+                                                                                se,
+                                                                                block_count,
+                                                                                wr.regime,
+                                                                                succs,
+                                                                                entry_states,
+                                                                                worklist,
+                                                                                rem_len
+                                                                            );
+                                                                            match pushed.ok {
+                                                                                false ->
+                                                                                    GsCheckResult {
+                                                                                        error_code: GS_ERR_ANALYSIS_INCOMPLETE,
+                                                                                        site_id: blk.edge_id
+                                                                                    },
+                                                                                true ->
+                                                                                    gs_worklist_loop(
+                                                                                        budget - 1u64,
+                                                                                        pushed.len,
+                                                                                        block_count,
+                                                                                        enters_with_user_gs,
+                                                                                        blocks,
+                                                                                        ops,
+                                                                                        succs,
+                                                                                        entry_states,
+                                                                                        worklist
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                _ ->
                                                                     gs_worklist_loop(
                                                                         budget - 1u64,
                                                                         rem_len,
@@ -276,79 +361,17 @@ machine gs_worklist_loop(
                                                                         entry_states,
                                                                         worklist
                                                                     )
-                                                            },
-                                                        _ ->
-                                                            gs_worklist_loop(
-                                                                budget - 1u64,
-                                                                rem_len,
-                                                                block_count,
-                                                                enters_with_user_gs,
-                                                                blocks,
-                                                                ops,
-                                                                succs,
-                                                                entry_states,
-                                                                worklist
-                                                            )
-                                                    },
-                                                2u8 ->
-                                                    match wr.regime == 3u8 {
-                                                        true -> GsCheckResult { error_code: 5u8, site_id: blk.edge_id },
-                                                        false ->
-                                                            gs_worklist_loop(
-                                                                budget - 1u64,
-                                                                rem_len,
-                                                                block_count,
-                                                                enters_with_user_gs,
-                                                                blocks,
-                                                                ops,
-                                                                succs,
-                                                                entry_states,
-                                                                worklist
-                                                            )
-                                                    },
-                                                4u8 -> {
-                                                    let ss: u64 = blk.succ_start as u64;
-                                                    let se: u64 = blk.succ_end as u64;
-                                                    let next_w: u64 = match ss <= se && se <= succs.length {
-                                                        true -> propagate_gs_succs(ss, se, block_count, wr.regime, succs, entry_states, worklist, rem_len),
-                                                        false -> rem_len
-                                                    };
-                                                    match next_w <= worklist.length {
-                                                        true ->
-                                                            gs_worklist_loop(
-                                                                budget - 1u64,
-                                                                next_w,
-                                                                block_count,
-                                                                enters_with_user_gs,
-                                                                blocks,
-                                                                ops,
-                                                                succs,
-                                                                entry_states,
-                                                                worklist
-                                                            ),
-                                                        false -> GsCheckResult { error_code: 0u8, site_id: 0u32 }
+                                                            }
                                                     }
-                                                },
-                                                _ ->
-                                                    gs_worklist_loop(
-                                                        budget - 1u64,
-                                                        rem_len,
-                                                        block_count,
-                                                        enters_with_user_gs,
-                                                        blocks,
-                                                        ops,
-                                                        succs,
-                                                        entry_states,
-                                                        worklist
-                                                    )
                                             }
+                                        }
                                     }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -385,11 +408,11 @@ public machine validate_gs_regime(
     requires worklist.length > 0u64
 {
     match !enters_with_user_gs && !has_swapgs_op(ops, 0u64) {
-        true -> GsCheckResult { error_code: 0u8, site_id: 0u32 },
+        true -> GsCheckResult { error_code: GS_OK, site_id: 0u32 },
         false -> {
             _ = clear_gs_states(block_count, 0u64, entry_states);
             match entry_idx < block_count && entry_idx < entry_states.length && entry_idx <= 4294967295u64 {
-                false -> GsCheckResult { error_code: 0u8, site_id: 0u32 },
+                false -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: 0u32 },
                 true -> {
                     entry_states[entry_idx] = match enters_with_user_gs {
                         true -> 2u8,
