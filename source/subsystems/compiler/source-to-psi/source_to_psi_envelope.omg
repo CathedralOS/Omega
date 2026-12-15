@@ -655,12 +655,12 @@ public machine lower_prepared_file(
         machine_id: u32,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires slot <= page.items.length && remaining <= page.items.length - slot
         terminates by remaining
     {
-        transition remaining > 0 && |lpir|::is_ok(program) {
-            false -> {},
-            true -> {
+        transition {
+            remaining == 0 || !|lpir|::is_ok(program) -> {},
+            slot >= page.items.length || slot >= page.used as u64 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_id),
+            _ -> {
                 let clause: |machine_decl|::OperationalClause = page.items[slot];
                 match clause.kind {
                     |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
@@ -711,7 +711,7 @@ public machine lower_prepared_file(
                                 let start: u64 = declaration.clauses.start.arena_index as u64;
                                 let count: u64 = declaration.clauses.count as u64;
                                 let used: u64 = roots.clauses.used as u64;
-                                match start > 0 && used <= roots.clauses.items.length && start <= used && count <= used - (start - 1) {
+                                match start > 0 && used <= roots.clauses.items.length {
                                     true -> lower_crashes(@roots.clauses, start - 1, count, program.machine_count, program),
                                     false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                                 };
