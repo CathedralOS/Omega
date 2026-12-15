@@ -966,6 +966,40 @@ public machine test_lower_folded_ranking_limits()
     );
 }
 
+public machine test_lower_exact_ranking_casts()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo((7 / 2 * 2) as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo((1 / 2 * 0) as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo((65536 * 65536 * 65536 * 65536 - 18446744073709551615) as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo((18446744073709551615 + 1 - 18446744073709551615) as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo(a * (18446744073709551615 + 1 - 18446744073709551615)) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        true
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo((511 / 2 * 2) as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        false
+    );
+    check_catalog(
+        "machine walk(a: u8) terminates by a -> Nat::IncreasingTo((0 - 1 / 2 * 2) as u8) {} public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;",
+        false
+    );
+}
+
 public machine test_lower_folded_ranking_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

@@ -1449,3 +1449,92 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, bad_body, fn_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 }
+
+public machine test_ranking_cast_preserves_fractional_intermediates()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    tables.expressions.count = 6;
+    tables.expressions.handle_count = 1;
+    tables.expressions.expression_handles[0] = make_handle(5);
+    let declaration: |machines|::Machine = |machines|::Machine { ranking_subjects: make_span(0, 1), .. };
+    let clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+
+    // (7 / 2 * 2) as u8. Only the product can be stored as an integer.
+    tables.expressions.nodes[0] = make_uint_node(7);
+    tables.expressions.nodes[1] = make_uint_node(2);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            operator: |exprs|::BinaryOperator::Divide,
+            right: make_handle(1),
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = make_uint_node(2);
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(2),
+            operator: |exprs|::BinaryOperator::Multiply,
+            right: make_handle(3),
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression { value: make_handle(4), .. }
+    };
+    typed.expr_types[0] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[3] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[4] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[5] = |tside|::TYPE_U8;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(prepared.expr_const[4].kind == |pside|::CONST_UINT && prepared.expr_const[4].u64_val == 7);
+    require_ok(prepared.expr_const[2].kind == |pside|::CONST_NONE);
+
+    // The same product without an explicit cast must reject the fractional quotient.
+    tables.expressions.expression_handles[0] = make_handle(4);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    // Even under a cast, the final result must be integral.
+    tables.expressions.expression_handles[0] = make_handle(5);
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression { value: make_handle(2), .. }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+
+    tables.expressions.nodes[1] = make_uint_node(0);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
+
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            operator: |exprs|::BinaryOperator::Divide,
+            right: |rel|::PageHandle { arena_index: 2, generation: 2 },
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
+}
