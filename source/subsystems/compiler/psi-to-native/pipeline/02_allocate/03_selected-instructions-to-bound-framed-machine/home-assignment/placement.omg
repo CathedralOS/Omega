@@ -252,6 +252,71 @@ public data DomainSpec [copy] {
     affinity_partner: u32;
 }
 
+// Physical register view descriptor for cross-class bridge coalescing (#16430):
+// `class_id` distinguishes register classes (e.g. `FLOAT64` vs `VECTOR128`), and
+// `base_unit` is the first physical register unit (e.g. `dN` and `qN` share unit `N`).
+public data PhysicalViewUnit [copy] {
+    class_id: u16;
+    has_base_unit: bool;
+    base_unit: u16;
+}
+
+// Mirrors `placement.rs::affinity_views_match` (`#16430`):
+// Two register views match for zero-byte copy/bridge coalescing when they are
+// identical or when they are cross-class subregister/superregister aliases
+// sharing their base register unit (e.g. AArch64 `dN` and `qN`).
+public machine affinity_views_match(
+    views: @[PhysicalViewUnit],
+    candidate: u16,
+    partner: u16
+) -> bool {
+    match candidate == partner {
+        true -> true,
+        false -> {
+            let c64: u64 = candidate as u64;
+            let p64: u64 = partner as u64;
+            match c64 < views.length && p64 < views.length {
+                false -> false,
+                true -> {
+                    let cv: PhysicalViewUnit = views[c64];
+                    let pv: PhysicalViewUnit = views[p64];
+                    cv.class_id != pv.class_id && cv.has_base_unit && pv.has_base_unit && cv.base_unit == pv.base_unit
+                }
+            }
+        }
+    }
+}
+
+machine matching_cross_class_view_loop(
+    views: @[PhysicalViewUnit],
+    source: u16,
+    candidate_mask: u64,
+    view: u64
+) -> u16
+    requires view <= 64u64
+    terminates by 64u64 - view
+{
+    transition view < 64u64 {
+        false -> VIEW_NONE,
+        true -> {
+            let bit: u64 = 1u64 << view;
+            match (candidate_mask & bit) != 0u64 && affinity_views_match(views, view as u16, source) {
+                true -> view as u16,
+                false -> matching_cross_class_view_loop(views, source, candidate_mask, view + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `placement.rs::matching_cross_class_view` (`#16430`).
+public machine matching_cross_class_view(
+    views: @[PhysicalViewUnit],
+    source: u16,
+    candidate_mask: u64
+) -> u16 {
+    matching_cross_class_view_loop(views, source, candidate_mask, 0u64)
+}
+
 machine popcount_u64_loop(
     x: u64,
     bit: u64,
@@ -346,6 +411,7 @@ machine compute_non_stranding_mask_loop(
 machine pick_best_view_loop(
     pool: u64,
     partner_view: u16,
+    views: @[PhysicalViewUnit],
     callee_saved_mask: u64,
     used_preserved_mask: u64,
     view: u64,
@@ -360,7 +426,7 @@ machine pick_best_view_loop(
             let bit: u64 = 1u64 << view;
             match (pool & bit) != 0u64 {
                 true -> {
-                    let aff_bonus: u64 = match partner_view != VIEW_NONE && (partner_view as u64) == view {
+                    let aff_bonus: u64 = match partner_view != VIEW_NONE && affinity_views_match(views, view as u16, partner_view) {
                         true -> 1000u64,
                         _ -> 0u64
                     };
@@ -372,11 +438,11 @@ machine pick_best_view_loop(
                     let tie_bonus: u64 = 64u64 - view;
                     let score: u64 = aff_bonus + pres_bonus + tie_bonus;
                     match best_view == VIEW_NONE || score > best_score {
-                        true -> pick_best_view_loop(pool, partner_view, callee_saved_mask, used_preserved_mask, view + 1u64, view as u16, score),
-                        _ -> pick_best_view_loop(pool, partner_view, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
+                        true -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, view as u16, score),
+                        _ -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
                     }
                 },
-                _ -> pick_best_view_loop(pool, partner_view, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
+                _ -> pick_best_view_loop(pool, partner_view, views, callee_saved_mask, used_preserved_mask, view + 1u64, best_view, best_score)
             }
         },
         _ -> best_view
@@ -474,6 +540,7 @@ machine init_domains_loop(
 
 machine assign_loop(
     specs: @[DomainSpec],
+    views: @[PhysicalViewUnit],
     callee_saved_mask: u64,
     used_preserved_mask: u64,
     active: @mutable [bool],
@@ -528,7 +595,16 @@ machine assign_loop(
                                         },
                                         _ -> VIEW_NONE
                                     };
-                                    let chosen: u16 = pick_best_view_loop(pool, partner_view, callee_saved_mask, used_preserved_mask, 0u64, VIEW_NONE, 0u64);
+                                    let chosen: u16 = pick_best_view_loop(
+                                        pool,
+                                        partner_view,
+                                        views,
+                                        callee_saved_mask,
+                                        used_preserved_mask,
+                                        0u64,
+                                        VIEW_NONE,
+                                        0u64
+                                    );
                                     match chosen == VIEW_NONE || chosen >= 64u16 {
                                         true -> ASSIGN_NO_COMPATIBLE_HOME,
                                         _ -> {
@@ -550,7 +626,18 @@ machine assign_loop(
                                                 tree,
                                                 0u64
                                             );
-                                            assign_loop(specs, callee_saved_mask, next_used_preserved, active, viable_masks, degrees, tree, homes, steps - 1u64)
+                                            assign_loop(
+                                                specs,
+                                                views,
+                                                callee_saved_mask,
+                                                next_used_preserved,
+                                                active,
+                                                viable_masks,
+                                                degrees,
+                                                tree,
+                                                homes,
+                                                steps - 1u64
+                                            )
                                         }
                                     }
                                 }
@@ -612,8 +699,9 @@ machine specs_conflicts_valid_loop(
     }
 }
 
-public machine assign_homes_packed(
+public machine assign_homes_packed_with_views(
     specs: @[DomainSpec],
+    views: @[PhysicalViewUnit],
     callee_saved_mask: u64,
     homes_out: @mutable [u16]
 ) -> u32
@@ -732,6 +820,7 @@ public machine assign_homes_packed(
             tree_init(@init_keys[..], 16u64, @mutable tree[..]);
             assign_loop(
                 specs,
+                views,
                 callee_saved_mask,
                 0u64,
                 @mutable active[..],
@@ -743,6 +832,17 @@ public machine assign_homes_packed(
             )
         }
     }
+}
+
+public machine assign_homes_packed(
+    specs: @[DomainSpec],
+    callee_saved_mask: u64,
+    homes_out: @mutable [u16]
+) -> u32
+    requires specs.length <= 16u64 && specs.length <= homes_out.length
+{
+    let empty_views: [PhysicalViewUnit; 1] = [PhysicalViewUnit { class_id: 0u16, has_base_unit: false, base_unit: 0u16 }];
+    assign_homes_packed_with_views(specs, @empty_views[0u64..0u64], callee_saved_mask, homes_out)
 }
 
 // =========================================================================
