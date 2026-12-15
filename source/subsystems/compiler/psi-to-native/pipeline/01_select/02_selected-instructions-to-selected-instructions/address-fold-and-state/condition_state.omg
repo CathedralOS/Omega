@@ -259,6 +259,11 @@ public machine same_block_reaching_event(
     same_block_last_event_loop(insts, block_index, read_position, unit_mask, 0u64, false, 0u32)
 }
 
+data PushPredsResult [copy] {
+    len: u64;
+    overflow: bool;
+}
+
 // Backward cone over CSR predecessor graph (pred_starts/pred_lens/preds).
 machine push_preds_loop(
     preds: @[u32],
@@ -267,23 +272,33 @@ machine push_preds_loop(
     cone: @mutable [bool],
     frontier: @mutable [u32],
     f_len: u64
-) -> u64
+) -> PushPredsResult
     requires pred_index <= pred_end
     requires pred_end <= preds.length
     requires f_len <= frontier.length
-    ensures result >= f_len && result <= frontier.length
+    ensures result.len >= f_len && result.len <= frontier.length
     terminates by pred_end - pred_index
 {
     transition pred_index >= pred_end {
-        true -> f_len,
+        true -> PushPredsResult { len: f_len, overflow: false },
         _ -> {
             let pred: u64 = preds[pred_index] as u64;
-            transition pred >= cone.length || cone[pred] || f_len >= frontier.length {
-                true -> push_preds_loop(preds, pred_index + 1u64, pred_end, cone, frontier, f_len),
+            transition pred >= cone.length {
+                true -> PushPredsResult { len: f_len, overflow: true },
                 _ -> {
-                    cone[pred] = true;
-                    frontier[f_len] = pred as u32;
-                    push_preds_loop(preds, pred_index + 1u64, pred_end, cone, frontier, f_len + 1u64)
+                    transition cone[pred] {
+                        true -> push_preds_loop(preds, pred_index + 1u64, pred_end, cone, frontier, f_len),
+                        _ -> {
+                            transition f_len >= frontier.length {
+                                true -> PushPredsResult { len: f_len, overflow: true },
+                                _ -> {
+                                    cone[pred] = true;
+                                    frontier[f_len] = pred as u32;
+                                    push_preds_loop(preds, pred_index + 1u64, pred_end, cone, frontier, f_len + 1u64)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -308,23 +323,29 @@ machine cone_bfs_loop(
             let next_len: u64 = f_len - 1u64;
             let cur: u64 = frontier[next_len] as u64;
             transition cur >= pred_starts.length || cur >= pred_lens.length {
-                true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, rem_unvisited),
+                true -> CS_ERR_USE,
                 _ -> {
                     let s: u64 = pred_starts[cur] as u64;
                     let l: u64 = pred_lens[cur] as u64;
                     let p_end: u64 = s + l;
                     transition s > preds.length || p_end > preds.length {
-                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, next_len, rem_unvisited),
+                        true -> CS_ERR_USE,
                         _ -> {
-                            let pushed: u64 = push_preds_loop(preds, s, p_end, cone, frontier, next_len);
-                            let added: u64 = pushed - next_len;
-                            transition added <= rem_unvisited {
-                                false -> CS_OK,
-                                true -> {
-                                    let next_rem: u64 = rem_unvisited - added;
-                                    transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + f_len {
-                                        true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, pushed, next_rem),
-                                        false -> CS_OK
+                            let pushed_res: PushPredsResult = push_preds_loop(preds, s, p_end, cone, frontier, next_len);
+                            transition pushed_res.overflow {
+                                true -> CS_ERR_USE,
+                                _ -> {
+                                    let pushed: u64 = pushed_res.len;
+                                    let added: u64 = pushed - next_len;
+                                    transition added <= rem_unvisited {
+                                        false -> CS_ERR_USE,
+                                        true -> {
+                                            let next_rem: u64 = rem_unvisited - added;
+                                            transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + f_len {
+                                                true -> cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, pushed, next_rem),
+                                                false -> CS_ERR_USE
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -367,6 +388,11 @@ public data LatticeEvent [copy] {
     position: u32;
 }
 
+data RelaxStepResult [copy] {
+    changed: bool;
+    ok: bool;
+}
+
 public machine join_lattice_event(
     current: LatticeEvent,
     incoming: LatticeEvent
@@ -407,8 +433,7 @@ machine init_entry_events(
     terminates by entry_events.length - block_index
 {
     transition block_index >= entry_events.length {
-        true -> {
-        },
+        true -> {},
         false -> {
             entry_events[block_index] = LatticeEvent { tag: LATTICE_UNSET, block_index: 0u32, position: 0u32 };
             init_entry_events(entry_events, block_index + 1u64)
@@ -424,23 +449,28 @@ machine propagate_to_successors(
     contribution: LatticeEvent,
     entry_events: @mutable [LatticeEvent],
     changed: bool
-) -> bool
+) -> RelaxStepResult
     requires succ_index <= succ_end && succ_end <= succs.length
     requires cone.length == entry_events.length
     terminates by succ_end - succ_index
 {
     transition succ_index >= succ_end {
-        true -> changed,
+        true -> RelaxStepResult { changed: changed, ok: true },
         false -> {
             let succ_block: u64 = succs[succ_index] as u64;
-            transition succ_block >= cone.length || !cone[succ_block] {
-                true -> propagate_to_successors(succs, succ_index + 1u64, succ_end, cone, contribution, entry_events, changed),
+            transition succ_block >= cone.length {
+                true -> RelaxStepResult { changed: changed, ok: false },
                 false -> {
-                    let prev_event: LatticeEvent = entry_events[succ_block];
-                    let next_event: LatticeEvent = join_lattice_event(prev_event, contribution);
-                    let edge_changed: bool = !lattice_event_equal(prev_event, next_event);
-                    entry_events[succ_block] = next_event;
-                    propagate_to_successors(succs, succ_index + 1u64, succ_end, cone, contribution, entry_events, changed || edge_changed)
+                    transition !cone[succ_block] {
+                        true -> propagate_to_successors(succs, succ_index + 1u64, succ_end, cone, contribution, entry_events, changed),
+                        false -> {
+                            let prev_event: LatticeEvent = entry_events[succ_block];
+                            let next_event: LatticeEvent = join_lattice_event(prev_event, contribution);
+                            let edge_changed: bool = !lattice_event_equal(prev_event, next_event);
+                            entry_events[succ_block] = next_event;
+                            propagate_to_successors(succs, succ_index + 1u64, succ_end, cone, contribution, entry_events, changed || edge_changed)
+                        }
+                    }
                 }
             }
         }
@@ -457,7 +487,7 @@ machine sweep_reaching_round(
     entry_events: @mutable [LatticeEvent],
     block_index: u64,
     changed: bool
-) -> bool
+) -> RelaxStepResult
     requires succ_starts.length <= 256u64
     requires succ_starts.length == succ_lens.length
     requires succ_starts.length == cone.length
@@ -468,7 +498,7 @@ machine sweep_reaching_round(
     terminates by succ_starts.length - block_index
 {
     transition block_index >= succ_starts.length {
-        true -> changed,
+        true -> RelaxStepResult { changed: changed, ok: true },
         false -> {
             transition !cone[block_index] {
                 true -> sweep_reaching_round(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, block_index + 1u64, changed),
@@ -499,31 +529,32 @@ machine sweep_reaching_round(
                             let edge_count: u64 = succ_lens[block_index] as u64;
                             let succ_end: u64 = start_offset + edge_count;
                             transition start_offset <= succ_end && succ_end <= succs.length {
-                                false ->
-                                    sweep_reaching_round(
-                                        succ_starts,
-                                        succ_lens,
-                                        succs,
-                                        cone,
-                                        block_has_write,
-                                        block_write_pos,
-                                        entry_events,
-                                        block_index + 1u64,
-                                        changed
-                                    ),
+                                false -> RelaxStepResult { changed: changed, ok: false },
                                 true -> {
-                                    let round_changed: bool = propagate_to_successors(succs, start_offset, succ_end, cone, contribution, entry_events, changed);
-                                    sweep_reaching_round(
-                                        succ_starts,
-                                        succ_lens,
+                                    let round_res: RelaxStepResult = propagate_to_successors(
                                         succs,
+                                        start_offset,
+                                        succ_end,
                                         cone,
-                                        block_has_write,
-                                        block_write_pos,
+                                        contribution,
                                         entry_events,
-                                        block_index + 1u64,
-                                        round_changed
-                                    )
+                                        changed
+                                    );
+                                    transition !round_res.ok {
+                                        true -> round_res,
+                                        false ->
+                                            sweep_reaching_round(
+                                                succ_starts,
+                                                succ_lens,
+                                                succs,
+                                                cone,
+                                                block_has_write,
+                                                block_write_pos,
+                                                entry_events,
+                                                block_index + 1u64,
+                                                round_res.changed
+                                            )
+                                    }
                                 }
                             }
                         }
@@ -543,7 +574,7 @@ machine run_reaching_fixpoint(
     block_write_pos: @[u32],
     entry_events: @mutable [LatticeEvent],
     remaining_rounds: u64
-)
+) -> bool
     requires succ_starts.length <= 256u64
     requires succ_starts.length == succ_lens.length
     requires succ_starts.length == cone.length
@@ -553,14 +584,18 @@ machine run_reaching_fixpoint(
     terminates by remaining_rounds
 {
     transition remaining_rounds == 0u64 {
-        true -> {
-        },
+        true -> false,
         false -> {
-            let changed: bool = sweep_reaching_round(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, 0u64, false);
-            transition changed {
+            let step: RelaxStepResult = sweep_reaching_round(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, 0u64, false);
+            transition !step.ok {
+                true -> false,
                 false -> {
-                },
-                true -> run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, remaining_rounds - 1u64)
+                    transition step.changed {
+                        false -> true,
+                        true ->
+                            run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, remaining_rounds - 1u64)
+                    }
+                }
             }
         }
     }
@@ -593,15 +628,20 @@ public machine reaching_event_multi_block(
             init_entry_events(entry_events, 0u64);
             entry_events[entry_index] = LatticeEvent { tag: LATTICE_UNKNOWN, block_index: 0u32, position: 0u32 };
             let max_rounds: u64 = 2u64 * succ_starts.length + 1u64;
-            run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, max_rounds);
-            let final_event: LatticeEvent = entry_events[target_index];
-            transition final_event.tag == LATTICE_SITE {
-                true -> ReachingEventResult {
-                        status: CS_OK,
-                        block_index: final_event.block_index,
-                        position: final_event.position
-                    },
-                false -> ReachingEventResult { status: CS_ERR_USE, block_index: 0u32, position: 0u32 }
+            let converged: bool = run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, max_rounds);
+            transition !converged {
+                true -> ReachingEventResult { status: CS_ERR_USE, block_index: 0u32, position: 0u32 },
+                false -> {
+                    let final_event: LatticeEvent = entry_events[target_index];
+                    transition final_event.tag == LATTICE_SITE {
+                        true -> ReachingEventResult {
+                                status: CS_OK,
+                                block_index: final_event.block_index,
+                                position: final_event.position
+                            },
+                        false -> ReachingEventResult { status: CS_ERR_USE, block_index: 0u32, position: 0u32 }
+                    }
+                }
             }
         }
     }

@@ -660,7 +660,12 @@ public data SeenMachineBitset [copy] {
 public data SeenMachineInsertResult [copy] {
     inserted: bool;
     seen_count: u64;
+    overflow: bool;
 }
+
+const SEEN_OVERFLOW_DUPLICATE: u8 = 0u8;
+const SEEN_OVERFLOW_ADDED: u8 = 1u8;
+const SEEN_OVERFLOW_FULL: u8 = 2u8;
 
 public machine seen_machine_bitset_new(
 ) -> SeenMachineBitset {
@@ -680,7 +685,7 @@ machine probe_seen_machine_overflow_loop(
     machine_id: u64,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> u8
     requires machine_id >= 256u64
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
@@ -688,7 +693,7 @@ machine probe_seen_machine_overflow_loop(
     terminates by overflow_slots.length - probe_step
 {
     transition (probe_step == overflow_slots.length) {
-        true -> false,
+        true -> SEEN_OVERFLOW_FULL,
         false -> {
             let slot_count: u64 = overflow_slots.length;
             let remaining_to_end: u64 = slot_count - start_slot;
@@ -700,11 +705,11 @@ machine probe_seen_machine_overflow_loop(
             match existing == 0u64 {
                 true -> {
                     overflow_slots[slot_position] = machine_id;
-                    true
+                    SEEN_OVERFLOW_ADDED
                 },
                 false ->
                     match existing == machine_id {
-                        true -> false,
+                        true -> SEEN_OVERFLOW_DUPLICATE,
                         false -> probe_seen_machine_overflow_loop(overflow_slots, machine_id, start_slot, probe_step + 1u64)
                     }
             }
@@ -714,6 +719,7 @@ machine probe_seen_machine_overflow_loop(
 
 // Mirrors Rust `SeenMachineSet::insert`: 256-bit inline bitset for dense IDs (< 256)
 // and zero-shift open-addressed probing in `overflow_slots` for sparse IDs (>= 256).
+// Reports `overflow = true` when `overflow_slots` is empty or full so callers fail closed.
 public machine seen_machine_insert(
     seen_set: @mutable SeenMachineBitset,
     overflow_slots: @mutable [u64],
@@ -731,26 +737,30 @@ public machine seen_machine_insert(
             let bit_mask: u64 = 1u64 << bit_offset;
             let existing_word: u64 = seen_set.inline_words[word_index];
             match (existing_word & bit_mask) != 0u64 {
-                true -> SeenMachineInsertResult { inserted: false, seen_count: current_count },
+                true -> SeenMachineInsertResult { inserted: false, seen_count: current_count, overflow: false },
                 false -> {
                     seen_set.inline_words[word_index] = existing_word | bit_mask;
                     seen_set.seen_count = next_count;
-                    SeenMachineInsertResult { inserted: true, seen_count: next_count }
+                    SeenMachineInsertResult { inserted: true, seen_count: next_count, overflow: false }
                 }
             }
         },
         false ->
             match overflow_slots.length == 0u64 {
-                true -> SeenMachineInsertResult { inserted: false, seen_count: current_count },
+                true -> SeenMachineInsertResult { inserted: false, seen_count: current_count, overflow: true },
                 false -> {
                     let start_slot: u64 = hash_overflow_machine_id(machine_id) % overflow_slots.length;
-                    let newly_inserted: bool = probe_seen_machine_overflow_loop(overflow_slots, machine_id, start_slot, 0u64);
-                    match newly_inserted {
-                        false -> SeenMachineInsertResult { inserted: false, seen_count: current_count },
+                    let probe_status: u8 = probe_seen_machine_overflow_loop(overflow_slots, machine_id, start_slot, 0u64);
+                    match probe_status == SEEN_OVERFLOW_ADDED {
                         true -> {
                             seen_set.seen_count = next_count;
-                            SeenMachineInsertResult { inserted: true, seen_count: next_count }
-                        }
+                            SeenMachineInsertResult { inserted: true, seen_count: next_count, overflow: false }
+                        },
+                        false ->
+                            match probe_status == SEEN_OVERFLOW_DUPLICATE {
+                                true -> SeenMachineInsertResult { inserted: false, seen_count: current_count, overflow: false },
+                                false -> SeenMachineInsertResult { inserted: false, seen_count: current_count, overflow: true }
+                            }
                     }
                 }
             }

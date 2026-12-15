@@ -305,6 +305,51 @@ public machine test_condition_state_operands_cone_and_reaching(
         @mutable entry_events[..]
     );
     require_true(partial_reach.status == |cs|::CS_ERR_USE);
+
+    // Out-of-range predecessor in compute_backward_cone must fail closed with CS_ERR_USE.
+    bufs.preds[1u64] = 99u32;
+    bufs.cone[0u64] = false;
+    bufs.cone[1u64] = false;
+    bufs.cone[2u64] = false;
+    bufs.cone[3u64] = false;
+    let rc_bad_pred: u8 = |cs|::compute_backward_cone(
+        @bufs.pred_starts[..],
+        @bufs.pred_lens[..],
+        @bufs.preds[..],
+        2u32,
+        @mutable bufs.cone[..],
+        @mutable bufs.frontier[..]
+    );
+    require_true(rc_bad_pred == |cs|::CS_ERR_USE);
+
+    // Out-of-range successor or malformed CSR span in reaching_event_multi_block must fail closed.
+    let bad_succs: [u32; 4] = [1u32, 99u32, 3u32, 3u32];
+    let bad_succ_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
+        0u32,
+        3u32,
+        @succ_starts[..],
+        @succ_lens[..],
+        @bad_succs[..],
+        @diamond_cone[..],
+        @writes_b0[..],
+        @write_pos_b0[..],
+        @mutable entry_events[..]
+    );
+    require_true(bad_succ_reach.status == |cs|::CS_ERR_USE);
+
+    let bad_succ_lens: [u32; 4] = [2u32, 1u32, 9u32, 0u32];
+    let bad_csr_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
+        0u32,
+        3u32,
+        @succ_starts[..],
+        @bad_succ_lens[..],
+        @succs[..],
+        @diamond_cone[..],
+        @writes_b0[..],
+        @write_pos_b0[..],
+        @mutable entry_events[..]
+    );
+    require_true(bad_csr_reach.status == |cs|::CS_ERR_USE);
 }
 
 public machine test_place_storage_and_window_hazards(
