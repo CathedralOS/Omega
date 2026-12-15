@@ -125,7 +125,10 @@ machine type_signatures(
                 },
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
+                    match |rside|::body_deferred(resolved, machine_sym) {
+                        true -> {},
+                        false -> |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed)
+                    };
                 },
                 _ -> {}
             };
@@ -299,10 +302,24 @@ machine type_bodies(
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
-                    select_projection(source, roots, declaration, machine_sym, resolved, typed);
-                    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
-                    typed.projection.machine_symbol = 0;
-                    typed.projection.embed = 0;
+                    match |rside|::body_deferred(resolved, machine_sym) {
+                        true -> {},
+                        false -> {
+                            select_projection(source, roots, declaration, machine_sym, resolved, typed);
+                            |stage03_type|::type_machine_body(
+                                source,
+                                @roots.tables,
+                                resolved,
+                                @roots.parameters,
+                                @roots.clauses,
+                                declaration,
+                                machine_sym,
+                                typed
+                            );
+                            typed.projection.machine_symbol = 0;
+                            typed.projection.embed = 0;
+                        }
+                    };
                 },
                 _ -> {}
             };
@@ -417,15 +434,7 @@ public machine load_binding(
     binding: @|resolve_batch|::ResolvedPage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
-    resolved.active_module = binding.module_scope;
-    resolved.static_syms = binding.static_syms;
-    resolved.type_syms = binding.type_syms;
-    resolved.local_syms = binding.local_syms;
-    resolved.result_owner = binding.result_owner;
-    resolved.expr_syms = binding.expr_syms;
-    resolved.call_routes = binding.call_routes;
-    resolved.scalar_guarantee_owner = binding.scalar_guarantee_owner;
-    resolved.fact_syms = binding.fact_syms;
+    |resolve_batch|::load_binding(binding, resolved);
 }
 
 public machine save_page(

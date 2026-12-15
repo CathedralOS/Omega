@@ -57,9 +57,10 @@ machine emit(
                     },
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
-                    match symbol == |rside|::SYMBOL_NONE {
-                        true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-                        false ->
+                    match {
+                        |rside|::body_deferred(resolved, symbol) -> {},
+                        symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
+                        _ ->
                             |stage05|::lower_machine(
                                 source,
                                 decoded,

@@ -243,13 +243,58 @@ data Result [copy] {
     case Mismatch;
     case Typed;
     case Unresolved;
+    case ImportedResolutionError;
+    case ImportedTypeError;
     case NoMatch;
+}
+
+public machine test_build_demand_follows_resolved_machine_bodies()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    // g calls early, which precedes it in the imported page. Only
+    // a later round can complete the earlier declaration.
+    let unused: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { 5u32 } public machine g() -> u32 { early() } machine unused() -> u32 { missing() }";
+    check(inspect(unused, 55, true, true) in Result::Typed);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() }public machine unused(x: Missing) -> u32 { 0u32 } public machine g() -> u32 { 2u32 }",
+        55,
+        true,
+        true
+    ) in Result::Typed);
+    check(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }public machine g() -> Missing { missing() }", 55, true, true) in Result::ImportedResolutionError);
+    check(inspect(unused, 55, true, false) in Result::ImportedResolutionError);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { missing() } public machine g() -> u32 { early() }",
+        55,
+        true,
+        true
+    ) in Result::ImportedResolutionError);
+    check(inspect(
+        "use other.omg as src; machine f() -> u32 { |src|::g() }machine early() -> u32 { false } public machine g() -> u32 { early() }",
+        55,
+        true,
+        true
+    ) in Result::ImportedTypeError);
+    check(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }machine unused() -> u32 { false } public machine g() -> u32 { 2u32 }", 55, true, true) in Result::Typed);
 }
 
 machine call(
     bytes: @[u8],
     split: u64,
     external: bool
+) -> Result
+    requires split <= bytes.length
+    crashes? Trap
+{
+    inspect(bytes, split, external, false)
+}
+
+machine inspect(
+    bytes: @[u8],
+    split: u64,
+    external: bool,
+    demand: bool
 ) -> Result
     requires split <= bytes.length
     crashes? Trap
@@ -277,15 +322,15 @@ machine call(
             @pages[0].parsed.roots,
             bytes,
             @pages[1..],
-            |sources|::SourceRoots { .. },
+            |sources|::SourceRoots { demand_imported_bodies: demand, .. },
             @imports[..],
             @mutable first,
             @mutable bindings[..],
             @mutable symbols
         ) {
         |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
-            check(source_id == 0);
             transition {
+                source_id == 1 -> Result::ImportedResolutionError,
                 refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER -> Result::Unresolved,
                 refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE -> Result::MissingType,
                 refusal.kind == |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION -> Result::InvalidApplication,
@@ -308,8 +353,8 @@ machine call(
                 ) {
                 |type_batch|::ModuleResult::Complete -> Result::Typed,
                 |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                    check(source_id == 0);
                     transition {
+                        source_id == 1 -> Result::ImportedTypeError,
                         refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL -> Result::NoMatch,
                         refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH -> Result::Arity,
                         refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH -> Result::Mismatch,

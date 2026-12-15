@@ -35,9 +35,10 @@ machine prepare_roots(
             match root {
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
-                    match declarations {
-                        true -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
-                        false -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
+                    match {
+                        |rside|::body_deferred(resolved, sym) -> {},
+                        declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
+                        _ -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
                     }
                 },
                 |parser|::Root::Data { item } ->
