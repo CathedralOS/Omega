@@ -1009,6 +1009,8 @@ macro_rules! visit_structural_paths {
             | AbstractOperation::EstablishElementView { source, .. }
             | AbstractOperation::ElementViewLength { source, .. }
             | AbstractOperation::ByteSequenceLength { source, .. }
+            | AbstractOperation::ByteSequenceRead { source, .. }
+            | AbstractOperation::ByteSequenceWrite { destination: source, .. }
             | AbstractOperation::ByteSequenceSubslice { source, .. }
             | AbstractOperation::ElementViewSubslice { source, .. }
             | AbstractOperation::ElementViewFixedArray { source, .. } => $visit(source.path.$as()),
