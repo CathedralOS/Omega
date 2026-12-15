@@ -160,6 +160,13 @@ machine main() {{ choose(true, {argument}); }}
 }
 
 #[test]
+fn borrowed_variant_field_preserves_the_payload_lifetime() {
+    const SOURCE: &str =
+        include_str!("../../fixtures/patterns/run/borrowed_variant_field/main.omg");
+    program::assert_silent_return(SOURCE);
+}
+
+#[test]
 fn a_value_match_reads_a_borrowed_case_only_on_the_selected_row() {
     const COMMAND: &str =
         include_str!("../../fixtures/patterns/run/borrowed_command_match/main.omg");

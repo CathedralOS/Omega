@@ -1,0 +1,47 @@
+data Row {
+    value: u64;
+}
+
+data Cell<'row> {
+    case Absent;
+    case Linked(row: @'row Row);
+}
+
+data Event<'row> {
+    case Selected(cell: Cell<'row>);
+}
+
+data Envelope<'row> {
+    event: Event<'row>;
+}
+
+machine read<'row>(
+    envelope: Envelope<'row>
+) -> u64 {
+    transition @envelope.event {
+        Event::Selected { cell } -> describe(cell)
+    }
+
+    machine describe(
+        cell: @Cell<'row>
+    ) -> u64 {
+        transition cell {
+            Cell::Linked { row } -> row.value,
+            Cell::Absent -> 0
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    let row: Row = Row { value: 42 };
+    let cell: Cell = Cell::Linked { row: @row };
+    let envelope: Envelope = Envelope { event: Event::Selected { cell: cell } };
+    transition read(envelope) == 42 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
