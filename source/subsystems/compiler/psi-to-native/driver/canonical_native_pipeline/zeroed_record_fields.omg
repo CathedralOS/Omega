@@ -309,7 +309,13 @@ public machine lower(
     let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
-        !in_acyclic_entry || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::case_constructor(op.kind)) || op.callee != 0u64 ->
+        // The reader proved a straight-line owned move and the
+        // destination's exact DiscardRoot. No storage escapes.
+        |body|::local_sum_move(op.kind) -> FieldStep {
+                ok: unit && op.left != 0 && op.right != 0 && op.argument_count == 0 && op.callee == 0,
+                next_dest: dest
+            },
+        (!in_acyclic_entry && !|body|::case_constructor(op.kind)) || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD && !|body|::case_constructor(op.kind)) || op.callee != 0u64 ->
             rejected,
         op.left > locals.array_extents.length -> rejected,
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.array_extents[op.left - 1], op, result_type, dest, out_input),
