@@ -229,18 +229,18 @@ public machine test_tuple_and_nested_transition_capture_identity()
     check(file.roots.tables.expressions.subject_count == 0 && file.roots.tables.expressions.count == 0);
     check(file.roots.tables.statements.dispatches.used.patterns == 0);
     check(|syntax|::parse_text("machine f() { transition x { a -> { machine f() {} } } }", @mutable file) in |syntax|::ParseResult::Parse);
+}
 
-    machine check_capture(
-        node: |values|::ExpressionNode,
-        expected: u32
-    )
-        crashes? Trap
-    {
-        match node {
-            |values|::ExpressionNode::SavedSubject { value } -> check(value.capture.arena_index == expected),
-            _ -> {
-                crash Trap;
-            }
+machine check_capture(
+    node: |values|::ExpressionNode,
+    expected_capture: u32
+)
+    crashes? Trap
+{
+    match node {
+        |values|::ExpressionNode::SavedSubject { value } -> check(value.capture.arena_index == expected_capture),
+        _ -> {
+            crash Trap;
         }
     }
 }
