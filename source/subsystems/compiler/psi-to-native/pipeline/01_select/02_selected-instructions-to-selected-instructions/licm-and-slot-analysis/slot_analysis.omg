@@ -142,7 +142,9 @@ public machine propagate_local_slot_ptrs(
     ptr_table: @mutable [SlotPtrEntry],
     escaped: @mutable [bool]
 ) -> u64 {
-    rounds(edges, slot_sizes, multi_def, ptr_table, escaped, 0u64, 0u64)
+    let added: u64 = rounds(edges, slot_sizes, multi_def, ptr_table, escaped, edges.length, 0u64);
+    verify_settled(edges, slot_sizes, multi_def, @ptr_table[..], escaped, 0u64);
+    added
 
     machine rounds(
         edges: @[PtrEdge],
@@ -150,13 +152,12 @@ public machine propagate_local_slot_ptrs(
         multi_def: @[bool],
         ptr_table: @mutable [SlotPtrEntry],
         escaped: @mutable [bool],
-        round: u64,
+        remaining: u64,
         total_added: u64
     ) -> u64
-        requires round <= 8u64
-        terminates by 8u64 - round
+        terminates by remaining
     {
-        transition round < 8u64 {
+        transition remaining > 0u64 {
             false -> total_added,
             true -> {
                 let added: u64 = sweep(edges, slot_sizes, multi_def, ptr_table, escaped, 0u64, 0u64);
@@ -167,7 +168,74 @@ public machine propagate_local_slot_ptrs(
                             true -> total_added + added,
                             false -> total_added
                         };
-                        rounds(edges, slot_sizes, multi_def, ptr_table, escaped, round + 1u64, next_total)
+                        rounds(edges, slot_sizes, multi_def, ptr_table, escaped, remaining - 1u64, next_total)
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_settled(
+        edges: @[PtrEdge],
+        slot_sizes: @[u32],
+        multi_def: @[bool],
+        ptr_table: @[SlotPtrEntry],
+        escaped: @mutable [bool],
+        edge_index: u64
+    )
+        requires edge_index <= edges.length
+        terminates by edges.length - edge_index
+    {
+        transition edge_index < edges.length {
+            false -> {},
+            true -> {
+                let e: PtrEdge = edges[edge_index];
+                let src_idx: u64 = e.src as u64;
+                let dst_idx: u64 = e.dst as u64;
+                match src_idx < ptr_table.length && ptr_table[src_idx].valid {
+                    false -> verify_settled(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64),
+                    true -> {
+                        let src_entry: SlotPtrEntry = ptr_table[src_idx];
+                        let s_idx: u64 = src_entry.slot as u64;
+                        let src_md: bool = match src_idx < multi_def.length {
+                            true -> multi_def[src_idx],
+                            false -> true
+                        };
+                        let dst_md: bool = match dst_idx < multi_def.length {
+                            true -> multi_def[dst_idx],
+                            false -> true
+                        };
+                        let slot_sz: u64 = match s_idx < slot_sizes.length {
+                            true -> slot_sizes[s_idx] as u64,
+                            false -> 0u64
+                        };
+                        let sum64: u64 = (src_entry.offset as u64) + (e.byte_offset as u64);
+                        let settled_ok: bool = !src_md && !dst_md && sum64 <= slot_sz && sum64 <= 4294967295u64 && dst_idx < ptr_table.length
+                            && ptr_table[dst_idx].valid && ptr_table[dst_idx].slot == src_entry.slot && ptr_table[dst_idx].offset == (sum64 as u32);
+                        match settled_ok {
+                            true -> verify_settled(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64),
+                            false -> {
+                                match s_idx < escaped.length {
+                                    true -> {
+                                        escaped[s_idx] = true;
+                                    },
+                                    false -> {}
+                                };
+                                match dst_idx < ptr_table.length && ptr_table[dst_idx].valid {
+                                    true -> {
+                                        let ex_idx: u64 = ptr_table[dst_idx].slot as u64;
+                                        match ex_idx < escaped.length {
+                                            true -> {
+                                                escaped[ex_idx] = true;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                verify_settled(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64)
+                            }
+                        }
                     }
                 }
             }
@@ -200,8 +268,12 @@ public machine propagate_local_slot_ptrs(
                             false -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added),
                             true -> {
                                 let s_idx: u64 = src_entry.slot as u64;
-                                match dst_idx < ptr_table.length {
-                                    false -> {
+                                let src_md: bool = match src_idx < multi_def.length {
+                                    true -> multi_def[src_idx],
+                                    false -> true
+                                };
+                                match src_md || dst_idx >= ptr_table.length {
+                                    true -> {
                                         match s_idx < escaped.length {
                                             true -> {
                                                 escaped[s_idx] = true;
@@ -210,7 +282,7 @@ public machine propagate_local_slot_ptrs(
                                         };
                                         sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added)
                                     },
-                                    true -> {
+                                    false -> {
                                         let dst_md: bool = match dst_idx < multi_def.length {
                                             true -> multi_def[dst_idx],
                                             false -> true
@@ -325,7 +397,15 @@ public machine verify_local_slot_uses(
                                 let off: u64 = entry.offset as u64;
                                 let aux_idx: u64 = u.aux_vreg as u64;
                                 let ok: bool = match u.kind {
-                                    1u8 -> u.op_pos == 0u8,
+                                    1u8 ->
+                                        match u.op_pos == 0u8 && aux_idx < ptr_table.length {
+                                            false -> false,
+                                            true -> {
+                                                let dst_entry: SlotPtrEntry = ptr_table[aux_idx];
+                                                let sum64: u64 = off + (u.byte_offset as u64);
+                                                dst_entry.valid && dst_entry.slot == entry.slot && sum64 <= sz && (dst_entry.offset as u64) == sum64
+                                            }
+                                        },
                                     2u8 ->
                                         match u.op_pos == 0u8 && aux_idx < has_const.length && aux_idx < const_vals.length {
                                             false -> false,
