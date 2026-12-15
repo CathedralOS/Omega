@@ -474,6 +474,32 @@ machine index_generic_parameters(
 
 // Each case owns a separate set of payload fields.
 // Keep the absolute field slot used by type_variant_fields at Stage 03.
+// Fields belong to the record or the individual case payload. They do
+// not participate in value lookup or in the case / attached domain namespace.
+machine index_field(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    owner: u32,
+    field: |ids|::Identifier,
+    slot: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let name: u32 = intern_identifier(source, @tables.type_references.generated_names, field, resolved);
+    let span: |rel|::SyntaxSpan = field.source_span.span;
+    transition name != 0 && is_ok(resolved) {
+        true -> {
+            let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, KIND_FIELD);
+            transition prior == SYMBOL_NONE {
+                true -> {
+                    _ = insert_symbol_raw(resolved, KIND_FIELD, owner, name, true, slot, span.start, span.end);
+                },
+                false -> record_refusal(resolved, REFUSAL_DUPLICATE_MEMBER, span.start, span.end, prior, SYMBOL_NONE)
+            }
+        },
+        false -> {}
+    }
+}
+
 machine index_payload(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -508,15 +534,8 @@ machine index_payload(
             false -> {},
             true -> {
                 let slot: u64 = base + offset;
-                let field: |ids|::Identifier = tables.payload_fields[slot].name;
-                let name: u32 = intern_identifier(source, @tables.type_references.generated_names, field, resolved);
-                transition name != 0 && is_ok(resolved) {
-                    true -> {
-                        _ = insert_symbol_raw(resolved, KIND_FIELD, variant, name, true, slot as u32, field.source_span.span.start, field.source_span.span.end);
-                        index_fields(source, tables, variant, base, offset + 1, count, resolved)
-                    },
-                    false -> {}
-                }
+                index_field(source, tables, variant, tables.payload_fields[slot].name, slot as u32, resolved);
+                index_fields(source, tables, variant, base, offset + 1, count, resolved)
             }
         }
     }
@@ -592,25 +611,7 @@ public machine index_data_definition(
             true -> {
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
                 match member {
-                    |decl|::DataMember::Field { value } -> {
-                        let field_name: u32 = intern_identifier(source, @tables.type_references.generated_names, value.name, resolved);
-                        match field_name != 0u32 && is_ok(resolved) {
-                            true -> {
-                                _ = insert_unique_symbol(
-                                    resolved,
-                                    KIND_FIELD,
-                                    data_sym,
-                                    field_name,
-                                    NS_VALUE,
-                                    true,
-                                    (start_slot + offset) as u32,
-                                    value.name.source_span.span.start,
-                                    value.name.source_span.span.end
-                                );
-                            },
-                            false -> {}
-                        };
-                    },
+                    |decl|::DataMember::Field { value } -> index_field(source, tables, data_sym, value.name, (start_slot + offset) as u32, resolved),
                     |decl|::DataMember::Variant { name, payload,.. } -> {
                         let variant_name: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
                         match variant_name != 0u32 && is_ok(resolved) {

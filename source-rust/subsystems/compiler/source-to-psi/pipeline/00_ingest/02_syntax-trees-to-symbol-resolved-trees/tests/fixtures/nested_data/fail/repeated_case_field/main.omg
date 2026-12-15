@@ -1,0 +1,3 @@
+data Event {
+    case Move(coord: u64, other: bool, coord: u8);
+}

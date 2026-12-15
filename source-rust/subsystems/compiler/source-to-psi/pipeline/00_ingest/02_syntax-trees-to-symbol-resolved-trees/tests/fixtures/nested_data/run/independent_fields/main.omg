@@ -1,0 +1,11 @@
+data Point {
+    coord: u64;
+    other: bool;
+}
+
+data Event {
+    case Move(coord: u64, other: bool);
+    case Resize(coord: u8);
+}
+
+domain Point::coord;

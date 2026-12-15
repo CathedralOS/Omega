@@ -169,3 +169,30 @@ fn an_alias_substitutes_operands_on_both_sides_of_a_nested_selection() {
     machine read(pair: @Forward<u32>) -> bool { pair.right }";
     resolve(super::source_request(source)).unwrap_or_else(|errors| panic!("{errors:?}"));
 }
+
+#[test]
+fn field_names_belong_to_their_record_or_case_payload() {
+    let independent = include_str!("fixtures/nested_data/run/independent_fields/main.omg");
+    resolve(super::source_request(independent)).unwrap();
+
+    for source in [
+        include_str!("fixtures/nested_data/fail/repeated_record_field/main.omg"),
+        include_str!("fixtures/nested_data/fail/repeated_case_field/main.omg"),
+    ] {
+        let Err(diagnostics) = resolve(super::source_request(source)) else {
+            panic!("duplicate field resolved in {source}");
+        };
+        let diagnostic = diagnostics
+            .iter()
+            .find(|diagnostic| {
+                diagnostic.refusal_kind
+                    == Some(diagnostics::ResolutionRefusalKind::DuplicateMemberDeclaration.into())
+            })
+            .unwrap_or_else(|| {
+                panic!("expected a duplicate field diagnostic, got {diagnostics:?}")
+            });
+        let span = diagnostic.source_span.expect("repeated field name").span;
+        assert_eq!(&source[span.start..span.end], "coord");
+        assert_eq!(span.start, source.match_indices("coord").nth(1).unwrap().0);
+    }
+}
