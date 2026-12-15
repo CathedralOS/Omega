@@ -1769,3 +1769,46 @@ fn legacy_signed_literal_price_is_exclusive_to_the_old_model() {
         ));
     }
 }
+
+#[test]
+fn indexed_exact_discharge_checks_operands_before_arithmetic() {
+    let digest = [17u8; 32].map(|byte| byte.to_string()).join(",");
+    let mut algebra = super::Algebra::default();
+    let input = algebra.input(4);
+    let mask = algebra
+        .apply("BitwiseAndI64Mask{width:4}", std::slice::from_ref(&input))
+        .unwrap();
+    let shifted = algebra
+        .apply("AddImm(_,1)", std::slice::from_ref(&mask))
+        .unwrap();
+    algebra.range(4, 0, 15);
+    let check = |kind, left: &super::Value, right: &super::Value, expected| {
+        let name = format!(
+            "Exact{kind}I64{{obligation:ObligationId(3),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
+        );
+        let fact = || super::facts::decode(&name, vec![left.clone(), right.clone()]).unwrap();
+        let compare = |carriers: &[bool], index| {
+            super::facts::compare_indexed(
+                vec![fact(), fact()],
+                vec![fact()],
+                &[index],
+                &algebra,
+                carriers,
+            )
+        };
+        assert_eq!(compare(&[true, false], 1), Ok([2, 1, 0, expected]));
+        assert_eq!(compare(&[true, false], 0), Ok([2, 1, 0, 0]));
+        assert_eq!(compare(&[], 1), Ok([2, 1, 0, 0]));
+        assert!(compare(&[true], 1).is_err());
+    };
+    let literal = super::Value::literal;
+    check("Add", &mask, &literal(112), 1);
+    check("Add", &mask, &literal(113), 0);
+    check("Add", &shifted, &literal(2), 1);
+    check("Add", &input, &literal(1), 0);
+    check("Add", &literal(u64::MAX), &literal(1), 0);
+    check("Subtract", &literal(15), &mask, 1);
+    check("Subtract", &literal(14), &mask, 0);
+    check("Multiply", &mask, &literal(8), 1);
+    check("Multiply", &mask, &literal(9), 0);
+}

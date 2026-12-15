@@ -153,6 +153,19 @@ impl Algebra {
         }
     }
 
+    // Use only explicit masks and constants. In particular, an entry range
+    // or an inferred input bound cannot discharge an erased obligation.
+    pub(super) fn masked_bounds(&self, value: &Value) -> Option<(i128, i128)> {
+        for (terms, _) in &value.0 {
+            for &index in terms {
+                if !matches!(self.0[index], Symbol::Unary("mask", ..)) {
+                    return None;
+                }
+            }
+        }
+        self.bounds(value)
+    }
+
     // Bound a polynomial without using the production interval engine.
     // Signed representatives of the coefficients give the same low word.
     // Any wide arithmetic overflow leaves the proof open.
