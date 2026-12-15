@@ -188,3 +188,30 @@ unchanged in size. Occupied bytes measure this difference. They cannot
 establish how often a function runs, how many instructions it executes
 or how long it takes. A smaller body can also require more instructions.
 Use the paired comparison above to test both directions independently.
+
+## Measuring all nominations together
+
+With three nominations, testing each separately costs five native passes
+and never observes their interaction. Set `OMEGA_GRAPH_FRONTIER=joint`
+to compare ordinary code with one candidate that keeps the input at
+every nominated site. Use the same fresh output directory protocol as
+above. This mode has three passes at most.
+
+1. Discover and measure the ordinary image.
+2. If there are nominations, veto them together. Verify each decision
+   exactly once and measure the resulting complete image.
+3. Publish the winner and check the plan, image digest, both lengths
+   and framed function byte count again.
+
+The candidate must improve at least one of text and file length without
+increasing either, or match both and reduce occupied bytes. Otherwise
+ordinary selection wins. A missing or inconsistent veto fails the probe.
+An empty shortlist skips the second pass.
+
+This comparison can find savings that require two changes together.
+It can also discard an individual win when another veto offsets it.
+For example, if one veto saves three bytes and another costs four, the
+combined change can lose a byte. Use `screen` to measure all subsets of
+the same shortlist. Compare mask zero and the mask with every bit set
+against the joint trace. Screen chooses by text and file size alone,
+so its publication can differ on a tie.
