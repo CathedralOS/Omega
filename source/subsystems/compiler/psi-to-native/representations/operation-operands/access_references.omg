@@ -109,5 +109,5 @@ public machine backing_resident_base_field(
 public machine backing_derives_address_from_source(
     b: AccessReferenceBacking
 ) -> bool {
-    b.kind != BACKING_BORROWED_EXTENT
+    b.kind == BACKING_ORDINARY_RAM || b.kind == BACKING_RESIDENT
 }

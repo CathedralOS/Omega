@@ -15,7 +15,7 @@ public machine is_address_join(
         _ -> {
             let idx: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
             match idx.found && idx.index < decls.length {
-                true -> !|sch|::is_view_descriptor_shape(decls[idx.index].shape_kind),
+                true -> decls[idx.index].shape_kind <= |sch|::SHAPE_PRIMITIVE_SCALAR && !|sch|::is_view_descriptor_shape(decls[idx.index].shape_kind),
                 _ -> false
             }
         }

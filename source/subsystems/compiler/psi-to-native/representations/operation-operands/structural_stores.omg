@@ -37,7 +37,7 @@ public data OptInstantiatedField [copy] {
 public machine store_dest_borrowed_parameter(
     dest: StructuralStoreDestination
 ) -> bool {
-    dest.kind == STORE_DEST_PARAMETER && dest.access != STRUCT_ACCESS_OWNED
+    dest.kind == STORE_DEST_PARAMETER && (dest.access == STRUCT_ACCESS_SHARED_BORROW || dest.access == STRUCT_ACCESS_MUTABLE_BORROW)
 }
 
 machine fields_are_sorted(
@@ -150,8 +150,7 @@ public machine instantiated_fields_canonicalize(
         true -> true,
         _ -> {
             match fields_are_sorted(entries, 0u64) {
-                true -> {
-                },
+                true -> {},
                 _ -> sort_fields_insertion(entries, 1u64)
             };
             fields_strictly_increasing(entries, 0u64)

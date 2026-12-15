@@ -216,7 +216,9 @@ public machine callee_saved_witness_eq(
 ) -> bool {
     a.kind == b.kind && a.block == b.block && a.instruction == b.instruction && match a.kind {
         0u8 -> a.operand == b.operand && a.virtual_register == b.virtual_register && a.home_view == b.home_view && a.write_semantics == b.write_semantics,
-        _ -> true
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
     }
 }
 

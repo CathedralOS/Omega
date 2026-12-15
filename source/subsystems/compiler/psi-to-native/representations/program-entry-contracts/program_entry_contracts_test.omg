@@ -155,6 +155,20 @@ public machine test_entry_signature_and_v4_identity()
     bad_slot_span_header.slot.slot_name = |es|::TextSpan { start: 80, len: 50 };
     require_true(|es|::validate_entry_signature(bad_slot_span_header, @exp_params[..], @good_params[..], @text[..]) == |es|::SIG_INVALID_CONTRACT);
 
+    mutable bad_pkg_header: |es|::EntrySignatureHeader = header_a;
+    bad_pkg_header.slot.physical_contract_package = 99u8;
+    require_true(|es|::validate_entry_signature(bad_pkg_header, @exp_params[..], @good_params[..], @text[..]) == |es|::SIG_INVALID_CONTRACT);
+
+    mutable bad_cc_header: |es|::EntrySignatureHeader = header_a;
+    bad_cc_header.slot.physical_calling_convention = 99u8;
+    require_true(|es|::validate_entry_signature(bad_cc_header, @exp_params[..], @good_params[..], @text[..]) == |es|::SIG_INVALID_CONTRACT);
+
+    let bad_role_exp: [|es|::ExpectedSlotParam; 1] = [|es|::ExpectedSlotParam { role: 99u8, requirement_parameter: 0 }];
+    mutable bad_role_p: |es|::VisibleParameterSig = p_img;
+    bad_role_p.role = 99u8;
+    let bad_role_params: [|es|::VisibleParameterSig; 1] = [bad_role_p];
+    require_true(|es|::validate_entry_signature(header_a, @bad_role_exp[..], @bad_role_params[..], @text[..]) == |es|::SIG_INVALID_PARAMETER);
+
     let d1: [u8; 32] = |es|::compute_signature_identity(header_a, @exp_params[..], @good_params[..], @text[..]);
     let d1_again: [u8; 32] = |es|::compute_signature_identity(header_a, @exp_params[..], @good_params[..], @text[..]);
     let d2: [u8; 32] = |es|::compute_signature_identity(header_b, @exp_params[..], @good_params[..], @text[..]);
@@ -208,6 +222,8 @@ public machine test_physical_receiver_and_storage_binding()
     require_true(|hr|::receiver_pointer_slot(|tp|::target_windows_x64(), 4) == |hr|::REG_WIN64_STACK_32);
     require_true(|hr|::receiver_pointer_slot(|tp|::target_macos_arm64(), 3) == |hr|::REG_AARCH64_X0 + 3u8);
     require_true(|hr|::receiver_pointer_slot(|tp|::target_linux_x64(), 0) == |hr|::REG_X86_RDI);
+    // Non-x86-64/non-AArch64 architectures fail closed with REG_NONE.
+    require_true(|hr|::receiver_pointer_slot(|tp|::target_wasm64_wasi(), 0) == |hr|::REG_NONE);
 
     let rps: [u32; 3] = [2u32, 0u32, 1u32];
     let rl: |hr|::RecipeLookup = |hr|::recipe_index_for_runtime_position(@rps[..], 1);
@@ -234,4 +250,12 @@ public machine test_physical_receiver_and_storage_binding()
     require_true(|sb|::validate_storage_entry_binding(bspec, @good_method[0..0], @btext[..]) == |sb|::BIND_METHOD_NOT_UNIQUE);
     require_true(|sb|::validate_storage_entry_binding(bspec, @dup_methods[..], @btext[..]) == |sb|::BIND_METHOD_NOT_UNIQUE);
     require_true(|sb|::validate_storage_entry_binding(bspec, @drifted_method[..], @btext[..]) == |sb|::BIND_METHOD_DRIFTED);
+
+    // Empty owner ("::enter") or empty method ("ProgramStorageEntry::") is unqualified.
+    mutable empty_owner_spec: |sb|::StorageBindingSpec = bspec;
+    empty_owner_spec.semantic_arrival_requirement = |es|::TextSpan { start: 19, len: 7 };
+    require_true(|sb|::validate_storage_entry_binding(empty_owner_spec, @good_method[..], @btext[..]) == |sb|::BIND_UNQUALIFIED_REQUIREMENT);
+    mutable empty_method_spec: |sb|::StorageBindingSpec = bspec;
+    empty_method_spec.semantic_arrival_requirement = |es|::TextSpan { start: 0, len: 21 };
+    require_true(|sb|::validate_storage_entry_binding(empty_method_spec, @good_method[..], @btext[..]) == |sb|::BIND_UNQUALIFIED_REQUIREMENT);
 }

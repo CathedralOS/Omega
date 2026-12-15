@@ -171,7 +171,11 @@ public machine receiver_pointer_slot(
                         true -> REG_AARCH64_X0 + (ordinal as u8),
                         _ -> REG_NONE
                     },
-                _ -> linux_x64_argument_register(ordinal)
+                _ ->
+                    match target.architecture == |tp|::ARCH_X86_64 {
+                        true -> linux_x64_argument_register(ordinal),
+                        _ -> REG_NONE
+                    }
             }
     }
 }

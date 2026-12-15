@@ -155,7 +155,9 @@ public machine validate_entry_signature(
     let slot_spans_ok: bool = span_in_bounds(header.slot.slot_name, text.length) && span_in_bounds(header.slot.semantic_arrival_requirement, text.length)
         && (!header.slot.has_physical_arrival_requirement || span_in_bounds(header.slot.physical_arrival_requirement, text.length)) && (!header.slot.has_boundary_schema
         || span_in_bounds(header.slot.boundary_schema, text.length));
-    let slot_valid: bool = |tp|::profile_is_valid(header.slot.owner_profile) && header.slot.schema <= |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && slot_spans_ok;
+    let slot_valid: bool = |tp|::profile_is_valid(header.slot.owner_profile) && header.slot.schema <= |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && header.slot.physical_contract_package <= |ec|::ENTRY_PKG_WASM64_FREESTANDING
+        && header.slot.physical_calling_convention <= |tp|::CC_WASM_CANONICAL_ABI && header.slot.semantic_calling_convention <= |tp|::CC_WASM_CANONICAL_ABI
+        && slot_spans_ok;
     match !slot_valid || header.machine_name.len == 0 || header.state_name.len == 0 || header.normalized_callable_identity.len == 0 || !span_in_bounds(
             header.declaration,
             text.length
@@ -189,6 +191,7 @@ public machine validate_entry_signature(
                 match p.visible_parameter_index != i || p.role != e.role {
                     true -> SIG_ARGUMENTS_MISMATCH,
                     _ -> {
+                        let role_ok: bool = p.role >= ROLE_IMAGE && p.role <= ROLE_PROCESS_ARGUMENTS;
                         let s8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
                         let s16: ValueShape = ValueShape { byte_size: 16u32, alignment: 8u16 };
                         let layout_ok: bool = match schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP {
@@ -199,8 +202,8 @@ public machine validate_entry_signature(
                                     _ -> p.has_extent && validate_extent_value_layout(p.extent) == SIG_OK && shape_eq(p.extent.shape, p.value_shape)
                                 }
                         };
-                        match p.type_identity.len == 0 || !span_in_bounds(p.type_identity, t.length) || p.value_shape.byte_size == 0u32 || !is_power_of_two_u16(p.value_shape.alignment)
-                                || p.is_const || p.is_mutable || !layout_ok {
+                        match !role_ok || p.type_identity.len == 0 || !span_in_bounds(p.type_identity, t.length) || p.value_shape.byte_size == 0u32
+                                || !is_power_of_two_u16(p.value_shape.alignment) || p.is_const || p.is_mutable || !layout_ok {
                             true -> SIG_INVALID_PARAMETER,
                             _ -> check_params(schema, exp, ps, t, i + 1)
                         }
