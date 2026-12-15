@@ -171,27 +171,26 @@ public machine resolve_receiver_stamp_target(
 machine select_unique_field_loop(
     field_name_ids: @[u32],
     target_name_id: u32,
-    index: u32,
+    index: u64,
     match_count: u32,
-    first_ordinal: u32,
-    remaining: u64
+    first_ordinal: u32
 ) -> UniqueFieldResult
-    terminates by remaining
+    requires index <= field_name_ids.length
+    terminates by field_name_ids.length - index
 {
-    let idx: u64 = index as u64;
-    match remaining == 0u64 || idx >= field_name_ids.length {
+    match index == field_name_ids.length {
         true -> UniqueFieldResult {
                 found_unique: match_count == 1u32,
                 field_ordinal: first_ordinal
             },
         false ->
-            match field_name_ids[idx] == target_name_id {
+            match field_name_ids[index] == target_name_id {
                 true ->
-                    match match_count == 0u32 {
-                        true -> select_unique_field_loop(field_name_ids, target_name_id, index +% 1u32, 1u32, index, remaining - 1u64),
+                    match match_count == 0u32 && index <= 4294967295u64 {
+                        true -> select_unique_field_loop(field_name_ids, target_name_id, index + 1u64, 1u32, index as u32),
                         false -> UniqueFieldResult { found_unique: false, field_ordinal: 0u32 }
                     },
-                false -> select_unique_field_loop(field_name_ids, target_name_id, index +% 1u32, match_count, first_ordinal, remaining - 1u64)
+                false -> select_unique_field_loop(field_name_ids, target_name_id, index + 1u64, match_count, first_ordinal)
             }
     }
 }
@@ -200,5 +199,5 @@ public machine select_unique_pattern_field(
     field_name_ids: @[u32],
     target_name_id: u32
 ) -> UniqueFieldResult {
-    select_unique_field_loop(field_name_ids, target_name_id, 0u32, 0u32, 0u32, field_name_ids.length)
+    select_unique_field_loop(field_name_ids, target_name_id, 0u64, 0u32, 0u32)
 }

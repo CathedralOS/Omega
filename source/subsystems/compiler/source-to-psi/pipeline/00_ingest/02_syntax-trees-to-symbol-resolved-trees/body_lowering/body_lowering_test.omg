@@ -366,6 +366,10 @@ public machine test_numeric_literal_selector_tree()
 
     nodes[1u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_UNARY, left: 4u32, right: 0u32 };
     assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 0u32, @mutable stack[..]), false);
+
+    // Empty and 1-slot work stacks must fail closed (false) instead of dropping unchecked subtrees.
+    assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 0u32, @mutable stack[0u64..0u64]), false);
+    assert_equal_bool(|ohc|::is_numeric_literal_expr_tree(@nodes[..], 0u32, @mutable stack[0u64..1u64]), false);
 }
 
 // 11. Membership guard hoisting eligibility and root-kind operand hoisting gate.

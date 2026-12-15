@@ -356,7 +356,11 @@ public machine resolve_proposition_binder_argument(
     match !is_single_segment {
         true -> static_declaration_sym,
         false -> {
-            let lexical: u32 = walk_proposition_scope_chain(scopes, start_scope_idx, scopes.length +% 1u64);
+            let budget: u64 = match scopes.length < 18446744073709551615u64 {
+                true -> scopes.length + 1u64,
+                false -> scopes.length
+            };
+            let lexical: u32 = walk_proposition_scope_chain(scopes, start_scope_idx, budget);
             match lexical != CALL_SYM_INVALID {
                 true -> lexical,
                 false ->

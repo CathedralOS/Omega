@@ -137,8 +137,8 @@ machine classify_proof_outputs_loop(
                 true -> entry.binding_id,
                 false -> runtime_binding_id
             };
-            let next_evidence: u32 = match in_machine_body && !entry.is_value_field && !entry.is_wildcard {
-                true -> evidence_count +% 1u32,
+            let next_evidence: u32 = match in_machine_body && !entry.is_value_field && !entry.is_wildcard && evidence_count < 4294967295u32 {
+                true -> evidence_count + 1u32,
                 false -> evidence_count
             };
             classify_proof_outputs_loop(entries, index + 1u64, in_machine_body, next_has_runtime, next_runtime_id, next_evidence)

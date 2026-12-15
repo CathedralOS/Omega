@@ -74,7 +74,7 @@ public machine match_next_child_of_kind(
                     },
                 false -> {
                     let row: ChildSymbolRow = children[aligned_cursor];
-                    let next_cursor: u64 = aligned_cursor +% 1u64;
+                    let next_cursor: u64 = aligned_cursor + 1u64;
                     match row.symbol_kind == expected_kind {
                         true -> ChildCursorMatchResult { matched_symbol: row.symbol, next_cursor: next_cursor },
                         false -> ChildCursorMatchResult { matched_symbol: DECLARATION_ABSENT, next_cursor: next_cursor }
