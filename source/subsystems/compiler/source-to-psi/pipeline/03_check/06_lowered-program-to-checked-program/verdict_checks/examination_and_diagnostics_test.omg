@@ -1036,3 +1036,223 @@ public machine test_compilation_judgment_arrivals_and_root_callees()
     assert_true(bad_root_judgment.short_circuited && bad_root_judgment.total_verdicts == 1u64);
     assert_true(verdicts_out[0u64].kind == |ed|::COMP_VERDICT_REFUSAL && verdicts_out[0u64].refusal_kind == |ed|::COMP_REFUSAL_ELABORATION);
 }
+
+// 9. Fail-closed checks: buffer overflow, unknown affine plan status, OOB witness link, and verdict truncation.
+public machine test_verdict_examination_and_assembly_fail_closed_on_overflow()
+    satisfies ExaminationAndDiagnosticsTests::run
+    crashes? Trap
+{
+    let roster: [|ed|::MachineRosterRow; 1] = [|ed|::MachineRosterRow { machine: 1u64, has_name: true, machine_name_id: 10u64, declared_span: make_span(1u64, 1u64, 10u64) }];
+    let origins: [|ed|::ConstructOriginRow; 2] = [
+        |ed|::ConstructOriginRow {
+            machine: 1u64,
+            construct_kind: |ed|::CONSTRUCT_OPERATION,
+            construct_id: 12u64,
+            origin: make_authored_origin(1u64, 2u64, 8u64)
+        },
+        |ed|::ConstructOriginRow {
+            machine: 1u64,
+            construct_kind: |ed|::CONSTRUCT_OBLIGATION,
+            construct_id: 77u64,
+            origin: make_authored_origin(1u64, 3u64, 9u64)
+        }
+    ];
+    let ok_plan: [|ed|::AffineMachinePlanRow; 1] = [|ed|::evaluate_single_affine_plan(1u64, true, 0u64, 0u64, |ed|::AFFINE_PLAN_OK, |ed|::empty_located_refusal(), 0u64, 1u64, 0u64, true)];
+    let unsupported_plan: [|ed|::AffineMachinePlanRow; 1] = [|ed|::AffineMachinePlanRow { machine: 1u64, status: |ed|::AFFINE_PLAN_UNSUPPORTED, has_candidates: true, remaining_reference_ends: 0u64, unavailable_start: 0u64, unavailable_count: 0u64, borrowed_header_ends_count: 0u64, has_sources: true, refusal: |ed|::LocatedRefusal { refusal: |vd|::Refusal { reason: |vd|::REASON_UNSUPPORTED, site_kind: |vd|::SITE_MACHINE, machine: 1u64, construct: 12u64, detail_code: 5u64 }, construct_kind: |ed|::CONSTRUCT_OPERATION, payload_tag: 0u8, span: |ed|::empty_span(), has_machine_name: false, machine_name_id: 0u64 } }];
+    let unknown_plan: [|ed|::AffineMachinePlanRow; 1] = [|ed|::AffineMachinePlanRow { machine: 1u64, status: 99u8, has_candidates: true, remaining_reference_ends: 0u64, unavailable_start: 0u64, unavailable_count: 0u64, borrowed_header_ends_count: 0u64, has_sources: true, refusal: |ed|::empty_located_refusal() }];
+    let unavailable_rows: [|ed|::AffineUnavailableRow; 1] = [|ed|::AffineUnavailableRow { machine: 1u64, site_kind: |ed|::UNAVAILABLE_SITE_OPERATION, site_id: 12u64, reason_kind: |ed|::UNAVAILABLE_REASON_USE, has_owned_local_name: false, owned_local_name_id: 0u64, detail_code: 9u64 }];
+    mutable unestablished_four: [|ed|::UnestablishedDetail; 4];
+    mutable unestablished_zero: [|ed|::UnestablishedDetail; 0];
+    mutable borrow_ends_four: [u64; 4];
+    mutable claims_four: [u64; 4];
+    mutable claims_zero: [u64; 0];
+    mutable unsupported_four: [|vd|::UnsupportedEntry; 4];
+    mutable unsupported_zero: [|vd|::UnsupportedEntry; 0];
+    mutable further_four: [|vd|::Refusal; 4];
+
+    // 1. Affine unavailable buffer overflow fails closed.
+    let unest_overflow: |ed|::AffineCheckResult = |ed|::check_affine_plans(
+        @roster[..],
+        @origins[..],
+        @ok_plan[..],
+        @unavailable_rows[..],
+        @mutable unestablished_zero[..],
+        @mutable borrow_ends_four[..],
+        @mutable claims_four[..],
+        @mutable unsupported_four[..],
+        @mutable further_four[..]
+    );
+    assert_true(!unest_overflow.ok && unest_overflow.verdict.outcome == |vd|::VERDICT_DEFECT);
+
+    // 2. Affine unsupported_scratch overflow fails closed instead of accepting.
+    let unsup_overflow: |ed|::AffineCheckResult = |ed|::check_affine_plans(
+        @roster[..],
+        @origins[..],
+        @unsupported_plan[..],
+        @unavailable_rows[..],
+        @mutable unestablished_four[..],
+        @mutable borrow_ends_four[..],
+        @mutable claims_four[..],
+        @mutable unsupported_zero[..],
+        @mutable further_four[..]
+    );
+    assert_true(!unsup_overflow.ok && unsup_overflow.verdict.outcome == |vd|::VERDICT_DEFECT);
+
+    // 3. Affine claims output overflow and unknown plan status both fail closed.
+    let claims_overflow: |ed|::AffineCheckResult = |ed|::check_affine_plans(
+        @roster[..],
+        @origins[..],
+        @ok_plan[..],
+        @unavailable_rows[..],
+        @mutable unestablished_four[..],
+        @mutable borrow_ends_four[..],
+        @mutable claims_zero[..],
+        @mutable unsupported_four[..],
+        @mutable further_four[..]
+    );
+    assert_true(!claims_overflow.ok && claims_overflow.verdict.outcome == |vd|::VERDICT_DEFECT);
+
+    let unknown_status_res: |ed|::AffineCheckResult = |ed|::check_affine_plans(
+        @roster[..],
+        @origins[..],
+        @unknown_plan[..],
+        @unavailable_rows[..],
+        @mutable unestablished_four[..],
+        @mutable borrow_ends_four[..],
+        @mutable claims_four[..],
+        @mutable unsupported_four[..],
+        @mutable further_four[..]
+    );
+    assert_true(!unknown_status_res.ok && unknown_status_res.verdict.outcome == |vd|::VERDICT_DEFECT);
+
+    // 4. conclude_examination fails closed when unproved_scratch, unsupported_scratch, or sync progress overflows.
+    let headers_one: [|ed|::MachineDischargeHeader; 1] = [|ed|::MachineDischargeHeader { machine: 1u64, is_requirement: false, has_tables: true, has_sources: true, expected_obligations: 1u64, verdicts_start: 0u64, verdicts_count: 1u64, windows_start: 0u64, windows_count: 0u64, conflicts_start: 0u64, conflicts_count: 0u64, uses_start: 0u64, uses_count: 0u64 }];
+    let unproved_verdict: [|ed|::MachineObligationVerdictRow; 1] = [|ed|::MachineObligationVerdictRow { machine: 1u64, ok: false, obligation_id: 77u64, obligation_kind: |ed|::OBL_KIND_OPERATION_SAFETY, published_target: 0u64, cause: |ed|::UNPROVED_CAUSE_NO_DERIVATION, refusal: |ed|::LocatedRefusal { refusal: |vd|::Refusal { reason: |ed|::REASON_UNPROVED, site_kind: |vd|::SITE_MACHINE, machine: 1u64, construct: 77u64, detail_code: 1u64 }, construct_kind: |ed|::CONSTRUCT_OBLIGATION, payload_tag: 0u8, span: |ed|::empty_span(), has_machine_name: false, machine_name_id: 0u64 },.. }];
+    let unsupported_verdict: [|ed|::MachineObligationVerdictRow; 1] = [|ed|::MachineObligationVerdictRow { machine: 1u64, ok: false, obligation_id: 77u64, obligation_kind: |ed|::OBL_KIND_OPERATION_SAFETY, published_target: 0u64, cause: |ed|::UNPROVED_CAUSE_NO_DERIVATION, refusal: |ed|::LocatedRefusal { refusal: |vd|::Refusal { reason: |vd|::REASON_UNSUPPORTED, site_kind: |vd|::SITE_MACHINE, machine: 1u64, construct: 77u64, detail_code: 2u64 }, construct_kind: |ed|::CONSTRUCT_OBLIGATION, payload_tag: 0u8, span: |ed|::empty_span(), has_machine_name: false, machine_name_id: 0u64 },.. }];
+    let empty_headers: [|ed|::MachineDischargeHeader; 0] = [];
+    let empty_verdicts: [|ed|::MachineObligationVerdictRow; 0] = [];
+    let empty_windows: [|ed|::MachineWindowRow; 0] = [];
+    let empty_conflicts: [|ed|::MachineConflictRow; 0] = [];
+    let empty_uses: [|ed|::MachineUseRow; 0] = [];
+    let no_sync: |ed|::SyncFailureInput = |ed|::SyncFailureInput {
+        cause: |ed|::PROGRESS_OK,
+        machine: 0u64,
+        operation_id: 0u64,
+        detail_code: 0u64
+    };
+    mutable reported_four: [u64; 4];
+    mutable unproved_four: [|vd|::UnprovedObligation; 4];
+    mutable unproved_zero: [|vd|::UnprovedObligation; 0];
+    mutable filtered_four: [|vd|::UnprovedObligation; 4];
+
+    let unproved_overflow_res: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @headers_one[..],
+        @unproved_verdict[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        no_sync,
+        default_clean_gates(),
+        @mutable reported_four[..],
+        @mutable unproved_zero[..],
+        @mutable filtered_four[..],
+        @mutable unsupported_four[..],
+        @mutable further_four[..]
+    );
+    assert_true(unproved_overflow_res.summary.outcome == |vd|::VERDICT_DEFECT);
+
+    let unsup_verdict_overflow_res: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @headers_one[..],
+        @unsupported_verdict[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        no_sync,
+        default_clean_gates(),
+        @mutable reported_four[..],
+        @mutable unproved_four[..],
+        @mutable filtered_four[..],
+        @mutable unsupported_zero[..],
+        @mutable further_four[..]
+    );
+    assert_true(unsup_verdict_overflow_res.summary.outcome == |vd|::VERDICT_DEFECT);
+
+    let sync_overflow_res: |ed|::ConcludeResult = |ed|::conclude_examination(
+        @roster[..],
+        @origins[..],
+        @empty_headers[..],
+        @empty_verdicts[..],
+        @empty_windows[..],
+        @empty_conflicts[..],
+        @empty_uses[..],
+        0u64,
+        |ed|::APPLIED_UNDECIDED,
+        |ed|::SUBJECT_SELECTED_CLOSURE,
+        |ed|::SyncFailureInput {
+            cause: |ed|::PROGRESS_UNPROVED,
+            machine: 1u64,
+            operation_id: 12u64,
+            detail_code: 4u64
+        },
+        default_clean_gates(),
+        @mutable reported_four[..],
+        @mutable unproved_zero[..],
+        @mutable filtered_four[..],
+        @mutable unsupported_four[..],
+        @mutable further_four[..]
+    );
+    assert_true(sync_overflow_res.summary.outcome == |vd|::VERDICT_DEFECT);
+
+    // 5. Out-of-bounds witness_index in check_root_callee_links fails closed.
+    let accepted_row: |ed|::CompilationVerdictRow = |ed|::CompilationVerdictRow {
+        kind: |ed|::COMP_VERDICT_ACCEPTED,
+        refusal_kind: |ed|::COMP_REFUSAL_NONE,
+        refusal_reason: 0u8,
+        detail_code: 0u64,
+        count: 0u64
+    };
+    let witness_verdicts: [|ed|::CompilationVerdictRow; 1] = [accepted_row];
+    let props: [|ed|::PropositionDigestRow; 1] = [|ed|::PropositionDigestRow { valid: true, digest: 1u64 }];
+    let oob_links: [|ed|::RootWitnessCalleeLink; 1] = [|ed|::RootWitnessCalleeLink { witness_index: 5u64, requirement_machine: 2u64, body_machine: 5u64, header_blocks_count: 0u64, header_has_published_writes: false, header_is_requirement: true, concrete_blocks_count: 1u64, concrete_is_requirement: false, symbol_matches_and_valid: true, decl_identity_matches: true, header_requires_start: 0u64, header_requires_count: 0u64, concrete_requires_start: 0u64, concrete_requires_count: 0u64, header_ensures_start: 0u64, header_ensures_count: 0u64, concrete_ensures_start: 0u64, concrete_ensures_count: 0u64 }];
+    let oob_link_res: |ed|::RootCalleeCheckResult = |ed|::check_root_callee_links(0u64, @oob_links[..], @witness_verdicts[..], @props[..], @props[..]);
+    assert_true(!oob_link_res.ok && oob_link_res.refusal_detail_code == 2u64);
+
+    // 6. Truncated verdicts_out in assemble_compilation_judgment short-circuits to a refusal.
+    let arrivals_ok: |ed|::ArrivalsCheckResult = |ed|::ArrivalsCheckResult { has_terminal: false, verdict: accepted_row };
+    let form_entries: [|ed|::FormVerdictEntry; 1] = [|ed|::FormVerdictEntry { form_state: |wt|::FORM_EXAMINED, verdict: accepted_row }];
+    let empty_links: [|ed|::RootWitnessCalleeLink; 0] = [];
+    let empty_prepared_further: [|ed|::LocatedRefusal; 0] = [];
+    let empty_exam_further: [|vd|::Refusal; 0] = [];
+    mutable tiny_verdicts_out: [|ed|::CompilationVerdictRow; 1];
+    let trunc_judgment: |ed|::CompilationJudgmentResult = |ed|::assemble_compilation_judgment(
+        |ed|::COMP_INPUT_PREPARED,
+        0u64,
+        0u64,
+        arrivals_ok,
+        accepted_row,
+        0u64,
+        @form_entries[..],
+        @witness_verdicts[..],
+        @empty_links[..],
+        @props[..],
+        @props[..],
+        @empty_prepared_further[..],
+        @empty_exam_further[..],
+        0u64,
+        |ed|::LAWS_NONE,
+        0u64,
+        @mutable tiny_verdicts_out[..]
+    );
+    assert_true(trunc_judgment.short_circuited && trunc_judgment.total_verdicts == 1u64);
+    assert_true(tiny_verdicts_out[0u64].kind == |ed|::COMP_VERDICT_REFUSAL && tiny_verdicts_out[0u64].refusal_kind == |ed|::COMP_REFUSAL_ELABORATION);
+}
