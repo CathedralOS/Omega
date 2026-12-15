@@ -41,16 +41,16 @@ public machine packed_mem_offset_supported(
     offset: u32,
     width: u32
 ) -> bool {
-    match arch == ARCH_X86_64 {
-        true -> offset <= MAX_I32_U32,
-        _ ->
-            match arch == ARCH_AARCH64 {
-                true ->
-                    match width > 0u32 {
+    match width == 0u32 {
+        true -> false,
+        false ->
+            match arch == ARCH_X86_64 {
+                true -> offset <= MAX_I32_U32,
+                _ ->
+                    match arch == ARCH_AARCH64 {
                         true -> ((offset % width) == 0u32 && (offset / width) <= 4095u32) || offset <= 255u32,
-                        _ -> offset <= 255u32
-                    },
-                _ -> false
+                        _ -> false
+                    }
             }
     }
 }
