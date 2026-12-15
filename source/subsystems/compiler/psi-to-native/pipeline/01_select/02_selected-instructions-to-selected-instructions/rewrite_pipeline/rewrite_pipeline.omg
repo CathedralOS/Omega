@@ -735,22 +735,330 @@ machine rewrite_blocks_loop(
                                 },
                                 false -> {}
                             };
-                            // Annotate conditional branch terminators with inverted condition via `ccmp_model::cond_invert`.
+                            // Annotate conditional branch terminators with inverted condition via `ccmp_model::cond_invert`,
+                            // or fold constant-condition `SEL_TERM_COND_BRANCH` directly into `SEL_TERM_JUMP`.
                             let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
                             let is_cond_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
                             transition is_cond_branch && !is_valid_ccmp_cond(term.branch_condition_kind) {
                                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_CONDITION, block_cursor),
                                 false -> {
-                                    match is_cond_branch {
+                                    let can_fold_const_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64
+                                        || term.branch_condition_kind == 3u64) && term.condition_vreg < MAX_REWRITE_VREGS && constants.known[term.condition_vreg];
+                                    match can_fold_const_branch {
                                         true -> {
-                                            let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
-                                            program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                            let cond_val: u64 = constants.values[term.condition_vreg];
+                                            let branch_taken: bool = match term.branch_condition_kind == 2u64 {
+                                                true -> cond_val != 0u64,
+                                                false -> cond_val == 0u64
+                                            };
+                                            let resolved_target: u64 = match branch_taken {
+                                                true -> term.taken_target_block,
+                                                false -> term.fallthrough_target_block
+                                            };
+                                            program.terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                                                condition_vreg: 0u64,
+                                                branch_condition_kind: 0u64,
+                                                taken_target_block: resolved_target,
+                                                fallthrough_target_block: 0u64,
+                                                inverted_condition_code: 0u8
+                                            };
+                                            program.immediate_folds = saturating_inc_u64(program.immediate_folds);
                                         },
-                                        false -> {}
+                                        false ->
+                                            match is_cond_branch {
+                                                true -> {
+                                                    let ccmp_cond: u8 = to_ccmp_cond(term.branch_condition_kind);
+                                                    program.terminators[block_cursor].inverted_condition_code = |ccmp_mod|::cond_invert(ccmp_cond);
+                                                },
+                                                false -> {}
+                                            }
                                     };
                                     rewrite_blocks_loop(program, addr_arch, block_cursor + 1u64, block_limit, constants)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data VregUseTable {
+    used: [bool; 256];
+    bail_out: bool;
+}
+
+machine clear_vreg_uses(
+    table: @mutable VregUseTable
+) {
+    table.bail_out = false;
+    clear_loop(table, 0u64);
+
+    machine clear_loop(
+        target: @mutable VregUseTable,
+        slot_index: u64
+    )
+        requires slot_index <= MAX_REWRITE_VREGS
+        terminates by MAX_REWRITE_VREGS - slot_index
+    {
+        transition slot_index < MAX_REWRITE_VREGS {
+            false -> {},
+            true -> {
+                target.used[slot_index] = false;
+                clear_loop(target, slot_index + 1u64)
+            }
+        }
+    }
+}
+
+machine opcode_is_pure_dce_candidate(
+    opcode: u8
+) -> bool {
+    opcode == |selected_ir|::SEL_OP_MOV_IMM64 || opcode == |selected_ir|::SEL_OP_COPY_I64 || opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_ADD_RI
+        || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_SUB_RI || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_AND_RR
+        || opcode == |selected_ir|::SEL_OP_AND_RI || opcode == |selected_ir|::SEL_OP_AND_MASK || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_OR_RI
+        || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI
+        || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI
+        || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+}
+
+machine opcode_reads_left_operand(
+    opcode: u8
+) -> bool {
+    opcode != |selected_ir|::SEL_OP_NOP && opcode != |selected_ir|::SEL_OP_MOV_IMM64 && opcode != |selected_ir|::SEL_OP_MAT_BOOL
+}
+
+machine opcode_reads_right_operand(
+    opcode: u8
+) -> bool {
+    opcode == |selected_ir|::SEL_OP_ADD_RR || opcode == |selected_ir|::SEL_OP_SUB_RR || opcode == |selected_ir|::SEL_OP_MUL_RR || opcode == |selected_ir|::SEL_OP_DIV_RR
+        || opcode == |selected_ir|::SEL_OP_REM_RR || opcode == |selected_ir|::SEL_OP_AND_RR || opcode == |selected_ir|::SEL_OP_OR_RR || opcode == |selected_ir|::SEL_OP_XOR_RR
+        || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+        || opcode == |selected_ir|::SEL_OP_CMP_RR || opcode == |selected_ir|::SEL_OP_STORE_MEM || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED
+        || opcode == |selected_ir|::SEL_OP_CALL_DIRECT || opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL
+}
+
+machine mark_block_instructions_uses(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    block_end: u64,
+    uses: @mutable VregUseTable
+)
+    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by block_end - cursor
+{
+    transition cursor < block_end {
+        false -> {},
+        true -> {
+            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
+                && inst.call_arg_count > 0u64;
+            match is_call_with_args {
+                true -> {
+                    uses.bail_out = true;
+                },
+                false -> {}
+            };
+            match opcode_reads_left_operand(inst.opcode) && inst.source_left_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.source_left_vreg] = true;
+                },
+                false -> {}
+            };
+            match opcode_reads_right_operand(inst.opcode) && inst.source_right_vreg < MAX_REWRITE_VREGS {
+                true -> {
+                    uses.used[inst.source_right_vreg] = true;
+                },
+                false -> {}
+            };
+            mark_block_instructions_uses(program, cursor + 1u64, block_end, uses)
+        }
+    }
+}
+
+machine mark_range_vreg_uses(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    block_cursor: u64,
+    block_end: u64,
+    uses: @mutable VregUseTable
+)
+    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by block_end - block_cursor
+{
+    transition block_cursor < block_end {
+        false -> {},
+        true -> {
+            let block_entry: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
+            let start_pos: u64 = block_entry.instructions_start;
+            let inst_len: u64 = block_entry.instructions_len;
+            transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
+                false -> {
+                    uses.bail_out = true;
+                },
+                true -> {
+                    mark_block_instructions_uses(program, start_pos, start_pos + inst_len, uses);
+                    let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+                    let term_reads_vreg: bool = term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
+                        || term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
+                    match term_reads_vreg && term.condition_vreg < MAX_REWRITE_VREGS {
+                        true -> {
+                            uses.used[term.condition_vreg] = true;
+                        },
+                        false -> {}
+                    };
+                    mark_range_vreg_uses(program, block_cursor + 1u64, block_end, uses)
+                }
+            }
+        }
+    }
+}
+
+machine sweep_block_dead_pure_ops(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    block_end: u64,
+    uses: @VregUseTable,
+    changed_so_far: bool
+) -> bool
+    requires cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    terminates by block_end - cursor
+{
+    transition cursor < block_end {
+        false -> changed_so_far,
+        true -> {
+            let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            let is_dead_pure: bool = opcode_is_pure_dce_candidate(inst.opcode) && !inst.writes_flags && inst.destination_vreg < MAX_REWRITE_VREGS
+                && !uses.used[inst.destination_vreg];
+            match is_dead_pure {
+                true -> {
+                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                },
+                false -> {}
+            };
+            sweep_block_dead_pure_ops(program, cursor + 1u64, block_end, uses, changed_so_far || is_dead_pure)
+        }
+    }
+}
+
+machine sweep_range_dead_pure_ops(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_cursor: u64,
+    block_end: u64,
+    uses: @VregUseTable,
+    changed_so_far: bool
+) -> bool
+    requires block_cursor <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by block_end - block_cursor
+{
+    transition block_cursor < block_end {
+        false -> changed_so_far,
+        true -> {
+            let block_entry: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
+            let start_pos: u64 = block_entry.instructions_start;
+            let inst_len: u64 = block_entry.instructions_len;
+            transition start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && inst_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos {
+                false -> changed_so_far,
+                true -> {
+                    let block_changed: bool = sweep_block_dead_pure_ops(program, start_pos, start_pos + inst_len, uses, false);
+                    match block_changed {
+                        true -> {
+                            let new_end: u64 = compact_block_nops(program, start_pos, start_pos, start_pos + inst_len);
+                            match new_end >= start_pos {
+                                true -> {
+                                    program.blocks[block_cursor].instructions_len = new_end - start_pos;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    sweep_range_dead_pure_ops(program, block_cursor + 1u64, block_end, uses, changed_so_far || block_changed)
+                }
+            }
+        }
+    }
+}
+
+machine run_dce_passes_on_range(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    block_start: u64,
+    block_end: u64,
+    remaining_passes: u64,
+    uses: @mutable VregUseTable
+)
+    requires block_start <= block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by remaining_passes
+{
+    transition remaining_passes > 0u64 {
+        false -> {},
+        true -> {
+            clear_vreg_uses(uses);
+            mark_range_vreg_uses(program, block_start, block_end, uses);
+            match uses.bail_out {
+                true -> {},
+                false -> {
+                    let removed_any: bool = sweep_range_dead_pure_ops(program, block_start, block_end, uses, false);
+                    match removed_any {
+                        true -> run_dce_passes_on_range(program, block_start, block_end, remaining_passes - 1u64, uses),
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dce_functions_loop(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    func_cursor: u64,
+    func_limit: u64,
+    block_limit: u64,
+    uses: @mutable VregUseTable
+)
+    requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by func_limit - func_cursor
+{
+    transition func_cursor < func_limit {
+        false -> {},
+        true -> {
+            let func_entry: |selected_ir|::SelectedFunctionEntry = program.functions[func_cursor];
+            let block_start: u64 = func_entry.blocks_start;
+            let block_len: u64 = func_entry.blocks_len;
+            transition block_start <= block_limit && block_len <= block_limit - block_start {
+                true -> {
+                    run_dce_passes_on_range(program, block_start, block_start + block_len, 4u64, uses);
+                    dce_functions_loop(program, func_cursor + 1u64, func_limit, block_limit, uses)
+                },
+                false -> dce_functions_loop(program, func_cursor + 1u64, func_limit, block_limit, uses)
+            }
+        }
+    }
+}
+
+public machine eliminate_dead_pure_instructions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram
+) -> u32 {
+    match program.admitted {
+        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0u64),
+        true -> {
+            let block_limit: u64 = program.block_count;
+            transition block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
+                false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_limit),
+                true -> {
+                    mutable uses: VregUseTable;
+                    let func_count: u64 = program.function_count;
+                    let has_function_spans: bool = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
+                    transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
+                        true -> {
+                            dce_functions_loop(program, 0u64, func_count, block_limit, @mutable uses);
+                            |selected_ir|::REWRITE_OK
+                        },
+                        false -> {
+                            run_dce_passes_on_range(program, 0u64, block_limit, 4u64, @mutable uses);
+                            |selected_ir|::REWRITE_OK
                         }
                     }
                 }
