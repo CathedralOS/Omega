@@ -1,13 +1,11 @@
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralFieldId};
+use semantic_vocabulary::{PlaceId, StructuralFieldId};
 use terminal_psi::{
     ByteSequenceCarrier, Operation, OperationKind, OperationResult, StructuralAccess,
     StructuralPathSegment, StructuralTypeShape, live_field_by_id,
 };
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
-use crate::boundary::values::{
-    StructuralByteSequenceRuntimeField, StructuralRuntimePlace, TerminalScalarValue,
-};
+use crate::boundary::values::{StructuralByteSequenceRuntimeField, StructuralRuntimePlace};
 use crate::engine::custody::{literal_fixed_array, project_structural_value};
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
@@ -52,18 +50,7 @@ impl TerminalExecution<'_> {
         if crate::engine::custody::place_is_claimed(&self.live_claims, *source) {
             return Err(malformed());
         }
-        let TerminalScalarValue::Integer {
-            scalar_type,
-            value: IntegerValue::Unsigned(length),
-        } = self.values.get(length).ok_or(malformed())?
-        else {
-            return Err(malformed());
-        };
-        if *scalar_type != IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| malformed())?
-            || *length > u128::from(capacity)
-        {
-            return Err(malformed());
-        }
+        let length = self.byte_store_length(*length, capacity)?;
         let source_value = self.structural_value(*source)?;
         if !source_value.projected_qualifications.is_empty()
             || !matches!(self.structural_types().get(&source_value.structural_type), Some(declaration)
@@ -74,7 +61,7 @@ impl TerminalExecution<'_> {
         }
         let binding = self.byte_sequence_values.require(source)?;
         let bytes = binding.snapshot(self)?;
-        if !binding.matches_shared_home(source_value) || bytes.len() as u128 != *length {
+        if !binding.matches_shared_home(source_value) || bytes.len() != length {
             return Err(malformed());
         }
         let parent = destination_field.parent.clone();

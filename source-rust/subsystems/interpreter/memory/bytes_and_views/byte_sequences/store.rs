@@ -3,10 +3,30 @@ use crate::boundary::values::TerminalScalarValue;
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::byte_sequences::write::MutableByteSequenceStorage;
-use semantic_vocabulary::IntegerValue;
+use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ValueId};
 use terminal_psi::{Operation, OperationKind, OperationResult};
 
 impl TerminalExecution<'_> {
+    pub(super) fn byte_store_length(
+        &self,
+        length_id: ValueId,
+        capacity: u64,
+    ) -> Result<usize, TerminalInterpretError> {
+        let TerminalScalarValue::Integer {
+            scalar_type,
+            value: IntegerValue::Unsigned(length),
+        } = self.values.get(&length_id).ok_or(malformed())?
+        else {
+            return Err(malformed());
+        };
+        if *scalar_type != IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| malformed())?
+            || *length > u128::from(capacity)
+        {
+            return Err(malformed());
+        }
+        usize::try_from(*length).map_err(|_| malformed())
+    }
+
     pub(crate) fn execute_byte_sequence_store(
         &mut self,
         operation: &Operation,
@@ -42,15 +62,9 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
         };
-        let TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(length),
-            ..
-        } = self.values.get(length).ok_or(malformed())?
-        else {
-            return Err(malformed());
-        };
+        let length = self.byte_store_length(*length, capacity)?;
         let bytes = self.byte_sequence_values.require(source)?.snapshot(self)?;
-        if bytes.len() as u128 != *length || *length > u128::from(capacity) {
+        if bytes.len() != length {
             return Err(malformed());
         }
         match owner {
@@ -66,5 +80,150 @@ impl TerminalExecution<'_> {
             | MutableByteSequenceStorage::Representation(_) => return Err(malformed()),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ByteSequenceBinding, Operation, OperationKind, OperationResult, TerminalExecution,
+        TerminalInterpretError,
+    };
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::byte_sequences::{ByteSequenceView, storage::ByteSequenceStorage};
+    use crate::{TerminalScalarValue, TerminalStructuralInputs, TerminalStructuralValue};
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, ObligationId, OperationId, PlaceId,
+        StructuralTypeId, ValueId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{
+        BoundaryParameterKind, ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity,
+        StructuralParameterDeclaration, StructuralTypeDeclaration, StructuralTypeShape,
+    };
+
+    fn owned_bytes(destination: PlaceId, source: PlaceId) -> TerminalExecution<'static> {
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        let ty = StructuralTypeId::new(1).unwrap();
+        let multiplicity = StructuralMultiplicity::Unrestricted;
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: ty,
+                identity: terminal_psi::TerminalIdentityIndex(0),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity: 4,
+                }),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let machine = &mut module.machines[0];
+        let mut arguments = Vec::new();
+        for (position, place) in [(0, destination), (1, source)] {
+            machine
+                .parameter_order
+                .push(BoundaryParameterKind::Structural);
+            machine
+                .structural_parameters
+                .push(StructuralParameterDeclaration {
+                    place,
+                    position,
+                    structural_type: ty,
+                    multiplicity,
+                    access: StructuralAccess::Owned,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                });
+            arguments.push(TerminalStructuralValue::minted(
+                u64::from(position) + 1,
+                ty,
+                Vec::new(),
+            ));
+        }
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            TerminalStructuralInputs {
+                arguments: &arguments,
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        // Populate the owned byte bindings as they would be at a store in a callee.
+        for (place, bytes) in [(destination, b"old"), (source, b"new")] {
+            let view = ByteSequenceView::new(ByteSequenceStorage::copy(bytes, None).unwrap());
+            execution
+                .byte_sequence_values
+                .insert(place, ByteSequenceBinding::Immutable(view))
+                .unwrap();
+        }
+        execution
+    }
+
+    #[test]
+    fn byte_store_checks_length_before_replacing_the_owner() {
+        let destination = PlaceId::new(1).unwrap();
+        let source = PlaceId::new(2).unwrap();
+        let length = ValueId::new(1).unwrap();
+        let mut execution = owned_bytes(destination, source);
+        let operation = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::ByteSequenceStore {
+                destination,
+                source,
+                length,
+                obligation: ObligationId::new(1).unwrap(),
+            },
+        );
+        for (bits, count, accepted) in [
+            (32, 3, false),
+            (128, 3, false),
+            (64, 2, false),
+            (64, 3, true),
+        ] {
+            execution
+                .values
+                .insert(
+                    length,
+                    TerminalScalarValue::Integer {
+                        scalar_type: IntegerType::new(IntegerSign::Unsigned, bits).unwrap(),
+                        value: IntegerValue::Unsigned(count),
+                    },
+                )
+                .unwrap();
+            let result = execution.execute_byte_sequence_store(&operation);
+            if accepted {
+                result.unwrap();
+            } else {
+                assert!(
+                    matches!(
+                        result,
+                        Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+                    ),
+                    "u{bits} count {count}: {result:?}"
+                );
+            }
+            let stored = execution
+                .byte_sequence_values
+                .require(&destination)
+                .unwrap()
+                .immutable()
+                .unwrap();
+            assert_eq!(stored.bytes(), if accepted { b"new" } else { b"old" });
+        }
     }
 }
