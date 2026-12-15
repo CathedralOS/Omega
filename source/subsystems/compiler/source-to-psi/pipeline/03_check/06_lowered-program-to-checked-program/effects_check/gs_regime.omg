@@ -120,7 +120,13 @@ machine walk_gs_ops(
                                 site_id: op.op_id
                             }
                     },
-                _ -> walk_gs_ops(op_idx + 1u64, op_end, ops, regime)
+                0u8 -> walk_gs_ops(op_idx + 1u64, op_end, ops, regime),
+                _ -> OpsWalkResult {
+                        regime: regime,
+                        halted: false,
+                        error_code: GS_ERR_ANALYSIS_INCOMPLETE,
+                        site_id: op.op_id
+                    }
             }
         }
     }
@@ -349,7 +355,7 @@ machine gs_worklist_loop(
                                                                         }
                                                                     }
                                                                 },
-                                                                _ ->
+                                                                3u8 ->
                                                                     gs_worklist_loop(
                                                                         budget - 1u64,
                                                                         rem_len,
@@ -360,7 +366,8 @@ machine gs_worklist_loop(
                                                                         succs,
                                                                         entry_states,
                                                                         worklist
-                                                                    )
+                                                                    ),
+                                                                _ -> GsCheckResult { error_code: GS_ERR_ANALYSIS_INCOMPLETE, site_id: blk.edge_id }
                                                             }
                                                     }
                                             }

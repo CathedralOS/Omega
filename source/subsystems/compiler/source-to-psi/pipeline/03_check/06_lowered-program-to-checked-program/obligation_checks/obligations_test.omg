@@ -535,3 +535,70 @@ public machine test_proved_goals_open_set_spill_remove_reinsert_and_clear()
     assert_true(!|fe|::proved_goals_contains(snap_cleared, @entries[..], @slots[..], 1u64));
     assert_true(|fe|::proved_goals_insert(@mutable state, @mutable entries[..], @mutable slots[..], 1u64));
 }
+
+public machine test_obligation_checks_fail_closed_on_overflow_and_unknown_tags()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    // execute_lpt_batch must refuse when len exceeds scheduled or out_verdicts capacity.
+    let j0: |bi|::BatchJobRow = |bi|::empty_batch_job();
+    let sched: [|bi|::BatchJobRow; 1] = [j0];
+    let specs: [|bi|::JobOutcomeSpec; 1] = [|bi|::JobOutcomeSpec { machine_id: 1u64, will_refuse: false, refusal_code: |bi|::REFUSAL_NONE, search_steps: 0u64 }];
+    let v0: |bi|::BatchVerdictRow = |bi|::empty_batch_verdict();
+    mutable verdicts: [|bi|::BatchVerdictRow; 1] = [v0];
+    let ov_sum: |bi|::BatchSummary = |bi|::execute_lpt_batch(@sched[..], 2u64, @specs[..], @mutable verdicts[..]);
+    assert_true(!ov_sum.all_ok && ov_sum.first_refusal_code == |bi|::REFUSAL_FOREIGN_IDENTITY);
+
+    // Unrecognized binding error codes and alignment access tags must fail closed.
+    assert_true(|fe|::map_binding_error_to_refusal(|fe|::ERR_OK) == |fe|::REFUSAL_NONE);
+    assert_true(|fe|::map_binding_error_to_refusal(99u64) == |fe|::REFUSAL_UNSUPPORTED);
+    assert_true(|fe|::check_alignment_access(99u64, false) == |fe|::ERR_MALFORMED);
+
+    // classify_parameter_extent must conservatively report true when pending overflows
+    // while pushing both a quotient carrier and a child type, or on an unknown shape_kind.
+    let nodes: [|fe|::StructuralTypeNode; 2] = [
+        |fe|::StructuralTypeNode {
+            type_id: 1u64,
+            has_quotient_carrier: true,
+            quotient_carrier: 2u64,
+            shape_kind: |fe|::SHAPE_FIXED_LITERAL,
+            child_type_id: 2u64
+        },
+        |fe|::StructuralTypeNode {
+            type_id: 2u64,
+            has_quotient_carrier: false,
+            quotient_carrier: 0u64,
+            shape_kind: |fe|::SHAPE_PLAIN,
+            child_type_id: 0u64
+        }
+    ];
+    let refs: [|fe|::ReferentRow; 1] = [|fe|::ReferentRow { type_id: 0u64, abstract_opaque: false }];
+    mutable outcomes: [u64; 2] = [0u64, 0u64];
+    mutable visited: [u64; 2] = [0u64, 0u64];
+    mutable tiny_pending: [u64; 1] = [0u64];
+    let r_ov: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
+        @nodes[..],
+        @refs[..],
+        @mutable outcomes[..],
+        @mutable visited[..],
+        0u64,
+        @mutable tiny_pending[..],
+        1u64
+    );
+    assert_true(r_ov.has_parameter_extent);
+
+    let bad_shape_nodes: [|fe|::StructuralTypeNode; 1] = [|fe|::StructuralTypeNode { type_id: 1u64, has_quotient_carrier: false, quotient_carrier: 0u64, shape_kind: 99u64, child_type_id: 0u64 }];
+    mutable outcomes2: [u64; 1] = [0u64];
+    mutable visited2: [u64; 1] = [0u64];
+    mutable pending2: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r_bad_shape: |fe|::ExtentClassifyResult = |fe|::classify_parameter_extent(
+        @bad_shape_nodes[..],
+        @refs[..],
+        @mutable outcomes2[..],
+        @mutable visited2[..],
+        0u64,
+        @mutable pending2[..],
+        1u64
+    );
+    assert_true(r_bad_shape.has_parameter_extent);
+}
