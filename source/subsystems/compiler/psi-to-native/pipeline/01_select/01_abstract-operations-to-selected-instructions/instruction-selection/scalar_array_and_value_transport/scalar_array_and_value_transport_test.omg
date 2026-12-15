@@ -132,3 +132,96 @@ public machine test_required_values_bitset_and_elidability()
     require_true(!|svt|::bitset_contains_value(@words[..], 99u32));
     require_true(!|svt|::bitset_contains_value(@words[..], 5u32));
 }
+
+public machine test_scalar_array_and_value_transport_fail_closed_soundness()
+    satisfies ScalarArrayAndValueTransportTests::run
+    crashes? Trap
+{
+    // 1. Out-of-bounds derivation edge or write place fails closed without mutating is_immutable_sequence.
+    mutable is_imm: [bool; 3];
+    is_imm[0u64] = true;
+    let oob_edges: [|svt|::PlaceDerivationEdge; 2] = [
+        |svt|::PlaceDerivationEdge { source_place_id: 0u32, destination_place_id: 1u32 },
+        |svt|::PlaceDerivationEdge { source_place_id: 1u32, destination_place_id: 99u32 }
+    ];
+    let ok_writes: [u32; 1] = [2u32];
+    require_true(!|svt|::propagate_immutable_byte_sequences(@oob_edges[..], @ok_writes[..], @mutable is_imm[..]));
+    require_true(!is_imm[1u64]);
+
+    let ok_edges: [|svt|::PlaceDerivationEdge; 1] = [|svt|::PlaceDerivationEdge { source_place_id: 0u32, destination_place_id: 1u32 }];
+    let oob_writes: [u32; 1] = [55u32];
+    require_true(!|svt|::propagate_immutable_byte_sequences(@ok_edges[..], @oob_writes[..], @mutable is_imm[..]));
+    require_true(!is_imm[1u64]);
+
+    // 2. Duplicate value_id in linear block_reads fails closed and preserves matched_read_operations_out.
+    let dup_reads: [|svt|::BlockByteRead; 3] = [
+        |svt|::BlockByteRead {
+            value_id: 10u32,
+            operation_id: 100u32,
+            sequence_place_id: 1u32,
+            constant_offset: 0u64
+        },
+        |svt|::BlockByteRead {
+            value_id: 11u32,
+            operation_id: 101u32,
+            sequence_place_id: 1u32,
+            constant_offset: 1u64
+        },
+        |svt|::BlockByteRead {
+            value_id: 10u32,
+            operation_id: 999u32,
+            sequence_place_id: 9u32,
+            constant_offset: 77u64
+        }
+    ];
+    let elems: [u32; 2] = [10u32, 11u32];
+    mutable out_ops: [u32; 2] = [777u32, 888u32];
+    require_true(!|svt|::match_consecutive_byte_reads(@elems[..], @dup_reads[..], @mutable out_ops[..]).matched);
+    require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
+
+    // 3. Unsorted block_reads fails closed in sorted matcher without mutating out_ops;
+    //    partial mismatch in either matcher also leaves out_ops untouched.
+    let unsorted_reads: [|svt|::BlockByteRead; 2] = [
+        |svt|::BlockByteRead {
+            value_id: 11u32,
+            operation_id: 101u32,
+            sequence_place_id: 1u32,
+            constant_offset: 1u64
+        },
+        |svt|::BlockByteRead {
+            value_id: 10u32,
+            operation_id: 100u32,
+            sequence_place_id: 1u32,
+            constant_offset: 0u64
+        }
+    ];
+    require_true(!|svt|::match_consecutive_byte_reads_sorted(@elems[..], @unsorted_reads[..], @mutable out_ops[..]).matched);
+    require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
+
+    let gap_reads: [|svt|::BlockByteRead; 2] = [
+        |svt|::BlockByteRead {
+            value_id: 10u32,
+            operation_id: 100u32,
+            sequence_place_id: 1u32,
+            constant_offset: 0u64
+        },
+        |svt|::BlockByteRead {
+            value_id: 11u32,
+            operation_id: 101u32,
+            sequence_place_id: 1u32,
+            constant_offset: 5u64
+        }
+    ];
+    require_true(!|svt|::match_consecutive_byte_reads(@elems[..], @gap_reads[..], @mutable out_ops[..]).matched);
+    require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
+    require_true(!|svt|::match_consecutive_byte_reads_sorted(@elems[..], @gap_reads[..], @mutable out_ops[..]).matched);
+    require_true(out_ops[0u64] == 777u32 && out_ops[1u64] == 888u32);
+
+    // 4. Bitset capacity overflow on reachable value clears words and returns 0.
+    let roots: [u32; 1] = [5u32];
+    let ovf_deps: [|svt|::ValueDependencyEdge; 1] = [|svt|::ValueDependencyEdge { parameter_value_id: 5u32, argument_value_id: 128u32 }];
+    mutable words: [u64; 2];
+    mutable worklist: [u32; 4];
+    let ovf_count: u64 = |svt|::compute_required_values_bitset(@roots[..], @ovf_deps[..], @mutable words[..], @mutable worklist[..]);
+    require_true(ovf_count == 0u64 && words[0u64] == 0u64 && words[1u64] == 0u64);
+}

@@ -134,7 +134,7 @@ public machine sorted_composite_map_get(
     entries: @[SortedCompositeEntry],
     target_key: CompositeKey
 ) -> |map_table|::DenseIdLookupResult {
-    match header.entry_count <= entries.length {
+    match header.entry_count <= entries.length && sorted_composite_map_is_strictly_ascending(header, entries) {
         false -> |map_table|::DenseIdLookupResult { found: false, payload: 0u64 },
         true -> {
             let search: BinarySearchResult = sorted_composite_binary_search_loop(entries, 0u64, header.entry_count, target_key, 65u64);
@@ -184,7 +184,7 @@ public machine sorted_composite_map_insert(
     target_key: CompositeKey,
     payload: u64
 ) -> SortedMapMutateResult {
-    match header.entry_count <= entries.length {
+    match header.entry_count <= entries.length && sorted_composite_map_is_strictly_ascending(header, @entries[..]) {
         false -> SortedMapMutateResult {
                 status: |map_table|::TABLE_STATUS_INVALID_HEADER,
                 header: header,
@@ -252,7 +252,7 @@ public machine sorted_composite_map_remove(
     entries: @mutable [SortedCompositeEntry],
     target_key: CompositeKey
 ) -> SortedMapMutateResult {
-    match header.entry_count <= entries.length {
+    match header.entry_count <= entries.length && sorted_composite_map_is_strictly_ascending(header, @entries[..]) {
         false -> SortedMapMutateResult {
                 status: |map_table|::TABLE_STATUS_INVALID_HEADER,
                 header: header,
@@ -281,6 +281,50 @@ public machine sorted_composite_map_remove(
                 }
             }
         }
+    }
+}
+
+machine key_seen_before_loop(
+    source_entries: @[SortedCompositeEntry],
+    limit_index: u64,
+    scan_index: u64,
+    target_key: CompositeKey
+) -> bool
+    requires scan_index <= limit_index && limit_index <= source_entries.length
+    terminates by limit_index - scan_index
+{
+    match scan_index == limit_index {
+        true -> false,
+        false ->
+            match composite_key_equal(source_entries[scan_index].key, target_key) {
+                true -> true,
+                false -> key_seen_before_loop(source_entries, limit_index, scan_index + 1u64, target_key)
+            }
+    }
+}
+
+machine distinct_keys_fit_capacity_loop(
+    source_entries: @[SortedCompositeEntry],
+    source_count: u64,
+    cursor_index: u64,
+    distinct_count: u64,
+    max_capacity: u64
+) -> bool
+    requires cursor_index <= source_count && source_count <= source_entries.length
+    requires distinct_count <= max_capacity
+    terminates by source_count - cursor_index
+{
+    match cursor_index == source_count {
+        true -> true,
+        false ->
+            match key_seen_before_loop(source_entries, cursor_index, 0u64, source_entries[cursor_index].key) {
+                true -> distinct_keys_fit_capacity_loop(source_entries, source_count, cursor_index + 1u64, distinct_count, max_capacity),
+                false ->
+                    match distinct_count < max_capacity {
+                        false -> false,
+                        true -> distinct_keys_fit_capacity_loop(source_entries, source_count, cursor_index + 1u64, distinct_count + 1u64, max_capacity)
+                    }
+            }
     }
 }
 
@@ -326,7 +370,17 @@ public machine sorted_composite_map_from_unsorted(
                 had_previous: false,
                 previous_payload: 0u64
             },
-        true -> build_from_unsorted_loop(source_entries, source_count, 0u64, SortedCompositeMapHeader { entry_count: 0u64 }, output_entries)
+        true ->
+            match distinct_keys_fit_capacity_loop(source_entries, source_count, 0u64, 0u64, output_entries.length) {
+                false ->
+                    SortedMapMutateResult {
+                        status: |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED,
+                        header: sorted_composite_map_empty(),
+                        had_previous: false,
+                        previous_payload: 0u64
+                    },
+                true -> build_from_unsorted_loop(source_entries, source_count, 0u64, SortedCompositeMapHeader { entry_count: 0u64 }, output_entries)
+            }
     }
 }
 

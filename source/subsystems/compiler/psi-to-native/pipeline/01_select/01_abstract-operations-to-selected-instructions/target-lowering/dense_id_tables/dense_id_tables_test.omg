@@ -538,3 +538,93 @@ public machine test_sorted_composite_map_ordering_last_wins_and_unique_u64(
     );
     require_true(invalid_remove.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
 }
+
+public machine test_dense_id_tables_fail_closed_unsorted_stray_bit0_and_no_partial_mutation(
+    test_buffers: @mutable DenseIdTableTestBuffers
+)
+    satisfies DenseIdTablesTests::run
+    crashes? Trap
+{
+    // 1. Unsorted SortedCompositeMap fails closed on get/insert/remove without mutating entries.
+    let key_high: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 9u64, secondary: 0u64 };
+    let key_low: |composite_table|::CompositeKey = |composite_table|::CompositeKey { primary: 1u64, secondary: 0u64 };
+    test_buffers.composite_entries[0u64] = |composite_table|::SortedCompositeEntry { key: key_high, payload: 90u64 };
+    test_buffers.composite_entries[1u64] = |composite_table|::SortedCompositeEntry { key: key_low, payload: 10u64 };
+    let bad_sorted_header: |composite_table|::SortedCompositeMapHeader = |composite_table|::SortedCompositeMapHeader { entry_count: 2u64 };
+    require_true(!|composite_table|::sorted_composite_map_get(bad_sorted_header, @test_buffers.composite_entries[..], key_low).found);
+    require_true(!|composite_table|::sorted_composite_map_get(bad_sorted_header, @test_buffers.composite_entries[..], key_high).found);
+    let bad_ins: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_insert(
+        bad_sorted_header,
+        @mutable test_buffers.composite_entries[..],
+        |composite_table|::CompositeKey { primary: 5u64, secondary: 0u64 },
+        50u64
+    );
+    require_true(bad_ins.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+    require_true(test_buffers.composite_entries[0u64].payload == 90u64 && test_buffers.composite_entries[1u64].payload == 10u64);
+    let bad_rem: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_remove(
+        bad_sorted_header,
+        @mutable test_buffers.composite_entries[..],
+        key_high
+    );
+    require_true(bad_rem.status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+    require_true(test_buffers.composite_entries[0u64].payload == 90u64 && test_buffers.composite_entries[1u64].payload == 10u64);
+
+    // 2. sorted_composite_map_from_unsorted capacity error leaves output buffer untouched.
+    let sentinel_entry: |composite_table|::SortedCompositeEntry = |composite_table|::SortedCompositeEntry {
+        key: |composite_table|::CompositeKey { primary: 777u64, secondary: 888u64 },
+        payload: 999u64
+    };
+    test_buffers.tiny_composite_entries[0u64] = sentinel_entry;
+    let two_unsorted: [|composite_table|::SortedCompositeEntry; 2] = [
+        |composite_table|::SortedCompositeEntry { key: key_high, payload: 90u64 },
+        |composite_table|::SortedCompositeEntry { key: key_low, payload: 10u64 }
+    ];
+    let cap_fail: |composite_table|::SortedMapMutateResult = |composite_table|::sorted_composite_map_from_unsorted(
+        @two_unsorted[..],
+        2u64,
+        @mutable test_buffers.tiny_composite_entries[..]
+    );
+    require_true(cap_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED);
+    require_true(test_buffers.tiny_composite_entries[0u64].payload == 999u64);
+
+    // 3. dense_id_map_export_ascending preflights capacity and entry_count without mutating output_pairs.
+    mutable map_h: |map_table|::DenseIdMapHeader = |map_table|::dense_id_map_empty();
+    let m1: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(map_h, @mutable test_buffers.primary_slots[..], 3u64, 30u64);
+    require_true(m1.status == |map_table|::TABLE_STATUS_SUCCESS);
+    map_h = m1.header;
+    let m2: |map_table|::DenseIdMutateResult = |map_table|::dense_id_map_insert(map_h, @mutable test_buffers.primary_slots[..], 4u64, 40u64);
+    require_true(m2.status == |map_table|::TABLE_STATUS_SUCCESS);
+    map_h = m2.header;
+    test_buffers.tiny_exported_pairs[0u64] = |map_table|::DenseIdPair { identity: 555u64, payload: 666u64 };
+    let map_exp_fail: |map_table|::DenseIdExportResult = |map_table|::dense_id_map_export_ascending(
+        map_h,
+        @test_buffers.primary_slots[..],
+        @mutable test_buffers.tiny_exported_pairs[..]
+    );
+    require_true(map_exp_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED && map_exp_fail.exported_count == 0u64);
+    require_true(test_buffers.tiny_exported_pairs[0u64].identity == 555u64 && test_buffers.tiny_exported_pairs[0u64].payload == 666u64);
+
+    // 4. dense_id_set rejects stray bit 0 across trim/contains/insert/remove/union/intersect/equals/export
+    //    and preflights export capacity without mutating output_identities.
+    test_buffers.left_words[0u64] = 3u64;
+    test_buffers.right_words[0u64] = 2u64;
+    let bad_set_h: |set_table|::DenseIdSetHeader = |set_table|::DenseIdSetHeader { word_count: 1u64 };
+    let ok_set_h: |set_table|::DenseIdSetHeader = |set_table|::DenseIdSetHeader { word_count: 1u64 };
+    require_true(|set_table|::dense_id_set_trim(1u64, @test_buffers.left_words[..]).word_count == 0u64);
+    require_true(!|set_table|::dense_id_set_contains(bad_set_h, @test_buffers.left_words[..], 1u64));
+    require_true(!|set_table|::dense_id_set_equals_canonical(bad_set_h, @test_buffers.left_words[..], bad_set_h, @test_buffers.left_words[..]));
+    require_true(|set_table|::dense_id_set_intersect_with(bad_set_h, @mutable test_buffers.left_words[..], ok_set_h, @test_buffers.right_words[..]).status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+    require_true(test_buffers.left_words[0u64] == 3u64);
+    require_true(|set_table|::dense_id_set_union_with(ok_set_h, @mutable test_buffers.right_words[..], bad_set_h, @test_buffers.left_words[..]).status == |map_table|::TABLE_STATUS_INVALID_HEADER);
+    require_true(test_buffers.right_words[0u64] == 2u64);
+
+    test_buffers.right_words[0u64] = 6u64;
+    test_buffers.tiny_exported_identities[0u64] = 888u64;
+    let set_exp_fail: |map_table|::DenseIdExportResult = |set_table|::dense_id_set_export_ascending(
+        ok_set_h,
+        @test_buffers.right_words[..],
+        @mutable test_buffers.tiny_exported_identities[..]
+    );
+    require_true(set_exp_fail.status == |map_table|::TABLE_STATUS_CAPACITY_EXCEEDED && set_exp_fail.exported_count == 0u64);
+    require_true(test_buffers.tiny_exported_identities[0u64] == 888u64);
+}

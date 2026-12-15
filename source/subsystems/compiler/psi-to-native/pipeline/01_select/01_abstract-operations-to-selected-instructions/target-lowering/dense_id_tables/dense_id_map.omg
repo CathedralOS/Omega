@@ -105,18 +105,15 @@ machine shift_slots_right(
     terminates by remaining_slots
 {
     match remaining_slots == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let source_index: u64 = remaining_slots - 1u64;
             match shift_distance <= 18446744073709551615u64 - source_index {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let destination_index: u64 = shift_distance + source_index;
                     match destination_index < slots.length {
-                        false -> {
-                        },
+                        false -> {},
                         true -> {
                             slots[destination_index] = slots[source_index];
                             shift_slots_right(slots, shift_distance, source_index)
@@ -137,8 +134,7 @@ machine clear_slot_range(
     terminates by end_index - cursor_index
 {
     match cursor_index == end_index {
-        true -> {
-        },
+        true -> {},
         false -> {
             slots[cursor_index] = DenseIdSlot { occupied: false, payload: 0u64 };
             clear_slot_range(slots, cursor_index + 1u64, end_index)
@@ -461,6 +457,42 @@ machine export_dense_slots_loop(
     }
 }
 
+machine preflight_export_dense_slots_loop(
+    header: DenseIdMapHeader,
+    slots: @[DenseIdSlot],
+    slot_offset: u64,
+    counted: u64,
+    output_capacity: u64
+) -> u8
+    requires slot_offset <= header.slot_count && header.slot_count <= slots.length
+    requires counted <= output_capacity
+    terminates by header.slot_count - slot_offset
+{
+    match slot_offset == header.slot_count {
+        true ->
+            match counted == header.entry_count {
+                true -> TABLE_STATUS_SUCCESS,
+                false -> TABLE_STATUS_INVALID_HEADER
+            },
+        false -> {
+            let slot: DenseIdSlot = slots[slot_offset];
+            match {
+                !slot.occupied -> preflight_export_dense_slots_loop(header, slots, slot_offset + 1u64, counted, output_capacity),
+                counted >= header.entry_count -> TABLE_STATUS_INVALID_HEADER,
+                _ ->
+                    match header.first_identity <= MAXIMUM_U64 - slot_offset {
+                        false -> TABLE_STATUS_ARITHMETIC_OVERFLOW,
+                        true ->
+                            match counted < output_capacity {
+                                false -> TABLE_STATUS_CAPACITY_EXCEEDED,
+                                true -> preflight_export_dense_slots_loop(header, slots, slot_offset + 1u64, counted + 1u64, output_capacity)
+                            }
+                    }
+            }
+        }
+    }
+}
+
 public machine dense_id_map_export_ascending(
     header: DenseIdMapHeader,
     slots: @[DenseIdSlot],
@@ -468,7 +500,13 @@ public machine dense_id_map_export_ascending(
 ) -> DenseIdExportResult {
     match dense_id_map_header_valid(header, slots.length) && header.slot_count <= slots.length {
         false -> DenseIdExportResult { status: TABLE_STATUS_INVALID_HEADER, exported_count: 0u64 },
-        true -> export_dense_slots_loop(header, slots, 0u64, output_pairs, 0u64)
+        true -> {
+            let preflight_status: u8 = preflight_export_dense_slots_loop(header, slots, 0u64, 0u64, output_pairs.length);
+            match preflight_status == TABLE_STATUS_SUCCESS {
+                false -> DenseIdExportResult { status: preflight_status, exported_count: 0u64 },
+                true -> export_dense_slots_loop(header, slots, 0u64, output_pairs, 0u64)
+            }
+        }
     }
 }
 
