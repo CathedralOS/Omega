@@ -119,7 +119,11 @@ public machine match_unique_constrained_domain_arguments(
             false -> {
                 let entry: ConstrainedDomainEntry = domains[domain_index];
                 let next_matches: u32 = match entry.domain_symbol == target_symbol {
-                    true -> matches_found +% 1u32,
+                    true ->
+                        match matches_found >= 2u32 {
+                            true -> 2u32,
+                            false -> matches_found + 1u32
+                        },
                     false -> matches_found
                 };
                 count_symbol_occurrences(domains, target_symbol, domain_index + 1u64, next_matches)
@@ -172,12 +176,12 @@ public machine match_unique_constrained_domain_arguments(
                 };
                 append_aligned_pairs(
                     formal_arguments,
-                    formal_offset +% 1u64,
+                    formal_offset + 1u64,
                     actual_arguments,
-                    actual_offset +% 1u64,
+                    actual_offset + 1u64,
                     remaining_count - 1u64,
                     output_pairs,
-                    output_count +% 1u64
+                    output_count + 1u64
                 )
             }
         }

@@ -66,7 +66,7 @@ public machine collect_cohort_call_and_binary_operands(
             true -> output_count,
             false -> {
                 output_operands[output_count] = call_arguments[argument_offset];
-                append_call_arguments(call_arguments, argument_offset +% 1u64, remaining_count - 1u64, output_operands, output_count +% 1u64)
+                append_call_arguments(call_arguments, argument_offset + 1u64, remaining_count - 1u64, output_operands, output_count + 1u64)
             }
         }
     }
@@ -92,14 +92,14 @@ public machine collect_cohort_call_and_binary_operands(
                             false -> output_count,
                             true -> {
                                 output_operands[output_count] = row.first_operand;
-                                output_count +% 1u64
+                                output_count + 1u64
                             }
                         };
                         match after_left < output_operands.length {
                             false -> after_left,
                             true -> {
                                 output_operands[after_left] = row.second_operand;
-                                after_left +% 1u64
+                                after_left + 1u64
                             }
                         }
                     },

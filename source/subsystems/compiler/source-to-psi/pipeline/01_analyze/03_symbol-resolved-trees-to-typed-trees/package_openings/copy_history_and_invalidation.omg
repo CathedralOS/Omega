@@ -150,7 +150,7 @@ public machine copy_history_places_related(
                                                                 drain_history_stack(
                                                                     changes,
                                                                     work_stack,
-                                                                    popped_depth +% 1u64,
+                                                                    popped_depth + 1u64,
                                                                     visited_joins,
                                                                     visited_count,
                                                                     remaining_steps - 1u32
@@ -159,60 +159,64 @@ public machine copy_history_places_related(
                                                         }
                                                     },
                                                     false ->
-                                                        match join_already_visited(
-                                                                @visited_joins[..],
-                                                                visited_count,
-                                                                item.point,
-                                                                item.left_place,
-                                                                item.right_place,
-                                                                0u64
-                                                            ) {
+                                                        match change.change_kind == CHANGE_KIND_JOIN {
+                                                            false -> false,
                                                             true ->
-                                                                drain_history_stack(
-                                                                    changes,
-                                                                    work_stack,
-                                                                    popped_depth,
-                                                                    visited_joins,
-                                                                    visited_count,
-                                                                    remaining_steps - 1u32
-                                                                ),
-                                                            false -> {
-                                                                let next_visited: u64 = match visited_count < visited_joins.length {
-                                                                    false -> visited_count,
-                                                                    true -> {
-                                                                        visited_joins[visited_count] = VisitedJoinRow {
-                                                                            join_point: item.point,
-                                                                            left_place: item.left_place,
-                                                                            right_place: item.right_place
-                                                                        };
-                                                                        visited_count +% 1u64
-                                                                    }
-                                                                };
-                                                                work_stack[popped_depth] = HistoryWorkItem {
-                                                                    point: change.previous_point,
-                                                                    left_place: item.left_place,
-                                                                    right_place: item.right_place
-                                                                };
-                                                                let second_slot: u64 = popped_depth +% 1u64;
-                                                                transition second_slot >= work_stack.length {
-                                                                    true -> false,
-                                                                    false -> {
-                                                                        work_stack[second_slot] = HistoryWorkItem {
-                                                                            point: change.other_join_point,
-                                                                            left_place: item.left_place,
-                                                                            right_place: item.right_place
-                                                                        };
+                                                                match join_already_visited(
+                                                                        @visited_joins[..],
+                                                                        visited_count,
+                                                                        item.point,
+                                                                        item.left_place,
+                                                                        item.right_place,
+                                                                        0u64
+                                                                    ) {
+                                                                    true ->
                                                                         drain_history_stack(
                                                                             changes,
                                                                             work_stack,
-                                                                            second_slot +% 1u64,
+                                                                            popped_depth,
                                                                             visited_joins,
-                                                                            next_visited,
+                                                                            visited_count,
                                                                             remaining_steps - 1u32
-                                                                        )
+                                                                        ),
+                                                                    false -> {
+                                                                        let next_visited: u64 = match visited_count < visited_joins.length {
+                                                                            false -> visited_count,
+                                                                            true -> {
+                                                                                visited_joins[visited_count] = VisitedJoinRow {
+                                                                                    join_point: item.point,
+                                                                                    left_place: item.left_place,
+                                                                                    right_place: item.right_place
+                                                                                };
+                                                                                visited_count + 1u64
+                                                                            }
+                                                                        };
+                                                                        work_stack[popped_depth] = HistoryWorkItem {
+                                                                            point: change.previous_point,
+                                                                            left_place: item.left_place,
+                                                                            right_place: item.right_place
+                                                                        };
+                                                                        let second_slot: u64 = popped_depth + 1u64;
+                                                                        transition second_slot >= work_stack.length {
+                                                                            true -> false,
+                                                                            false -> {
+                                                                                work_stack[second_slot] = HistoryWorkItem {
+                                                                                    point: change.other_join_point,
+                                                                                    left_place: item.left_place,
+                                                                                    right_place: item.right_place
+                                                                                };
+                                                                                drain_history_stack(
+                                                                                    changes,
+                                                                                    work_stack,
+                                                                                    second_slot + 1u64,
+                                                                                    visited_joins,
+                                                                                    next_visited,
+                                                                                    remaining_steps - 1u32
+                                                                                )
+                                                                            }
+                                                                        }
                                                                     }
                                                                 }
-                                                            }
                                                         }
                                                 }
                                             }

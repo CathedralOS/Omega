@@ -89,8 +89,14 @@ public machine select_unique_field_in_slice(
                 },
             false ->
                 match fields[offset].field_name_hash == target_name_hash {
-                    true -> scan_matching_field(fields, offset +% 1u64, remaining - 1u64, target_name_hash, offset, match_count +% 1u32),
-                    false -> scan_matching_field(fields, offset +% 1u64, remaining - 1u64, target_name_hash, matched_slot, match_count)
+                    true -> {
+                        let next_matches: u32 = match match_count >= 2u32 {
+                            true -> 2u32,
+                            false -> match_count + 1u32
+                        };
+                        scan_matching_field(fields, offset + 1u64, remaining - 1u64, target_name_hash, offset, next_matches)
+                    },
+                    false -> scan_matching_field(fields, offset + 1u64, remaining - 1u64, target_name_hash, matched_slot, match_count)
                 }
         }
     }
@@ -254,7 +260,7 @@ public machine resolve_projection_spine_type(
                             true -> PROJECTION_ABSENT,
                             false -> {
                                 spine_stack[stack_depth] = cursor_expression;
-                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth +% 1u64, remaining_budget - 1u64)
+                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth + 1u64, remaining_budget - 1u64)
                             }
                         }
                     },
@@ -263,7 +269,7 @@ public machine resolve_projection_spine_type(
                             true -> PROJECTION_ABSENT,
                             false -> {
                                 spine_stack[stack_depth] = cursor_expression;
-                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth +% 1u64, remaining_budget - 1u64)
+                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth + 1u64, remaining_budget - 1u64)
                             }
                         }
                     },
@@ -272,7 +278,7 @@ public machine resolve_projection_spine_type(
                             true -> PROJECTION_ABSENT,
                             false -> {
                                 spine_stack[stack_depth] = cursor_expression;
-                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth +% 1u64, remaining_budget - 1u64)
+                                collect_spine(expressions, type_nodes, fields, node.child_expression, spine_stack, stack_depth + 1u64, remaining_budget - 1u64)
                             }
                         }
                     },
