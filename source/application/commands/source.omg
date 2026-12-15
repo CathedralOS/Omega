@@ -17,8 +17,6 @@ use {system}/virtual_memory.omg as vm;
 
 const REWRITE_FAILURE_EXIT: i32 = 200i32;
 
-public domain RewriteWorkspaceMemory::Storage;
-
 machine read_error(
     path: @[u8],
     kind: |fs|::ErrorKind
@@ -278,14 +276,14 @@ machine run_rewrite_on_bytes(
                             REWRITE_FAILURE_EXIT
                         },
                         |vm|::VirtualMemoryResult::Ok { extent } -> {
-                            mutable storage: |run|::Run<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace> in |run|::Run::Live<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace> = |run|::Run::initialize_zeroed::<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace>(move extent);
+                            mutable storage: |run|::Run<|src|::SourceWorkspace in |input|::Placement, |src|::SourceWorkspace> in |run|::Run::Live<|src|::SourceWorkspace in |input|::Placement, |src|::SourceWorkspace> = |run|::Run::initialize_zeroed::<|src|::SourceWorkspace in |input|::Placement, |src|::SourceWorkspace>(move extent);
                             let preflight: |src|::RewritePreflightOutcome = preflight_rewrite_in_slots(
                                 path,
                                 bytes,
                                 rule_mask,
-                                |run|::Run::as_mut_slice::<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace>(@mutable storage)
+                                |run|::Run::as_mut_slice::<|src|::SourceWorkspace in |input|::Placement, |src|::SourceWorkspace>(@mutable storage)
                             );
-                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|src|::SourceWorkspace in RewriteWorkspaceMemory::Storage, |src|::SourceWorkspace>(move storage);
+                            let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|src|::SourceWorkspace in |input|::Placement, |src|::SourceWorkspace>(move storage);
                             |vm|::VirtualMemoryHost::deallocate(move retired);
                             transition preflight.status != |src|::REWRITE_EXEC_OK || preflight.transaction_status != 0u8 {
                                 true -> {
