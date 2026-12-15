@@ -831,7 +831,7 @@ machine finish_lower_expr(
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_BOOL, expr_ty, 0u32, 0u32, imm)
                                 },
                                 |exprs|::ExpressionNode::SavedSubject { value } -> {
-                                    let captured: |rel|::PageHandle = |rows|::captured(@tables.expressions, value.capture, handle.generation);
+                                    let captured: |rel|::PageHandle = |exprs|::captured_subject(@tables.expressions, value.capture, handle.generation);
                                     let saved: u32 = get_expr_val(val_map, captured);
                                     match saved != |lpir|::VALUE_NONE && value.component == |semantics|::PATTERN_COMPONENT_FIELDS {
                                         true -> saved,

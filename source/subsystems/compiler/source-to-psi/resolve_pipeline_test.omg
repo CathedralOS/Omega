@@ -1806,6 +1806,49 @@ public machine test_checks_explicit_crashes_and_callers_by_cause()
     require_ok(|envelope|::parse_through_check_text(guaranteed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
+public machine test_application_publishes_scalar_match_joins()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let integer: @[u8] = "machine main() crashes? Trap { let x: u64 = 40u64; let result: u64 = match x { 40u64 -> 42u64, _ -> 0u64 }; transition result == 42u64 { true -> {}, false -> { crash Trap; } } }";
+    let boolean: @[u8] = "machine main() crashes? Trap { let flag: bool = match true { true -> false, _ -> true }; transition flag { false -> {}, true -> { crash Trap; } } }";
+    let captured: @[u8] = "machine choose(x: u64, flag: bool) -> u64 { match (x, flag) { (item, true) if item > 0u64 -> item, _ -> 0u64 } } machine main() crashes? Trap { let result: u64 = choose(42u64, true); transition result == 42u64 { true -> {}, false -> { crash Trap; } } }";
+    check(integer, 1, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(boolean, 1, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(captured, 2, @mutable workspace, @mutable publication, @mutable bytes[..]);
+
+    machine check(
+        source: @[u8],
+        machines: u64,
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+        require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == machines);
+    }
+}
+
+public machine test_match_publication_still_requires_exact_arithmetic_proofs()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine choose(x: u64, y: u64) -> u64 { match x { 0u64 -> 1u64, _ -> y + 1u64 } } machine main() { let result: u64 = choose(42u64, 41u64); }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!result.ok && result.written == 0);
+}
+
 public machine test_application_publishes_a_domain_guard_over_a_call()
     satisfies ResolvePipelineTests::run
     crashes? Trap
@@ -1907,6 +1950,20 @@ public machine test_application_publishes_scalar_domain_tests()
     }
 }
 
+public machine test_application_publishes_mixed_integer_comparisons()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let mixed: @[u8] = "machine compare(x: i8, y: u64) -> bool { x < y } machine main() {}";
+    require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+}
+
 public machine test_application_refuses_unproved_qualifications_and_unsupported_domains()
     satisfies ResolvePipelineTests::run
     crashes? Trap
@@ -1923,11 +1980,9 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine main() {}";
     let symbolic: @[u8] = "domain<const N: u64> u64::D<N> requires self <= N; domain<const K: u64> u64::Unused<K> requires self in D::<K>; machine main() {}";
     let signed_carrier: @[u8] = "domain i8::D; machine main() { let ok: bool = 4i8 in D; }";
-    let mixed: @[u8] = "machine compare(x: i8, y: u64) -> bool { x < y } machine main() {}";
     refuse(reversed, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(symbolic, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(signed_carrier, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    refuse(mixed, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     machine refuse(
         source: @[u8],

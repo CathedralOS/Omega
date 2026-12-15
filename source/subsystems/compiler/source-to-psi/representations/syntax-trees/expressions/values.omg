@@ -399,6 +399,27 @@ public data MatchSubjectCapture [copy] {
     subject: |rel|::PageHandle;
 }
 
+// Saved uses and pattern bindings name the same capture. Resolve the
+// capture and its original operand in the same expression generation.
+public machine captured_subject(
+    table: @ExpressionTable,
+    capture: |rel|::PageHandle,
+    generation: u32
+) -> |rel|::PageHandle {
+    let at: u64 = capture.arena_index as u64;
+    transition generation != 0 && capture.generation == generation && at > 0 && at <= table.subject_count as u64 && at <= table.subjects.length {
+        false -> |rel|::PageHandle { .. },
+        true -> {
+            let original: |rel|::PageHandle = table.subjects[at - 1].subject;
+            let index: u64 = original.arena_index as u64;
+            match original.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
+                true -> original,
+                false -> |rel|::PageHandle { .. }
+            }
+        }
+    }
+}
+
 // Page indices are one-based. Empty lists always have an invalid start.
 public machine appended_span(
     used: u32,
