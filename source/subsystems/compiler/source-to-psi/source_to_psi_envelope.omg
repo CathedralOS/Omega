@@ -749,36 +749,46 @@ public machine parse_through_check_text(
 {
     let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
     transition parse_result {
-        |syntax|::ParseResult::Complete -> {
-            resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
-            transition |rside|::is_ok(@workspace.resolved) {
-                false -> ParseThroughCheckResult::ResolveRefused { refusal: workspace.resolved.refusal },
+        |syntax|::ParseResult::Complete -> check_parsed_text(source, workspace),
+        _ -> ParseThroughCheckResult::ParseFailed { result: parse_result }
+    }
+}
+
+// The Build loader has already parsed this exact byte slice for root selection.
+// Continue on the same frozen syntax so every deployment shares one verdict.
+public machine check_parsed_text(
+    source: @[u8],
+    workspace: @mutable Stage06Workspace
+) -> ParseThroughCheckResult
+    crashes? Trap
+{
+    resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
+    transition |rside|::is_ok(@workspace.resolved) {
+        false -> ParseThroughCheckResult::ResolveRefused { refusal: workspace.resolved.refusal },
+        true -> {
+            type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
+            transition |tside|::is_ok(@workspace.typed) {
+                false -> ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
                 true -> {
-                    type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
-                    transition |tside|::is_ok(@workspace.typed) {
-                        false -> ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
+                    prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.prepared);
+                    transition |pside|::is_ok(@workspace.prepared) {
+                        false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
                         true -> {
-                            prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.prepared);
-                            transition |pside|::is_ok(@workspace.prepared) {
-                                false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
+                            lower_prepared_file(
+                                source,
+                                @workspace.parsed.roots,
+                                @workspace.resolved,
+                                @workspace.typed,
+                                @workspace.prepared,
+                                @mutable workspace.lowered
+                            );
+                            transition |lpir|::is_ok(@workspace.lowered) {
+                                false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
                                 true -> {
-                                    lower_prepared_file(
-                                        source,
-                                        @workspace.parsed.roots,
-                                        @workspace.resolved,
-                                        @workspace.typed,
-                                        @workspace.prepared,
-                                        @mutable workspace.lowered
-                                    );
-                                    transition |lpir|::is_ok(@workspace.lowered) {
-                                        false -> ParseThroughCheckResult::LowerRefused { refusal: workspace.lowered.refusal },
-                                        true -> {
-                                            |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
-                                            transition |stage06_check|::is_admitted(@workspace.verdict) {
-                                                true -> ParseThroughCheckResult::Complete,
-                                                false -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
-                                            }
-                                        }
+                                    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+                                    transition |stage06_check|::is_admitted(@workspace.verdict) {
+                                        true -> ParseThroughCheckResult::Complete,
+                                        false -> ParseThroughCheckResult::CheckRefused { refusal: workspace.verdict.refusal }
                                     }
                                 }
                             }
@@ -786,8 +796,7 @@ public machine parse_through_check_text(
                     }
                 }
             }
-        },
-        _ -> ParseThroughCheckResult::ParseFailed { result: parse_result }
+        }
     }
 }
 

@@ -83,6 +83,8 @@ public const PLAN_ERR_OWNER_DERIVATION_FAILED: u8 = 27u8;
 public const PLAN_ERR_CAPACITY_EXCEEDED: u8 = 28u8;
 public const PLAN_ERR_MEASUREMENT_MISMATCH: u8 = 29u8;
 public const PLAN_ERR_INVALID_MANIFEST_PATH: u8 = 30u8;
+public const PLAN_ERR_MISSING_MAIN: u8 = 31u8;
+public const PLAN_ERR_MULTIPLE_MAIN: u8 = 32u8;
 
 public data ManifestTextSpan [copy] {
     offset: u64;
@@ -106,7 +108,7 @@ public data ParsedBuildManifest {
     text_pool: [u8; MAX_MANIFEST_TEXT_BYTES];
     text_len: u64;
     free_build_machine_count: u64;
-    has_free_main_machine: bool;
+    free_main_machine_count: u64;
     product_count: u64;
     product_kind: u8;
     product_name: ManifestTextSpan;
@@ -167,6 +169,7 @@ public data ValidatedBuildPlan {
     has_package_root: bool;
     stage_selection: |build_decls|::StageSelectionOutcome;
     selected_target_profile: u8;
+    default_main_slot: |target_prof|::EntrySlotInfo;
     target_check_plan: |checked_prod|::TargetCheckPlan;
     evaluated_settings: |settings_norm|::EvaluatedBuildSettings;
     optimization_report_request: u8;
@@ -248,6 +251,8 @@ public machine plan_status_message(
         status == PLAN_ERR_CAPACITY_EXCEEDED -> "build manifest exceeds hosted planner table capacity",
         status == PLAN_ERR_MEASUREMENT_MISMATCH -> "build measurement schema version is unsupported",
         status == PLAN_ERR_INVALID_MANIFEST_PATH -> "manifest path is not a canonical relative `.omg` path",
+        status == PLAN_ERR_MISSING_MAIN -> "default Build requires a free `machine main` in the selected file",
+        status == PLAN_ERR_MULTIPLE_MAIN -> "default Build found more than one free `machine main` in the selected file",
         _ -> "build planning refused"
     }
 }
@@ -257,7 +262,7 @@ public machine manifest_init(
 ) {
     manifest.text_len = 0u64;
     manifest.free_build_machine_count = 0u64;
-    manifest.has_free_main_machine = false;
+    manifest.free_main_machine_count = 0u64;
     manifest.product_count = 0u64;
     manifest.product_kind = PRODUCT_KIND_NONE;
     manifest.product_name = ManifestTextSpan { offset: 0u64, length: 0u64 };
@@ -1613,6 +1618,7 @@ public machine plan_build_manifest(
     out_plan.package_root = ManifestTextSpan { offset: 0u64, length: 0u64 };
     out_plan.has_package_root = false;
     out_plan.selected_target_profile = |target_prof|::PROFILE_NONE;
+    out_plan.default_main_slot = |target_prof|::entry_slot_none();
     out_plan.evaluated_settings = |settings_norm|::evaluated_build_settings_default();
     out_plan.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
     out_plan.dependency_count = 0u64;
@@ -1652,7 +1658,7 @@ public machine plan_build_manifest(
             same_canonical_spelling: true,
             selected_is_regular_file: true,
             free_build_machine_count: manifest.free_build_machine_count,
-            has_free_main_machine: manifest.has_free_main_machine,
+            has_free_main_machine: manifest.free_main_machine_count > 0u64,
             candidate_main_differs_from_entry: true,
             candidate_main_is_file: true
         };
@@ -1660,8 +1666,29 @@ public machine plan_build_manifest(
         out_plan.stage_selection = stage_outcome;
         transition {
             stage_outcome.status == |build_decls|::STAGE_STATUS_ERR_MULTIPLE_BUILD_MACHINES -> fail_plan(out_plan, PLAN_ERR_MULTIPLE_BUILD_MACHINES),
-            stage_outcome.status != |build_decls|::STAGE_STATUS_OK || manifest.free_build_machine_count == 0u64 ->
-                fail_plan(out_plan, PLAN_ERR_MISSING_BUILD_MACHINE),
+            stage_outcome.status != |build_decls|::STAGE_STATUS_OK -> fail_plan(out_plan, PLAN_ERR_MISSING_BUILD_MACHINE),
+            !stage_outcome.has_build_root -> {
+                // Core's default Build leaves the selected file as the Product root.
+                // The target contract and lowered checker still have to admit main.
+                transition {
+                    manifest.free_main_machine_count == 0u64 -> fail_plan(out_plan, PLAN_ERR_MISSING_MAIN),
+                    manifest.free_main_machine_count > 1u64 -> fail_plan(out_plan, PLAN_ERR_MULTIPLE_MAIN),
+                    manifest.product_count != 0u64 || manifest.bound_profiles_mask != 0u16 || manifest.dependency_count != 0u64 ->
+                        fail_plan(out_plan, PLAN_ERR_SYNTAX_OR_MALFORMED),
+                    _ -> {
+                        let stored_entry: TextAppendResult = append_plan_text(out_plan, manifest_relative_path);
+                        transition stored_entry.ok {
+                            false -> fail_plan(out_plan, PLAN_ERR_CAPACITY_EXCEEDED),
+                            true -> {
+                                out_plan.product_kind = PRODUCT_KIND_APPLICATION;
+                                out_plan.declaration_kind = |build_decls|::BUILD_DECL_APPLICATION;
+                                out_plan.entry_path = stored_entry.span;
+                                continue_targets_and_settings(manifest, manifest_relative_path, requested_target_name, request, out_plan)
+                            }
+                        }
+                    }
+                }
+            },
             manifest.product_count == 0u64 -> fail_plan(out_plan, PLAN_ERR_MISSING_PRODUCT),
             manifest.product_count > 1u64 -> fail_plan(out_plan, PLAN_ERR_DUPLICATE_PRODUCT),
             manifest.product_kind == PRODUCT_KIND_WORKSPACE -> fail_plan(out_plan, PLAN_ERR_WORKSPACE_NO_PRODUCT),
@@ -1780,20 +1807,22 @@ public machine plan_build_manifest(
             true -> |target_prof|::profile_from_target_name(requested_target_name),
             false -> |target_prof|::PROFILE_LINUX_X64
         };
+        let default_slot: |target_prof|::EntrySlotInfo = match out_plan.stage_selection.has_build_root {
+            true -> |target_prof|::entry_slot_none(),
+            false -> |target_prof|::profile_program_entry_slot(chosen_profile)
+        };
         transition {
             chosen_profile == |target_prof|::PROFILE_NONE -> fail_plan(out_plan, PLAN_ERR_INVALID_TARGET),
             !|target_prof|::profile_has_native_realization(chosen_profile) -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
+            !out_plan.stage_selection.has_build_root && !default_slot.exists -> fail_plan(out_plan, PLAN_ERR_TARGET_NOT_REALIZABLE),
             _ -> {
                 out_plan.selected_target_profile = chosen_profile;
+                out_plan.default_main_slot = default_slot;
                 let requested_mask: u16 = |checked_prod|::target_profile_bit(chosen_profile);
-                let stage_deployments_mask: u16 = manifest.bound_profiles_mask | requested_mask;
-                let is_app_or_lib: bool = manifest.product_kind == PRODUCT_KIND_APPLICATION || manifest.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
-                out_plan.target_check_plan = |checked_prod|::plan_checked_targets(
-                    stage_deployments_mask,
-                    requested_mask,
-                    manifest.bound_profiles_mask,
-                    is_app_or_lib
-                );
+                let bound_mask: u16 = manifest.bound_profiles_mask | |checked_prod|::target_profile_bit(default_slot.owner);
+                let stage_deployments_mask: u16 = bound_mask | requested_mask;
+                let is_app_or_lib: bool = out_plan.product_kind == PRODUCT_KIND_APPLICATION || out_plan.product_kind == PRODUCT_KIND_SHARED_LIBRARY;
+                out_plan.target_check_plan = |checked_prod|::plan_checked_targets(stage_deployments_mask, requested_mask, bound_mask, is_app_or_lib);
                 // 5. Decode settings through canonical `build-value` and `settings`.
                 mutable settings: |settings_norm|::EvaluatedBuildSettings = |settings_norm|::evaluated_build_settings_default();
                 settings.tests_disabled = manifest.tests_disabled;

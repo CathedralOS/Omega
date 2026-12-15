@@ -22,6 +22,14 @@ live `run [--target <name>] [--psi-work-budget <positive-u64>] <source.omg>` for
 and live `run [--max-psi-input-bytes <bytes>] [--psi-work-budget <positive-u64>] [--trusted-artifact <manifest-id>] <program.psi>`
 saved-Psi execution via `omega_interpreter`. Each argument has 4096 bytes of storage.
 
+For a standalone source file, `build [--target <name>]... [--build-dir <dir>] <source.omg>`
+parses and checks the file once. Each target gets its own entry slot and
+Psi publication. The native driver reads those bytes and the CLI verifies
+the selected entry, target and fingerprint before installing the executable.
+The driver currently requires a single-block entry with supported scalar
+operations. An unsupported target or body fails that target. Explicit Build
+execution and registered test builds remain unavailable in the hosted CLI.
+
 Source execution applies [core's default Build](../../wiki/spec/build/command_line.md#build-first-entry-selection)
 to the named file. Neighboring manifests have no effect. A free `build`
 requires explicit Build execution, which this path currently refuses.
@@ -71,6 +79,8 @@ omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/
 /tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --verify-observation-profile /tmp/out.obs
 /tmp/omega-app/omega-program run --help
 /tmp/omega-app/omega-program run samples/programs/basics/standalone/main.omg
+/tmp/omega-app/omega-program build --build-dir /tmp/omega-standalone samples/programs/basics/standalone/main.omg
+/tmp/omega-standalone/omega-program
 /tmp/omega-app/omega-program run <saved.psi>
 omega build --compare-tests --target linux_x86_64 source/application/cli_subcommand_arguments/build.omg
 ```

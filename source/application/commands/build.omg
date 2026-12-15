@@ -1,5 +1,4 @@
-// Read and parse the selected entry once. The extracted manifest owns its
-// text, so the file and parser pages can be released before planning targets.
+// Parse once and retain the checked workspace for every requested target.
 use commands/read_file.omg as input;
 use {build_manifest_extraction}/build_manifest_extraction.omg as extract;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -9,7 +8,10 @@ use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/memory/extent.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {application_source_to_native}/application_image.omg as executable;
+use {backend_target}/target_profile.omg as targets;
+use commands/build_directory.omg as output;
 use {omega}/language/core/memory/run.omg;
 use {omega_source}/source.omg as src;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
@@ -19,6 +21,10 @@ use {system}/virtual_memory.omg as vm;
 
 public data Project {
     loaded: bool;
+    checked: bool;
+    workspace: |frontend|::Stage06Workspace;
+    emission: |executable|::Workspace;
+    image: [u8; 65536];
     manifest: |planner|::ParsedBuildManifest;
 }
 
@@ -162,11 +168,10 @@ machine parse_source(
     }
 }
 
-machine read_source(
+public machine load(
     manifest_path: @[u8],
     display_path: @[u8],
-    slots: @mutable [|syntax|::ParsedText],
-    manifest: @mutable |planner|::ParsedBuildManifest
+    project: @mutable Project
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -174,6 +179,7 @@ machine read_source(
     crashes? Trap
     crashes? Abort
 {
+    project.checked = false;
     let loaded: |input|::Result = blocks? |input|::read(manifest_path);
     transition loaded {
         |input|::Result::Failed { kind } -> {
@@ -186,8 +192,18 @@ machine read_source(
         },
         |input|::Result::Loaded { buffer, length } -> {
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
-            let ok: bool = match length <= storage.length && slots.length > 0 {
-                true -> parse_source(display_path, @storage[..length], @mutable slots[0], manifest),
+            let ok: bool = match length <= storage.length {
+                true -> {
+                    let source: @[u8] = @storage[..length];
+                    let parsed: bool = parse_source(display_path, source, @mutable project.workspace.parsed, @mutable project.manifest);
+                    match parsed && project.manifest.free_build_machine_count == 0 && project.manifest.free_main_machine_count == 1 {
+                        true -> {
+                            project.checked = |frontend|::check_parsed_text(source, @mutable project.workspace) in |frontend|::ParseThroughCheckResult::Complete;
+                        },
+                        false -> {}
+                    };
+                    parsed
+                },
                 false -> {
                     |err|::ErrorConsole::write_line("omega: invalid build manifest storage");
                     false
@@ -199,64 +215,41 @@ machine read_source(
     }
 }
 
-public machine load(
-    path: @[u8],
-    display_path: @[u8],
-    project: @mutable Project
-)
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort
+machine failure(
+    reason: @[u8]
+) -> bool
+    reaches |process|::StandardError
 {
-    project.loaded = false;
-    let size: u64 = size_of::<|syntax|::ParsedText>();
-    let rounded: u64 = |vm|::page_round_up_4k(size);
-    transition rounded >= size && rounded > 0 {
-        false -> |err|::ErrorConsole::write_line("omega: failed to size build parser workspace"),
-        true -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |err|::ErrorConsole::write_line("omega: virtual memory allocation failed"),
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> in |run|::Run::Live<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText> = |run|::Run::initialize_zeroed::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move extent);
-                    let loaded: bool = blocks? read_source(
-                        path,
-                        display_path,
-                        |run|::Run::as_mut_slice::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(@mutable storage),
-                        @mutable project.manifest
-                    );
-                    project.loaded = loaded;
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|syntax|::ParsedText in |input|::Placement, |syntax|::ParsedText>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                }
-            }
-        }
-    }
+    |err|::ErrorConsole::write_line(reason);
+    false
 }
 
 public machine plan_target(
-    project: @Project,
+    project: @mutable Project,
     display_path: @[u8],
     logical_path: @[u8],
-    requested_target_name: @[u8],
+    directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
-)
-    reaches |process|::StandardError
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
 {
     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     plan_request.offline = request.offline;
     plan_request.run_tests = request.tests;
     plan_request.compare_tests = request.compare_tests;
     mutable plan: |planner|::ValidatedBuildPlan;
-    |planner|::plan_build_manifest(@project.manifest, logical_path, requested_target_name, plan_request, @mutable plan);
-    match plan.status != |planner|::PLAN_OK {
-        true -> {
+    |planner|::plan_build_manifest(@project.manifest, logical_path, |targets|::profile_target_name(directory.target), plan_request, @mutable plan);
+    let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
+    transition {
+        plan.status != |planner|::PLAN_OK -> {
             |err|::ErrorConsole::write(display_path);
             |err|::ErrorConsole::write(": build planning failed: ");
-            |err|::ErrorConsole::write_line(|planner|::plan_status_message(plan.status));
+            failure(|planner|::plan_status_message(plan.status))
         },
-        false -> {
+        !slot.exists -> {
             |err|::ErrorConsole::write("omega: build plan accepted for `");
             let name_span: |planner|::ManifestTextSpan = match plan.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD {
                 true -> plan.entry_path,
@@ -266,7 +259,23 @@ public machine plan_target(
                 true -> |err|::ErrorConsole::write(@plan.normalized_pool[name_span.offset..name_span.offset + name_span.length]),
                 false -> |err|::ErrorConsole::write(display_path)
             };
-            |err|::ErrorConsole::write_line("`; downstream product compilation is not yet available in the hosted compiler");
+            failure("`; downstream product compilation is not yet available in the hosted compiler")
+        },
+        request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
+        slot.owner != directory.target -> failure("omega: target entry mismatch"),
+        !project.checked -> failure("omega: could not check the selected source"),
+        _ -> {
+            transition |executable|::emit_default_application(@project.workspace, slot, @mutable project.emission, @mutable project.image[..]) {
+                |executable|::Outcome::UnsupportedEntry -> failure("omega: unsupported program entry contract"),
+                |executable|::Outcome::PublicationFailed -> failure("omega: could not publish the selected program entry to checked Psi"),
+                |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
+                |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
+                |executable|::Outcome::Ready { length } ->
+                    match length > 0 && length <= project.image.length {
+                        true -> blocks? |output|::publish(directory, @project.image[..length]),
+                        false -> failure("omega: invalid native image length")
+                    }
+            }
         }
     }
 }

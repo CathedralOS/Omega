@@ -178,7 +178,7 @@ machine admit(
     }
 }
 
-machine create_new(
+public machine create_new(
     path: @[u8]
 ) -> |fs|::OpenResult
     reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
@@ -479,7 +479,7 @@ machine create_owner(
     }
 }
 
-machine write_all(
+public machine write_all(
     file: |fs|::File,
     contents: @[u8],
     offset: u64
