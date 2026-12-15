@@ -1,6 +1,7 @@
 //! Independently check the liveness conditions for dropping internal bodies.
 //! A body that is not needed as a call target can still have unproved
 //! inlined copies. This check gives no credit for those copies.
+mod structural;
 use super::{Contract, Function, occurrences, positive};
 
 pub(super) fn direct(call: &Contract) -> Option<u64> {
@@ -151,6 +152,11 @@ fn add_occurrences(total: &mut u64, paths: u64, count: usize) {
 // before their inventories can be used for expansion accounting.
 #[derive(Default)]
 struct Unselected {
+    reads: usize,
+    writes: usize,
+    scalars: usize,
+    pairs: usize,
+    transfers: usize,
     lengths: usize,
     copies: usize,
     releases: usize,
@@ -244,15 +250,7 @@ pub(super) fn inventory(
             .collect::<Vec<_>>();
         ids.sort_unstable();
         check_operations(&ids, &function.operations);
-        for operation in machine.operations() {
-            if function
-                .operations
-                .binary_search(&operation.id.get())
-                .is_err()
-            {
-                gaps.record(caller, operation.id.get(), &operation.kind);
-            }
-        }
+        structural::check(&mut gaps, module, machine, function);
         psi_operations += ids.len();
         add_occurrences(&mut expanded_psi, copies, ids.len());
         selected += function.operations.len();
@@ -269,6 +267,13 @@ pub(super) fn inventory(
     eprintln!(
         "DAG unselected structural lengths={} leaf_copies={} releases={}",
         gaps.lengths, gaps.copies, gaps.releases
+    );
+    assert_eq!(gaps.lengths, gaps.reads + gaps.writes + gaps.scalars);
+    assert_eq!(gaps.copies, gaps.pairs + gaps.transfers);
+    assert_eq!(gaps.releases, gaps.pairs);
+    eprintln!(
+        "DAG structural consumers reads={} writes={} scalar={} call_releases={} transfers={}",
+        gaps.reads, gaps.writes, gaps.scalars, gaps.pairs, gaps.transfers
     );
     let mut matched = 0u64;
     let mut beyond = 0;

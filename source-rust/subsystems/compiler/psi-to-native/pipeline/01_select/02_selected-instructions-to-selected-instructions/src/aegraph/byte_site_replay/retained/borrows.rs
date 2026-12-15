@@ -4,6 +4,7 @@ mod interval;
 use super::super::bindings::Pointer;
 use super::super::visits::{field, list};
 use super::{sealed, source};
+pub(in crate::aegraph::byte_site_replay) use interval::check as check_copy_interval;
 use semantic_vocabulary::{
     CallableInvocationSite, InvocationSite, MachineId, OperationId, PlaceId, StructuralPlaceKind,
 };

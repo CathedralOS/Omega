@@ -775,16 +775,24 @@ fn compare_production_traces() {
     let audit_shifts = require_shifts
         || std::env::var_os("OMEGA_DAG_SHIFT_CATALOG").is_some_and(|value| value == "1");
     let mut shifts = super::byte_site_replay::ShiftCatalog::default();
+    let mut pair = std::env::var_os("OMEGA_DAG_REQUIRE_PAIRED_INPUT")
+        .is_some_and(|value| value == "1")
+        .then(super::byte_site_replay::InputPair::default);
     for (file_index, path) in std::env::split_paths(&traces).enumerate() {
         let mut count = 0;
         let mut coverage = super::byte_site_replay::Coverage::default();
         if std::env::var_os("OMEGA_DAG_REQUIRE_SEALED").is_some_and(|value| value == "1") {
             coverage.require_sealed_invocations();
         }
-        if std::env::var_os("OMEGA_DAG_REQUIRE_VISITS").is_some_and(|value| value == "1") {
+        if pair.is_some()
+            || std::env::var_os("OMEGA_DAG_REQUIRE_VISITS").is_some_and(|value| value == "1")
+        {
             coverage.require_call_rosters();
         }
-        if std::env::var_os("OMEGA_DAG_REQUIRE_FINAL_OPERANDS").is_some_and(|value| value == "1") {
+        if pair.is_some()
+            || std::env::var_os("OMEGA_DAG_REQUIRE_FINAL_OPERANDS")
+                .is_some_and(|value| value == "1")
+        {
             coverage.require_final_operands();
         }
         if std::env::var_os("OMEGA_DAG_REQUIRE_CALLS").is_some_and(|value| value == "1") {
@@ -792,7 +800,8 @@ fn compare_production_traces() {
         }
         coverage.require_entries =
             std::env::var_os("OMEGA_DAG_REQUIRE_PSI_ENTRIES").is_some_and(|value| value == "1");
-        if coverage.require_entries
+        if pair.is_some()
+            || coverage.require_entries
             || std::env::var_os("OMEGA_DAG_PSI_ENTRIES").is_some_and(|value| value == "1")
         {
             coverage.require_sealed_invocations();
@@ -805,6 +814,9 @@ fn compare_production_traces() {
         let input = BufReader::new(std::fs::File::open(&path).unwrap());
         for (offset, line) in input.lines().enumerate() {
             let line = line.unwrap();
+            if let Some(pair) = &mut pair {
+                pair.observe(&line);
+            }
             let Some((arch, region, verdict)) = coverage.audit(&line) else {
                 continue;
             };
@@ -864,10 +876,16 @@ fn compare_production_traces() {
         correspondence[1] += unsupported;
         rejected += failures;
         correspondence[2] += count - checked - unsupported - failures;
+        if let Some(pair) = &mut pair {
+            pair.check(&coverage);
+        }
         let final_gaps = coverage.finish();
         changed_origins += final_gaps.changed_origins;
         missing_literals += final_gaps.missing_literals;
         assert!(count > 0, "no observations in {}", path.display());
+    }
+    if let Some(pair) = pair {
+        pair.finish();
     }
     let [checked, unsupported, missing] = correspondence;
     let [input, retained, commuted, discharged] = proof_tokens;
