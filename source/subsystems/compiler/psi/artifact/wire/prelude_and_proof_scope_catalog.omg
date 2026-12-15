@@ -4581,7 +4581,16 @@ public machine decode_proof_scope(
     };
     let owners_status: u8 = match components_status == |codec|::CODEC_OK {
         true ->
-            check_remaining_owners(bytes, decl_count.value, plan_start, plan_machine_count.value, summary_start, call_summary_count.value, machine_owners.next),
+            check_remaining_owners(
+                bytes,
+                decl_count.value,
+                plan_start,
+                plan_machine_count.value,
+                summary_start,
+                call_summary_count.value,
+                machine_owners.next,
+                decl_count.value
+            ),
         false -> components_status
     };
     match owners_status != |codec|::CODEC_OK {
@@ -4997,6 +5006,7 @@ public machine decode_proof_scope(
 
     // Only revisit the two variable-width lists when a machine ID exceeds
     // the window. Start at the smallest outstanding ID to skip sparse gaps.
+    // Each additional window checks at least one new declaration.
     machine check_remaining_owners(
         bytes: @[u8],
         decl_count: u64,
@@ -5004,13 +5014,15 @@ public machine decode_proof_scope(
         plans: u64,
         summary_start: u64,
         summaries: u64,
-        first: u64
+        first: u64,
+        remaining: u64
     ) -> u8
-        terminates by MAX_U64 - first
+        terminates by remaining
     {
-        transition first == 0 {
-            true -> |codec|::CODEC_OK,
-            false -> {
+        transition {
+            first == 0 -> |codec|::CODEC_OK,
+            remaining == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            _ -> {
                 mutable owners: ProofMachineOwners = ProofMachineOwners { first: first, .. };
                 mutable plan: |wire|::WireReader = |wire|::WireReader { offset: plan_start };
                 mutable graph: |wire|::WireReader = |wire|::WireReader { offset: summary_start };
@@ -5023,7 +5035,7 @@ public machine decode_proof_scope(
                 transition {
                     checked != |codec|::CODEC_OK || next == 0 -> checked,
                     next <= first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                    _ -> check_remaining_owners(bytes, decl_count, plan_start, plans, summary_start, summaries, next)
+                    _ -> check_remaining_owners(bytes, decl_count, plan_start, plans, summary_start, summaries, next, remaining - 1)
                 }
             }
         }
