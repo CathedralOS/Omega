@@ -140,7 +140,7 @@ machine find_structural_type_slot(
                             true -> midpoint,
                             false -> {
                                 transition row.structural_type_id < type_id {
-                                    true -> search_loop(rows, type_id, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    true -> search_loop(rows, type_id, midpoint + 1u64, high, remaining_steps - 1u64),
                                     false -> search_loop(rows, type_id, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
@@ -173,24 +173,32 @@ machine push_type_frame(
                                 new_depth: stack_depth
                             },
                         false -> {
-                            let descriptor: StructuralTypeDescriptor = sorted_types[slot];
-                            transition descriptor.owns_linear_claim || descriptor.has_quotient_carrier {
-                                true -> PushTypeOutcome { status: SHAPE_ERR_LINEAR_OR_QUOTIENT, new_depth: stack_depth },
+                            transition state != SHAPE_STATE_UNREAD {
+                                true -> PushTypeOutcome {
+                                        status: SHAPE_ERR_UNSUPPORTED_STORAGE,
+                                        new_depth: stack_depth
+                                    },
                                 false -> {
-                                    transition stack_depth >= work_stack.length {
-                                        true -> PushTypeOutcome {
-                                                status: SHAPE_ERR_STACK_CAPACITY_EXCEEDED,
-                                                new_depth: stack_depth
-                                            },
+                                    let descriptor: StructuralTypeDescriptor = sorted_types[slot];
+                                    transition descriptor.owns_linear_claim || descriptor.has_quotient_carrier {
+                                        true -> PushTypeOutcome { status: SHAPE_ERR_LINEAR_OR_QUOTIENT, new_depth: stack_depth },
                                         false -> {
-                                            visit_states[slot] = SHAPE_STATE_ACTIVE;
-                                            work_stack[stack_depth] = ShapeTraversalFrame {
-                                                type_slot: slot,
-                                                next_child_offset: 0u64,
-                                                case_offset: 0u64,
-                                                case_field_offset: 0u64
-                                            };
-                                            PushTypeOutcome { status: SHAPE_OK, new_depth: stack_depth +% 1u64 }
+                                            transition stack_depth >= work_stack.length {
+                                                true -> PushTypeOutcome {
+                                                        status: SHAPE_ERR_STACK_CAPACITY_EXCEEDED,
+                                                        new_depth: stack_depth
+                                                    },
+                                                false -> {
+                                                    visit_states[slot] = SHAPE_STATE_ACTIVE;
+                                                    work_stack[stack_depth] = ShapeTraversalFrame {
+                                                        type_slot: slot,
+                                                        next_child_offset: 0u64,
+                                                        case_offset: 0u64,
+                                                        case_field_offset: 0u64
+                                                    };
+                                                    PushTypeOutcome { status: SHAPE_OK, new_depth: stack_depth + 1u64 }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -305,7 +313,7 @@ public machine validate_native_locator_shape(
                                                                         dfs_step(types, rec_fields, cases, c_fields, states, stack, frame_index, next_steps)
                                                                     },
                                                                     false -> {
-                                                                        let field_slot: u64 = (descriptor.field_start as u64) +% frame.next_child_offset;
+                                                                        let field_slot: u64 = (descriptor.field_start as u64) + frame.next_child_offset;
                                                                         transition field_slot >= rec_fields.length {
                                                                             true -> SHAPE_ERR_MISSING_TYPE,
                                                                             false -> {
@@ -316,7 +324,7 @@ public machine validate_native_locator_shape(
                                                                                         transition field.has_label == false {
                                                                                             true -> SHAPE_ERR_MISSING_LABEL,
                                                                                             false -> {
-                                                                                                stack[frame_index].next_child_offset = frame.next_child_offset +% 1u64;
+                                                                                                stack[frame_index].next_child_offset = frame.next_child_offset + 1u64;
                                                                                                 transition field.storage_kind == FIELD_STORAGE_SCALAR
                                                                                                         || field.storage_kind == FIELD_STORAGE_SHARED_BYTES {
                                                                                                     true ->
@@ -388,7 +396,7 @@ public machine validate_native_locator_shape(
                                                                                 )
                                                                             },
                                                                             false -> {
-                                                                                let case_slot: u64 = (descriptor.case_start as u64) +% frame.case_offset;
+                                                                                let case_slot: u64 = (descriptor.case_start as u64) + frame.case_offset;
                                                                                 transition case_slot >= cases.length {
                                                                                     true -> SHAPE_ERR_MISSING_TYPE,
                                                                                     false -> {
@@ -399,7 +407,7 @@ public machine validate_native_locator_shape(
                                                                                                 let case_field_limit: u64 = case_row.field_count as u64;
                                                                                                 transition frame.case_field_offset >= case_field_limit {
                                                                                                     true -> {
-                                                                                                        stack[frame_index].case_offset = frame.case_offset +% 1u64;
+                                                                                                        stack[frame_index].case_offset = frame.case_offset + 1u64;
                                                                                                         stack[frame_index].case_field_offset = 0u64;
                                                                                                         dfs_step(
                                                                                                             types,
@@ -413,7 +421,7 @@ public machine validate_native_locator_shape(
                                                                                                         )
                                                                                                     },
                                                                                                     false -> {
-                                                                                                        let case_field_slot: u64 = (case_row.field_start as u64) +% frame.case_field_offset;
+                                                                                                        let case_field_slot: u64 = (case_row.field_start as u64) + frame.case_field_offset;
                                                                                                         transition case_field_slot >= c_fields.length {
                                                                                                             true -> SHAPE_ERR_MISSING_TYPE,
                                                                                                             false -> {
@@ -424,7 +432,7 @@ public machine validate_native_locator_shape(
                                                                                                                         transition field.has_label == false {
                                                                                                                             true -> SHAPE_ERR_MISSING_LABEL,
                                                                                                                             false -> {
-                                                                                                                                stack[frame_index].case_field_offset = frame.case_field_offset +% 1u64;
+                                                                                                                                stack[frame_index].case_field_offset = frame.case_field_offset + 1u64;
                                                                                                                                 transition field.storage_kind == FIELD_STORAGE_SCALAR {
                                                                                                                                     true ->
                                                                                                                                         dfs_step(
@@ -553,14 +561,16 @@ public machine collect_unique_native_formations(
                         }
                     },
                     false -> {
-                        let next_count: u64 = match retained_count < retained.length {
-                            true -> {
+                        transition retained_count >= retained.length {
+                            true -> NativeFormationCollectionResult {
+                                    status: SHAPE_ERR_STACK_CAPACITY_EXCEEDED,
+                                    unique_formation_count: retained_count
+                                },
+                            false -> {
                                 retained[retained_count] = candidate;
-                                retained_count +% 1u64
-                            },
-                            false -> retained_count
-                        };
-                        collect_loop(incoming, retained, incoming_index + 1u64, next_count)
+                                collect_loop(incoming, retained, incoming_index + 1u64, retained_count + 1u64)
+                            }
+                        }
                     }
                 }
             }

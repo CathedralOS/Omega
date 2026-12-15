@@ -813,7 +813,7 @@ public machine unplanned_demands_mask(
         transition origin_index >= origins.length {
             true -> false,
             false -> {
-                transition origins[origin_index] == ACTIVATION_ORIGIN_TASK_RUNTIME {
+                transition origins[origin_index] != ACTIVATION_ORIGIN_CALLER {
                     true -> true,
                     false -> any_runtime_task_activation(origins, origin_index + 1u64)
                 }

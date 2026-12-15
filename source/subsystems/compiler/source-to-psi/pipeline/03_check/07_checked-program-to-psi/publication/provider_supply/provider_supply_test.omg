@@ -478,6 +478,108 @@ public machine test_single_pass_choose_supply_and_fixed_point_reachability()
         @mutable out_demanded_numeric[..]
     );
     require_true((targetless_summary.refusal_mask & |resolution|::REFUSAL_BOUNDARY_REQUIRES_TARGET) != 0u32);
+
+    // Negative twin: overflowing scratch_supplies (0 slots for 1 supply) MUST refuse with REFUSAL_CAPACITY_EXCEEDED
+    // rather than dropping supplies silently.
+    let supply_cap_summary: |resolution|::PrepareSupplySummary = |resolution|::prepare_target_supply(
+        |resolution|::PURPOSE_PRODUCT,
+        5u32,
+        |validation|::ModuleDemandSummary {
+            provider_instance_requirement_count: 0u32,
+            boundary_application_candidate_count: 0u32,
+            boundary_application_demand_count: 0u32,
+            installed_interrupt_registration_count: 0u32
+        },
+        @empty_callbacks[..],
+        @empty_origins[..],
+        @boundary_declarations[..],
+        @accessor_bitmap[..],
+        @declared_requirements[..],
+        @boundary_source_symbols[..],
+        @initial_roots[..],
+        @machine_callee_offsets[..],
+        @machine_callee_ids[..],
+        @machine_boundary_offsets[..],
+        @machine_boundary_ids[..],
+        @judged_providers[..],
+        @provider_candidates[..],
+        @build_selections[..],
+        @default_selections[..],
+        @native_bindings[..],
+        @empty_family[..],
+        true,
+        5u32,
+        @capability_entries[..],
+        @declared_index_by_boundary[..],
+        @declaration_index_by_boundary[..],
+        @explicit_boundary_ids[..],
+        0u64,
+        @mutable scratch_visited_machines[..],
+        @mutable scratch_machine_queue[..],
+        @mutable scratch_visited_boundaries[..],
+        @mutable scratch_resolved_machine_by_boundary[..],
+        @mutable scratch_supplies[0u64..0u64],
+        @mutable out_demanded_requirements[..],
+        @mutable out_demanded_numeric[..]
+    );
+    require_true((supply_cap_summary.refusal_mask & |resolution|::REFUSAL_CAPACITY_EXCEEDED) != 0u32);
+
+    // Negative twin: overflowing out_demanded_requirements (1 slot for 2 reached requirements) MUST refuse with REFUSAL_CAPACITY_EXCEEDED.
+    let req_cap_summary: |resolution|::PrepareSupplySummary = |resolution|::prepare_target_supply(
+        |resolution|::PURPOSE_PRODUCT,
+        5u32,
+        |validation|::ModuleDemandSummary {
+            provider_instance_requirement_count: 0u32,
+            boundary_application_candidate_count: 0u32,
+            boundary_application_demand_count: 0u32,
+            installed_interrupt_registration_count: 0u32
+        },
+        @empty_callbacks[..],
+        @empty_origins[..],
+        @boundary_declarations[..],
+        @accessor_bitmap[..],
+        @declared_requirements[..],
+        @boundary_source_symbols[..],
+        @initial_roots[..],
+        @machine_callee_offsets[..],
+        @machine_callee_ids[..],
+        @machine_boundary_offsets[..],
+        @machine_boundary_ids[..],
+        @judged_providers[..],
+        @provider_candidates[..],
+        @build_selections[..],
+        @default_selections[..],
+        @native_bindings[..],
+        @empty_family[..],
+        true,
+        5u32,
+        @capability_entries[..],
+        @declared_index_by_boundary[..],
+        @declaration_index_by_boundary[..],
+        @explicit_boundary_ids[..],
+        0u64,
+        @mutable scratch_visited_machines[..],
+        @mutable scratch_machine_queue[..],
+        @mutable scratch_visited_boundaries[..],
+        @mutable scratch_resolved_machine_by_boundary[..],
+        @mutable scratch_supplies[..],
+        @mutable out_demanded_requirements[0u64..1u64],
+        @mutable out_demanded_numeric[..]
+    );
+    require_true((req_cap_summary.refusal_mask & |resolution|::REFUSAL_CAPACITY_EXCEEDED) != 0u32);
+
+    // Negative twin: unknown task activation origin (>= 2u8) MUST fail closed as UNPLANNED_TASK_ACTIVATION.
+    let unknown_origins: [u8; 1] = [9u8];
+    require_true(|validation|::unplanned_demands_mask(
+        |validation|::ModuleDemandSummary {
+            provider_instance_requirement_count: 0u32,
+            boundary_application_candidate_count: 0u32,
+            boundary_application_demand_count: 0u32,
+            installed_interrupt_registration_count: 0u32
+        },
+        @empty_callbacks[..],
+        @unknown_origins[..]
+    ) == |validation|::UNPLANNED_TASK_ACTIVATION);
 }
 
 public machine test_reached_native_bindings_and_package_review_inventory()
@@ -534,6 +636,20 @@ public machine test_reached_native_bindings_and_package_review_inventory()
     require_true(reached_rows[0].status == |resolution|::NATIVE_BINDING_OK);
     require_true(reached_rows[1].status == |resolution|::NATIVE_BINDING_ERR_DUPLICATE_OCCURRENCE);
 
+    // Negative twin: overflowing scratch_seen (0 slots) MUST emit NATIVE_BINDING_ERR_CAPACITY_EXCEEDED
+    // rather than skipping duplicate tracking and emitting NATIVE_BINDING_OK.
+    let seen_overflow_count: u64 = |resolution|::collect_reached_native_bindings(
+        3u32,
+        @native_bindings[..],
+        @reached_boundaries[..],
+        @boundary_source_symbols[..],
+        @boundary_callable_identities[..],
+        @mutable scratch_seen[0u64..0u64],
+        @mutable reached_rows[..]
+    );
+    require_true(seen_overflow_count == 2u64);
+    require_true(reached_rows[0].status == |resolution|::NATIVE_BINDING_ERR_CAPACITY_EXCEEDED);
+
     // Package review inventory: first binding matches boundary 1, second is an unused generic import.
     let declared: [|validation|::ReachedBoundaryRequirement; 2] = [
         |validation|::ReachedBoundaryRequirement {
@@ -568,4 +684,14 @@ public machine test_reached_native_bindings_and_package_review_inventory()
     require_true(review_result.entry_count == 2u64);
     require_true(review_entries[0].boundary_id == 1u32 && !review_entries[0].is_unused_generic_import);
     require_true(review_entries[1].is_unused_generic_import && review_entries[1].binding_index == 1u32);
+
+    // Negative twin: overflowing review_entries (1 slot for 2 entries) MUST fail closed with REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED.
+    let review_overflow: |resolution|::PackageReviewBindingsResult = |resolution|::collect_package_review_bindings(
+        3u32,
+        @native_bindings[..],
+        @declared[..],
+        @mutable sorted_indices[..],
+        @mutable review_entries[0u64..1u64]
+    );
+    require_true(review_overflow.status == |resolution|::REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED);
 }
