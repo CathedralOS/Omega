@@ -8,6 +8,7 @@
 
 use {psi_artifact_codec}/canonical_publish.omg;
 use storage_types.omg as storage;
+use field_projection.omg as projection;
 use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
@@ -723,6 +724,93 @@ machine emit_array_elements(
     }
 }
 
+// An intermediate record selection extends a place. Only its scalar leaf
+// produces a wire operation and a read is the only one that defines a value.
+machine emit_field(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let write: bool = inst.op == |lowered_ir|::OP_FIELD_WRITE;
+    let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
+    mutable path: |projection|::Projection;
+    let valid: bool = |projection|::trace(typed, program, @workspace.storage_types, @workspace.input, slot, @mutable path);
+    let root: u64 = path.root;
+    transition {
+        !valid || path.count == 0 || root >= program.insts.length || root >= workspace.value_places.length -> invalid,
+        _ -> {
+            let place: u64 = workspace.value_places[root];
+            let source: u32 = program.insts[root].type_id;
+            let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
+            let stored: u64 = lookup_remapped_value(@workspace.val_remap, inst.arg_b);
+            let target: u64 = workspace.input.op_count;
+            let index: u64 = workspace.input.struct_op_count;
+            let first: u64 = workspace.input.path_seg_count;
+            let count: u64 = path.count -| 1;
+            transition {
+                place == 0 -> invalid,
+                !write && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_DATA -> state,
+                |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) ->
+                    invalid,
+                write && (stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types, inst.arg_b))) -> invalid,
+                target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length || !|projection|::append_prefix(@path, @mutable workspace.input, count) ->
+                    block_state_error(CANONICAL_PUB_CAPACITY),
+                _ -> {
+                    let tag: u8 = match {
+                        write -> |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+                        inst.type_id == |typed_table|::TYPE_BOOL -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
+                        _ -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
+                    };
+                    workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
+                        op_tag: tag,
+                        result_kind: match write {
+                            true -> |block_wire|::TAG_OP_RESULT_UNIT,
+                            false -> |block_wire|::TAG_OP_RESULT_SCALAR
+                        },
+                        id_a: place,
+                        id_b: path.fields[0],
+                        id_c: match write {
+                            true -> stored,
+                            false -> 0
+                        },
+                        first_a: first as u32,
+                        count_a: count as u32,
+                        ..
+                    };
+                    workspace.input.struct_op_count = index + 1;
+                    let result: |scalar_body|::ScalarValue = match write {
+                        true -> |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+                        false -> |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: scalar }
+                    };
+                    workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                        id: state.next_op_id,
+                        result: result,
+                        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                        constant: index,
+                        ..
+                    };
+                    workspace.input.op_count = target + 1;
+                    let next: u64 = match write {
+                        true -> state.next_value_id,
+                        false -> {
+                            workspace.val_remap[slot] = result.id;
+                            workspace.val_types[slot] = scalar;
+                            increment_u64_clamped(state.next_value_id)
+                        }
+                    };
+                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next)
+                }
+            }
+        }
+    }
+}
+
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
@@ -741,6 +829,7 @@ machine emit_place(
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
+        inst.op == |lowered_ir|::OP_FIELD_READ || inst.op == |lowered_ir|::OP_FIELD_WRITE -> emit_field(typed, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_ARRAY_INIT -> {
             let element: u32 = fixed_scalar_element(typed, inst.type_id);
             let exact_length: bool = match |typed_table|::array_length(@typed.pool, inst.type_id) {
@@ -1624,7 +1713,7 @@ public machine publish_for_entry(
                     false -> 0u8
                 };
                 match {
-                    opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true -> emit_block_ops(typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),

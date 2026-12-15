@@ -1,0 +1,119 @@
+// A field ordinal addresses its immediate source declaration. The wire
+// operand uses published field IDs, with the leaf separate from the path.
+use storage_types.omg as storage;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_declaration_encoding}/places.omg;
+
+// Follow the SSA chain from the leaf to the parameter. The canonical
+// writer accepts at most sixteen enclosing path segments.
+public data Projection {
+    root: u64;
+    count: u64;
+    fields: [u64; 17];
+}
+
+public machine trace(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    input: @|codec|::CanonicalPublishInput,
+    slot: u64,
+    path: @mutable Projection
+) -> bool
+    terminates by slot
+{
+    transition {
+        slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
+        _ -> {
+            let op: |ir|::LoweredInst = program.insts[slot];
+            let base: u64 = op.arg_a as u64;
+            let write: bool = op.op == |ir|::OP_FIELD_WRITE;
+            let depth: u64 = path.count;
+            transition {
+                op.op != |ir|::OP_FIELD_READ && !write -> {
+                    path.root = slot;
+                    depth != 0
+                },
+                (write && depth != 0) || (!write && op.imm_u64 != 0) -> false,
+                depth >= path.fields.length || base == 0 || base > slot || base > program.insts.length -> false,
+                _ -> {
+                    let receiver: u32 = program.insts[base - 1].type_id;
+                    let ty: u32 = |types|::reference_carrier(@typed.pool, receiver);
+                    let ordinal: u64 = match write {
+                        true -> op.imm_u64,
+                        false -> op.arg_b as u64
+                    };
+                    let id: u64 = field_id(typed, program, map, input, ty, ordinal, op.type_id);
+                    transition id != 0 {
+                        false -> false,
+                        true -> {
+                            path.fields[depth] = id;
+                            path.count = depth + 1;
+                            trace(typed, program, map, input, base - 1, path)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_id(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    map: @|storage|::TypeMap,
+    input: @|codec|::CanonicalPublishInput,
+    ty: u32,
+    ordinal: u64,
+    expected: u32
+) -> u64 {
+    let slot: u64 = (ty as u64) -| 1;
+    let owner: u32 = |types|::type_data_a(@typed.pool, ty);
+    transition {
+        ty == 0 || slot >= map.ids.length || |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_DATA -> 0,
+        _ -> {
+            let id: u64 = map.ids[slot];
+            let index: u64 = id -| 1;
+            transition {
+                id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> 0,
+                _ -> {
+                    let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
+                    let at: u64 = row.first_field +| ordinal;
+                    transition |ir|::record_for(program, owner) {
+                        |ir|::SourceRecord::Fields { first, count } -> {
+                            let source: u64 = (first as u64) +| ordinal;
+                            transition {
+                                row.id != id || row.field_count != (count as u64) || ordinal >= row.field_count -> 0,
+                                source >= program.field_count || source >= program.fields.length || program.fields[source].type_id != expected -> 0,
+                                at >= input.structural_field_count || at >= input.structural_fields.length -> 0,
+                                _ -> input.structural_fields[at].id
+                            }
+                        },
+                        _ -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine append_prefix(
+    path: @Projection,
+    input: @mutable |codec|::CanonicalPublishInput,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let at: u64 = input.path_seg_count;
+    transition {
+        remaining == 0 -> true,
+        remaining >= path.fields.length || at >= input.path_segs.length -> false,
+        _ -> {
+            input.path_segs[at] = |codec|::PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: path.fields[remaining], .. };
+            input.path_seg_count = at + 1;
+            append_prefix(path, input, remaining - 1)
+        }
+    }
+}
