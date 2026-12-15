@@ -3,6 +3,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
@@ -379,4 +380,49 @@ public machine test_callable_alias_retains_structural_signature()
     check(|syntax|::parse_text("data F = machine() {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data F = machine(x: T); data Bad = machine(;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.signatures.used == 0 && file.roots.tables.type_references.count == 0 && file.roots.parameters.used == 0 && file.roots.used == 0);
+}
+
+public machine test_data_cleanup_selection_precedes_default_domain()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "public data Ticket<X> [linear] dropped by |p|::Pool::release<X, Base + 1> requires self.id > 0 { id: u32; } use p.omg;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.items[0] {
+        |parser|::Root::Data { item } -> {
+            match item {
+                |records|::DataItem::Definition { definition } -> {
+                    check(definition.is_public && definition.properties.multiplicity == |semantics|::MULTIPLICITY_LINEAR);
+                    check(definition.cleanup_selection.arena_index == 3 && definition.cleanup_selection.generation == 1);
+                    check(definition.requires_facts.count == 1 && definition.members.count == 1);
+                },
+                _ -> check(false)
+            }
+        },
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.static_count == 3 && file.roots.imports[0].qualifiers.count == 1);
+    match file.roots.tables.expressions.static_arguments[2] {
+        |values|::StaticMachineArgument::Name { path, application } ->
+            check(path.count == 2 && application.arguments.start.arena_index == 1 && application.arguments.count == 2),
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.static_arguments[0] in |values|::StaticMachineArgument::Name);
+    check(file.roots.tables.expressions.static_arguments[1] in |values|::StaticMachineArgument::TypeReference);
+}
+
+public machine test_cleanup_cannot_override_an_alias_or_boundary()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("boundary data Ticket dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Ticket dropped by release = u32;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data Ticket dropped by release<X> = machine(a: u32);", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.expressions.static_count == 0 && file.roots.tables.type_references.count == 0);
+    check(|syntax|::parse_text("data Ticket dropped by release<X, 1 + > {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
+    check(|syntax|::parse_text("data Ticket dropped by release {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 1);
 }

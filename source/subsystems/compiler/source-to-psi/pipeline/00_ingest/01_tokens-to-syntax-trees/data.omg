@@ -19,6 +19,7 @@ use {syntax_trees_text}/declarations.omg as decl;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/callable_aliases.omg as aliases;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/domains.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
 const EQUAL: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
@@ -92,7 +93,6 @@ public machine parse_data_definition(
                 },
                 code == |input|::PUNCT_LEFT_BRACE || |facts|::starts_requirement(source, stream, rest) ->
                     parse_default_domain(source, stream, rest, generation, owner, clauses.fact_count, clauses, storage, |tokens|::COMPACT_MAX_TOKENS),
-                code == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS || code == |tokens|::KIND_IDENTIFIER -> DataResult::Incomplete,
                 _ -> DataResult::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
                     }
@@ -174,7 +174,20 @@ machine parse_properties(
                         },
                         ..
                     };
-                    Header::Parsed { owner: owner, rest: rest }
+                    transition boundary {
+                        true -> Header::Parsed { owner: owner, rest: rest },
+                        false -> {
+                            transition |domains|::parse_cleanup_selection(source, stream, rest, generation, storage) {
+                                |domains|::Selection::Incomplete -> Header::Incomplete,
+                                |domains|::Selection::Refused { error } -> Header::Refused { error: error },
+                                |domains|::Selection::Parsed { handle, rest as tail } -> {
+                                    mutable complete: |decl|::DataDefinition = owner;
+                                    complete.cleanup_selection = handle;
+                                    Header::Parsed { owner: complete, rest: tail }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -257,6 +270,7 @@ machine finish_alias(
             transition {
                 code == |input|::PUNCT_SEMICOLON && has_some(page, owner.generics.type_parameters, 0u32) ->
                     refused(stream, rest, |expected|::DataError::AliasSome),
+                code == |input|::PUNCT_SEMICOLON && owner.cleanup_selection.arena_index != 0 -> refused(stream, rest, |expected|::DataError::AliasCleanup),
                 code == |input|::PUNCT_SEMICOLON -> {
                     let alias: |decl|::TypeAliasDefinition = |decl|::TypeAliasDefinition {
                         generics: owner.generics,

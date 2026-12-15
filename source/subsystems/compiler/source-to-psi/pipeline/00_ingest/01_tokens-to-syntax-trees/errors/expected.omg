@@ -41,6 +41,7 @@ public data DomainError [copy] {
 public data DataError [copy] {
     case ReservedSlice;
     case AliasSome;
+    case AliasCleanup;
     case CallableParameters;
     case CallableTerminator;
     case CallableBound;
@@ -792,6 +793,8 @@ machine data_message(
         DataError::CallableTerminator -> |src|::append_bytes(out, 0, "expected `;` after the callable alias signature"),
         DataError::CallableBound ->
             |src|::append_bytes(out, 0, "`reaches <= Bound` is installation-selected and cannot appear on a structural machine parameter"),
+        DataError::AliasCleanup ->
+            |src|::append_bytes(out, 0, "a transparent type alias inherits its expansion's cleanup; it may assert only `copy` or `linear`"),
         DataError::AliasSome -> |src|::append_bytes(out, 0, "a transparent type alias cannot introduce a `some` binder"),
         DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
         DataError::Mixed ->
