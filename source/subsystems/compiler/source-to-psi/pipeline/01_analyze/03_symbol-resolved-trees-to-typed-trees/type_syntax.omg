@@ -1,0 +1,2345 @@
+// Stage 03 additive zero-copy typechecker over `SyntaxTreeTables` + `ResolvedSyntaxSideTable`.
+//
+// Follows `wiki/drafts/designs/compiler_pipeline_architecture.md`:
+// - Reads frozen `SyntaxTreeTables` and `ResolvedSyntaxSideTable` by immutable reference (zero AST copy).
+// - Lowers `TypeReferenceNode` trees into canonical deduplicated `TypePool` entries (`TypeId = u32`).
+// - Populates `sym_types`, `type_ref_types`, and `expr_types` dense side-tables in `TypedSyntaxSideTable`.
+// - Typechecks declarations (data fields/variants, type aliases with cycle checks, constants, machine
+//   signatures, nested machines, statements, and expressions) via flat bounded iterative worklists
+//   (zero call-stack recursion) and fails closed on type mismatches, arity mismatches, unknown fields,
+//   non-boolean conditions, non-callable/non-indexable targets, invalid operators, or capacity overflow.
+
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/float_spelling.omg as floats;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/statements/control_flow.omg as flow;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+const TYPE_WORKLIST_CAP: u64 = 256u64;
+const TYPE_WORKLIST_FUEL: u64 = 2048u64;
+const EXPR_WORKLIST_CAP: u64 = 512u64;
+const EXPR_WORKLIST_FUEL: u64 = 8192u64;
+
+const TYPE_PHASE_EXPAND: u8 = 0u8;
+const TYPE_PHASE_FINISH: u8 = 1u8;
+
+const WORK_STMT: u8 = 1u8;
+const WORK_EXPR_EXPAND: u8 = 2u8;
+const WORK_EXPR_FINISH: u8 = 3u8;
+const WORK_CHECK_LOCAL: u8 = 4u8;
+const WORK_CHECK_ASSIGN: u8 = 5u8;
+const WORK_CHECK_RETURN: u8 = 6u8;
+const WORK_CHECK_BOOL: u8 = 7u8;
+
+data TypeWorkItem [copy] {
+    phase: u8;
+    handle: |rel|::PageHandle;
+}
+
+data TypeWorkStack {
+    items: [TypeWorkItem; TYPE_WORKLIST_CAP];
+    len: u64;
+}
+
+data ExprWorkItem [copy] {
+    kind: u8;
+    handle: |rel|::PageHandle;
+    expected_type: u32;
+    stmt_slot: u32;
+}
+
+data ExprWorkStack {
+    items: [ExprWorkItem; EXPR_WORKLIST_CAP];
+    len: u64;
+}
+
+data MachineBodyItem [copy] {
+    machine_slot: u32;
+    machine_sym: u32;
+}
+
+data MachineBodyStack {
+    items: [MachineBodyItem; TYPE_WORKLIST_CAP];
+    len: u64;
+}
+
+public machine is_ok(
+    typed: @|tside|::TypedSyntaxSideTable
+) -> bool {
+    |tside|::is_ok(typed)
+}
+
+machine expr_span_start(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle
+) -> u64 {
+    transition handle.arena_index == 0u32 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
+                true -> tables.expressions.spans[slot].span.start,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine expr_span_end(
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle
+) -> u64 {
+    transition handle.arena_index == 0u32 {
+        true -> 0u64,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < tables.expressions.count && slot < tables.expressions.spans.length {
+                true -> tables.expressions.spans[slot].span.end,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine lookup_identifier_name_id(
+    source: @[u8],
+    owned_arena: @|ids|::IdentifierTextArena,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    identifier: |ids|::Identifier
+) -> u32 {
+    transition identifier.kind {
+        |ids|::IDENT_KIND_SOURCE_BACKED -> {
+            let start: u64 = identifier.source_span.span.start;
+            let end: u64 = identifier.source_span.span.end;
+            transition start <= end && end <= source.length {
+                true -> |rside|::lookup_name_id(@resolved.names, @source[start..end]),
+                false -> 0u32
+            }
+        },
+        |ids|::IDENT_KIND_OWNED -> {
+            let start: u64 = identifier.owned_start;
+            let length: u64 = identifier.owned_len;
+            transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
+                true -> |rside|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
+                false -> 0u32
+            }
+        },
+        _ -> 0u32
+    }
+}
+
+machine builtin_type_id_for_name(
+    names: @|rside|::NamePool,
+    name_id: u32
+) -> u32 {
+    match {
+        |rside|::name_equals(names, name_id, "u8") -> |tside|::TYPE_U8,
+        |rside|::name_equals(names, name_id, "u16") -> |tside|::TYPE_U16,
+        |rside|::name_equals(names, name_id, "u32") -> |tside|::TYPE_U32,
+        |rside|::name_equals(names, name_id, "u64") -> |tside|::TYPE_U64,
+        |rside|::name_equals(names, name_id, "i8") -> |tside|::TYPE_I8,
+        |rside|::name_equals(names, name_id, "i16") -> |tside|::TYPE_I16,
+        |rside|::name_equals(names, name_id, "i32") -> |tside|::TYPE_I32,
+        |rside|::name_equals(names, name_id, "i64") -> |tside|::TYPE_I64,
+        |rside|::name_equals(names, name_id, "f32") -> |tside|::TYPE_F32,
+        |rside|::name_equals(names, name_id, "f64") -> |tside|::TYPE_F64,
+        |rside|::name_equals(names, name_id, "bool") -> |tside|::TYPE_BOOL,
+        |rside|::name_equals(names, name_id, "usize") -> |tside|::TYPE_USIZE,
+        |rside|::name_equals(names, name_id, "isize") -> |tside|::TYPE_ISIZE,
+        |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
+        |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,
+        _ -> |tside|::TYPE_NONE
+    }
+}
+
+// Initializes `typed` and seeds canonical `TypeId`s for all builtins, `data` types,
+// and generic parameters already indexed in `resolved`.
+public machine init_typed_side_table(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    |tside|::init_typed_side_table(typed);
+    let limit: u64 = resolved.symbol_count as u64;
+    transition limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS {
+        true -> seed_symbols(resolved, typed, 0u64, limit),
+        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+    }
+
+    machine seed_symbols(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot < limit && |tside|::is_ok(typed) {
+            true -> {
+                let kind: u8 = resolved.symbol_kind[slot];
+                let sym_id: u32 = (slot + 1u64) as u32;
+                match {
+                    kind == |rside|::KIND_BUILTIN_TYPE -> {
+                        let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, resolved.symbol_name[slot]);
+                        typed.sym_types[slot] = builtin_ty;
+                    },
+                    kind == |rside|::KIND_DATA -> {
+                        let data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, sym_id, 0u32, 0u32);
+                        match data_ty == |tside|::TYPE_NONE {
+                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                            false -> {
+                                typed.sym_types[slot] = data_ty;
+                            }
+                        };
+                    },
+                    kind == |rside|::KIND_GENERIC_PARAM -> {
+                        let param_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, sym_id, 0u32, 0u32);
+                        match param_ty == |tside|::TYPE_NONE {
+                            true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                            false -> {
+                                typed.sym_types[slot] = param_ty;
+                            }
+                        };
+                    },
+                    _ -> {}
+                };
+                seed_symbols(resolved, typed, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine get_sym_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    sym_id: u32
+) -> u32 {
+    transition sym_id == |rside|::SYMBOL_NONE {
+        true -> |tside|::TYPE_NONE,
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < |tside|::MAX_TYPED_SYMBOLS {
+                true -> typed.sym_types[slot],
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine set_sym_type(
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    sym_id: u32,
+    type_id: u32
+) {
+    transition sym_id == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let slot: u64 = (sym_id - 1u32) as u64;
+            transition slot < |tside|::MAX_TYPED_SYMBOLS {
+                true -> {
+                    typed.sym_types[slot] = type_id;
+                },
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+machine get_type_ref_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u32 {
+    transition handle.arena_index == 0u32 {
+        true -> |tside|::TYPE_NONE,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < |tside|::MAX_TYPE_REF_TYPES {
+                true -> typed.type_ref_types[slot],
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine get_expr_type(
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle
+) -> u32 {
+    transition handle.arena_index == 0u32 {
+        true -> |tside|::TYPE_NONE,
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < |tside|::MAX_EXPR_TYPES {
+                true -> typed.expr_types[slot],
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
+}
+
+machine push_type_work(
+    stack: @mutable TypeWorkStack,
+    phase: u8,
+    handle: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 || !|tside|::is_ok(typed) {
+        true -> {},
+        false -> {
+            let slot: u64 = stack.len;
+            transition slot < TYPE_WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = TypeWorkItem { phase: phase, handle: handle };
+                    stack.len = slot + 1u64;
+                },
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+machine push_type_arg_handles(
+    tables: @|trees|::SyntaxTreeTables,
+    span: |rel|::PageHandleSpan,
+    stack: @mutable TypeWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= tables.type_references.arguments.length && count <= tables.type_references.arguments.length - base {
+                true -> loop (tables, base, 0u64, count, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+
+    machine loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable TypeWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.type_references.arguments.length && count <= tables.type_references.arguments.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                push_type_work(stack, TYPE_PHASE_EXPAND, tables.type_references.arguments[base + offset], typed);
+                loop (tables, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine collect_generic_type_args(
+    tables: @|trees|::SyntaxTreeTables,
+    span: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let args_start: u32 = typed.pool.args_count;
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> args_start,
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= tables.type_references.arguments.length && count <= tables.type_references.arguments.length - base {
+                true -> {
+                    append_loop(tables, base, 0u64, count, typed);
+                    args_start
+                },
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
+                    args_start
+                }
+            }
+        }
+    }
+
+    machine append_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.type_references.arguments.length && count <= tables.type_references.arguments.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let arg_ty: u32 = get_type_ref_type(typed, tables.type_references.arguments[base + offset]);
+                let appended: bool = |tside|::append_type_arg(@mutable typed.pool, arg_ty);
+                match appended {
+                    true -> {},
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                };
+                append_loop(tables, base, offset + 1u64, count, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Lowers a `TypeReferenceNode` tree into `typed.pool` and caches the resulting
+// `TypeId` in `typed.type_ref_types[slot]`.
+public machine lower_type_reference(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition handle.arena_index == 0u32 {
+        true -> |tside|::TYPE_UNIT,
+        false -> {
+            let existing: u32 = get_type_ref_type(typed, handle);
+            transition existing != |tside|::TYPE_NONE {
+                true -> existing,
+                false -> {
+                    mutable stack: TypeWorkStack;
+                    stack.len = 0u64;
+                    push_type_work(@mutable stack, TYPE_PHASE_EXPAND, handle, typed);
+                    drain(tables, resolved, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+                    get_type_ref_type(typed, handle)
+                }
+            }
+        }
+    }
+
+    machine drain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        stack: @mutable TypeWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        fuel: u64
+    )
+        terminates by fuel
+    {
+        transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
+            true -> {
+                match fuel == 0u64 && stack.len > 0u64 && |tside|::is_ok(typed) {
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                    false -> {}
+                };
+            },
+            false -> {
+                let top_idx: u64 = stack.len - 1u64;
+                stack.len = top_idx;
+                match top_idx < TYPE_WORKLIST_CAP {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                    true -> {
+                        let work: TypeWorkItem = stack.items[top_idx];
+                        match work.handle.arena_index > 0u32 {
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                            true -> {
+                                let slot: u64 = (work.handle.arena_index - 1u32) as u64;
+                                match slot < tables.type_references.count && slot < |types|::TYPE_REFERENCE_CAPACITY && slot < |tside|::MAX_TYPE_REF_TYPES {
+                                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                                    true -> {
+                                        match {
+                                            work.phase == TYPE_PHASE_EXPAND -> {
+                                                match typed.type_ref_types[slot] != |tside|::TYPE_NONE {
+                                                    true -> {},
+                                                    false -> {
+                                                        push_type_work(stack, TYPE_PHASE_FINISH, work.handle, typed);
+                                                        let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
+                                                        match node {
+                                                            |types|::TypeReferenceNode::Constrained { base_type,.. } ->
+                                                                push_type_work(stack, TYPE_PHASE_EXPAND, base_type, typed),
+                                                            |types|::TypeReferenceNode::Reference { referee,.. } ->
+                                                                push_type_work(stack, TYPE_PHASE_EXPAND, referee, typed),
+                                                            |types|::TypeReferenceNode::Slice { element_type } ->
+                                                                push_type_work(stack, TYPE_PHASE_EXPAND, element_type, typed),
+                                                            |types|::TypeReferenceNode::FixedArray { element_type,.. } ->
+                                                                push_type_work(stack, TYPE_PHASE_EXPAND, element_type, typed),
+                                                            |types|::TypeReferenceNode::Generic { arguments,.. } ->
+                                                                push_type_arg_handles(tables, arguments, stack, typed),
+                                                            _ -> {}
+                                                        };
+                                                    }
+                                                };
+                                            },
+                                            _ -> {
+                                                let node: |types|::TypeReferenceNode = tables.type_references.nodes[slot];
+                                                let lowered: u32 = match node {
+                                                    |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
+                                                    |types|::TypeReferenceNode::Named { .. } -> {
+                                                        let sym: u32 = resolved.type_syms[slot];
+                                                        let sym_ty: u32 = get_sym_type(typed, sym);
+                                                        match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
+                                                            true -> {
+                                                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0u64, 0u64, 0u32, 0u32);
+                                                                |tside|::TYPE_NONE
+                                                            },
+                                                            false -> sym_ty
+                                                        }
+                                                    },
+                                                    |types|::TypeReferenceNode::Constrained { base_type,.. } -> get_type_ref_type(typed, base_type),
+                                                    |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
+                                                        let inner_ty: u32 = get_type_ref_type(typed, referee);
+                                                        let ref_ty: u32 = |tside|::intern_type(
+                                                            @mutable typed.pool,
+                                                            |tside|::TY_KIND_REFERENCE,
+                                                            inner_ty,
+                                                            access as u32,
+                                                            0u32
+                                                        );
+                                                        match ref_ty == |tside|::TYPE_NONE {
+                                                            true -> {
+                                                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+                                                                |tside|::TYPE_NONE
+                                                            },
+                                                            false -> ref_ty
+                                                        }
+                                                    },
+                                                    |types|::TypeReferenceNode::Slice { element_type } -> {
+                                                        let elem_ty: u32 = get_type_ref_type(typed, element_type);
+                                                        let slice_ty: u32 = |tside|::intern_type(
+                                                            @mutable typed.pool,
+                                                            |tside|::TY_KIND_SLICE,
+                                                            elem_ty,
+                                                            0u32,
+                                                            0u32
+                                                        );
+                                                        match slice_ty == |tside|::TYPE_NONE {
+                                                            true -> {
+                                                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+                                                                |tside|::TYPE_NONE
+                                                            },
+                                                            false -> slice_ty
+                                                        }
+                                                    },
+                                                    |types|::TypeReferenceNode::FixedArray { element_type, length } -> {
+                                                        let elem_ty: u32 = get_type_ref_type(typed, element_type);
+                                                        let len_val: u32 = match length {
+                                                            |types|::FixedArrayLength::Literal { value } ->
+                                                                match value <= 4294967295u64 {
+                                                                    true -> value as u32,
+                                                                    false -> 4294967295u32
+                                                                },
+                                                            _ -> 0u32
+                                                        };
+                                                        let arr_ty: u32 = |tside|::intern_type(
+                                                            @mutable typed.pool,
+                                                            |tside|::TY_KIND_ARRAY,
+                                                            elem_ty,
+                                                            len_val,
+                                                            0u32
+                                                        );
+                                                        match arr_ty == |tside|::TYPE_NONE {
+                                                            true -> {
+                                                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+                                                                |tside|::TYPE_NONE
+                                                            },
+                                                            false -> arr_ty
+                                                        }
+                                                    },
+                                                    |types|::TypeReferenceNode::Generic { arguments,.. } -> {
+                                                        let base_sym: u32 = resolved.type_syms[slot];
+                                                        match base_sym == |rside|::SYMBOL_NONE {
+                                                            true -> {
+                                                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0u64, 0u64, 0u32, 0u32);
+                                                                |tside|::TYPE_NONE
+                                                            },
+                                                            false -> {
+                                                                let args_start: u32 = collect_generic_type_args(tables, arguments, typed);
+                                                                let gen_ty: u32 = |tside|::intern_type(
+                                                                    @mutable typed.pool,
+                                                                    |tside|::TY_KIND_GENERIC_INSTANCE,
+                                                                    base_sym,
+                                                                    args_start,
+                                                                    arguments.count
+                                                                );
+                                                                match gen_ty == |tside|::TYPE_NONE {
+                                                                    true -> {
+                                                                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32);
+                                                                        |tside|::TYPE_NONE
+                                                                    },
+                                                                    false -> gen_ty
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> |tside|::TYPE_UNIT
+                                                };
+                                                typed.type_ref_types[slot] = lowered;
+                                            }
+                                        };
+                                    }
+                                };
+                            }
+                        };
+                    }
+                };
+                drain(tables, resolved, stack, typed, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Lowers a `data Alias = Target;` declaration and detects direct/indirect cycles.
+public machine type_type_alias(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    definition: |decl|::TypeAliasDefinition,
+    alias_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition !|tside|::is_ok(typed) || alias_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let target_slot_valid: bool = definition.expansion.arena_index != 0u32;
+            match target_slot_valid {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let target_slot: u64 = (definition.expansion.arena_index - 1u32) as u64;
+                    let is_self_cycle: bool = target_slot < |rside|::MAX_TYPE_SYMS && resolved.type_syms[target_slot] == alias_sym;
+                    match is_self_cycle {
+                        true ->
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_ALIAS_CYCLE,
+                                definition.name.source_span.span.start,
+                                definition.name.source_span.span.end,
+                                0u32,
+                                0u32
+                            ),
+                        false -> {
+                            let target_ty: u32 = lower_type_reference(tables, resolved, definition.expansion, typed);
+                            match |tside|::is_ok(typed) {
+                                true -> set_sym_type(typed, alias_sym, target_ty),
+                                false -> {}
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    }
+}
+
+// Lowers all fields and variants of a `DataDefinition` into `typed.sym_types`.
+public machine type_data_definition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    definition: |decl|::DataDefinition,
+    data_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition !|tside|::is_ok(typed) || data_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let data_ty: u32 = get_sym_type(typed, data_sym);
+            let members_span: |rel|::PageHandleSpan = definition.members;
+            transition members_span.count == 0u32 || members_span.start.arena_index == 0u32 {
+                true -> {},
+                false -> {
+                    let base: u64 = (members_span.start.arena_index - 1u32) as u64;
+                    let count: u64 = members_span.count as u64;
+                    transition base <= tables.data_members.length && count <= tables.data_members.length - base {
+                        true -> loop_members(tables, resolved, data_sym, data_ty, base, 0u64, count, typed),
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                    }
+                }
+            }
+        }
+    }
+
+    machine loop_members(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        data_sym: u32,
+        data_ty: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let member_slot: u64 = base + offset;
+                let member: |decl|::DataMember = tables.data_members[member_slot];
+                match member {
+                    |decl|::DataMember::Field { value } -> {
+                        let field_ty: u32 = lower_type_reference(tables, resolved, value.type_reference, typed);
+                        let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_FIELD);
+                        set_sym_type(typed, field_sym, field_ty);
+                    },
+                    |decl|::DataMember::Variant { payload,.. } -> {
+                        let variant_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_VARIANT);
+                        set_sym_type(typed, variant_sym, data_ty);
+                        type_variant_fields(tables, resolved, variant_sym, payload, typed);
+                    }
+                };
+                loop_members(tables, resolved, data_sym, data_ty, base, offset + 1u64, count, typed)
+            },
+            false -> {}
+        }
+    }
+
+    machine type_variant_fields(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        variant_sym: u32,
+        span: |rel|::PageHandleSpan,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        transition span.count == 0u32 || span.start.arena_index == 0u32 || variant_sym == |rside|::SYMBOL_NONE {
+            true -> {},
+            false -> {
+                let base: u64 = (span.start.arena_index - 1u32) as u64;
+                let count: u64 = span.count as u64;
+                transition base <= tables.payload_fields.length && count <= tables.payload_fields.length - base {
+                    true -> field_loop(tables, resolved, variant_sym, base, 0u64, count, typed),
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                }
+            }
+        }
+
+        machine field_loop(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|rside|::ResolvedSyntaxSideTable,
+            variant_sym: u32,
+            base: u64,
+            offset: u64,
+            count: u64,
+            typed: @mutable |tside|::TypedSyntaxSideTable
+        )
+            requires offset <= count && base <= tables.payload_fields.length && count <= tables.payload_fields.length - base
+            terminates by count - offset
+        {
+            transition offset < count && |tside|::is_ok(typed) {
+                true -> {
+                    let field_slot: u64 = base + offset;
+                    let field_ty: u32 = lower_type_reference(tables, resolved, tables.payload_fields[field_slot].type_reference, typed);
+                    let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, variant_sym, field_slot as u32, |rside|::KIND_FIELD);
+                    set_sym_type(typed, field_sym, field_ty);
+                    field_loop(tables, resolved, variant_sym, base, offset + 1u64, count, typed)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+// Lowers parameter types and return type for a machine (and its nested machines)
+// into `TY_KIND_MACHINE` entries in `typed.sym_types`.
+public machine type_machine_signature(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition !|tside|::is_ok(typed) || machine_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let params_start: u32 = typed.pool.args_count;
+            let params_span: |rel|::PageHandleSpan = declaration.parameters;
+            let param_count: u32 = params_span.count;
+            match params_span.count > 0u32 && params_span.start.arena_index != 0u32 {
+                true -> {
+                    let base: u64 = (params_span.start.arena_index - 1u32) as u64;
+                    let count: u64 = params_span.count as u64;
+                    match base <= parameters.items.length && count <= parameters.items.length - base {
+                        true -> lower_params(tables, resolved, parameters, machine_sym, base, 0u64, count, typed),
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                    };
+                },
+                false -> {}
+            };
+            match |tside|::is_ok(typed) {
+                true -> {
+                    let ret_ty: u32 = match declaration.return_type.arena_index == 0u32 {
+                        true -> |tside|::TYPE_UNIT,
+                        false -> lower_type_reference(tables, resolved, declaration.return_type, typed)
+                    };
+                    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, params_start, param_count, ret_ty);
+                    match fn_ty == |tside|::TYPE_NONE {
+                        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                        false -> set_sym_type(typed, machine_sym, fn_ty)
+                    };
+                },
+                false -> {}
+            };
+            // Also index signatures of direct nested machines via an iterative worklist.
+            mutable stack: MachineBodyStack;
+            stack.len = 0u64;
+            enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable stack, typed);
+            drain_nested_sigs(tables, resolved, parameters, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+        }
+    }
+
+    machine lower_params(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        machine_sym: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= parameters.items.length && count <= parameters.items.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let param_slot: u64 = base + offset;
+                let param: |machines|::StateParameterNode = parameters.items[param_slot];
+                let param_ty: u32 = lower_type_reference(tables, resolved, param.type_reference, typed);
+                let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, param_slot as u32, |rside|::KIND_PARAMETER);
+                set_sym_type(typed, param_sym, param_ty);
+                let appended: bool = |tside|::append_type_arg(@mutable typed.pool, param_ty);
+                match appended {
+                    true -> {},
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                };
+                lower_params(tables, resolved, parameters, machine_sym, base, offset + 1u64, count, typed)
+            },
+            false -> {}
+        }
+    }
+
+    machine drain_nested_sigs(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        stack: @mutable MachineBodyStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        fuel: u64
+    )
+        terminates by fuel
+    {
+        transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
+            true -> {},
+            false -> {
+                let top_idx: u64 = stack.len - 1u64;
+                stack.len = top_idx;
+                match top_idx < TYPE_WORKLIST_CAP {
+                    true -> {
+                        let item: MachineBodyItem = stack.items[top_idx];
+                        let mslot: u64 = item.machine_slot as u64;
+                        match mslot < tables.nested_machines.items.length {
+                            true -> {
+                                let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
+                                let p_start: u32 = typed.pool.args_count;
+                                let p_span: |rel|::PageHandleSpan = nested_decl.parameters;
+                                match p_span.count > 0u32 && p_span.start.arena_index != 0u32 {
+                                    true -> {
+                                        let base: u64 = (p_span.start.arena_index - 1u32) as u64;
+                                        let count: u64 = p_span.count as u64;
+                                        match base <= parameters.items.length && count <= parameters.items.length - base {
+                                            true -> lower_params(tables, resolved, parameters, item.machine_sym, base, 0u64, count, typed),
+                                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                                match |tside|::is_ok(typed) {
+                                    true -> {
+                                        let r_ty: u32 = match nested_decl.return_type.arena_index == 0u32 {
+                                            true -> |tside|::TYPE_UNIT,
+                                            false -> lower_type_reference(tables, resolved, nested_decl.return_type, typed)
+                                        };
+                                        let f_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, p_start, p_span.count, r_ty);
+                                        set_sym_type(typed, item.machine_sym, f_ty);
+                                        enqueue_nested_machines(tables, resolved, nested_decl.nested_machines, item.machine_sym, stack, typed);
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                        };
+                    },
+                    false -> {}
+                };
+                drain_nested_sigs(tables, resolved, parameters, stack, typed, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine enqueue_nested_machines(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    span: |rel|::PageHandleSpan,
+    parent_sym: u32,
+    stack: @mutable MachineBodyStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= tables.nested_machines.items.length && count <= tables.nested_machines.items.length - base {
+                true -> loop (resolved, parent_sym, base, 0u64, count, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+
+    machine loop(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parent_sym: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable MachineBodyStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= 128u64 && count <= 128u64 - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let mslot: u32 = (base + offset) as u32;
+                let state_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent_sym, mslot, |rside|::KIND_STATE);
+                let found_sym: u32 = match state_sym != |rside|::SYMBOL_NONE {
+                    true -> state_sym,
+                    false -> |rside|::find_child_by_decl_and_kind(resolved, parent_sym, mslot, |rside|::KIND_MACHINE)
+                };
+                match found_sym != |rside|::SYMBOL_NONE {
+                    true -> {
+                        let idx: u64 = stack.len;
+                        match idx < TYPE_WORKLIST_CAP {
+                            true -> {
+                                stack.items[idx] = MachineBodyItem { machine_slot: mslot, machine_sym: found_sym };
+                                stack.len = idx + 1u64;
+                            },
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+                        };
+                    },
+                    false -> {}
+                };
+                loop (resolved, parent_sym, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine push_expr_work(
+    stack: @mutable ExprWorkStack,
+    kind: u8,
+    handle: |rel|::PageHandle,
+    expected_type: u32,
+    stmt_slot: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 || !|tside|::is_ok(typed) {
+        true -> {},
+        false -> {
+            let slot: u64 = stack.len;
+            transition slot < EXPR_WORKLIST_CAP {
+                true -> {
+                    stack.items[slot] = ExprWorkItem {
+                        kind: kind,
+                        handle: handle,
+                        expected_type: expected_type,
+                        stmt_slot: stmt_slot
+                    };
+                    stack.len = slot + 1u64;
+                },
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+machine push_stmt_handles_reverse(
+    handles: @[|rel|::PageHandle],
+    span: |rel|::PageHandleSpan,
+    expected_return_ty: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= handles.length && count <= handles.length - base {
+                true -> loop_rev(handles, base, count, expected_return_ty, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+
+    machine loop_rev(
+        handles: @[|rel|::PageHandle],
+        base: u64,
+        remaining: u64,
+        expected_return_ty: u32,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires base <= handles.length && remaining <= handles.length - base
+        terminates by remaining
+    {
+        transition remaining > 0u64 && |tside|::is_ok(typed) {
+            true -> {
+                let idx: u64 = base + (remaining - 1u64);
+                match idx < handles.length {
+                    true -> push_expr_work(stack, WORK_STMT, handles[idx], expected_return_ty, 0u32, typed),
+                    false -> {}
+                };
+                loop_rev(handles, base, remaining - 1u64, expected_return_ty, stack, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine push_expr_handle_span(
+    tables: @|trees|::SyntaxTreeTables,
+    span: |rel|::PageHandleSpan,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
+                true -> loop (tables, base, 0u64, count, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+
+    machine loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.expression_handles[base + offset], 0u32, 0u32, typed);
+                loop (tables, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine push_struct_field_exprs(
+    tables: @|trees|::SyntaxTreeTables,
+    span: |rel|::PageHandleSpan,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition span.count == 0u32 || span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (span.start.arena_index - 1u32) as u64;
+            let count: u64 = span.count as u64;
+            transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
+                true -> loop (tables, base, 0u64, count, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+
+    machine loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.fields[base + offset].value, 0u32, 0u32, typed);
+                loop (tables, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine push_match_children(
+    tables: @|trees|::SyntaxTreeTables,
+    match_expr: |exprs|::TableMatchExpression,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let subjects: |rel|::PageHandleSpan = match_expr.subjects;
+    match subjects.count > 0u32 && subjects.start.arena_index != 0u32 {
+        true -> {
+            let sbase: u64 = (subjects.start.arena_index - 1u32) as u64;
+            let scount: u64 = subjects.count as u64;
+            match sbase <= tables.expressions.subjects.length && scount <= tables.expressions.subjects.length - sbase {
+                true -> subj_loop(tables, sbase, 0u64, scount, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            };
+        },
+        false -> {}
+    };
+    let arms: |rel|::PageHandleSpan = match_expr.arms;
+    match arms.count > 0u32 && arms.start.arena_index != 0u32 {
+        true -> {
+            let abase: u64 = (arms.start.arena_index - 1u32) as u64;
+            let acount: u64 = arms.count as u64;
+            match abase <= tables.expressions.arms.length && acount <= tables.expressions.arms.length - abase {
+                true -> arm_loop(tables, abase, 0u64, acount, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            };
+        },
+        false -> {}
+    };
+
+    machine subj_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.subjects.length && count <= tables.expressions.subjects.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.subjects[base + offset].subject, 0u32, 0u32, typed);
+                subj_loop(tables, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        }
+    }
+
+    machine arm_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let arm: |exprs|::TableMatchArm = tables.expressions.arms[base + offset];
+                push_expr_work(stack, WORK_EXPR_EXPAND, arm.value, 0u32, 0u32, typed);
+                match arm.guard.arena_index != 0u32 {
+                    true -> {
+                        push_expr_work(stack, WORK_CHECK_BOOL, arm.guard, |tside|::TYPE_BOOL, 0u32, typed);
+                        push_expr_work(stack, WORK_EXPR_EXPAND, arm.guard, 0u32, 0u32, typed);
+                    },
+                    false -> {}
+                };
+                arm_loop(tables, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine integer_literal_type(
+    literal: |numbers|::IntegerLiteral
+) -> u32 {
+    transition !literal.has_landing {
+        true -> |tside|::TYPE_UNTYPED_INT,
+        false -> {
+            let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
+            match {
+                landed.kind == |numbers|::LANDED_ADDR -> |tside|::TYPE_USIZE,
+                landed.kind == |numbers|::LANDED_FIXED -> {
+                    let is_signed: bool = landed.carrier.sign == |carrier|::SIGN_SIGNED;
+                    let width: u64 = landed.carrier.width;
+                    match {
+                        !is_signed && width == 8u64 -> |tside|::TYPE_U8,
+                        !is_signed && width == 16u64 -> |tside|::TYPE_U16,
+                        !is_signed && width == 32u64 -> |tside|::TYPE_U32,
+                        !is_signed && width == 64u64 -> |tside|::TYPE_U64,
+                        is_signed && width == 8u64 -> |tside|::TYPE_I8,
+                        is_signed && width == 16u64 -> |tside|::TYPE_I16,
+                        is_signed && width == 32u64 -> |tside|::TYPE_I32,
+                        is_signed && width == 64u64 -> |tside|::TYPE_I64,
+                        _ -> |tside|::TYPE_UNTYPED_INT
+                    }
+                },
+                _ -> |tside|::TYPE_UNTYPED_INT
+            }
+        }
+    }
+}
+
+machine deref_once_if_ref(
+    pool: @|tside|::TypePool,
+    type_id: u32
+) -> u32 {
+    transition |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
+        true -> |tside|::type_data_a(pool, type_id),
+        false -> type_id
+    }
+}
+
+machine check_call_arguments(
+    tables: @|trees|::SyntaxTreeTables,
+    args_span: |rel|::PageHandleSpan,
+    param_start: u32,
+    param_count: u32,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition args_span.count != param_count {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, span_start, span_end, param_count, args_span.count),
+        false -> {
+            transition args_span.count == 0u32 || args_span.start.arena_index == 0u32 {
+                true -> {},
+                false -> {
+                    let arg_base: u64 = (args_span.start.arena_index - 1u32) as u64;
+                    let count: u64 = args_span.count as u64;
+                    let p_base: u64 = param_start as u64;
+                    transition arg_base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - arg_base
+                            && p_base <= |tside|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS - p_base {
+                        true -> loop_args(tables, arg_base, p_base, 0u64, count, typed),
+                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span_start, span_end, 0u32, 0u32)
+                    }
+                }
+            }
+        }
+    }
+
+    machine loop_args(
+        tables: @|trees|::SyntaxTreeTables,
+        arg_base: u64,
+        p_base: u64,
+        offset: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count
+            && arg_base <= tables.expressions.expression_handles.length
+            && count <= tables.expressions.expression_handles.length - arg_base
+            && p_base <= |tside|::MAX_TYPE_ARGS
+            && count <= |tside|::MAX_TYPE_ARGS - p_base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[arg_base + offset];
+                let arg_ty: u32 = get_expr_type(typed, arg_handle);
+                let expected_ty: u32 = typed.pool.args[p_base + offset];
+                match |tside|::types_compatible(@typed.pool, expected_ty, arg_ty) {
+                    true -> {},
+                    false ->
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                            expr_span_start(tables, arg_handle),
+                            expr_span_end(tables, arg_handle),
+                            expected_ty,
+                            arg_ty
+                        )
+                };
+                loop_args(tables, arg_base, p_base, offset + 1u64, count, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine check_struct_literal_fields(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    data_sym: u32,
+    fields_span: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition fields_span.count == 0u32 || fields_span.start.arena_index == 0u32 {
+        true -> {},
+        false -> {
+            let base: u64 = (fields_span.start.arena_index - 1u32) as u64;
+            let count: u64 = fields_span.count as u64;
+            transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
+                true -> loop_fields(source, tables, resolved, data_sym, base, 0u64, count, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+
+    machine loop_fields(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        data_sym: u32,
+        base: u64,
+        offset: u64,
+        count: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
+                let fname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, field_init.name);
+                let field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, fname_id, |rside|::KIND_FIELD);
+                match field_sym == |rside|::SYMBOL_NONE {
+                    true ->
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_UNKNOWN_FIELD,
+                            field_init.name.source_span.span.start,
+                            field_init.name.source_span.span.end,
+                            0u32,
+                            0u32
+                        ),
+                    false -> {
+                        let expected_ty: u32 = get_sym_type(typed, field_sym);
+                        let actual_ty: u32 = get_expr_type(typed, field_init.value);
+                        match |tside|::types_compatible(@typed.pool, expected_ty, actual_ty) {
+                            true -> {},
+                            false ->
+                                |tside|::record_refusal(
+                                    typed,
+                                    |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                    expr_span_start(tables, field_init.value),
+                                    expr_span_end(tables, field_init.value),
+                                    expected_ty,
+                                    actual_ty
+                                )
+                        };
+                    }
+                };
+                loop_fields(source, tables, resolved, data_sym, base, offset + 1u64, count, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine unify_array_elements(
+    tables: @|trees|::SyntaxTreeTables,
+    elements: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition elements.count == 0u32 || elements.start.arena_index == 0u32 {
+        true -> |tside|::TYPE_UNIT,
+        false -> {
+            let base: u64 = (elements.start.arena_index - 1u32) as u64;
+            let count: u64 = elements.count as u64;
+            transition base < tables.expressions.expression_handles.length && count > 0u64 && count <= tables.expressions.expression_handles.length - base {
+                true -> {
+                    let first_ty: u32 = get_expr_type(typed, tables.expressions.expression_handles[base]);
+                    let elem_ty: u32 = loop_elems(tables, base, 1u64, count, first_ty, typed);
+                    match |tside|::is_ok(typed) {
+                        true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, elem_ty, elements.count, 0u32),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
+                    |tside|::TYPE_NONE
+                }
+            }
+        }
+    }
+
+    machine loop_elems(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        acc_ty: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32
+        requires offset <= count && base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + offset];
+                let elem_ty: u32 = get_expr_type(typed, handle);
+                let unified: u32 = |tside|::unify_types(@typed.pool, acc_ty, elem_ty);
+                match unified == |tside|::TYPE_NONE {
+                    true -> {
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                            expr_span_start(tables, handle),
+                            expr_span_end(tables, handle),
+                            acc_ty,
+                            elem_ty
+                        );
+                        |tside|::TYPE_NONE
+                    },
+                    false -> loop_elems(tables, base, offset + 1u64, count, unified, typed)
+                }
+            },
+            false -> acc_ty
+        }
+    }
+}
+
+machine unify_match_arms(
+    tables: @|trees|::SyntaxTreeTables,
+    arms: |rel|::PageHandleSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition arms.count == 0u32 || arms.start.arena_index == 0u32 {
+        true -> |tside|::TYPE_UNIT,
+        false -> {
+            let base: u64 = (arms.start.arena_index - 1u32) as u64;
+            let count: u64 = arms.count as u64;
+            transition base < tables.expressions.arms.length && count > 0u64 && count <= tables.expressions.arms.length - base {
+                true -> {
+                    let first_ty: u32 = get_expr_type(typed, tables.expressions.arms[base].value);
+                    loop_arms(tables, base, 1u64, count, first_ty, typed)
+                },
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32);
+                    |tside|::TYPE_NONE
+                }
+            }
+        }
+    }
+
+    machine loop_arms(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        acc_ty: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32
+        requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let arm_val: |rel|::PageHandle = tables.expressions.arms[base + offset].value;
+                let arm_ty: u32 = get_expr_type(typed, arm_val);
+                let unified: u32 = |tside|::unify_types(@typed.pool, acc_ty, arm_ty);
+                match unified == |tside|::TYPE_NONE {
+                    true -> {
+                        |tside|::record_refusal(
+                            typed,
+                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                            expr_span_start(tables, arm_val),
+                            expr_span_end(tables, arm_val),
+                            acc_ty,
+                            arm_ty
+                        );
+                        |tside|::TYPE_NONE
+                    },
+                    false -> loop_arms(tables, base, offset + 1u64, count, unified, typed)
+                }
+            },
+            false -> acc_ty
+        }
+    }
+}
+
+machine finish_expression_type(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition handle.arena_index == 0u32 {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+        false -> {
+            let slot: u64 = (handle.arena_index - 1u32) as u64;
+            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |tside|::MAX_EXPR_TYPES {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let span_start: u64 = tables.expressions.spans[slot].span.start;
+                    let span_end: u64 = tables.expressions.spans[slot].span.end;
+                    let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                    let computed: u32 = match node {
+                        |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
+                        |exprs|::ExpressionNode::String { .. } -> |tside|::TYPE_STR,
+                        |exprs|::ExpressionNode::Integer { value,.. } -> integer_literal_type(value),
+                        |exprs|::ExpressionNode::Float { spelling } ->
+                            match spelling.format == |floats|::FLOAT_FMT_F32 {
+                                true -> |tside|::TYPE_F32,
+                                false -> |tside|::TYPE_F64
+                            },
+                        |exprs|::ExpressionNode::ZeroValue { type_reference } -> lower_type_reference(tables, resolved, type_reference, typed),
+                        |exprs|::ExpressionNode::TypeExpression { type_reference } -> lower_type_reference(tables, resolved, type_reference, typed),
+                        |exprs|::ExpressionNode::Name { .. } -> {
+                            let sym: u32 = resolved.expr_syms[slot];
+                            let sym_ty: u32 = get_sym_type(typed, sym);
+                            match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
+                                true -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, 0u32, 0u32);
+                                    |tside|::TYPE_NONE
+                                },
+                                false -> sym_ty
+                            }
+                        },
+                        |exprs|::ExpressionNode::Unary { expression } -> {
+                            let operand_ty: u32 = get_expr_type(typed, expression.operand);
+                            match expression.operator {
+                                |exprs|::UnaryOperator::LogicalNot ->
+                                    match operand_ty == |tside|::TYPE_BOOL {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(
+                                                typed,
+                                                |tside|::TYPE_REFUSAL_INVALID_OPERATOR,
+                                                span_start,
+                                                span_end,
+                                                |tside|::TYPE_BOOL,
+                                                operand_ty
+                                            );
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::UnaryOperator::BitwiseNot ->
+                                    match |tside|::is_int_type(@typed.pool, operand_ty) {
+                                        true -> operand_ty,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, 0u32, operand_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::UnaryOperator::Dereference ->
+                                    match |tside|::type_kind(@typed.pool, operand_ty) == |tside|::TY_KIND_REFERENCE {
+                                        true -> |tside|::type_data_a(@typed.pool, operand_ty),
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, 0u32, operand_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    }
+                            }
+                        },
+                        |exprs|::ExpressionNode::Borrow { expression } -> {
+                            let target_ty: u32 = get_expr_type(typed, expression.target);
+                            let ref_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, target_ty, expression.access as u32, 0u32);
+                            match ref_ty == |tside|::TYPE_NONE {
+                                true -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+                                    |tside|::TYPE_NONE
+                                },
+                                false -> ref_ty
+                            }
+                        },
+                        |exprs|::ExpressionNode::Binary { expression } -> {
+                            let left_ty: u32 = get_expr_type(typed, expression.left);
+                            let right_ty: u32 = get_expr_type(typed, expression.right);
+                            match expression.operator {
+                                |exprs|::BinaryOperator::And ->
+                                    match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(
+                                                typed,
+                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                span_start,
+                                                span_end,
+                                                |tside|::TYPE_BOOL,
+                                                right_ty
+                                            );
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::Or ->
+                                    match left_ty == |tside|::TYPE_BOOL && right_ty == |tside|::TYPE_BOOL {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(
+                                                typed,
+                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                span_start,
+                                                span_end,
+                                                |tside|::TYPE_BOOL,
+                                                right_ty
+                                            );
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::Equal ->
+                                    match |tside|::types_compatible(@typed.pool, left_ty, right_ty) {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::NotEqual ->
+                                    match |tside|::types_compatible(@typed.pool, left_ty, right_ty) {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::Less ->
+                                    match |tside|::is_numeric_type(@typed.pool, left_ty) && |tside|::types_compatible(@typed.pool, left_ty, right_ty) {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::LessOrEqual ->
+                                    match |tside|::is_numeric_type(@typed.pool, left_ty) && |tside|::types_compatible(@typed.pool, left_ty, right_ty) {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::Greater ->
+                                    match |tside|::is_numeric_type(@typed.pool, left_ty) && |tside|::types_compatible(@typed.pool, left_ty, right_ty) {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::GreaterOrEqual ->
+                                    match |tside|::is_numeric_type(@typed.pool, left_ty) && |tside|::types_compatible(@typed.pool, left_ty, right_ty) {
+                                        true -> |tside|::TYPE_BOOL,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::ShiftLeft ->
+                                    match |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) {
+                                        true -> left_ty,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::ShiftRight ->
+                                    match |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) {
+                                        true -> left_ty,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    },
+                                |exprs|::BinaryOperator::BitwiseAnd -> {
+                                    let unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
+                                    match |tside|::is_int_type(@typed.pool, unified) {
+                                        true -> unified,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    }
+                                },
+                                |exprs|::BinaryOperator::BitwiseOr -> {
+                                    let unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
+                                    match |tside|::is_int_type(@typed.pool, unified) {
+                                        true -> unified,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    }
+                                },
+                                |exprs|::BinaryOperator::BitwiseXor -> {
+                                    let unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
+                                    match |tside|::is_int_type(@typed.pool, unified) {
+                                        true -> unified,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    // Add, Subtract, Multiply, Divide, Modulo.
+                                    let unified: u32 = |tside|::unify_types(@typed.pool, left_ty, right_ty);
+                                    match |tside|::is_numeric_type(@typed.pool, unified) {
+                                        true -> unified,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        |exprs|::ExpressionNode::Cast { expression } -> {
+                            let src_ty: u32 = get_expr_type(typed, expression.value);
+                            let dst_ty: u32 = lower_type_reference(tables, resolved, expression.target_type, typed);
+                            match src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE {
+                                true -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
+                                    |tside|::TYPE_NONE
+                                },
+                                false -> dst_ty
+                            }
+                        },
+                        |exprs|::ExpressionNode::Call { value } -> {
+                            let callee_ty: u32 = match value.callee.arena_index != 0u32 {
+                                true -> get_expr_type(typed, value.callee),
+                                false -> get_sym_type(typed, resolved.expr_syms[slot])
+                            };
+                            match |tside|::type_kind(@typed.pool, callee_ty) == |tside|::TY_KIND_MACHINE {
+                                false -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, span_start, span_end, 0u32, callee_ty);
+                                    |tside|::TYPE_NONE
+                                },
+                                true -> {
+                                    let param_start: u32 = |tside|::type_data_a(@typed.pool, callee_ty);
+                                    let param_count: u32 = |tside|::type_data_b(@typed.pool, callee_ty);
+                                    let return_ty: u32 = |tside|::type_data_c(@typed.pool, callee_ty);
+                                    check_call_arguments(tables, value.arguments, param_start, param_count, span_start, span_end, typed);
+                                    return_ty
+                                }
+                            }
+                        },
+                        |exprs|::ExpressionNode::Member { value } -> {
+                            let raw_recv_ty: u32 = get_expr_type(typed, value.receiver);
+                            let recv_ty: u32 = deref_once_if_ref(@typed.pool, raw_recv_ty);
+                            let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_ty);
+                            let mname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, value.member);
+                            match {
+                                (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && |rside|::name_equals(@resolved.names, mname_id, "length") ->
+                                    |tside|::TYPE_U64,
+                                recv_kind == |tside|::TY_KIND_DATA -> {
+                                    let data_sym: u32 = |tside|::type_data_a(@typed.pool, recv_ty);
+                                    let field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, data_sym, mname_id, |rside|::KIND_FIELD);
+                                    match field_sym == |rside|::SYMBOL_NONE {
+                                        true -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, span_start, span_end, recv_ty, 0u32);
+                                            |tside|::TYPE_NONE
+                                        },
+                                        false -> get_sym_type(typed, field_sym)
+                                    }
+                                },
+                                _ -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, span_start, span_end, recv_ty, 0u32);
+                                    |tside|::TYPE_NONE
+                                }
+                            }
+                        },
+                        |exprs|::ExpressionNode::StructLiteral { value } -> {
+                            let ctor_sym: u32 = resolved.expr_syms[slot];
+                            let ctor_ty: u32 = match ctor_sym != |rside|::SYMBOL_NONE {
+                                true -> get_sym_type(typed, ctor_sym),
+                                false -> lower_type_reference(tables, resolved, value.application_type, typed)
+                            };
+                            match |tside|::type_kind(@typed.pool, ctor_ty) == |tside|::TY_KIND_DATA {
+                                true -> {
+                                    let data_sym: u32 = |tside|::type_data_a(@typed.pool, ctor_ty);
+                                    check_struct_literal_fields(source, tables, resolved, data_sym, value.fields, typed);
+                                    ctor_ty
+                                },
+                                false -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, 0u32, ctor_ty);
+                                    |tside|::TYPE_NONE
+                                }
+                            }
+                        },
+                        |exprs|::ExpressionNode::Indexed { expression } -> {
+                            let raw_coll_ty: u32 = get_expr_type(typed, expression.collection);
+                            let coll_ty: u32 = deref_once_if_ref(@typed.pool, raw_coll_ty);
+                            let coll_kind: u8 = |tside|::type_kind(@typed.pool, coll_ty);
+                            let idx_ty: u32 = get_expr_type(typed, expression.index);
+                            match coll_kind == |tside|::TY_KIND_SLICE || coll_kind == |tside|::TY_KIND_ARRAY {
+                                false -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_INDEXABLE, span_start, span_end, 0u32, coll_ty);
+                                    |tside|::TYPE_NONE
+                                },
+                                true ->
+                                    match |tside|::is_int_type(@typed.pool, idx_ty) {
+                                        true -> |tside|::type_data_a(@typed.pool, coll_ty),
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, |tside|::TYPE_U64, idx_ty);
+                                            |tside|::TYPE_NONE
+                                        }
+                                    }
+                            }
+                        },
+                        |exprs|::ExpressionNode::ArrayLiteral { elements } -> unify_array_elements(tables, elements, typed),
+                        |exprs|::ExpressionNode::Block { value } ->
+                            match value.tail.arena_index != 0u32 {
+                                true -> get_expr_type(typed, value.tail),
+                                false -> |tside|::TYPE_UNIT
+                            },
+                        |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value.arms, typed),
+                        |exprs|::ExpressionNode::Membership { .. } -> |tside|::TYPE_BOOL,
+                        |exprs|::ExpressionNode::Range { .. } -> |tside|::TYPE_UNIT,
+                        |exprs|::ExpressionNode::SavedSubject { .. } -> |tside|::TYPE_UNIT
+                    };
+                    typed.expr_types[slot] = computed;
+                }
+            }
+        }
+    }
+}
+
+machine drain_expr_worklist(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
+        true -> {
+            match fuel == 0u64 && stack.len > 0u64 && |tside|::is_ok(typed) {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                false -> {}
+            };
+        },
+        false -> {
+            let top_idx: u64 = stack.len - 1u64;
+            stack.len = top_idx;
+            match top_idx < EXPR_WORKLIST_CAP {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
+                true -> {
+                    let work: ExprWorkItem = stack.items[top_idx];
+                    match {
+                        work.kind == WORK_EXPR_EXPAND -> {
+                            match work.handle.arena_index > 0u32 {
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                                true -> {
+                                    let slot: u64 = (work.handle.arena_index - 1u32) as u64;
+                                    match slot < tables.expressions.count && slot < tables.expressions.nodes.length {
+                                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                                        true -> {
+                                            push_expr_work(stack, WORK_EXPR_FINISH, work.handle, 0u32, 0u32, typed);
+                                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                                            match node {
+                                                |exprs|::ExpressionNode::Unary { expression } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.operand, 0u32, 0u32, typed),
+                                                |exprs|::ExpressionNode::Borrow { expression } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.target, 0u32, 0u32, typed),
+                                                |exprs|::ExpressionNode::Binary { expression } -> {
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.right, 0u32, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.left, 0u32, 0u32, typed);
+                                                },
+                                                |exprs|::ExpressionNode::Cast { expression } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
+                                                |exprs|::ExpressionNode::Call { value } -> {
+                                                    push_expr_handle_span(tables, value.arguments, stack, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed);
+                                                },
+                                                |exprs|::ExpressionNode::Member { value } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed),
+                                                |exprs|::ExpressionNode::StructLiteral { value } -> push_struct_field_exprs(tables, value.fields, stack, typed),
+                                                |exprs|::ExpressionNode::Indexed { expression } -> {
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, 0u32, typed);
+                                                },
+                                                |exprs|::ExpressionNode::ArrayLiteral { elements } -> push_expr_handle_span(tables, elements, stack, typed),
+                                                |exprs|::ExpressionNode::Range { expression } -> {
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.end, 0u32, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.start, 0u32, 0u32, typed);
+                                                },
+                                                |exprs|::ExpressionNode::Membership { expression } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
+                                                |exprs|::ExpressionNode::Block { value } -> {
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.tail, 0u32, 0u32, typed);
+                                                    push_stmt_handles_reverse(@tables.statements.block_statements[..], value.statements, 0u32, stack, typed);
+                                                },
+                                                |exprs|::ExpressionNode::Match { value } -> push_match_children(tables, value, stack, typed),
+                                                _ -> {}
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        work.kind == WORK_EXPR_FINISH -> finish_expression_type(source, tables, resolved, work.handle, typed),
+                        work.kind == WORK_STMT -> {
+                            match work.handle.arena_index > 0u32 {
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                                true -> {
+                                    let stmt_slot: u64 = (work.handle.arena_index - 1u32) as u64;
+                                    match stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
+                                        false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
+                                        true -> {
+                                            let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
+                                            match stmt {
+                                                |flow|::StatementNode::LocalData { value } -> {
+                                                    let ann_ty: u32 = match value.type_reference.arena_index != 0u32 {
+                                                        true -> lower_type_reference(tables, resolved, value.type_reference, typed),
+                                                        false -> |tside|::TYPE_NONE
+                                                    };
+                                                    match value.initial_value.arena_index != 0u32 {
+                                                        true -> {
+                                                            push_expr_work(stack, WORK_CHECK_LOCAL, value.initial_value, ann_ty, stmt_slot as u32, typed);
+                                                            push_expr_work(stack, WORK_EXPR_EXPAND, value.initial_value, 0u32, 0u32, typed);
+                                                        },
+                                                        false -> {
+                                                            match ann_ty == |tside|::TYPE_NONE {
+                                                                true ->
+                                                                    |tside|::record_refusal(
+                                                                        typed,
+                                                                        |tside|::TYPE_REFUSAL_MISSING_ANNOTATION,
+                                                                        value.name.source_span.span.start,
+                                                                        value.name.source_span.span.end,
+                                                                        0u32,
+                                                                        0u32
+                                                                    ),
+                                                                false -> {
+                                                                    let local_sym: u32 = |rside|::find_symbol_by_decl_and_kind(
+                                                                        resolved,
+                                                                        stmt_slot as u32,
+                                                                        |rside|::KIND_LOCAL
+                                                                    );
+                                                                    set_sym_type(typed, local_sym, ann_ty);
+                                                                }
+                                                            };
+                                                        }
+                                                    };
+                                                },
+                                                |flow|::StatementNode::Assignment { value } -> {
+                                                    push_expr_work(stack, WORK_CHECK_ASSIGN, work.handle, 0u32, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.value, 0u32, 0u32, typed);
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.target, 0u32, 0u32, typed);
+                                                },
+                                                |flow|::StatementNode::Call { value } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.expression, 0u32, 0u32, typed),
+                                                |flow|::StatementNode::Expression { expression } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
+                                                |flow|::StatementNode::ProofOutputBindingStatement { value } ->
+                                                    push_expr_work(stack, WORK_EXPR_EXPAND, value.call, 0u32, 0u32, typed),
+                                                |flow|::StatementNode::Transition { value } -> {
+                                                    match value.guard {
+                                                        |flow|::TransitionGuardNode::When { condition } -> {
+                                                            push_expr_work(stack, WORK_CHECK_BOOL, condition, |tside|::TYPE_BOOL, 0u32, typed);
+                                                            push_expr_work(stack, WORK_EXPR_EXPAND, condition, 0u32, 0u32, typed);
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                    match value.target.arena_index != 0u32 {
+                                                        true -> {
+                                                            let tslot: u64 = (value.target.arena_index - 1u32) as u64;
+                                                            match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
+                                                                true -> {
+                                                                    let target_node: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
+                                                                    match target_node {
+                                                                        |flow|::TransitionTargetNode::Value { expression } -> {
+                                                                            match work.expected_type != |tside|::TYPE_NONE {
+                                                                                true ->
+                                                                                    push_expr_work(
+                                                                                        stack,
+                                                                                        WORK_CHECK_RETURN,
+                                                                                        expression,
+                                                                                        work.expected_type,
+                                                                                        0u32,
+                                                                                        typed
+                                                                                    ),
+                                                                                false -> {}
+                                                                            };
+                                                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed);
+                                                                        },
+                                                                        |flow|::TransitionTargetNode::Named { expression } ->
+                                                                            push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
+                                                                        _ -> {}
+                                                                    };
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                |flow|::StatementNode::Dispatch { handle } -> {
+                                                    match handle.arena_index != 0u32 {
+                                                        true -> {
+                                                            let dslot: u64 = (handle.arena_index - 1u32) as u64;
+                                                            match dslot < (tables.statements.dispatches.used.count as u64) && dslot < tables.statements.dispatches.items.length {
+                                                                true -> {
+                                                                    let dispatch_item: |flow|::TableDispatch = tables.statements.dispatches.items[dslot];
+                                                                    push_dispatch_children(tables, dispatch_item, work.expected_type, stack, typed);
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                }
+                                            };
+                                        }
+                                    };
+                                }
+                            };
+                        },
+                        work.kind == WORK_CHECK_LOCAL -> {
+                            let init_ty: u32 = get_expr_type(typed, work.handle);
+                            let ann_ty: u32 = work.expected_type;
+                            let final_ty: u32 = match ann_ty != |tside|::TYPE_NONE {
+                                true -> {
+                                    match |tside|::types_compatible(@typed.pool, ann_ty, init_ty) {
+                                        true -> ann_ty,
+                                        false -> {
+                                            |tside|::record_refusal(
+                                                typed,
+                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                expr_span_start(tables, work.handle),
+                                                expr_span_end(tables, work.handle),
+                                                ann_ty,
+                                                init_ty
+                                            );
+                                            |tside|::TYPE_NONE
+                                        }
+                                    }
+                                },
+                                false -> init_ty
+                            };
+                            let local_sym: u32 = |rside|::find_symbol_by_decl_and_kind(resolved, work.stmt_slot, |rside|::KIND_LOCAL);
+                            set_sym_type(typed, local_sym, final_ty);
+                        },
+                        work.kind == WORK_CHECK_ASSIGN -> {
+                            match work.handle.arena_index > 0u32 {
+                                true -> {
+                                    let stmt_slot: u64 = (work.handle.arena_index - 1u32) as u64;
+                                    match stmt_slot < (tables.statements.count as u64) && stmt_slot < tables.statements.statements.length {
+                                        true -> {
+                                            let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
+                                            match stmt {
+                                                |flow|::StatementNode::Assignment { value } -> {
+                                                    let target_ty: u32 = get_expr_type(typed, value.target);
+                                                    let rhs_ty: u32 = get_expr_type(typed, value.value);
+                                                    match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) {
+                                                        true -> {},
+                                                        false ->
+                                                            |tside|::record_refusal(
+                                                                typed,
+                                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                                                expr_span_start(tables, value.value),
+                                                                expr_span_end(tables, value.value),
+                                                                target_ty,
+                                                                rhs_ty
+                                                            )
+                                                    };
+                                                },
+                                                _ -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        work.kind == WORK_CHECK_RETURN -> {
+                            let actual_ty: u32 = get_expr_type(typed, work.handle);
+                            match |tside|::types_compatible(@typed.pool, work.expected_type, actual_ty) {
+                                true -> {},
+                                false ->
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                        expr_span_start(tables, work.handle),
+                                        expr_span_end(tables, work.handle),
+                                        work.expected_type,
+                                        actual_ty
+                                    )
+                            };
+                        },
+                        work.kind == WORK_CHECK_BOOL -> {
+                            let cond_ty: u32 = get_expr_type(typed, work.handle);
+                            match cond_ty == |tside|::TYPE_BOOL {
+                                true -> {},
+                                false ->
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_NON_BOOL_CONDITION,
+                                        expr_span_start(tables, work.handle),
+                                        expr_span_end(tables, work.handle),
+                                        |tside|::TYPE_BOOL,
+                                        cond_ty
+                                    )
+                            };
+                        },
+                        _ -> {}
+                    };
+                }
+            };
+            drain_expr_worklist(source, tables, resolved, stack, typed, fuel - 1u64)
+        }
+    }
+}
+
+machine push_dispatch_children(
+    tables: @|trees|::SyntaxTreeTables,
+    dispatch_item: |flow|::TableDispatch,
+    expected_return_ty: u32,
+    stack: @mutable ExprWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let arms: |rel|::PageHandleSpan = dispatch_item.arms;
+    match arms.count > 0u32 && arms.start.arena_index != 0u32 {
+        true -> {
+            let abase: u64 = (arms.start.arena_index - 1u32) as u64;
+            let acount: u64 = arms.count as u64;
+            match abase <= tables.statements.dispatches.arms.length && acount <= tables.statements.dispatches.arms.length - abase {
+                true -> arm_loop(tables, abase, 0u64, acount, expected_return_ty, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            };
+        },
+        false -> {}
+    };
+    let subjects: |rel|::PageHandleSpan = dispatch_item.subjects;
+    match subjects.count > 0u32 && subjects.start.arena_index != 0u32 {
+        true -> {
+            let sbase: u64 = (subjects.start.arena_index - 1u32) as u64;
+            let scount: u64 = subjects.count as u64;
+            match sbase <= tables.statements.dispatches.subjects.length && scount <= tables.statements.dispatches.subjects.length - sbase {
+                true -> subj_loop(tables, sbase, 0u64, scount, stack, typed),
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            };
+        },
+        false -> {}
+    };
+
+    machine subj_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.statements.dispatches.subjects.length && count <= tables.statements.dispatches.subjects.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let cap_handle: |rel|::PageHandle = tables.statements.dispatches.subjects[base + offset];
+                match cap_handle.arena_index != 0u32 {
+                    true -> {
+                        let cslot: u64 = (cap_handle.arena_index - 1u32) as u64;
+                        match cslot < tables.expressions.subjects.length {
+                            true -> push_expr_work(stack, WORK_EXPR_EXPAND, tables.expressions.subjects[cslot].subject, 0u32, 0u32, typed),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                subj_loop(tables, base, offset + 1u64, count, stack, typed)
+            },
+            false -> {}
+        }
+    }
+
+    machine arm_loop(
+        tables: @|trees|::SyntaxTreeTables,
+        base: u64,
+        offset: u64,
+        count: u64,
+        expected_return_ty: u32,
+        stack: @mutable ExprWorkStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= count && base <= tables.statements.dispatches.arms.length && count <= tables.statements.dispatches.arms.length - base
+        terminates by count - offset
+    {
+        transition offset < count && |tside|::is_ok(typed) {
+            true -> {
+                let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[base + offset];
+                match arm.target.arena_index != 0u32 {
+                    true -> {
+                        let tslot: u64 = (arm.target.arena_index - 1u32) as u64;
+                        match tslot < (tables.statements.target_count as u64) && tslot < tables.statements.targets.length {
+                            true -> {
+                                let target_node: |flow|::TransitionTargetNode = tables.statements.targets[tslot];
+                                match target_node {
+                                    |flow|::TransitionTargetNode::Value { expression } -> {
+                                        match expected_return_ty != |tside|::TYPE_NONE {
+                                            true -> push_expr_work(stack, WORK_CHECK_RETURN, expression, expected_return_ty, 0u32, typed),
+                                            false -> {}
+                                        };
+                                        push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed);
+                                    },
+                                    |flow|::TransitionTargetNode::Named { expression } -> push_expr_work(stack, WORK_EXPR_EXPAND, expression, 0u32, 0u32, typed),
+                                    _ -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                match arm.guard {
+                    |flow|::TransitionGuardNode::When { condition } -> {
+                        push_expr_work(stack, WORK_CHECK_BOOL, condition, |tside|::TYPE_BOOL, 0u32, typed);
+                        push_expr_work(stack, WORK_EXPR_EXPAND, condition, 0u32, 0u32, typed);
+                    },
+                    _ -> {}
+                };
+                arm_loop(tables, base, offset + 1u64, count, expected_return_ty, stack, typed)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Typechecks a `const` declaration's declared type and initializer expression.
+public machine type_const_declaration(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |decl|::ConstSyntax,
+    const_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition !|tside|::is_ok(typed) || const_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let declared_ty: u32 = lower_type_reference(tables, resolved, declaration.type_reference, typed);
+            set_sym_type(typed, const_sym, declared_ty);
+            match |tside|::is_ok(typed) && declaration.initializer.arena_index != 0u32 {
+                true -> {
+                    mutable stack: ExprWorkStack;
+                    stack.len = 0u64;
+                    push_expr_work(@mutable stack, WORK_CHECK_RETURN, declaration.initializer, declared_ty, 0u32, typed);
+                    push_expr_work(@mutable stack, WORK_EXPR_EXPAND, declaration.initializer, 0u32, 0u32, typed);
+                    drain_expr_worklist(source, tables, resolved, @mutable stack, typed, EXPR_WORKLIST_FUEL);
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
+// Typechecks a machine's statements and nested machine bodies.
+public machine type_machine_body(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition !|tside|::is_ok(typed) || machine_sym == |rside|::SYMBOL_NONE {
+        true -> {},
+        false -> {
+            let fn_ty: u32 = get_sym_type(typed, machine_sym);
+            let expected_ret: u32 = |tside|::type_data_c(@typed.pool, fn_ty);
+            check_body(source, tables, resolved, declaration.statements, expected_ret, typed);
+
+            mutable body_stack: MachineBodyStack;
+            body_stack.len = 0u64;
+            enqueue_nested_machines(tables, resolved, declaration.nested_machines, machine_sym, @mutable body_stack, typed);
+            drain_nested_bodies(source, tables, resolved, @mutable body_stack, typed, TYPE_WORKLIST_FUEL);
+        }
+    }
+
+    machine check_body(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        statements: |rel|::PageHandleSpan,
+        expected_ret: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        mutable stack: ExprWorkStack;
+        stack.len = 0u64;
+        // If the final statement is an expression statement, check its type against the return type.
+        match statements.count > 0u32 && statements.start.arena_index != 0u32 && expected_ret != |tside|::TYPE_NONE {
+            true -> {
+                let last_idx: u64 = ((statements.start.arena_index - 1u32) as u64) + ((statements.count - 1u32) as u64);
+                match last_idx < tables.statements.handles.length {
+                    true -> {
+                        let last_handle: |rel|::PageHandle = tables.statements.handles[last_idx];
+                        match last_handle.arena_index != 0u32 {
+                            true -> {
+                                let last_slot: u64 = (last_handle.arena_index - 1u32) as u64;
+                                match last_slot < (tables.statements.count as u64) && last_slot < tables.statements.statements.length {
+                                    true -> {
+                                        let last_stmt: |flow|::StatementNode = tables.statements.statements[last_slot];
+                                        match last_stmt {
+                                            |flow|::StatementNode::Expression { expression } ->
+                                                push_expr_work(@mutable stack, WORK_CHECK_RETURN, expression, expected_ret, 0u32, typed),
+                                            _ -> {}
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+        push_stmt_handles_reverse(@tables.statements.handles[..], statements, expected_ret, @mutable stack, typed);
+        drain_expr_worklist(source, tables, resolved, @mutable stack, typed, EXPR_WORKLIST_FUEL);
+    }
+
+    machine drain_nested_bodies(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        body_stack: @mutable MachineBodyStack,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        fuel: u64
+    )
+        terminates by fuel
+    {
+        transition fuel == 0u64 || body_stack.len == 0u64 || !|tside|::is_ok(typed) {
+            true -> {},
+            false -> {
+                let top_idx: u64 = body_stack.len - 1u64;
+                body_stack.len = top_idx;
+                match top_idx < TYPE_WORKLIST_CAP {
+                    true -> {
+                        let item: MachineBodyItem = body_stack.items[top_idx];
+                        let mslot: u64 = item.machine_slot as u64;
+                        match mslot < tables.nested_machines.items.length {
+                            true -> {
+                                let nested_decl: |machines|::Machine = tables.nested_machines.items[mslot];
+                                let nested_fn_ty: u32 = get_sym_type(typed, item.machine_sym);
+                                let nested_ret: u32 = |tside|::type_data_c(@typed.pool, nested_fn_ty);
+                                check_body(source, tables, resolved, nested_decl.statements, nested_ret, typed);
+                                enqueue_nested_machines(tables, resolved, nested_decl.nested_machines, item.machine_sym, body_stack, typed);
+                            },
+                            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+                        };
+                    },
+                    false -> {}
+                };
+                drain_nested_bodies(source, tables, resolved, body_stack, typed, fuel - 1u64)
+            }
+        }
+    }
+}

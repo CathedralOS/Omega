@@ -1,0 +1,233 @@
+use type_syntax.omg as typer;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+
+public trait TypeSyntaxTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_ident(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: start, end: end } })
+}
+
+machine make_handle(
+    slot: u64
+) -> |rel|::PageHandle
+    requires slot < 4096u64
+{
+    |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
+}
+
+machine make_span(
+    slot: u64,
+    count: u64
+) -> |rel|::PageHandleSpan
+    requires slot < 4096u64 && count < 4096u64
+{
+    |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
+}
+
+public machine test_init_builtins_and_type_reference_lowering()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let u64_name: u32 = |rside|::lookup_name_id(@resolved.names, "u64");
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, u64_name, |rside|::NS_TYPE);
+    require_ok(u64_sym != |rside|::SYMBOL_NONE);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Type 0: Named("u64")
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    resolved.type_syms[0] = u64_sym;
+
+    // Type 1: Slice(u64)
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Slice { element_type: make_handle(0u64) };
+
+    // Type 2: Reference(@mutable [u64])
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Reference {
+        referee: make_handle(1u64),
+        access: |semantics|::REF_MUTABLE,
+        lifetime: |ids|::ident_missing()
+    };
+
+    // Type 3: FixedArray([u64; 4])
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(0u64),
+        length: |types|::FixedArrayLength::Literal { value: 4u64 }
+    };
+    tables.type_references.count = 4u64;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(|typer|::is_ok(@typed));
+
+    let ref_slice_ty: u32 = |typer|::lower_type_reference(@tables, @resolved, make_handle(2u64), @mutable typed);
+    let arr_ty: u32 = |typer|::lower_type_reference(@tables, @resolved, make_handle(3u64), @mutable typed);
+    require_ok(|typer|::is_ok(@typed));
+    require_ok(typed.type_ref_types[0] == |tside|::TYPE_U64);
+    require_ok(|tside|::type_kind(@typed.pool, ref_slice_ty) == |tside|::TY_KIND_REFERENCE);
+    require_ok(|tside|::type_data_b(@typed.pool, ref_slice_ty) == |tside|::REF_ACCESS_MUTABLE);
+
+    let slice_ty: u32 = |tside|::type_data_a(@typed.pool, ref_slice_ty);
+    require_ok(|tside|::type_kind(@typed.pool, slice_ty) == |tside|::TY_KIND_SLICE);
+    require_ok(|tside|::type_data_a(@typed.pool, slice_ty) == |tside|::TYPE_U64);
+
+    require_ok(|tside|::type_kind(@typed.pool, arr_ty) == |tside|::TY_KIND_ARRAY);
+    require_ok(|tside|::type_data_a(@typed.pool, arr_ty) == |tside|::TYPE_U64);
+    require_ok(|tside|::type_data_b(@typed.pool, arr_ty) == 4u32);
+
+    // Canonical deduplication: interning the same array type returns the exact same TypeId.
+    let arr_ty_dup: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 4u32, 0u32);
+    require_ok(arr_ty_dup == arr_ty);
+}
+
+public machine test_type_data_fields_and_const_mismatch()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "Point x y";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    let bool_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "bool"), |rside|::NS_TYPE);
+
+    let point_name: u32 = |rside|::intern_name(@mutable resolved.names, "Point");
+    let field_x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let const_name: u32 = |rside|::intern_name(@mutable resolved.names, "BAD");
+    let point_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, point_name, true, 0u32, 0u64, 5u64);
+    let field_x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, point_sym, field_x_name, true, 0u32, 6u64, 7u64);
+    let bad_const_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, const_name, true, 0u32, 0u64, 3u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Type 0: u64, Type 1: bool
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.count = 2u64;
+    resolved.type_syms[0] = u64_sym;
+    resolved.type_syms[1] = bool_sym;
+
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(6u64, 7u64),
+            type_reference: make_handle(0u64),
+            is_erased: false
+        }
+    };
+    tables.data_member_count = 1u64;
+
+    let point_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0u64, 5u64),
+        is_public: true,
+        members: make_span(0u64, 1u64),
+        ..
+    };
+
+    // Expr 0: Boolean(true) used to initialize a u64 constant -> must fail closed!
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = 1u64;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_data_definition(@tables, @resolved, point_def, point_sym, @mutable typed);
+    require_ok(|typer|::is_ok(@typed));
+    require_ok(|typer|::get_sym_type(@typed, field_x_sym) == |tside|::TYPE_U64);
+
+    let bad_const: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        is_public: true,
+        name: make_ident(0u64, 5u64),
+        type_reference: make_handle(0u64),
+        initializer: make_handle(0u64),
+        ..
+    };
+    |typer|::type_const_declaration(source, @tables, @resolved, bad_const, bad_const_sym, @mutable typed);
+    require_ok(!|typer|::is_ok(@typed));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+    require_ok(typed.refusal.expected_type == |tside|::TYPE_U64);
+    require_ok(typed.refusal.found_type == |tside|::TYPE_BOOL);
+}
+
+public machine test_type_alias_cycle_refusal()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let loop_name: u32 = |rside|::intern_name(@mutable resolved.names, "Loop");
+    let loop_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TYPE_ALIAS, |rside|::ROOT_SYMBOL, loop_name, true, 0u32, 0u64, 4u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.count = 1u64;
+    resolved.type_syms[0] = loop_sym;
+
+    let alias_def: |decl|::TypeAliasDefinition = |decl|::TypeAliasDefinition {
+        name: make_ident(0u64, 4u64),
+        is_public: true,
+        expansion: make_handle(0u64),
+        ..
+    };
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_type_alias(@tables, @resolved, alias_def, loop_sym, @mutable typed);
+    require_ok(!|typer|::is_ok(@typed));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ALIAS_CYCLE);
+}
