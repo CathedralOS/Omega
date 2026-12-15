@@ -346,11 +346,18 @@ public machine test_prelude_selects_only_admitted_build_sources()
     let short_pool: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 1, @mutable pool[..28], 27, @mutable selection);
     let short_rows: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..9], 1, @mutable pool[..], 27, @mutable selection);
     require_true(short_pool.units.status == |prelude|::PRELUDE_CAPACITY && short_rows.units.status == |prelude|::PRELUDE_CAPACITY);
+    require_true(short_pool.import_count == 0 && short_rows.import_count == 0);
     require_true(selection.flag_len == 1 && !selection.flags[1] && files[1].path.len == 0 && pool[27] == 0);
     let prepared: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 1, @mutable pool[..], 27, @mutable selection);
     require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 25 && prepared.byte_count > 27 && selection.flag_len == 25);
     require_true(|prelude|::prelude_selected(@prepared.units, @selection) && pool[0] == 98 && pool[26] == 125);
     require_true(prepared.units.source_ids[12] == 13 && prepared.units.source_ids[13] == 14);
+    require_true(prepared.import_count == 34);
+    require_true(prepared.imports[3].importer_source_id == 1 && prepared.imports[3].import_ordinal == 3 && prepared.imports[3].declaration_source_id == 13);
+    require_true(prepared.imports[4].importer_source_id == 1 && prepared.imports[4].import_ordinal == 4 && prepared.imports[4].declaration_source_id == 14);
+    // access and layout import each other.
+    require_true(prepared.imports[6].importer_source_id == 10 && prepared.imports[6].declaration_source_id == 11);
+    require_true(prepared.imports[8].importer_source_id == 11 && prepared.imports[8].declaration_source_id == 10);
     require_true(selection.flags[13] && selection.flags[14] && selection.flags[24]);
     // The two hardware modules both export Feature. Reject a substituted
     // body even if the path, source ID and supplier are unchanged.
@@ -414,6 +421,9 @@ public machine test_prelude_selects_only_admitted_build_sources()
     let reused: |prelude|::PreparedSources = |prelude|::prepare_sources(decision, 0, @mutable files[..], 2, @mutable pool[..], used, @mutable selection);
     require_true(reused.units.status == |prelude|::PRELUDE_OK && reused.file_count == 25 && reused.units.source_ids[9] == 1);
     require_true(reused.units.source_ids[0] == 2 && selection.flags[1] && |prelude|::prelude_selected(@reused.units, @selection));
+    require_true(reused.import_count == 34 && reused.imports[0].importer_source_id == 1 && reused.imports[0].declaration_source_id == 15);
+    require_true(reused.imports[3].importer_source_id == 2 && reused.imports[3].import_ordinal == 0 && reused.imports[3].declaration_source_id == 1);
+    require_true(reused.imports[7].importer_source_id == 2 && reused.imports[7].import_ordinal == 4 && reused.imports[7].declaration_source_id == 14);
 
     machine seed(
         pool: @mutable [u8],

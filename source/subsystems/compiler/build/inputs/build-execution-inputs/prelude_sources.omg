@@ -3,6 +3,7 @@
 // A matching path alone never grants toolchain origin.
 use installed_prelude.omg as installed;
 use installed_core.omg as core_files;
+use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {build_inputs}/package_construction.omg as package_sources;
@@ -237,6 +238,131 @@ public data PreparedSources [copy] {
     units: PreludeSources;
     file_count: u64;
     byte_count: u64;
+    imports: [|sources|::SourceImportBinding; |core_files|::IMPORT_COUNT];
+    import_count: u64;
+}
+
+// File identity in this closed set is the installed slot. A reused file
+// retains its original source ID, which can differ from discovery order.
+machine retain_core_imports(
+    prepared: @mutable PreparedSources
+) -> bool {
+    mutable selected: [|bindings|::SelectedSourceEntry; PRELUDE_UNIT_COUNT];
+    mutable requests: [|bindings|::ResolvedImportRow; |core_files|::IMPORT_COUNT];
+    mutable retained: [|bindings|::RetainedImportBinding; |core_files|::IMPORT_COUNT];
+    select_units(@prepared.units, @mutable selected, 0);
+    transition collect_imports(@prepared.units, @mutable requests, 0) {
+        false -> false,
+        true -> {
+            let result: |bindings|::RetainBindingsResult = |bindings|::retain_import_bindings(@selected[..], @requests[..], @mutable retained[..]);
+            transition result.status == |bindings|::RETAIN_OK && result.count == |core_files|::IMPORT_COUNT {
+                false -> false,
+                true -> {
+                    publish(@retained, prepared, 0);
+                    prepared.import_count = result.count;
+                    true
+                }
+            }
+        }
+    }
+
+    machine done() {
+    }
+
+    machine select_units(
+        units: @PreludeSources,
+        selected: @mutable [|bindings|::SelectedSourceEntry; PRELUDE_UNIT_COUNT],
+        slot: u64
+    )
+        requires slot <= PRELUDE_UNIT_COUNT
+        terminates by PRELUDE_UNIT_COUNT - slot
+    {
+        transition slot < PRELUDE_UNIT_COUNT {
+            false -> done(),
+            true -> {
+                selected[slot] = |bindings|::SelectedSourceEntry {
+                    file_id: slot,
+                    dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                    source_id: units.source_ids[slot],
+                    ..
+                };
+                select_units(units, selected, slot + 1)
+            }
+        }
+    }
+
+    machine collect_imports(
+        units: @PreludeSources,
+        rows: @mutable [|bindings|::ResolvedImportRow; |core_files|::IMPORT_COUNT],
+        i: u64
+    ) -> bool
+        requires i <= |core_files|::IMPORT_COUNT
+        terminates by |core_files|::IMPORT_COUNT - i
+    {
+        transition i < |core_files|::IMPORT_COUNT {
+            false -> true,
+            true -> {
+                let edge: |core_files|::InstalledImport = |core_files|::installed_import(i);
+                transition edge.importer_slot < PRELUDE_UNIT_COUNT && edge.target_slot < PRELUDE_UNIT_COUNT {
+                    false -> false,
+                    true -> {
+                        // Stage 02 reads the actual alias from this use in the importer's parsed roots.
+                        let row: |bindings|::ResolvedImportRow = |bindings|::ResolvedImportRow {
+                            importer_source_id: units.source_ids[edge.importer_slot],
+                            importer_scope: |provenance|::DEP_SCOPE_BUILD,
+                            ordinal: edge.ordinal,
+                            target_file_id: edge.target_slot,
+                            alias_id: edge.ordinal,
+                            ..
+                        };
+                        insert(rows, row, i);
+                        collect_imports(units, rows, i + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    // Stable insertion preserves parsed ordinals within each importer.
+    machine insert(
+        rows: @mutable [|bindings|::ResolvedImportRow; |core_files|::IMPORT_COUNT],
+        row: |bindings|::ResolvedImportRow,
+        i: u64
+    )
+        requires i < |core_files|::IMPORT_COUNT
+        terminates by i
+    {
+        transition i > 0 && rows[i - 1].importer_source_id > row.importer_source_id {
+            true -> {
+                rows[i] = rows[i - 1];
+                insert(rows, row, i - 1)
+            },
+            false -> {
+                rows[i] = row;
+            }
+        }
+    }
+
+    machine publish(
+        rows: @[|bindings|::RetainedImportBinding; |core_files|::IMPORT_COUNT],
+        prepared: @mutable PreparedSources,
+        i: u64
+    )
+        requires i <= |core_files|::IMPORT_COUNT
+        terminates by |core_files|::IMPORT_COUNT - i
+    {
+        transition i < |core_files|::IMPORT_COUNT {
+            false -> done(),
+            true -> {
+                prepared.imports[i] = |sources|::SourceImportBinding {
+                    importer_source_id: rows[i].importer_source_id,
+                    import_ordinal: rows[i].alias_id,
+                    declaration_source_id: rows[i].declaration_source_id
+                };
+                publish(rows, prepared, i + 1)
+            }
+        }
+    }
 }
 
 machine fits(
@@ -384,9 +510,15 @@ public machine prepare_sources(
                             transition units.status == PRELUDE_OK {
                                 false -> refused(units.status),
                                 true -> {
-                                    selection.flags = pending.flags;
-                                    selection.flag_len = pending.flag_len;
-                                    PreparedSources { units: units, file_count: count, byte_count: used }
+                                    mutable prepared: PreparedSources = PreparedSources { units: units, file_count: count, byte_count: used, .. };
+                                    transition retain_core_imports(@mutable prepared) {
+                                        false -> refused(PRELUDE_INCOMPLETE),
+                                        true -> {
+                                            selection.flags = pending.flags;
+                                            selection.flag_len = pending.flag_len;
+                                            prepared
+                                        }
+                                    }
                                 }
                             }
                         }
