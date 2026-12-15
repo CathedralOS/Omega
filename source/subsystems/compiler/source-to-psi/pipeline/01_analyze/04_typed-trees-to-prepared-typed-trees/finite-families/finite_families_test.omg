@@ -617,12 +617,13 @@ public machine test_dispatch_machine_layout_single_and_multi_row()
     assert_true(remaps_out[2].from_symbol == 101u32 && remaps_out[2].to_symbol == 302u32);
     assert_true(remaps_out[3].from_symbol == 110u32 && remaps_out[3].to_symbol == 310u32);
     assert_true(multi.body_kind == |dl|::DISPATCH_BODY_MATCH_ARMS && multi.arm_count == 3u64);
+    assert_true(multi.direct_field_symbol == 0u32 && multi.direct_row_contract == 0u32);
     assert_true(arms_out[0].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES && arms_out[1].pattern_kind == |dl|::MATCH_ARM_EXACT_VALUES);
     assert_true(arms_out[0].field_symbol == 500u32 && arms_out[1].field_symbol == 501u32 && arms_out[2].field_symbol == 502u32);
     assert_true(arms_out[2].pattern_kind == |dl|::MATCH_ARM_WILDCARD_FALLBACK && arms_out[2].row_contract == 602u32);
 
     // A single-row family lowers directly without a match expression.
-    let single_contracts: [u32; 1] = [600u32];
+    let single_contracts: [u32; 1] = [710u32];
     let single: |dl|::DispatchMachineLayout = |dl|::plan_dispatch_machine_layout(
         10u32,
         20u32,
@@ -637,13 +638,14 @@ public machine test_dispatch_machine_layout_single_and_multi_row()
         @free_lifetimes[..0],
         @declared_lifetimes[..],
         @single_contracts[..],
-        first_field_symbol,
+        510u32,
         @mutable parameters_out[..],
         @mutable remaps_out[..],
         @mutable lifetimes_out[..],
-        @mutable arms_out[..]
+        @mutable arms_out[..0]
     );
-    assert_true(single.ok && single.body_kind == |dl|::DISPATCH_BODY_DIRECT_ROW && single.arm_count == 1u64);
+    assert_true(single.ok && single.body_kind == |dl|::DISPATCH_BODY_DIRECT_ROW && single.arm_count == 0u64);
+    assert_true(single.direct_field_symbol == 510u32 && single.direct_row_contract == 710u32);
     assert_true(single.lifetime_count == 3u64 && lifetimes_out[0] == 9u32 && lifetimes_out[1] == 12u32 && lifetimes_out[2] == 12u32);
     assert_true(arms_out[0].field_symbol == 500u32 && arms_out[0].row_contract == 600u32);
 
@@ -669,6 +671,7 @@ public machine test_dispatch_machine_layout_single_and_multi_row()
         @mutable arms_out[..]
     );
     assert_true(empty.ok && empty.body_kind == |dl|::DISPATCH_BODY_EMPTY && empty.arm_count == 0u64);
+    assert_true(empty.direct_field_symbol == 0u32 && empty.direct_row_contract == 0u32);
     assert_true(arms_out[0].field_symbol == 500u32 && arms_out[0].row_contract == 600u32);
 }
 
