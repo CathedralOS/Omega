@@ -125,6 +125,10 @@ public data ResolvedSyntaxSideTable {
     file_aliases: [FileAlias; 128];
     file_alias_count: u64;
     has_file_selection: bool;
+    // Shared declarations are indexed directly after the entry. Named
+    // prelude modules inherit these symbols, never entry-local definitions.
+    entry_end: u32;
+    shared_end: u32;
     names: NamePool;
     symbol_count: u32;
     symbol_kind: [u8; MAX_SYMBOLS];
@@ -521,7 +525,8 @@ public machine lexical_candidate(
                                 transition kind == KIND_MODULE && resolved.has_file_selection {
                                     true -> {
                                         let seed: u32 = find_direct_child_in_namespace(resolved, ROOT_SYMBOL, name_id, namespace_mask);
-                                        transition seed > 0 && (seed as u64) <= MAX_SYMBOLS && resolved.symbol_decl_index[(seed - 1) as u64] == NO_ROOT_DECLARATION {
+                                        let shared: bool = resolved.symbol_name[scope_index] != 0 && seed > resolved.entry_end && seed <= resolved.shared_end;
+                                        transition seed > 0 && (seed as u64) <= MAX_SYMBOLS && (shared || resolved.symbol_decl_index[(seed - 1) as u64] == NO_ROOT_DECLARATION) {
                                             true -> seed,
                                             false -> SYMBOL_NONE
                                         }
@@ -727,6 +732,8 @@ public machine init_side_table(
     resolved.active_module = ROOT_SYMBOL;
     resolved.file_alias_count = 0;
     resolved.has_file_selection = false;
+    resolved.entry_end = 0;
+    resolved.shared_end = 0;
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
     resolved.symbol_count = 0u32;

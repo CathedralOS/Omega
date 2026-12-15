@@ -1,0 +1,134 @@
+use source-syntax/type_source_batch.omg as type_batch;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait ModuleNamespaceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_namespace_calls_select_members_and_share_only_the_prelude()
+    satisfies ModuleNamespaceTests::run
+    crashes? Trap
+{
+    check(resolve("machine f() -> u32 { Kit :: value() } machine value() -> bool { false }data Shared {}public machine value() -> u32 { Kit::helper() } machine helper() -> u32 { 1u32 } machine accept(x: Shared) {}Kit", 71) in Result::Typed);
+    check(resolve("machine f() -> u32 { Kit::value() }data Shared {}machine value() -> u32 { 1u32 }Kit", 35) in Result::Hidden);
+    check(resolve("machine f() -> u32 { Kit::value() } machine value() -> u32 { 1u32 }data Shared {}public machine other() -> u32 { 1u32 }Kit", 67) in Result::Hidden);
+    check(resolve("machine f() -> u32 { value() }data Shared {}public machine value() -> u32 { 1u32 }Kit", 30) in Result::Hidden);
+    check(resolve("data Local {} machine f() -> u32 { Kit::value() }data Shared {}public machine value() -> u32 { 1u32 } machine accept(x: Local) {}Kit", 49) in Result::Isolated);
+    check(resolve("machine f() -> bool { Kit::value(true) }data Shared {}machine value(x: bool) -> bool { x } public machine value(x: u8) -> u8 { x }Kit", 40) in Result::NoMatch);
+    check(resolve("machine f() -> u8 { Kit::value(2u8) }data Shared {}machine value(x: bool) -> bool { x } public machine value(x: u8) -> u8 { x }Kit", 37) in Result::Typed);
+}
+
+data Result [copy] {
+    case Typed;
+    case Hidden;
+    case NoMatch;
+    case Isolated;
+}
+
+machine resolve(
+    bytes: @[u8],
+    split: u64
+) -> Result
+    requires bytes.length >= 17 && split <= bytes.length - 17
+    crashes? Trap
+{
+    let end: u64 = bytes.length - 3;
+    let code: u64 = split +| 14;
+    check(split <= code && code - split == 14 && code <= end);
+    let files: [|custody|::SourceFile; 3] = [file(0, 0, split), file(1, split, 14), file(2, code, end - code)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable selection: |sources|::SourceRoots = |sources|::SourceRoots { shared_count: 1, namespace_count: 1, .. };
+    selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: end, name_end: bytes.length };
+    let imports: [|sources|::SourceImportBinding; 0] = [];
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 3];
+    let entry: @[u8] = @bytes[..split];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    transition |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            selection,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            transition source_id == 0 {
+                true -> {
+                    check(refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+                    Result::Hidden
+                },
+                false -> {
+                    check(source_id == 2 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+                    Result::Isolated
+                }
+            }
+        },
+        |resolve_batch|::ModuleResult::Complete -> {
+            transition |type_batch|::type_with_entry(
+                entry,
+                @pages[0].parsed.roots,
+                @first,
+                bytes,
+                @pages[1..],
+                @bindings[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable output[..]
+            ) {
+                |type_batch|::ModuleResult::Complete -> Result::Typed,
+                |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+                    check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL);
+                    Result::NoMatch
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}

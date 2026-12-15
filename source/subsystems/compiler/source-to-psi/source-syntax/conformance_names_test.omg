@@ -59,7 +59,7 @@ machine selected(
             @pages[0].parsed.roots,
             bytes,
             @pages[1..],
-            0,
+            |sources|::SourceRoots { shared_count: 0, .. },
             @imports[..],
             @mutable first,
             @mutable bindings[..],

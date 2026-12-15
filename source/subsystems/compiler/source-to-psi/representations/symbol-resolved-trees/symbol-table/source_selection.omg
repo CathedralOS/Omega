@@ -25,6 +25,21 @@ public data SourceImportBinding [copy] {
     declaration_source_id: u64;
 }
 
+// Root declarations share the entry scope. Named code modules retain
+// their own declaration scope and a spelling in the admitted byte pool.
+// Only assembly can supply these bindings. Ordinary imports stay local.
+public data SourceNamespace [copy] {
+    source_id: u64;
+    name_start: u64;
+    name_end: u64;
+}
+
+public data SourceRoots [copy] {
+    shared_count: u64;
+    namespace_count: u64;
+    namespaces: [SourceNamespace; SRC_MAX_FILES];
+}
+
 public data SourceSelection {
     kind: u8;
     flag_len: u64;

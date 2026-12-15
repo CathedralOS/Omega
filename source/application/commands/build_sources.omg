@@ -156,7 +156,7 @@ public machine resolve_entry(
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         count > inputs.additional.length || import_count > inputs.prepared.imports.length -> |resolver|::ModuleResult::Capacity,
         inputs.prepared.file_count - 1 != count || !|prelude|::prelude_selected(@units, @inputs.selection) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
-        units.has_alias || (count > 0 && units.source_ids[0] != 1) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
+        units.has_alias || inputs.prepared.roots.shared_count != declarations || (count > 0 && units.source_ids[0] != 1) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
         (count == 0 && import_count != 0) || (count > 0 && import_count != inputs.prepared.imports.length) -> |resolver|::ModuleResult::InvalidPage { index: 1 },
         _ ->
             |resolver|::resolve_imported_with_entry(
@@ -165,7 +165,7 @@ public machine resolve_entry(
                 roots,
                 @inputs.pool[..used],
                 @inputs.additional[..count],
-                declarations,
+                inputs.prepared.roots,
                 @inputs.prepared.imports[..import_count],
                 @mutable inputs.entry_binding,
                 @mutable inputs.additional_bindings[..],
