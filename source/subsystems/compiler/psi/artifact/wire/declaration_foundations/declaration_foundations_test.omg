@@ -596,7 +596,10 @@ public machine test_program_entry_requires_one_callable_policy()
     tables.calling_policy_requests[0].instances_ok = false;
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
     tables.calling_policy_requests[0].instances_ok = true;
+    // The policy owns application 7 but inherits this ABI from 6.
     tables.calling_abi_signatures[1].declaring_application = 6;
+    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 1);
+    tables.calling_abi_signatures[1].declaring_application = 0;
     assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, "test"), 0);
     tables.calling_abi_signatures[1].declaring_application = 7;
     counts.calling_abi_signature_count = 1;

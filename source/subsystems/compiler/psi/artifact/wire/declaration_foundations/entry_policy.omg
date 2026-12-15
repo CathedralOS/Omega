@@ -31,7 +31,6 @@ public machine admitted(
                 semantic,
                 @mutable ids,
                 @tables.calling_abi_signatures[..signatures],
-                application,
                 @mutable seen[..],
                 selected.signature_count
             )
@@ -100,11 +99,12 @@ machine instances(
     }
 }
 
+// A signature may be declared on an inherited application. Resolve
+// membership by the IDs retained by the selected instance.
 machine signatures_present(
     semantic: @[u8],
     ids: @mutable |wire|::WireReader,
     signatures: @[|calls|::CallingAbiSignatureRow],
-    application: u32,
     seen: @mutable [bool],
     remaining: u64
 ) -> bool
@@ -117,10 +117,10 @@ machine signatures_present(
             let slot: u64 = signature_index(signatures, id.value, 0);
             transition {
                 id.status != |codec|::CODEC_OK || slot >= signatures.length || slot >= seen.length || seen[slot] -> false,
-                signatures[slot].declaring_application != application || signatures[slot].requirement_identity == 0 -> false,
+                signatures[slot].declaring_application == 0 || signatures[slot].requirement_identity == 0 -> false,
                 _ -> {
                     seen[slot] = true;
-                    signatures_present(semantic, ids, signatures, application, seen, remaining - 1)
+                    signatures_present(semantic, ids, signatures, seen, remaining - 1)
                 }
             }
         }
