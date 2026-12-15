@@ -105,6 +105,16 @@ machine flag_at(
     }
 }
 
+machine flag_at_conservative(
+    flags: @[bool],
+    idx: u64
+) -> bool {
+    match idx < flags.length {
+        true -> flags[idx],
+        false -> true
+    }
+}
+
 // 1:1 port of `eliminate_dead_local_slot_stores` address derivation fixpoint
 // (lines 1240-1274): propagates `(slot_index, byte_offset)` across `CopyI64`
 // and `AddressOffset` edges and marks `escaped` + `!addr_clean` on non-SSA,
@@ -151,7 +161,7 @@ public machine propagate_dse_local_addrs(
                     true -> {
                         let src_origin: LocalAddrOrigin = local_addr[src_idx];
                         let s_idx: u64 = src_origin.slot_index as u64;
-                        let dst_bad: bool = !flag_at(is_ssa_vreg, dst_idx) || flag_at(is_entry_fixed_vreg, dst_idx) || dst_idx >= local_addr.length;
+                        let dst_bad: bool = !flag_at(is_ssa_vreg, dst_idx) || flag_at_conservative(is_entry_fixed_vreg, dst_idx) || dst_idx >= local_addr.length;
                         let fits_offset: bool = src_origin.byte_offset <= NO_U32 - edge.byte_delta;
                         match dst_bad || !fits_offset {
                             true -> {
@@ -393,7 +403,7 @@ machine slot_has_overlapping_read(
         false -> false,
         true -> {
             let r: ReadByteRange = slot_reads[scan_index];
-            match r.slot_index == slot_index && r.start_offset < end_off && start_off < r.end_offset {
+            match r.slot_index == slot_index && r.start_offset < r.end_offset && start_off < end_off && r.start_offset < end_off && start_off < r.end_offset {
                 true -> true,
                 false -> slot_has_overlapping_read(slot_reads, slot_index, start_off, end_off, scan_index + 1u64)
             }
@@ -446,8 +456,9 @@ machine retain_written_non_overlapping(
         false -> write_idx,
         true -> {
             let entry: |lsf|::WrittenByteRange = written[read_idx];
-            let overlaps: bool = entry.slot_id == slot_id && entry.start_offset < r_end && r_start < entry.end_offset;
-            match overlaps {
+            let drop_entry: bool = entry.start_offset >= entry.end_offset || (entry.slot_id == slot_id && r_start < r_end && entry.start_offset < r_end
+                && r_start < entry.end_offset);
+            match drop_entry {
                 true -> retain_written_non_overlapping(written, count, slot_id, r_start, r_end, read_idx + 1u64, write_idx),
                 false -> {
                     written[write_idx] = entry;

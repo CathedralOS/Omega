@@ -68,8 +68,7 @@ public machine compute_dominators_64(
         terminates by dom_bits.length - block_index
     {
         transition block_index < num_blocks && block_index < dom_bits.length {
-            false -> {
-            },
+            false -> {},
             true -> {
                 match block_index == entry_idx && entry_idx < 64u64 {
                     true -> {
@@ -351,12 +350,10 @@ public machine mark_natural_loop(
         terminates by num_blocks - step
     {
         transition step < num_blocks {
-            false -> {
-            },
+            false -> {},
             true ->
                 match expand_pass(header, num_blocks, pred_starts, pred_ends, preds, in_loop, 0u64, false) {
-                    false -> {
-                    },
+                    false -> {},
                     true -> expand(header, num_blocks, pred_starts, pred_ends, preds, in_loop, step + 1u64)
                 }
         }
@@ -431,7 +428,7 @@ public machine load_hoist_is_safe(
         3u8 -> !q.has_unknown_write && !q.is_escaped && !q.is_written && total_off <= 4294967295u64,
         4u8 -> {
             let end: u64 = total_off + (q.load_width as u64);
-            !q.has_unknown_write && !q.is_escaped && !q.is_written && total_off <= 4294967295u64 && end <= q.slot_size
+            !q.has_unknown_write && !q.is_escaped && !q.is_written && q.load_width > 0u32 && total_off <= 4294967295u64 && end <= q.slot_size
         },
         _ -> false
     }
