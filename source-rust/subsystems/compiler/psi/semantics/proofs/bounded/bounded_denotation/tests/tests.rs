@@ -3846,3 +3846,39 @@ fn source_integer_projection_counts_successors_without_assumptions() {
         .is_none()
     );
 }
+
+#[test]
+fn quotient_reconstruction_depends_only_on_the_dividend() {
+    let context = ctx_int(&[0], i32_ty());
+    // Canonical equality puts a variable before Add and a difference after it.
+    let variable = mvar(0, i32_ty());
+    let difference = IntegerMathTerm::Subtract(Box::new(variable.clone()), Box::new(mlit_s(3)));
+    for dividend in [variable, difference] {
+        for divisor in [mlit_s(7), mlit_s(-7)] {
+            let quotient =
+                IntegerMathTerm::Quotient(Box::new(dividend.clone()), Box::new(divisor.clone()));
+            let remainder =
+                IntegerMathTerm::Remainder(Box::new(dividend.clone()), Box::new(divisor.clone()));
+            for (first, second) in [(&quotient, &divisor), (&divisor, &quotient)] {
+                let product =
+                    IntegerMathTerm::Multiply(Box::new(first.clone()), Box::new(second.clone()));
+                for (left, right) in [(&product, &remainder), (&remainder, &product)] {
+                    let sum = IntegerMathTerm::Add(Box::new(left.clone()), Box::new(right.clone()));
+                    let goal = if dividend < sum {
+                        meq(dividend.clone(), sum)
+                    } else {
+                        meq(sum, dividend.clone())
+                    };
+                    let proof = prim(PrimitiveJudgment::ClosedIntegerRelation, goal.clone());
+                    let checked = verify_and_forge(&context, &goal, &[], &[], &proof);
+                    assert_eq!(
+                        proof_evidence_assumption_closure(&checked.arena, &checked.proof_evidence)
+                            .len(),
+                        1,
+                        "only the dividend may be assumed for {goal:?}"
+                    );
+                }
+            }
+        }
+    }
+}
