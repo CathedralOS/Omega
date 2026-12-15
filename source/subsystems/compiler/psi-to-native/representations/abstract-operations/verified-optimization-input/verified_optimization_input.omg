@@ -306,13 +306,53 @@ machine validate_cleanup_source_loop(
     }
 }
 
+machine source_dup_machine_before_loop(
+    machines: @[SourceCleanupMachineSpec],
+    i: u64,
+    j: u64
+) -> bool
+    requires i < machines.length && j <= i
+    terminates by i - j
+{
+    transition j < i {
+        true -> {
+            transition machines[j].machine_id == machines[i].machine_id {
+                true -> true,
+                _ -> source_dup_machine_before_loop(machines, i, j + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine check_no_dup_source_machines_loop(
+    machines: @[SourceCleanupMachineSpec],
+    i: u64
+) -> bool
+    requires i <= machines.length
+    terminates by machines.length - i
+{
+    transition i < machines.length {
+        true -> {
+            transition source_dup_machine_before_loop(machines, i, 0u64) {
+                true -> false,
+                _ -> check_no_dup_source_machines_loop(machines, i + 1u64)
+            }
+        },
+        _ -> true
+    }
+}
+
 public machine validate_cleanup_source(
     plan_fns: @[PlanCleanupFunctionSpec],
     source_machines: @[SourceCleanupMachineSpec],
     source_cleanups: @[CleanupActionSpec],
     lowered_cleanups: @[CleanupActionSpec]
 ) -> u8 {
-    validate_cleanup_source_loop(plan_fns, source_machines, source_cleanups, lowered_cleanups, 0u64)
+    transition !check_no_dup_source_machines_loop(source_machines, 0u64) {
+        true -> VOI_ERR_DUP_MACHINE,
+        _ -> validate_cleanup_source_loop(plan_fns, source_machines, source_cleanups, lowered_cleanups, 0u64)
+    }
 }
 
 machine voi_err(
@@ -560,7 +600,8 @@ public machine native_execution_scope_for(
                 true -> VOI_ERR_NO_TARGET_CUSTODY,
                 _ -> {
                     let ok: bool = state.plan_psi_digest == terminal_digest && state.target_context_psi_digest == terminal_digest && state.target_context_target_id == target_id
-                        && state.plan_entry_id == entry_id && state.has_provider_closure && state.provider_closure_digest == provider_closure_digest;
+                        && state.plan_entry_id == entry_id && state.has_provider_closure && state.provider_closure_digest == provider_closure_digest
+                        && require_native_scope(state, provider_closure_digest) == VOI_OK;
                     match ok {
                         true -> VOI_OK,
                         _ -> VOI_ERR_SCOPE_MISMATCH

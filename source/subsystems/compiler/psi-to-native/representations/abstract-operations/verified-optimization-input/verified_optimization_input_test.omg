@@ -387,4 +387,14 @@ machine test_cleanup_custody_lowered_input_and_emission_ownership(
         @mutable bufs.bs_scratch
     );
     require_true(bad_state.status == |voi|::VOI_ERR_ENTRY_CALL_MISMATCH);
+
+    // Negative twin: duplicate source_machines entry refuses with VOI_ERR_DUP_MACHINE.
+    let dup_src_machines: [|voi|::SourceCleanupMachineSpec; 2] = [src_machines[0u64], src_machines[0u64]];
+    let cl_dup_src: u8 = |voi|::validate_cleanup_source(@plan_fns[..], @dup_src_machines[..], @src_cleanups[..], @low_cleanups_ok[..]);
+    require_true(cl_dup_src == |voi|::VOI_ERR_DUP_MACHINE);
+
+    // Negative twin: drifted scope_artifact_digest refuses in native_execution_scope_for.
+    mutable drifted_scope_state: |voi|::VerifiedOptInputState = state;
+    drifted_scope_state.scope_artifact_digest = 6001u64;
+    require_true(|voi|::native_execution_scope_for(drifted_scope_state, 5000u64, 10u64, 1u64, 888u64) == |voi|::VOI_ERR_SCOPE_MISMATCH);
 }

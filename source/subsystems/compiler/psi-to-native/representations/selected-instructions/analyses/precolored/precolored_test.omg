@@ -487,6 +487,34 @@ public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
         @mutable bufs.assigned_views[..]
     );
     require_true(bad_aff.status == |fpsh|::HOME_ERR_INVALID_INPUT);
+
+    // Negative twin: empty half-open interval does not interfere with enclosing domain
+    let empty_interval: |fpsh|::HomeDomain = |fpsh|::HomeDomain {
+        id: 5u32,
+        virtual_register: 9u32,
+        class_id: 0u16,
+        block: 0u32,
+        start: 5u32,
+        end: 5u32,
+        first_segment: 5u32,
+        cands_start: 0u64,
+        cands_len: 1u64
+    };
+    require_true(!|fpsh|::domains_interfere(empty_interval, bufs.domains[1u64]));
+
+    // Negative twin: candidate view index outside view_masks fails closed with HOME_ERR_INVALID_INPUT
+    bufs.cand_pool[2u64] = 99u16;
+    let oob_view: |fpsh|::AssignResult = |fpsh|::assign_segment_homes(
+        @bufs.domains[..],
+        2u64,
+        @bufs.cand_pool[..],
+        @bufs.view_masks[..],
+        @bufs.affinities[..],
+        0u64,
+        @mutable bufs.assigned_flags[..],
+        @mutable bufs.assigned_views[..]
+    );
+    require_true(oob_view.status == |fpsh|::HOME_ERR_INVALID_INPUT);
 }
 
 public machine test_flat_csr_affinity_adjacency(

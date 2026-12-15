@@ -552,6 +552,39 @@ public machine test_allocation_legality_spans_reuse_and_counts(
         @bufs.unit_actions[..]
     );
     require_true(lim == 4u32);
+
+    // Negative: OOB fragment slice or OOB unit length fails closed (returns 0 to force full recompute).
+    mutable bad_arch: [|leg|::ArchUnitRow; 1] = [|leg|::ArchUnitRow { unit: 0u16, frags_start: 99u64, frags_len: 1u64, actions_start: 0u64, actions_len: 0u64 }];
+    let oob_frag_lim: u32 = |leg|::unchanged_point_limit(
+        @bufs.prev_domains[..],
+        1u64,
+        @bufs.curr_domains[..],
+        1u64,
+        @bad_arch[..],
+        1u64,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bad_arch[..],
+        1u64,
+        @bufs.unit_frags_curr[..],
+        @bufs.unit_actions[..]
+    );
+    require_true(oob_frag_lim == 0u32);
+    let oob_len_lim: u32 = |leg|::unchanged_point_limit(
+        @bufs.prev_domains[..],
+        1u64,
+        @bufs.curr_domains[..],
+        1u64,
+        @bufs.arch_units[..],
+        99u64,
+        @bufs.unit_frags[..],
+        @bufs.unit_actions[..],
+        @bufs.arch_units[..],
+        1u64,
+        @bufs.unit_frags_curr[..],
+        @bufs.unit_actions[..]
+    );
+    require_true(oob_len_lim == 0u32);
 }
 
 public machine test_legality_policies_caller_saved_and_custody(

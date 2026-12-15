@@ -46,7 +46,7 @@ public machine domains_interfere(
     a: HomeDomain,
     b: HomeDomain
 ) -> bool {
-    a.virtual_register != b.virtual_register && a.block == b.block && a.start < b.end && b.start < a.end
+    a.virtual_register != b.virtual_register && a.block == b.block && a.start < a.end && b.start < b.end && a.start < b.end && b.start < a.end
 }
 
 machine count_unassigned_degree(
@@ -116,9 +116,7 @@ machine footprints_overlap(
         true -> {
             (view_masks[ai] & view_masks[bi]) != 0u64
         },
-        false -> {
-            a == b
-        }
+        false -> true
     }
 }
 
@@ -610,10 +608,33 @@ machine assign_domains_loop(
     }
 }
 
+machine validate_domain_candidates_loop(
+    cand_pool: @[u16],
+    cands_start: u64,
+    cands_len: u64,
+    view_masks_len: u64,
+    offset: u64
+) -> bool
+    requires cands_start <= cand_pool.length && cands_len <= cand_pool.length - cands_start && offset <= cands_len
+    terminates by cands_len - offset
+{
+    transition (offset >= cands_len) {
+        true -> true,
+        false -> {
+            let v: u64 = cand_pool[cands_start + offset] as u64;
+            transition (v >= view_masks_len) {
+                true -> false,
+                false -> validate_domain_candidates_loop(cand_pool, cands_start, cands_len, view_masks_len, offset + 1u64)
+            }
+        }
+    }
+}
+
 machine validate_domains_loop(
     domains: @[HomeDomain],
     dom_len: u64,
     cand_pool: @[u16],
+    view_masks_len: u64,
     idx: u64
 ) -> AssignResult
     requires dom_len <= domains.length && idx <= dom_len
@@ -629,7 +650,16 @@ machine validate_domains_loop(
                         error_register: d.virtual_register,
                         error_segment: d.first_segment
                     },
-                false -> validate_domains_loop(domains, dom_len, cand_pool, idx + 1u64)
+                false -> {
+                    transition (!validate_domain_candidates_loop(cand_pool, d.cands_start, d.cands_len, view_masks_len, 0u64)) {
+                        true -> AssignResult {
+                                status: HOME_ERR_INVALID_INPUT,
+                                error_register: d.virtual_register,
+                                error_segment: d.first_segment
+                            },
+                        false -> validate_domains_loop(domains, dom_len, cand_pool, view_masks_len, idx + 1u64)
+                    }
+                }
             }
         }
     }
@@ -673,7 +703,7 @@ public machine assign_segment_homes(
                 error_segment: 0u32
             },
         false -> {
-            let dom_ok: AssignResult = validate_domains_loop(domains, dom_len, cand_pool, 0u64);
+            let dom_ok: AssignResult = validate_domains_loop(domains, dom_len, cand_pool, view_masks.length, 0u64);
             transition (dom_ok.status != HOME_OK) {
                 true -> dom_ok,
                 false -> {

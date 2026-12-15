@@ -58,6 +58,7 @@ public machine test_loan_freedom_and_structural_access_lattice(
     require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_MUTABLE_BORROW, |sa|::ACCESS_OWNED));
     require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_WRITE_ONLY_BORROW, |sa|::ACCESS_WRITE_ONLY_BORROW));
     require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_WRITE_ONLY_BORROW, |sa|::ACCESS_SHARED_BORROW));
+    require_ok(!|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, 99u8));
 
     // Loan-freedom type graph:
     //  1: PrimitiveScalar -> loan-free
@@ -312,6 +313,8 @@ public machine test_access_results_derive_agree_and_reconcile(
     require_ok(|rc|::reconcile_interpretations(pub42, d_inc).some);
     require_ok(|rc|::reconcile_interpretations(pub_none, d_ok).some);
     require_ok(!|rc|::reconcile_interpretations(pub_none, d_inc).some);
+    let d_unknown: |rc|::DeriveOutcome = |rc|::DeriveOutcome { status: 99u8, value: 42u64 };
+    require_ok(!|rc|::reconcile_interpretations(pub42, d_unknown).some);
 
     let slots: [|rc|::SlotDescriptor; 3] = [
         |rc|::SlotDescriptor { path_hash: 100u64, source_offset: 0u64, source_count: 3u64 },
