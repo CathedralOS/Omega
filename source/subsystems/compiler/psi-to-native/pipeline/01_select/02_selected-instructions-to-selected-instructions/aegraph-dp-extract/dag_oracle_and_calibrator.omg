@@ -98,23 +98,37 @@ machine class_bit_u64(
     }
 }
 
+data OracleCountResult [copy] {
+    total_combinations: u64;
+    order_mask: u64;
+}
+
+data RootMaskResult [copy] {
+    ok: bool;
+    mask: u64;
+}
+
 machine count_combinations_loop(
     topological_order: @[u32],
     classes: @[|dp|::EClassSpan],
     nodes_length: u64,
     order_index: u64,
-    running_product: u64
-) -> u64
+    running_product: u64,
+    seen_mask: u64
+) -> OracleCountResult
     requires order_index <= topological_order.length
     requires running_product <= DAG_ORACLE_MAX_COMBINATIONS
     terminates by topological_order.length - order_index
 {
+    let failed: OracleCountResult = OracleCountResult { total_combinations: 0u64, order_mask: 0u64 };
     match order_index < topological_order.length {
-        false -> running_product,
+        false -> OracleCountResult { total_combinations: running_product, order_mask: seen_mask },
         true -> {
-            let class_id: u64 = topological_order[order_index] as u64;
-            match class_id < classes.length && class_id < DAG_ORACLE_MAX_CLASSES {
-                false -> 0u64,
+            let class_raw: u32 = topological_order[order_index];
+            let class_id: u64 = class_raw as u64;
+            let bit: u64 = class_bit_u64(class_raw);
+            match class_id < classes.length && class_id < DAG_ORACLE_MAX_CLASSES && (seen_mask & bit) == 0u64 {
+                false -> failed,
                 true -> {
                     let span: |dp|::EClassSpan = classes[class_id];
                     let start_index: u64 = span.nodes_start as u64;
@@ -122,12 +136,12 @@ machine count_combinations_loop(
                     let valid_span: bool = choice_count >= 1u64 && choice_count <= DAG_ORACLE_MAX_COMBINATIONS && start_index <= nodes_length
                         && choice_count <= nodes_length - start_index;
                     match valid_span {
-                        false -> 0u64,
+                        false -> failed,
                         true -> {
                             let next_product: u64 = running_product *% choice_count;
                             match next_product <= DAG_ORACLE_MAX_COMBINATIONS {
-                                false -> 0u64,
-                                true -> count_combinations_loop(topological_order, classes, nodes_length, order_index + 1u64, next_product)
+                                false -> failed,
+                                true -> count_combinations_loop(topological_order, classes, nodes_length, order_index + 1u64, next_product, seen_mask | bit)
                             }
                         }
                     }
@@ -139,17 +153,23 @@ machine count_combinations_loop(
 
 machine build_root_mask_loop(
     roots: @[u32],
+    order_mask: u64,
     root_index: u64,
     running_mask: u64
-) -> u64
+) -> RootMaskResult
     requires root_index <= roots.length
     terminates by roots.length - root_index
 {
     match root_index < roots.length {
-        false -> running_mask,
+        false -> RootMaskResult { ok: true, mask: running_mask },
         true -> {
-            let next_mask: u64 = running_mask | class_bit_u64(roots[root_index]);
-            build_root_mask_loop(roots, root_index + 1u64, next_mask)
+            let root_raw: u32 = roots[root_index];
+            let root_id: u64 = root_raw as u64;
+            let bit: u64 = class_bit_u64(root_raw);
+            match root_id < DAG_ORACLE_MAX_CLASSES && (order_mask & bit) != 0u64 {
+                false -> RootMaskResult { ok: false, mask: 0u64 },
+                true -> build_root_mask_loop(roots, order_mask, root_index + 1u64, running_mask | bit)
+            }
         }
     }
 }
@@ -289,26 +309,31 @@ public machine dag_oracle_optimum(
     match topological_order.length <= DAG_ORACLE_MAX_CLASSES {
         false -> none_result,
         true -> {
-            let total_combinations: u64 = count_combinations_loop(topological_order, classes, nodes.length, 0u64, 1u64);
-            match total_combinations == 0u64 || total_combinations > DAG_ORACLE_MAX_COMBINATIONS {
+            let count_res: OracleCountResult = count_combinations_loop(topological_order, classes, nodes.length, 0u64, 1u64, 0u64);
+            match count_res.total_combinations == 0u64 || count_res.total_combinations > DAG_ORACLE_MAX_COMBINATIONS {
                 true -> none_result,
                 false -> {
-                    let root_mask: u64 = build_root_mask_loop(roots, 0u64, 0u64);
-                    let best: u32 = search_combinations_loop(
-                        topological_order,
-                        classes,
-                        nodes,
-                        model,
-                        root_mask,
-                        total_combinations,
-                        0u64,
-                        4294967295u32,
-                        workspace
-                    );
-                    DagOracleResult {
-                        has_optimum: true,
-                        optimum_latency: best,
-                        combinations_checked: total_combinations
+                    let root_res: RootMaskResult = build_root_mask_loop(roots, count_res.order_mask, 0u64, 0u64);
+                    match !root_res.ok {
+                        true -> none_result,
+                        false -> {
+                            let best: u32 = search_combinations_loop(
+                                topological_order,
+                                classes,
+                                nodes,
+                                model,
+                                root_res.mask,
+                                count_res.total_combinations,
+                                0u64,
+                                4294967295u32,
+                                workspace
+                            );
+                            DagOracleResult {
+                                has_optimum: true,
+                                optimum_latency: best,
+                                combinations_checked: count_res.total_combinations
+                            }
+                        }
                     }
                 }
             }
