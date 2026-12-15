@@ -19,6 +19,48 @@ data ConstantTrackTable {
     known: [bool; 64];
     values: [u64; 64];
     clean_bits: [u8; 64];
+    has_copy_of: [bool; 64];
+    copy_of: [u64; 64];
+}
+
+machine resolve_copy_alias(
+    constants: @ConstantTrackTable,
+    vreg: u64
+) -> u64 {
+    match vreg < MAX_REWRITE_VREGS && constants.has_copy_of[vreg] {
+        true -> constants.copy_of[vreg],
+        false -> vreg
+    }
+}
+
+machine invalidate_copy_aliases_of(
+    constants: @mutable ConstantTrackTable,
+    written_vreg: u64
+) {
+    invalidate_loop(constants, written_vreg, 0u64);
+
+    machine invalidate_loop(
+        table: @mutable ConstantTrackTable,
+        target_vreg: u64,
+        slot_index: u64
+    )
+        requires slot_index <= MAX_REWRITE_VREGS
+        terminates by MAX_REWRITE_VREGS - slot_index
+    {
+        transition slot_index < MAX_REWRITE_VREGS {
+            false -> {},
+            true -> {
+                match slot_index == target_vreg || (table.has_copy_of[slot_index] && table.copy_of[slot_index] == target_vreg) {
+                    true -> {
+                        table.has_copy_of[slot_index] = false;
+                        table.copy_of[slot_index] = 0u64;
+                    },
+                    false -> {}
+                };
+                invalidate_loop(table, target_vreg, slot_index + 1u64)
+            }
+        }
+    }
 }
 
 machine record_rewrite_refusal(
@@ -227,6 +269,8 @@ machine clear_constant_track(
                 table.known[vreg_index] = false;
                 table.values[vreg_index] = 0u64;
                 table.clean_bits[vreg_index] = 64u8;
+                table.has_copy_of[vreg_index] = false;
+                table.copy_of[vreg_index] = 0u64;
                 clear_loop(table, vreg_index + 1u64)
             },
             false -> {}
@@ -255,6 +299,45 @@ machine rewrite_block_instructions_loop(
             |selected_ir|::REWRITE_OK
         },
         true -> {
+            // Propagate in-block copy aliases into operand vregs before rewriting.
+            let raw_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+            match opcode_reads_left_operand(raw_inst.opcode) {
+                true -> {
+                    program.instructions[cursor].source_left_vreg = resolve_copy_alias(constants, raw_inst.source_left_vreg);
+                },
+                false -> {}
+            };
+            match opcode_reads_right_operand(raw_inst.opcode) {
+                true -> {
+                    program.instructions[cursor].source_right_vreg = resolve_copy_alias(constants, raw_inst.source_right_vreg);
+                },
+                false -> {}
+            };
+            let is_call_inst: bool = raw_inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || raw_inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+            match is_call_inst && raw_inst.call_arg_count > 0u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_0_vreg = resolve_copy_alias(constants, raw_inst.call_arg_0_vreg);
+                },
+                false -> {}
+            };
+            match is_call_inst && raw_inst.call_arg_count > 1u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_1_vreg = resolve_copy_alias(constants, raw_inst.call_arg_1_vreg);
+                },
+                false -> {}
+            };
+            match is_call_inst && raw_inst.call_arg_count > 2u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_2_vreg = resolve_copy_alias(constants, raw_inst.call_arg_2_vreg);
+                },
+                false -> {}
+            };
+            match is_call_inst && raw_inst.call_arg_count > 3u64 {
+                true -> {
+                    program.instructions[cursor].call_arg_3_vreg = resolve_copy_alias(constants, raw_inst.call_arg_3_vreg);
+                },
+                false -> {}
+            };
             let inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
             match inst.register_class > |selected_ir|::SEL_REG_CLASS_VEC128 {
                 true -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_REG_CLASS, cursor),
@@ -742,8 +825,22 @@ machine rewrite_block_instructions_loop(
                                 },
                                 false -> {}
                             };
-                            // 5. Update or invalidate tracked destination constant AFTER reading old operands.
+                            // 5. Update or invalidate tracked destination constant and copy aliases AFTER reading old operands.
                             let final_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            match opcode_writes_destination(final_inst.opcode) {
+                                true -> {
+                                    invalidate_copy_aliases_of(constants, final_inst.destination_vreg);
+                                },
+                                false -> {}
+                            };
+                            match final_inst.opcode == |selected_ir|::SEL_OP_COPY_I64 && final_inst.destination_vreg < MAX_REWRITE_VREGS && final_inst.source_left_vreg < MAX_REWRITE_VREGS
+                                    && final_inst.destination_vreg != final_inst.source_left_vreg {
+                                true -> {
+                                    constants.has_copy_of[final_inst.destination_vreg] = true;
+                                    constants.copy_of[final_inst.destination_vreg] = resolve_copy_alias(constants, final_inst.source_left_vreg);
+                                },
+                                false -> {}
+                            };
                             match final_inst.destination_vreg < MAX_REWRITE_VREGS {
                                 true ->
                                     match final_inst.opcode == |selected_ir|::SEL_OP_MOV_IMM64 {
@@ -850,6 +947,14 @@ machine rewrite_blocks_loop(
                                 },
                                 false -> {}
                             };
+                            // Propagate in-block copy aliases into the block terminator before branch folding.
+                            let raw_term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+                            match raw_term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE || raw_term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH {
+                                true -> {
+                                    program.terminators[block_cursor].condition_vreg = resolve_copy_alias(constants, raw_term.condition_vreg);
+                                },
+                                false -> {}
+                            };
                             // Annotate conditional branch terminators with inverted condition via `ccmp_model::cond_invert`,
                             // or fold constant-condition `SEL_TERM_COND_BRANCH` directly into `SEL_TERM_JUMP`.
                             let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
@@ -859,7 +964,7 @@ machine rewrite_blocks_loop(
                                 false -> {
                                     let can_fold_const_branch: bool = term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64
                                         || term.branch_condition_kind == 3u64) && term.condition_vreg < MAX_REWRITE_VREGS && constants.known[term.condition_vreg];
-                                    match can_fold_const_branch {
+                                    match can_fold_const_branch && term.condition_vreg < MAX_REWRITE_VREGS {
                                         true -> {
                                             let cond_val: u64 = constants.values[term.condition_vreg];
                                             let branch_taken: bool = match term.branch_condition_kind == 2u64 {
