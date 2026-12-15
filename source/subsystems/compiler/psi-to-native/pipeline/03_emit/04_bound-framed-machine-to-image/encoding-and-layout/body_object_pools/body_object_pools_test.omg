@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -335,4 +334,137 @@ public machine test_private_addresses_and_fixed_activations()
     // Retarget existing bl at 0 -> 12 (+3 words): 0x9400_0003
     assert_true(|pfa|::retarget_call(|pfa|::ARCH_AARCH64, @mutable arm_text[..], 0u64, 12u64) == |pfa|::FA_OK);
     assert_true(arm_text[0u64] == 0x03u8 && arm_text[3u64] == 0x94u8);
+}
+
+public machine test_body_object_pools_fail_closed_and_atomic_errors()
+    satisfies BodyObjectPoolsTests::run
+    crashes? Trap
+{
+    // 1. Unsorted descriptor IDs rejected without mutating out_descriptors.
+    let unsorted_ids: [u64; 2] = [20u64, 10u64];
+    let counts: [u64; 2] = [1u64, 1u64];
+    mutable placed: [|di|::PlacedDescriptorRow; 2];
+    placed[0u64] = |di|::PlacedDescriptorRow {
+        descriptor_id: 777u64,
+        symbol_handle: 0u64,
+        data_offset: 0u64,
+        byte_count: 0u64
+    };
+    let bad_order: |di|::DescriptorPlaceResult = |di|::place_code_descriptor_pool(@unsorted_ids[..], @counts[..], 500u64, false, @mutable placed[..]);
+    assert_true(bad_order.error == |di|::BO_ERR_INVALID_INPUT && bad_order.descriptor_count == 0u64 && placed[0u64].descriptor_id == 777u64);
+
+    // 2. Unknown fields_kind (pair.count == 0) in emit_code_descriptor_relocations fails closed without mutating out_relocs.
+    let sorted_ids: [u64; 1] = [10u64];
+    let one_count: [u64; 1] = [1u64];
+    mutable valid_placed: [|di|::PlacedDescriptorRow; 1];
+    assert_true(|di|::place_code_descriptor_pool(@sorted_ids[..], @one_count[..], 500u64, false, @mutable valid_placed[..]).error == |di|::BO_OK);
+    let slot_starts: [u64; 1] = [0u64];
+    let slot_counts: [u64; 1] = [1u64];
+    let slot_targets: [|di|::DescriptorSlotTarget; 1] = [|di|::DescriptorSlotTarget { present: true, machine_id: 1u64 }];
+    let fns: [|di|::FunctionLocationRow; 1] = [|di|::FunctionLocationRow { machine_id: 1u64, symbol_handle: 101u64, text_offset: 0u64, byte_count: 16u64 }];
+    let bad_kind_addrs: [|di|::DescriptorAddressRow; 1] = [|di|::DescriptorAddressRow { machine_id: 1u64, descriptor_id: 10u64, fields_kind: 99u64, offset0: 4u64, offset1: 8u64 }];
+    mutable relocs: [|bop|::AddressRelocRow; 4];
+    relocs[0u64] = |bop|::AddressRelocRow {
+        offset: 12345u64,
+        byte_width: 4u64,
+        symbol_handle: 0u64,
+        addend: 0i64,
+        kind: 0u64
+    };
+    let bad_kind_res: |di|::DescriptorRelocResult = |di|::emit_code_descriptor_relocations(
+        @valid_placed[..],
+        @slot_starts[..],
+        @slot_counts[..],
+        @slot_targets[..],
+        @bad_kind_addrs[..],
+        @fns[..],
+        @mutable relocs[..]
+    );
+    assert_true(bad_kind_res.error == |di|::BO_ERR_INVALID_INPUT && bad_kind_res.reloc_count == 0u64 && relocs[0u64].offset == 12345u64);
+
+    // 3. Duplicate function machine_ids rejected in emit_code_descriptor_relocations and place_import_calls.
+    let dup_fns: [|di|::FunctionLocationRow; 2] = [
+        |di|::FunctionLocationRow {
+            machine_id: 1u64,
+            symbol_handle: 101u64,
+            text_offset: 0u64,
+            byte_count: 16u64
+        },
+        |di|::FunctionLocationRow {
+            machine_id: 1u64,
+            symbol_handle: 102u64,
+            text_offset: 16u64,
+            byte_count: 16u64
+        }
+    ];
+    let good_addrs: [|di|::DescriptorAddressRow; 1] = [|di|::DescriptorAddressRow { machine_id: 1u64, descriptor_id: 10u64, fields_kind: |bop|::FIELDS_X86_REL32, offset0: 4u64, offset1: 0u64 }];
+    let dup_fn_res: |di|::DescriptorRelocResult = |di|::emit_code_descriptor_relocations(
+        @valid_placed[..],
+        @slot_starts[..],
+        @slot_counts[..],
+        @slot_targets[..],
+        @good_addrs[..],
+        @dup_fns[..],
+        @mutable relocs[..]
+    );
+    assert_true(dup_fn_res.error == |di|::BO_ERR_INVALID_INPUT && relocs[0u64].offset == 12345u64);
+
+    // 4. Atomic patch_fixed_activation_fields leaves text untouched if a later field fails.
+    mutable text: [u8; 16] = [
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x94u8,
+        0xc0u8,
+        0x03u8,
+        0x5fu8,
+        0xd6u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x94u8,
+        0xc0u8,
+        0x03u8,
+        0x5fu8,
+        0xd6u8
+    ];
+    let fields: [|pfa|::FixedActivationField; 2] = [
+        |pfa|::FixedActivationField {
+            caller_machine: 1u64,
+            owner_id: 9u64,
+            opcode_section_offset: 0u64,
+            field_section_offset: 0u64,
+            next_instruction_section_offset: 0u64,
+            field_byte_width: 4u64,
+            addend: 0i64
+        },
+        |pfa|::FixedActivationField {
+            caller_machine: 1u64,
+            owner_id: 10u64,
+            opcode_section_offset: 8u64,
+            field_section_offset: 8u64,
+            next_instruction_section_offset: 8u64,
+            field_byte_width: 4u64,
+            addend: 0i64
+        }
+    ];
+    let calls: [|pfa|::FixedActivationCall; 2] = [
+        |pfa|::FixedActivationCall {
+            machine_id: 1u64,
+            owner_id: 9u64,
+            text_offset: 0u64,
+            binding_id: 77u64,
+            is_fixed_activation: true
+        },
+        |pfa|::FixedActivationCall {
+            machine_id: 1u64,
+            owner_id: 10u64,
+            text_offset: 8u64,
+            binding_id: 77u64,
+            is_fixed_activation: true
+        }
+    ];
+    let routines: [|pfa|::FixedActivationRoutine; 1] = [|pfa|::FixedActivationRoutine { binding_id: 77u64, text_offset: 12u64 }];
+    assert_true(|pfa|::patch_fixed_activation_fields(|pfa|::ARCH_AARCH64, @mutable text[..], 16u64, @fields[..], @calls[..], @routines[..]) == |pfa|::FA_ERR_MISMATCH);
+    assert_true(text[0u64] == 0x00u8 && text[1u64] == 0x00u8 && text[2u64] == 0x00u8 && text[3u64] == 0x94u8);
 }

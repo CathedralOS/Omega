@@ -100,8 +100,7 @@ machine copy_bytes_loop(
     terminates by len - index
 {
     match index >= len {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_off + index] = src[src_off + index];
             copy_bytes_loop(src, src_off, dst, dst_off, len, index + 1u64)
@@ -118,8 +117,7 @@ machine zero_bytes_loop(
     terminates by end - start
 {
     match start >= end {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[start] = 0u8;
             zero_bytes_loop(dst, start + 1u64, end)
@@ -299,6 +297,26 @@ machine pack_literals_loop(
     }
 }
 
+machine validate_literals_loop(
+    src_bytes: @[u8],
+    literals: @[LiteralSpan],
+    index: u64
+) -> bool
+    requires index <= literals.length
+    terminates by literals.length - index
+{
+    transition index < literals.length {
+        false -> true,
+        true -> {
+            let lit: LiteralSpan = literals[index];
+            match lit.alignment > 0u64 && lit.alignment <= 16u64 && is_pow2_le_16(lit.alignment) && lit.start <= src_bytes.length && lit.len <= src_bytes.length - lit.start {
+                false -> false,
+                true -> validate_literals_loop(src_bytes, literals, index + 1u64)
+            }
+        }
+    }
+}
+
 public machine pack_byte_literals(
     src_bytes: @[u8],
     literals: @[LiteralSpan],
@@ -306,7 +324,11 @@ public machine pack_byte_literals(
     out_pool: @mutable [u8],
     out_offsets: @mutable [u64]
 ) -> PackResult {
-    match literals.length <= out_offsets.length && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64 {
+    match literals.length <= out_offsets.length && text_offset <= 0xffffffffu64 && out_pool.length <= 0xffffffffu64 && validate_literals_loop(
+            src_bytes,
+            literals,
+            0u64
+        ) {
         false -> PackResult { ok: false, pool_len: 0u64 },
         true -> pack_literals_loop(src_bytes, literals, text_offset, out_pool, out_offsets, 0u64, 0u64)
     }
@@ -402,12 +424,10 @@ machine write_region_lengths_loop(
     terminates by region_lengths.length - index
 {
     match index >= region_lengths.length {
-        true -> {
-        },
+        true -> {},
         false ->
             match out.length >= 16u64 && entry_off <= out.length - 16u64 {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     write_u64_le(out, entry_off + 8u64, region_lengths[index]);
                     write_region_lengths_loop(region_lengths, out, entry_off + 16u64, index + 1u64)
