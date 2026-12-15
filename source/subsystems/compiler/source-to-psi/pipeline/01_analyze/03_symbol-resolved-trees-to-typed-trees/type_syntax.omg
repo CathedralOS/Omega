@@ -2587,34 +2587,46 @@ machine type_domain_facts(
     requires offset <= facts.count
     terminates by facts.count - offset
 {
-    let row: u64 = (facts.start.arena_index as u64) + (offset as u64);
     transition {
         offset == facts.count || !|tside|::is_ok(typed) -> {},
-        row == 0 || row >(clauses.fact_count as u64) || row > clauses.facts.length || row > clauses.fact_spans.length || row > resolved.fact_syms.length || row > typed.fact_targets.length ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        facts.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let slot: u64 = row - 1;
-            let fact: |machines|::ProofFact = clauses.facts[slot];
-            let value: |rel|::PageHandle = match fact {
-                |machines|::ProofFact::Expression { value } -> {
-                    push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed);
-                    value
-                },
-                |machines|::ProofFact::Membership { test } -> test.value
-            };
-            match value.arena_index != previous {
-                true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
-                false -> {}
-            };
-            drain_expr_worklist(source, tables, resolved, stack, typed, EXPR_WORKLIST_FUEL);
-            match fact {
-                |machines|::ProofFact::Membership { test } -> {
-                    let selected: u32 = membership_target(source, tables, resolved, test, resolved.fact_syms[slot], clauses.fact_spans[slot].span, typed);
-                    typed.fact_targets[slot] = selected;
-                },
-                _ -> {}
-            };
-            type_domain_facts(source, tables, resolved, clauses, facts, offset + 1, value.arena_index, stack, typed)
+            let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
+            transition {
+                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length ->
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                _ -> {
+                    let fact: |machines|::ProofFact = clauses.facts[slot];
+                    let value: |rel|::PageHandle = match fact {
+                        |machines|::ProofFact::Expression { value } -> {
+                            push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed);
+                            value
+                        },
+                        |machines|::ProofFact::Membership { test } -> test.value
+                    };
+                    match value.arena_index != previous {
+                        true -> push_expr_work(stack, WORK_EXPR_EXPAND, value, 0, 0, typed),
+                        false -> {}
+                    };
+                    drain_expr_worklist(source, tables, resolved, stack, typed, EXPR_WORKLIST_FUEL);
+                    match fact {
+                        |machines|::ProofFact::Membership { test } -> {
+                            let selected: u32 = membership_target(
+                                source,
+                                tables,
+                                resolved,
+                                test,
+                                resolved.fact_syms[slot],
+                                clauses.fact_spans[slot].span,
+                                typed
+                            );
+                            typed.fact_targets[slot] = selected;
+                        },
+                        _ -> {}
+                    };
+                    type_domain_facts(source, tables, resolved, clauses, facts, offset + 1, value.arena_index, stack, typed)
+                }
+            }
         }
     }
 }

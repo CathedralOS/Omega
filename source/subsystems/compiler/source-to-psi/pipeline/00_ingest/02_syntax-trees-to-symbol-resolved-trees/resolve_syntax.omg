@@ -2511,29 +2511,34 @@ machine resolve_domain_facts(
     requires offset <= facts.count
     terminates by facts.count - offset
 {
-    let row: u64 = (facts.start.arena_index as u64) + (offset as u64);
     transition {
         offset == facts.count || !is_ok(resolved) -> {},
-        row == 0 || row >(clauses.fact_count as u64) || row > clauses.facts.length || row > resolved.fact_syms.length ->
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+        facts.start.arena_index == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
         _ -> {
-            let slot: u64 = row - 1;
-            let value: |rel|::PageHandle = match clauses.facts[slot] {
-                |machines|::ProofFact::Expression { value } -> value,
-                |machines|::ProofFact::Membership { test } -> {
-                    resolved.fact_syms[slot] = select_membership(source, tables, test.domain, resolved);
-                    enqueue_handle_slice(@tables.type_references.arguments[..], test.domain_arguments, WORK_TYPE, sym, stack, resolved);
-                    test.value
+            let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
+            transition {
+                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= resolved.fact_syms.length ->
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+                _ -> {
+                    let fact: |machines|::ProofFact = clauses.facts[slot];
+                    let value: |rel|::PageHandle = match fact {
+                        |machines|::ProofFact::Expression { value } -> value,
+                        |machines|::ProofFact::Membership { test } -> {
+                            resolved.fact_syms[slot] = select_membership(source, tables, test.domain, resolved);
+                            enqueue_handle_slice(@tables.type_references.arguments[..], test.domain_arguments, WORK_TYPE, sym, stack, resolved);
+                            test.value
+                        }
+                    };
+                    // The parser shares one subject across the rows of 'x in A & B'.
+                    match {
+                        value.arena_index == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+                        value.arena_index != previous -> push_work(stack, WORK_EXPR, value, sym, resolved),
+                        _ -> {}
+                    };
+                    drain_worklist(source, tables, signatures, parameters, stack, resolved);
+                    resolve_domain_facts(source, tables, signatures, parameters, clauses, facts, sym, offset + 1, value.arena_index, stack, resolved)
                 }
-            };
-            // The parser shares one subject across the rows of 'x in A & B'.
-            match {
-                value.arena_index == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
-                value.arena_index != previous -> push_work(stack, WORK_EXPR, value, sym, resolved),
-                _ -> {}
-            };
-            drain_worklist(source, tables, signatures, parameters, stack, resolved);
-            resolve_domain_facts(source, tables, signatures, parameters, clauses, facts, sym, offset + 1, value.arena_index, stack, resolved)
+            }
         }
     }
 }
