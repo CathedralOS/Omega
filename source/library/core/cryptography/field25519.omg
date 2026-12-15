@@ -1,0 +1,609 @@
+// Arithmetic modulo 2^255 - 19 in ten alternating 26/25-bit signed
+// limbs. These low-level operations expect bounded radix limbs. Products
+// truncate inputs to signed 28 bits before accumulating. Keep addition and
+// subtraction within that bound before passing their results to a product.
+// Product encoding and sign extraction expect centered product outputs.
+use numeric/numeric_policy.omg as np;
+
+machine field25519_done() {
+}
+
+public machine fe_zero_into(
+    out: @mutable [i64; 10]
+) {
+    out[0] = 0i64;
+    out[1] = 0i64;
+    out[2] = 0i64;
+    out[3] = 0i64;
+    out[4] = 0i64;
+    out[5] = 0i64;
+    out[6] = 0i64;
+    out[7] = 0i64;
+    out[8] = 0i64;
+    out[9] = 0i64;
+}
+
+public machine fe_one_into(
+    out: @mutable [i64; 10]
+) {
+    out[0] = 1i64;
+    out[1] = 0i64;
+    out[2] = 0i64;
+    out[3] = 0i64;
+    out[4] = 0i64;
+    out[5] = 0i64;
+    out[6] = 0i64;
+    out[7] = 0i64;
+    out[8] = 0i64;
+    out[9] = 0i64;
+}
+
+public machine fe_copy(
+    dst: @mutable [i64; 10],
+    src: @[i64; 10]
+) {
+    dst[0] = src[0];
+    dst[1] = src[1];
+    dst[2] = src[2];
+    dst[3] = src[3];
+    dst[4] = src[4];
+    dst[5] = src[5];
+    dst[6] = src[6];
+    dst[7] = src[7];
+    dst[8] = src[8];
+    dst[9] = src[9];
+}
+
+public machine fe_add(
+    a: @[i64; 10],
+    b: @[i64; 10],
+    out: @mutable [i64; 10]
+) {
+    out[0] = (((a[0] as + |np|::Wrapping) + (b[0] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[1] = (((a[1] as + |np|::Wrapping) + (b[1] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[2] = (((a[2] as + |np|::Wrapping) + (b[2] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[3] = (((a[3] as + |np|::Wrapping) + (b[3] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[4] = (((a[4] as + |np|::Wrapping) + (b[4] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[5] = (((a[5] as + |np|::Wrapping) + (b[5] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[6] = (((a[6] as + |np|::Wrapping) + (b[6] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[7] = (((a[7] as + |np|::Wrapping) + (b[7] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[8] = (((a[8] as + |np|::Wrapping) + (b[8] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[9] = (((a[9] as + |np|::Wrapping) + (b[9] as + |np|::Wrapping)) as - |np|::Wrapping);
+}
+
+public machine fe_sub(
+    a: @[i64; 10],
+    b: @[i64; 10],
+    out: @mutable [i64; 10]
+) {
+    out[0] = (((a[0] as + |np|::Wrapping) - (b[0] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[1] = (((a[1] as + |np|::Wrapping) - (b[1] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[2] = (((a[2] as + |np|::Wrapping) - (b[2] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[3] = (((a[3] as + |np|::Wrapping) - (b[3] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[4] = (((a[4] as + |np|::Wrapping) - (b[4] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[5] = (((a[5] as + |np|::Wrapping) - (b[5] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[6] = (((a[6] as + |np|::Wrapping) - (b[6] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[7] = (((a[7] as + |np|::Wrapping) - (b[7] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[8] = (((a[8] as + |np|::Wrapping) - (b[8] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[9] = (((a[9] as + |np|::Wrapping) - (b[9] as + |np|::Wrapping)) as - |np|::Wrapping);
+}
+
+public machine fe_neg(
+    a: @[i64; 10],
+    out: @mutable [i64; 10]
+) {
+    let z: i64 in |np|::Wrapping = (0i64 as + |np|::Wrapping);
+    out[0] = ((z - (a[0] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[1] = ((z - (a[1] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[2] = ((z - (a[2] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[3] = ((z - (a[3] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[4] = ((z - (a[4] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[5] = ((z - (a[5] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[6] = ((z - (a[6] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[7] = ((z - (a[7] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[8] = ((z - (a[8] as + |np|::Wrapping)) as - |np|::Wrapping);
+    out[9] = ((z - (a[9] as + |np|::Wrapping)) as - |np|::Wrapping);
+}
+
+// Branchless constant-time conditional move: mask is 0 or -1.
+// Bitwise ^ and & on i64 are exact primitives (zero Wrapping wrapper copies!).
+public machine fe_cmov_mask(
+    dst: @mutable [i64; 10],
+    src: @[i64; 10],
+    mask: i64
+) {
+    let c0: i64 = dst[0];
+    dst[0] = c0 ^ ((c0 ^ src[0]) & mask);
+    let c1: i64 = dst[1];
+    dst[1] = c1 ^ ((c1 ^ src[1]) & mask);
+    let c2: i64 = dst[2];
+    dst[2] = c2 ^ ((c2 ^ src[2]) & mask);
+    let c3: i64 = dst[3];
+    dst[3] = c3 ^ ((c3 ^ src[3]) & mask);
+    let c4: i64 = dst[4];
+    dst[4] = c4 ^ ((c4 ^ src[4]) & mask);
+    let c5: i64 = dst[5];
+    dst[5] = c5 ^ ((c5 ^ src[5]) & mask);
+    let c6: i64 = dst[6];
+    dst[6] = c6 ^ ((c6 ^ src[6]) & mask);
+    let c7: i64 = dst[7];
+    dst[7] = c7 ^ ((c7 ^ src[7]) & mask);
+    let c8: i64 = dst[8];
+    dst[8] = c8 ^ ((c8 ^ src[8]) & mask);
+    let c9: i64 = dst[9];
+    dst[9] = c9 ^ ((c9 ^ src[9]) & mask);
+}
+
+// Sign-extend the low 28 bits. Valid Ref10 limbs are unchanged.
+machine bound_limb(
+    x: i64
+) -> i64
+    ensures result >= -134217728i64 && result <= 134217727i64
+{
+    let high: i64 = ((x as + |np|::Wrapping) << (36i64 as + |np|::Wrapping)) as - |np|::Wrapping;
+    high >> 36i64
+}
+
+// Ref10 fe_mul and fe_sq use wrapping instructions to avoid a division per
+// product in WASM. No intermediate wraps. bound_limb gives |x| <= 2^27.
+// Each accumulator has at most ten terms with weight <= 38 after expanding
+// symmetric squares, hence magnitude <= 380 * 2^54 < 2^63. A carry from a
+// signed i64 shifted by >= 25 adds at most 2^38, plus rounding <= 2^25.
+// The tighter centered carry helpers below are unchanged.
+public machine fe_mul(
+    f: @[i64; 10],
+    g: @[i64; 10],
+    out: @mutable [i64; 10]
+) {
+    let f0: i64 = bound_limb(f[0]);
+    let f1: i64 = bound_limb(f[1]);
+    let f2: i64 = bound_limb(f[2]);
+    let f3: i64 = bound_limb(f[3]);
+    let f4: i64 = bound_limb(f[4]);
+    let f5: i64 = bound_limb(f[5]);
+    let f6: i64 = bound_limb(f[6]);
+    let f7: i64 = bound_limb(f[7]);
+    let f8: i64 = bound_limb(f[8]);
+    let f9: i64 = bound_limb(f[9]);
+
+    let g0: i64 = bound_limb(g[0]);
+    let g1: i64 = bound_limb(g[1]);
+    let g2: i64 = bound_limb(g[2]);
+    let g3: i64 = bound_limb(g[3]);
+    let g4: i64 = bound_limb(g[4]);
+    let g5: i64 = bound_limb(g[5]);
+    let g6: i64 = bound_limb(g[6]);
+    let g7: i64 = bound_limb(g[7]);
+    let g8: i64 = bound_limb(g[8]);
+    let g9: i64 = bound_limb(g[9]);
+
+    let g1_19: i64 = 19i64 *% g1;
+    let g2_19: i64 = 19i64 *% g2;
+    let g3_19: i64 = 19i64 *% g3;
+    let g4_19: i64 = 19i64 *% g4;
+    let g5_19: i64 = 19i64 *% g5;
+    let g6_19: i64 = 19i64 *% g6;
+    let g7_19: i64 = 19i64 *% g7;
+    let g8_19: i64 = 19i64 *% g8;
+    let g9_19: i64 = 19i64 *% g9;
+
+    let f1_2: i64 = f1 +% f1;
+    let f3_2: i64 = f3 +% f3;
+    let f5_2: i64 = f5 +% f5;
+    let f7_2: i64 = f7 +% f7;
+    let f9_2: i64 = f9 +% f9;
+
+    mutable h0: i64 = f0 *% g0 +% f1_2 *% g9_19 +% f2 *% g8_19 +% f3_2 *% g7_19 +% f4 *% g6_19 +% f5_2 *% g5_19 +% f6 *% g4_19 +% f7_2 *% g3_19 +% f8 *% g2_19 +% f9_2 *% g1_19;
+    mutable h1: i64 = f0 *% g1 +% f1 *% g0 +% f2 *% g9_19 +% f3 *% g8_19 +% f4 *% g7_19 +% f5 *% g6_19 +% f6 *% g5_19 +% f7 *% g4_19 +% f8 *% g3_19 +% f9 *% g2_19;
+    mutable h2: i64 = f0 *% g2 +% f1_2 *% g1 +% f2 *% g0 +% f3_2 *% g9_19 +% f4 *% g8_19 +% f5_2 *% g7_19 +% f6 *% g6_19 +% f7_2 *% g5_19 +% f8 *% g4_19 +% f9_2 *% g3_19;
+    mutable h3: i64 = f0 *% g3 +% f1 *% g2 +% f2 *% g1 +% f3 *% g0 +% f4 *% g9_19 +% f5 *% g8_19 +% f6 *% g7_19 +% f7 *% g6_19 +% f8 *% g5_19 +% f9 *% g4_19;
+    mutable h4: i64 = f0 *% g4 +% f1_2 *% g3 +% f2 *% g2 +% f3_2 *% g1 +% f4 *% g0 +% f5_2 *% g9_19 +% f6 *% g8_19 +% f7_2 *% g7_19 +% f8 *% g6_19 +% f9_2 *% g5_19;
+    mutable h5: i64 = f0 *% g5 +% f1 *% g4 +% f2 *% g3 +% f3 *% g2 +% f4 *% g1 +% f5 *% g0 +% f6 *% g9_19 +% f7 *% g8_19 +% f8 *% g7_19 +% f9 *% g6_19;
+    mutable h6: i64 = f0 *% g6 +% f1_2 *% g5 +% f2 *% g4 +% f3_2 *% g3 +% f4 *% g2 +% f5_2 *% g1 +% f6 *% g0 +% f7_2 *% g9_19 +% f8 *% g8_19 +% f9_2 *% g7_19;
+    mutable h7: i64 = f0 *% g7 +% f1 *% g6 +% f2 *% g5 +% f3 *% g4 +% f4 *% g3 +% f5 *% g2 +% f6 *% g1 +% f7 *% g0 +% f8 *% g9_19 +% f9 *% g8_19;
+    mutable h8: i64 = f0 *% g8 +% f1_2 *% g7 +% f2 *% g6 +% f3_2 *% g5 +% f4 *% g4 +% f5_2 *% g3 +% f6 *% g2 +% f7_2 *% g1 +% f8 *% g0 +% f9_2 *% g9_19;
+    mutable h9: i64 = f0 *% g9 +% f1 *% g8 +% f2 *% g7 +% f3 *% g6 +% f4 *% g5 +% f5 *% g4 +% f6 *% g3 +% f7 *% g2 +% f8 *% g1 +% f9 *% g0;
+
+    let carry0: i64 = (h0 +% 33554432i64) >> 26i64;
+    h1 = h1 +% carry0;
+    let hw0_a: i64 = sub_shl26(h0, carry0);
+    let carry4: i64 = (h4 +% 33554432i64) >> 26i64;
+    h5 = h5 +% carry4;
+    let hw4_a: i64 = sub_shl26(h4, carry4);
+    let carry1: i64 = (h1 +% 16777216i64) >> 25i64;
+    h2 = h2 +% carry1;
+    let hw1_a: i64 = sub_shl25(h1, carry1);
+    let carry5: i64 = (h5 +% 16777216i64) >> 25i64;
+    h6 = h6 +% carry5;
+    let hw5_a: i64 = sub_shl25(h5, carry5);
+    let carry2: i64 = (h2 +% 33554432i64) >> 26i64;
+    h3 = h3 +% carry2;
+    let hw2_a: i64 = sub_shl26(h2, carry2);
+    let carry6: i64 = (h6 +% 33554432i64) >> 26i64;
+    h7 = h7 +% carry6;
+    let hw6_a: i64 = sub_shl26(h6, carry6);
+    let carry3: i64 = (h3 +% 16777216i64) >> 25i64;
+    let hw4_b: i64 = add_w(hw4_a, carry3);
+    let hw3_a: i64 = sub_shl25(h3, carry3);
+    let carry7: i64 = (h7 +% 16777216i64) >> 25i64;
+    h8 = h8 +% carry7;
+    let hw7_a: i64 = sub_shl25(h7, carry7);
+    let carry4b: i64 = add_shr26(hw4_b);
+    let hw5_b: i64 = add_w(hw5_a, carry4b);
+    let hw4_c: i64 = sub_shl26(hw4_b, carry4b);
+    let carry8: i64 = (h8 +% 33554432i64) >> 26i64;
+    h9 = h9 +% carry8;
+    let hw8_a: i64 = sub_shl26(h8, carry8);
+    let carry9: i64 = (h9 +% 16777216i64) >> 25i64;
+    let hw0_b: i64 = add_mul19(hw0_a, carry9);
+    let hw9_a: i64 = sub_shl25(h9, carry9);
+    let carry0b: i64 = add_shr26(hw0_b);
+    let hw1_b: i64 = add_w(hw1_a, carry0b);
+    let hw0_c: i64 = sub_shl26(hw0_b, carry0b);
+
+    out[0] = hw0_c;
+    out[1] = hw1_b;
+    out[2] = hw2_a;
+    out[3] = hw3_a;
+    out[4] = hw4_c;
+    out[5] = hw5_b;
+    out[6] = hw6_a;
+    out[7] = hw7_a;
+    out[8] = hw8_a;
+    out[9] = hw9_a;
+}
+
+machine sub_shl26(
+    h: i64,
+    c: i64
+) -> i64 {
+    ((h as + |np|::Wrapping) - ((c as + |np|::Wrapping) << (26i64 as + |np|::Wrapping))) as - |np|::Wrapping
+}
+machine sub_shl25(
+    h: i64,
+    c: i64
+) -> i64 {
+    ((h as + |np|::Wrapping) - ((c as + |np|::Wrapping) << (25i64 as + |np|::Wrapping))) as - |np|::Wrapping
+}
+machine add_w(
+    a: i64,
+    b: i64
+) -> i64 {
+    ((a as + |np|::Wrapping) + (b as + |np|::Wrapping)) as - |np|::Wrapping
+}
+machine add_shr26(
+    h: i64
+) -> i64 {
+    (((h as + |np|::Wrapping) + (33554432i64 as + |np|::Wrapping)) >>(26i64 as + |np|::Wrapping)) as - |np|::Wrapping
+}
+machine add_mul19(
+    h: i64,
+    c: i64
+) -> i64 {
+    ((h as + |np|::Wrapping) + ((c as + |np|::Wrapping) * (19i64 as + |np|::Wrapping))) as - |np|::Wrapping
+}
+
+// Share one multiply body across point operations to limit inlined code size.
+public machine fe_mul_shared(
+    f: @[i64; 10],
+    g: @[i64; 10],
+    out: @mutable [i64; 10]
+)
+    terminates?
+{
+    step(f, g, out, 1u64);
+
+    machine step(
+        f: @[i64; 10],
+        g: @[i64; 10],
+        out: @mutable [i64; 10],
+        k: u64
+    )
+        terminates?
+    {
+        transition (k > 0u64) {
+            true -> {
+                fe_mul(f, g, out);
+                step(f, g, out, k - 1u64)
+            },
+            false -> field25519_done()
+        }
+    }
+}
+
+// Straight-line unrolled Ref10 fe_sq (55 symmetric exact i64 muls + 1 carry pass).
+public machine fe_sq(
+    f: @[i64; 10],
+    out: @mutable [i64; 10]
+) {
+    let f0: i64 = bound_limb(f[0]);
+    let f1: i64 = bound_limb(f[1]);
+    let f2: i64 = bound_limb(f[2]);
+    let f3: i64 = bound_limb(f[3]);
+    let f4: i64 = bound_limb(f[4]);
+    let f5: i64 = bound_limb(f[5]);
+    let f6: i64 = bound_limb(f[6]);
+    let f7: i64 = bound_limb(f[7]);
+    let f8: i64 = bound_limb(f[8]);
+    let f9: i64 = bound_limb(f[9]);
+
+    let f0_2: i64 = f0 +% f0;
+    let f1_2: i64 = f1 +% f1;
+    let f2_2: i64 = f2 +% f2;
+    let f3_2: i64 = f3 +% f3;
+    let f4_2: i64 = f4 +% f4;
+    let f5_2: i64 = f5 +% f5;
+    let f6_2: i64 = f6 +% f6;
+    let f7_2: i64 = f7 +% f7;
+    let f5_38: i64 = 38i64 *% f5;
+    let f6_19: i64 = 19i64 *% f6;
+    let f7_38: i64 = 38i64 *% f7;
+    let f8_19: i64 = 19i64 *% f8;
+    let f9_38: i64 = 38i64 *% f9;
+
+    mutable h0: i64 = f0 *% f0 +% f1_2 *% f9_38 +% f2_2 *% f8_19 +% f3_2 *% f7_38 +% f4_2 *% f6_19 +% f5 *% f5_38;
+    mutable h1: i64 = f0_2 *% f1 +% f2 *% f9_38 +% f3_2 *% f8_19 +% f4 *% f7_38 +% f5_2 *% f6_19;
+    mutable h2: i64 = f0_2 *% f2 +% f1_2 *% f1 +% f3_2 *% f9_38 +% f4_2 *% f8_19 +% f5_2 *% f7_38 +% f6 *% f6_19;
+    mutable h3: i64 = f0_2 *% f3 +% f1_2 *% f2 +% f4 *% f9_38 +% f5_2 *% f8_19 +% f6 *% f7_38;
+    mutable h4: i64 = f0_2 *% f4 +% f1_2 *% f3_2 +% f2 *% f2 +% f5_2 *% f9_38 +% f6_2 *% f8_19 +% f7 *% f7_38;
+    mutable h5: i64 = f0_2 *% f5 +% f1_2 *% f4 +% f2_2 *% f3 +% f6 *% f9_38 +% f7_2 *% f8_19;
+    mutable h6: i64 = f0_2 *% f6 +% f1_2 *% f5_2 +% f2_2 *% f4 +% f3_2 *% f3 +% f7_2 *% f9_38 +% f8 *% f8_19;
+    mutable h7: i64 = f0_2 *% f7 +% f1_2 *% f6 +% f2_2 *% f5 +% f3_2 *% f4 +% f8 *% f9_38;
+    mutable h8: i64 = f0_2 *% f8 +% f1_2 *% f7_2 +% f2_2 *% f6 +% f3_2 *% f5_2 +% f4 *% f4 +% f9 *% f9_38;
+    mutable h9: i64 = f0_2 *% f9 +% f1_2 *% f8 +% f2_2 *% f7 +% f3_2 *% f6 +% f4_2 *% f5;
+
+    let carry0: i64 = (h0 +% 33554432i64) >> 26i64;
+    h1 = h1 +% carry0;
+    let hw0_a: i64 = sub_shl26(h0, carry0);
+    let carry4: i64 = (h4 +% 33554432i64) >> 26i64;
+    h5 = h5 +% carry4;
+    let hw4_a: i64 = sub_shl26(h4, carry4);
+    let carry1: i64 = (h1 +% 16777216i64) >> 25i64;
+    h2 = h2 +% carry1;
+    let hw1_a: i64 = sub_shl25(h1, carry1);
+    let carry5: i64 = (h5 +% 16777216i64) >> 25i64;
+    h6 = h6 +% carry5;
+    let hw5_a: i64 = sub_shl25(h5, carry5);
+    let carry2: i64 = (h2 +% 33554432i64) >> 26i64;
+    h3 = h3 +% carry2;
+    let hw2_a: i64 = sub_shl26(h2, carry2);
+    let carry6: i64 = (h6 +% 33554432i64) >> 26i64;
+    h7 = h7 +% carry6;
+    let hw6_a: i64 = sub_shl26(h6, carry6);
+    let carry3: i64 = (h3 +% 16777216i64) >> 25i64;
+    let hw4_b: i64 = add_w(hw4_a, carry3);
+    let hw3_a: i64 = sub_shl25(h3, carry3);
+    let carry7: i64 = (h7 +% 16777216i64) >> 25i64;
+    h8 = h8 +% carry7;
+    let hw7_a: i64 = sub_shl25(h7, carry7);
+    let carry4b: i64 = add_shr26(hw4_b);
+    let hw5_b: i64 = add_w(hw5_a, carry4b);
+    let hw4_c: i64 = sub_shl26(hw4_b, carry4b);
+    let carry8: i64 = (h8 +% 33554432i64) >> 26i64;
+    h9 = h9 +% carry8;
+    let hw8_a: i64 = sub_shl26(h8, carry8);
+    let carry9: i64 = (h9 +% 16777216i64) >> 25i64;
+    let hw0_b: i64 = add_mul19(hw0_a, carry9);
+    let hw9_a: i64 = sub_shl25(h9, carry9);
+    let carry0b: i64 = add_shr26(hw0_b);
+    let hw1_b: i64 = add_w(hw1_a, carry0b);
+    let hw0_c: i64 = sub_shl26(hw0_b, carry0b);
+
+    out[0] = hw0_c;
+    out[1] = hw1_b;
+    out[2] = hw2_a;
+    out[3] = hw3_a;
+    out[4] = hw4_c;
+    out[5] = hw5_b;
+    out[6] = hw6_a;
+    out[7] = hw7_a;
+    out[8] = hw8_a;
+    out[9] = hw9_a;
+}
+
+machine fe_sq_n(
+    x: @mutable [i64; 10],
+    n: u64
+)
+    terminates?
+{
+    mutable tmp: [i64; 10];
+    sq_pair(x, @mutable tmp, n);
+
+    machine sq_pair(
+        x: @mutable [i64; 10],
+        tmp: @mutable [i64; 10],
+        rem: u64
+    )
+        terminates?
+    {
+        transition {
+            rem >= 2u64 -> {
+                fe_sq(x, tmp);
+                fe_sq(tmp, x);
+                sq_pair(x, tmp, rem - 2u64)
+            },
+            rem == 1u64 -> {
+                fe_sq(x, tmp);
+                fe_copy(x, tmp);
+            },
+            _ -> field25519_done()
+        }
+    }
+}
+
+// Addition-chain modular inverse z^(2^255 - 21): 254 fe_sq + 11 fe_mul (vs 503 fe_mul before).
+public machine fe_inv(
+    z: @[i64; 10],
+    out: @mutable [i64; 10]
+)
+    terminates?
+{
+    mutable t0: [i64; 10];
+    mutable t1: [i64; 10];
+    mutable t2: [i64; 10];
+    mutable t3: [i64; 10];
+    mutable tmp: [i64; 10];
+    fe_sq(z, @mutable t0); // z^2
+    // Keep repeated squarings in the shared loop to limit inlined code size.
+    fe_copy(@mutable t1, @t0);
+    fe_sq_n(@mutable t1, 2u64); // z^8
+    fe_mul_shared(z, @t1, @mutable tmp); // z^9
+    fe_copy(@mutable t1, @tmp);
+    fe_mul_shared(@t0, @t1, @mutable tmp); // z^11
+    fe_copy(@mutable t0, @tmp);
+    fe_sq(@t0, @mutable t2); // z^22
+    fe_mul_shared(@t1, @t2, @mutable tmp); // z^(2^5 - 1)
+    fe_copy(@mutable t1, @tmp);
+    fe_copy(@mutable t2, @t1);
+    fe_sq_n(@mutable t2, 5u64);
+    fe_mul_shared(@t2, @t1, @mutable tmp); // z^(2^10 - 1)
+    fe_copy(@mutable t1, @tmp);
+    fe_copy(@mutable t2, @t1);
+    fe_sq_n(@mutable t2, 10u64);
+    fe_mul_shared(@t2, @t1, @mutable tmp); // z^(2^20 - 1)
+    fe_copy(@mutable t2, @tmp);
+    fe_copy(@mutable t3, @t2);
+    fe_sq_n(@mutable t3, 20u64);
+    fe_mul_shared(@t3, @t2, @mutable tmp); // z^(2^40 - 1)
+    fe_copy(@mutable t2, @tmp);
+    fe_sq_n(@mutable t2, 10u64);
+    fe_mul_shared(@t2, @t1, @mutable tmp); // z^(2^50 - 1)
+    fe_copy(@mutable t1, @tmp);
+    fe_copy(@mutable t2, @t1);
+    fe_sq_n(@mutable t2, 50u64);
+    fe_mul_shared(@t2, @t1, @mutable tmp); // z^(2^100 - 1)
+    fe_copy(@mutable t2, @tmp);
+    fe_copy(@mutable t3, @t2);
+    fe_sq_n(@mutable t3, 100u64);
+    fe_mul_shared(@t3, @t2, @mutable tmp); // z^(2^200 - 1)
+    fe_copy(@mutable t2, @tmp);
+    fe_sq_n(@mutable t2, 50u64);
+    fe_mul_shared(@t2, @t1, @mutable tmp); // z^(2^250 - 1)
+    fe_copy(@mutable t1, @tmp);
+    fe_sq_n(@mutable t1, 5u64); // z^(2^255 - 32)
+    fe_mul_shared(@t1, @t0, out); // z^(2^255 - 21)
+}
+
+// fe_mul returns centered limbs. The top limb lies in [-2^24,2^24)
+// and the lower limbs together contribute less than 2^231 in magnitude.
+// Thus -p < h < p. Only negative values need p added, flipping bit zero.
+// Carry pairs of limbs in base 2^51 to obtain the sign without encoding x.
+public machine fe_product_sign(
+    h: @[i64; 10]
+) -> i64 {
+    let a: i64 = add_shifted(h[0], h[1]);
+    let b: i64 = add_shifted(h[2], h[3]);
+    let c: i64 = add_shifted(h[4], h[5]);
+    let d: i64 = add_shifted(h[6], h[7]);
+    let e: i64 = add_shifted(h[8], h[9]);
+    let ab: i64 = b +% (a >> 51i64);
+    let abc: i64 = c +% (ab >> 51i64);
+    let abcd: i64 = d +% (abc >> 51i64);
+    let top: i64 = e +% (abcd >> 51i64);
+    top >> 63i64
+
+    machine add_shifted(
+        lo: i64,
+        hi: i64
+    ) -> i64 {
+        lo +% (hi *% 67108864i64)
+    }
+}
+
+// Encode a centered fe_mul product only. For negative products,
+// subtracting 19 then retaining 255 bits adds exactly p.
+public machine fe_product_tobytes(
+    h: @[i64; 10],
+    out: @mutable [u8; 32]
+) {
+    let c19: i64 in |np|::Wrapping = (19i64 as + |np|::Wrapping);
+    let s26: i64 in |np|::Wrapping = (26i64 as + |np|::Wrapping);
+    let s25: i64 in |np|::Wrapping = (25i64 as + |np|::Wrapping);
+    let m26: i64 in |np|::Wrapping = (67108863i64 as + |np|::Wrapping); // (1 << 26) - 1
+    let m25: i64 in |np|::Wrapping = (33554431i64 as + |np|::Wrapping); // (1 << 25) - 1
+
+    mutable h0: i64 in |np|::Wrapping = (h[0] as + |np|::Wrapping);
+    mutable h1: i64 in |np|::Wrapping = (h[1] as + |np|::Wrapping);
+    mutable h2: i64 in |np|::Wrapping = (h[2] as + |np|::Wrapping);
+    mutable h3: i64 in |np|::Wrapping = (h[3] as + |np|::Wrapping);
+    mutable h4: i64 in |np|::Wrapping = (h[4] as + |np|::Wrapping);
+    mutable h5: i64 in |np|::Wrapping = (h[5] as + |np|::Wrapping);
+    mutable h6: i64 in |np|::Wrapping = (h[6] as + |np|::Wrapping);
+    mutable h7: i64 in |np|::Wrapping = (h[7] as + |np|::Wrapping);
+    mutable h8: i64 in |np|::Wrapping = (h[8] as + |np|::Wrapping);
+    mutable h9: i64 in |np|::Wrapping = (h[9] as + |np|::Wrapping);
+
+    let q: i64 in |np|::Wrapping = fe_product_sign(h) as + |np|::Wrapping;
+
+    // Apply the signed correction and propagate carries.
+    h0 = h0 + c19 * q;
+    let c0: i64 in |np|::Wrapping = h0 >> s26;
+    h1 = h1 + c0;
+    h0 = h0 & m26;
+    let c1: i64 in |np|::Wrapping = h1 >> s25;
+    h2 = h2 + c1;
+    h1 = h1 & m25;
+    let c2: i64 in |np|::Wrapping = h2 >> s26;
+    h3 = h3 + c2;
+    h2 = h2 & m26;
+    let c3: i64 in |np|::Wrapping = h3 >> s25;
+    h4 = h4 + c3;
+    h3 = h3 & m25;
+    let c4: i64 in |np|::Wrapping = h4 >> s26;
+    h5 = h5 + c4;
+    h4 = h4 & m26;
+    let c5: i64 in |np|::Wrapping = h5 >> s25;
+    h6 = h6 + c5;
+    h5 = h5 & m25;
+    let c6: i64 in |np|::Wrapping = h6 >> s26;
+    h7 = h7 + c6;
+    h6 = h6 & m26;
+    let c7: i64 in |np|::Wrapping = h7 >> s25;
+    h8 = h8 + c7;
+    h7 = h7 & m25;
+    let c8: i64 in |np|::Wrapping = h8 >> s26;
+    h9 = h9 + c8;
+    h8 = h8 & m26;
+    h9 = h9 & m25;
+
+    out[0] = low8(h0);
+    out[1] = low8(h0 >>(8i64 as + |np|::Wrapping));
+    out[2] = low8(h0 >>(16i64 as + |np|::Wrapping));
+    out[3] = low8((h0 >>(24i64 as + |np|::Wrapping)) | (h1 << (2i64 as + |np|::Wrapping)));
+    out[4] = low8(h1 >>(6i64 as + |np|::Wrapping));
+    out[5] = low8(h1 >>(14i64 as + |np|::Wrapping));
+    out[6] = low8((h1 >>(22i64 as + |np|::Wrapping)) | (h2 << (3i64 as + |np|::Wrapping)));
+    out[7] = low8(h2 >>(5i64 as + |np|::Wrapping));
+    out[8] = low8(h2 >>(13i64 as + |np|::Wrapping));
+    out[9] = low8((h2 >>(21i64 as + |np|::Wrapping)) | (h3 << (5i64 as + |np|::Wrapping)));
+    out[10] = low8(h3 >>(3i64 as + |np|::Wrapping));
+    out[11] = low8(h3 >>(11i64 as + |np|::Wrapping));
+    out[12] = low8((h3 >>(19i64 as + |np|::Wrapping)) | (h4 << (6i64 as + |np|::Wrapping)));
+    out[13] = low8(h4 >>(2i64 as + |np|::Wrapping));
+    out[14] = low8(h4 >>(10i64 as + |np|::Wrapping));
+    out[15] = low8(h4 >>(18i64 as + |np|::Wrapping));
+    out[16] = low8(h5);
+    out[17] = low8(h5 >>(8i64 as + |np|::Wrapping));
+    out[18] = low8(h5 >>(16i64 as + |np|::Wrapping));
+    out[19] = low8((h5 >>(24i64 as + |np|::Wrapping)) | (h6 << (1i64 as + |np|::Wrapping)));
+    out[20] = low8(h6 >>(7i64 as + |np|::Wrapping));
+    out[21] = low8(h6 >>(15i64 as + |np|::Wrapping));
+    out[22] = low8((h6 >>(23i64 as + |np|::Wrapping)) | (h7 << (3i64 as + |np|::Wrapping)));
+    out[23] = low8(h7 >>(5i64 as + |np|::Wrapping));
+    out[24] = low8(h7 >>(13i64 as + |np|::Wrapping));
+    out[25] = low8((h7 >>(21i64 as + |np|::Wrapping)) | (h8 << (4i64 as + |np|::Wrapping)));
+    out[26] = low8(h8 >>(4i64 as + |np|::Wrapping));
+    out[27] = low8(h8 >>(12i64 as + |np|::Wrapping));
+    out[28] = low8((h8 >>(20i64 as + |np|::Wrapping)) | (h9 << (6i64 as + |np|::Wrapping)));
+    out[29] = low8(h9 >>(2i64 as + |np|::Wrapping));
+    out[30] = low8(h9 >>(10i64 as + |np|::Wrapping));
+    out[31] = low8(h9 >>(18i64 as + |np|::Wrapping)) & 127u8;
+
+    machine low8(
+        v: i64 in |np|::Wrapping
+    ) -> u8 {
+        let r: i64 = (v as - |np|::Wrapping) & 255i64;
+        r as u8
+    }
+}

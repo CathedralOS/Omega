@@ -1,0 +1,1012 @@
+// Pure Ed25519 signing from a 32-byte seed. Messages are limited to 1 MiB.
+// Use ed25519_pubkey and ed25519_sign for single messages. For repeated
+// signing initialize an Ed25519Keypair with ed25519_init_lazy or
+// ed25519_expand_seed and call ed25519_sign_expanded. Expanded keys contain
+// secret material. Keep all fields together and never substitute a public
+// key from an untrusted source. This implementation has not been audited
+// for side-channel resistance or secure erasure.
+use cryptography/field25519.omg as field;
+use cryptography/sha512.omg as sha;
+use cryptography/ed25519_table.omg as table;
+use numeric/numeric_policy.omg as np;
+
+machine ed25519_done() {
+}
+
+public data EdPoint [copy] {
+    x: [i64; 10];
+    y: [i64; 10];
+    z: [i64; 10];
+    t: [i64; 10];
+}
+
+// Affine-Niels precomputed point: (y+x, y-x, 2*d*x*y).
+data NielsPoint [copy] {
+    ypx: [i64; 10];
+    ymx: [i64; 10];
+    xy2d: [i64; 10];
+}
+
+machine fe_unpack10(
+    src: @[i64; 5],
+    dst: @mutable [i64; 10]
+) {
+    let s32: i64 in |np|::Wrapping = 32i64 as + |np|::Wrapping;
+    let p0: i64 = src[0];
+    dst[0] = ((((p0 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    dst[1] = p0 >> 32i64;
+    let p1: i64 = src[1];
+    dst[2] = ((((p1 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    dst[3] = p1 >> 32i64;
+    let p2: i64 = src[2];
+    dst[4] = ((((p2 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    dst[5] = p2 >> 32i64;
+    let p3: i64 = src[3];
+    dst[6] = ((((p3 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    dst[7] = p3 >> 32i64;
+    let p4: i64 = src[4];
+    dst[8] = ((((p4 as + |np|::Wrapping) << s32) >> s32) as - |np|::Wrapping);
+    dst[9] = p4 >> 32i64;
+}
+
+machine fe5_or_mask(
+    dst: @mutable [i64; 5],
+    p0: @[i64; 5],
+    m0: i64,
+    p1: @[i64; 5],
+    m1: i64,
+    p2: @[i64; 5],
+    m2: i64,
+    p3: @[i64; 5],
+    m3: i64
+) {
+    dst[0] = dst[0] | (p0[0] & m0) | (p1[0] & m1) | (p2[0] & m2) | (p3[0] & m3);
+    dst[1] = dst[1] | (p0[1] & m0) | (p1[1] & m1) | (p2[1] & m2) | (p3[1] & m3);
+    dst[2] = dst[2] | (p0[2] & m0) | (p1[2] & m1) | (p2[2] & m2) | (p3[2] & m3);
+    dst[3] = dst[3] | (p0[3] & m0) | (p1[3] & m1) | (p2[3] & m2) | (p3[3] & m3);
+    dst[4] = dst[4] | (p0[4] & m0) | (p1[4] & m1) | (p2[4] & m2) | (p3[4] & m3);
+}
+
+machine pniels_masked_identity(
+    out: @mutable |table|::PackedNiels,
+    mask: i64
+) {
+    out.ypx[0] = 1i64 & mask;
+    out.ypx[1] = 0i64;
+    out.ypx[2] = 0i64;
+    out.ypx[3] = 0i64;
+    out.ypx[4] = 0i64;
+    out.ymx[0] = 1i64 & mask;
+    out.ymx[1] = 0i64;
+    out.ymx[2] = 0i64;
+    out.ymx[3] = 0i64;
+    out.ymx[4] = 0i64;
+    out.xy2d[0] = 0i64;
+    out.xy2d[1] = 0i64;
+    out.xy2d[2] = 0i64;
+    out.xy2d[3] = 0i64;
+    out.xy2d[4] = 0i64;
+}
+
+// Fold four table entries at once to load and store each output word once per group.
+machine pniels_or_four(
+    dst: @mutable |table|::PackedNiels,
+    row: @[|table|::PackedNiels; 32],
+    col: u64,
+    digit: i64
+)
+    requires col <= 28u64 && digit >= 0i64 && digit <= 32i64
+{
+    let m0: i64 = ct_eq_i64_mask(digit, (col + 1u64) as i64);
+    let m1: i64 = ct_eq_i64_mask(digit, (col + 2u64) as i64);
+    let m2: i64 = ct_eq_i64_mask(digit, (col + 3u64) as i64);
+    let m3: i64 = ct_eq_i64_mask(digit, (col + 4u64) as i64);
+    fe5_or_mask(@mutable dst.ypx, @row[col].ypx, m0, @row[col + 1u64].ypx, m1, @row[col + 2u64].ypx, m2, @row[col + 3u64].ypx, m3);
+    fe5_or_mask(@mutable dst.ymx, @row[col].ymx, m0, @row[col + 1u64].ymx, m1, @row[col + 2u64].ymx, m2, @row[col + 3u64].ymx, m3);
+    fe5_or_mask(@mutable dst.xy2d, @row[col].xy2d, m0, @row[col + 1u64].xy2d, m1, @row[col + 2u64].xy2d, m2, @row[col + 3u64].xy2d, m3);
+}
+
+machine pniels_unpack(
+    src: @|table|::PackedNiels,
+    dst: @mutable NielsPoint
+) {
+    fe_unpack10(@src.ypx, @mutable dst.ypx);
+    fe_unpack10(@src.ymx, @mutable dst.ymx);
+    fe_unpack10(@src.xy2d, @mutable dst.xy2d);
+}
+
+machine ed_identity(
+    out: @mutable EdPoint
+) {
+    |field|::fe_zero_into(@mutable out.x);
+    |field|::fe_one_into(@mutable out.y);
+    |field|::fe_one_into(@mutable out.z);
+    |field|::fe_zero_into(@mutable out.t);
+}
+
+data EdScratch [copy] {
+    pt: |table|::PackedNiels;
+    t: NielsPoint;
+    neg_xy2d: [i64; 10];
+    old_ypx: [i64; 10];
+    ypx: [i64; 10];
+    ymx: [i64; 10];
+    a: [i64; 10];
+    b: [i64; 10];
+    c: [i64; 10];
+    dd: [i64; 10];
+    e: [i64; 10];
+    f: [i64; 10];
+    g: [i64; 10];
+    h: [i64; 10];
+}
+
+// Mixed Extended + Affine-Niels addition using pre-allocated scratch (zero per-iter memset!).
+machine ed_madd_inplace(
+    acc: @mutable EdPoint,
+    sc: @mutable EdScratch
+)
+    terminates?
+{
+    |field|::fe_add(@acc.y, @acc.x, @mutable sc.ypx);
+    |field|::fe_sub(@acc.y, @acc.x, @mutable sc.ymx);
+    |field|::fe_mul_shared(@sc.ypx, @sc.t.ypx, @mutable sc.a);
+    |field|::fe_mul_shared(@sc.ymx, @sc.t.ymx, @mutable sc.b);
+    |field|::fe_mul_shared(@acc.t, @sc.t.xy2d, @mutable sc.c);
+    |field|::fe_add(@acc.z, @acc.z, @mutable sc.dd);
+    |field|::fe_sub(@sc.a, @sc.b, @mutable sc.e);
+    |field|::fe_sub(@sc.dd, @sc.c, @mutable sc.f);
+    |field|::fe_add(@sc.dd, @sc.c, @mutable sc.g);
+    |field|::fe_add(@sc.a, @sc.b, @mutable sc.h);
+    |field|::fe_mul_shared(@sc.e, @sc.f, @mutable acc.x);
+    |field|::fe_mul_shared(@sc.g, @sc.h, @mutable acc.y);
+    |field|::fe_mul_shared(@sc.f, @sc.g, @mutable acc.z);
+    |field|::fe_mul_shared(@sc.e, @sc.h, @mutable acc.t);
+}
+
+// Branchless conditional negate using pre-allocated scratch (zero per-iter memset!).
+machine niels_cneg_mask(
+    sc: @mutable EdScratch,
+    neg_mask: i64
+) {
+    |field|::fe_neg(@sc.t.xy2d, @mutable sc.neg_xy2d);
+    |field|::fe_copy(@mutable sc.old_ypx, @sc.t.ypx);
+    |field|::fe_cmov_mask(@mutable sc.t.ypx, @sc.t.ymx, neg_mask);
+    |field|::fe_cmov_mask(@mutable sc.t.ymx, @sc.old_ypx, neg_mask);
+    |field|::fe_cmov_mask(@mutable sc.t.xy2d, @sc.neg_xy2d, neg_mask);
+}
+
+// Branchless constant-time equality mask for small non-negative i64 (returns 0i64 or -1i64).
+machine ct_eq_i64_mask(
+    a: i64,
+    b: i64
+) -> i64
+    requires a >= 0i64 && a <= 32i64 && b >= 0i64 && b <= 32i64
+{
+    // The XOR is in 0..63. Subtracting one sets the sign bit only for zero.
+    let diff: i64 in |np|::Wrapping = ((a ^ b) as + |np|::Wrapping);
+    (((diff - (1i64 as + |np|::Wrapping)) >>(63i64 as + |np|::Wrapping)) as - |np|::Wrapping)
+}
+
+// Exactly one mask selects the identity or a row entry. OR the masked
+// words together while reading every entry in the same order.
+public machine select_niels(
+    row: u64,
+    abs_b: i64,
+    out: @mutable |table|::PackedNiels
+)
+    requires row < 43u64
+    terminates?
+{
+    let ab: i64 = bounded_magnitude(abs_b);
+    pniels_masked_identity(out, ct_eq_i64_mask(ab, 0i64));
+    transition row {
+        0u64 -> scan_row(@|table|::ROW0, ab, out, 0u64),
+        1u64 -> scan_row(@|table|::ROW1, ab, out, 0u64),
+        2u64 -> scan_row(@|table|::ROW2, ab, out, 0u64),
+        3u64 -> scan_row(@|table|::ROW3, ab, out, 0u64),
+        4u64 -> scan_row(@|table|::ROW4, ab, out, 0u64),
+        5u64 -> scan_row(@|table|::ROW5, ab, out, 0u64),
+        6u64 -> scan_row(@|table|::ROW6, ab, out, 0u64),
+        7u64 -> scan_row(@|table|::ROW7, ab, out, 0u64),
+        8u64 -> scan_row(@|table|::ROW8, ab, out, 0u64),
+        9u64 -> scan_row(@|table|::ROW9, ab, out, 0u64),
+        10u64 -> scan_row(@|table|::ROW10, ab, out, 0u64),
+        11u64 -> scan_row(@|table|::ROW11, ab, out, 0u64),
+        12u64 -> scan_row(@|table|::ROW12, ab, out, 0u64),
+        13u64 -> scan_row(@|table|::ROW13, ab, out, 0u64),
+        14u64 -> scan_row(@|table|::ROW14, ab, out, 0u64),
+        15u64 -> scan_row(@|table|::ROW15, ab, out, 0u64),
+        16u64 -> scan_row(@|table|::ROW16, ab, out, 0u64),
+        17u64 -> scan_row(@|table|::ROW17, ab, out, 0u64),
+        18u64 -> scan_row(@|table|::ROW18, ab, out, 0u64),
+        19u64 -> scan_row(@|table|::ROW19, ab, out, 0u64),
+        20u64 -> scan_row(@|table|::ROW20, ab, out, 0u64),
+        21u64 -> scan_row(@|table|::ROW21, ab, out, 0u64),
+        22u64 -> scan_row(@|table|::ROW22, ab, out, 0u64),
+        23u64 -> scan_row(@|table|::ROW23, ab, out, 0u64),
+        24u64 -> scan_row(@|table|::ROW24, ab, out, 0u64),
+        25u64 -> scan_row(@|table|::ROW25, ab, out, 0u64),
+        26u64 -> scan_row(@|table|::ROW26, ab, out, 0u64),
+        27u64 -> scan_row(@|table|::ROW27, ab, out, 0u64),
+        28u64 -> scan_row(@|table|::ROW28, ab, out, 0u64),
+        29u64 -> scan_row(@|table|::ROW29, ab, out, 0u64),
+        30u64 -> scan_row(@|table|::ROW30, ab, out, 0u64),
+        31u64 -> scan_row(@|table|::ROW31, ab, out, 0u64),
+        32u64 -> scan_row(@|table|::ROW32, ab, out, 0u64),
+        33u64 -> scan_row(@|table|::ROW33, ab, out, 0u64),
+        34u64 -> scan_row(@|table|::ROW34, ab, out, 0u64),
+        35u64 -> scan_row(@|table|::ROW35, ab, out, 0u64),
+        36u64 -> scan_row(@|table|::ROW36, ab, out, 0u64),
+        37u64 -> scan_row(@|table|::ROW37, ab, out, 0u64),
+        38u64 -> scan_row(@|table|::ROW38, ab, out, 0u64),
+        39u64 -> scan_row(@|table|::ROW39, ab, out, 0u64),
+        40u64 -> scan_row(@|table|::ROW40, ab, out, 0u64),
+        41u64 -> scan_row(@|table|::ROW41, ab, out, 0u64),
+        _ -> scan_row(@|table|::ROW42, ab, out, 0u64)
+    }
+}
+
+machine scan_row(
+    points: @[|table|::PackedNiels; 32],
+    ab: i64,
+    out: @mutable |table|::PackedNiels,
+    col: u64
+)
+    requires ab >= 0i64 && ab <= 32i64 && col <= 32u64
+    terminates?
+{
+    transition (col <= 28u64) {
+        true -> {
+            pniels_or_four(out, points, col, ab);
+            scan_row(points, ab, out, col + 4u64)
+        },
+        false -> ed25519_done()
+    }
+}
+
+machine bounded_magnitude(
+    x: i64
+) -> i64
+    ensures result >= 0i64 && result <= 32i64
+{
+    transition (x >= 0i64 && x <= 32i64) {
+        true -> x,
+        false -> 0i64
+    }
+}
+
+public machine ed_scalarmult_base_comb(
+    s: @[u8; 32],
+    out: @mutable EdPoint
+)
+    terminates?
+{
+    mutable digits: [u8; 33];
+    pad_scalar(s, @mutable digits, 0u64);
+    ed_identity(out);
+    mutable sc: EdScratch;
+    comb_loop(@digits, out, @mutable sc, 0u64, 0i64);
+
+    machine pad_scalar(
+        s: @[u8; 32],
+        dst: @mutable [u8; 33],
+        i: u64
+    )
+        terminates?
+    {
+        transition (i < 32u64) {
+            true -> {
+                dst[i] = s[i];
+                pad_scalar(s, dst, i + 1u64)
+            },
+            false -> {
+                dst[32] = 0u8;
+            }
+        }
+    }
+
+    machine comb_loop(
+        e: @[u8; 33],
+        acc: @mutable EdPoint,
+        sc: @mutable EdScratch,
+        i: u64,
+        carry: i64
+    )
+        requires i <= 43u64 && carry >= 0i64 && carry <= 1i64
+        terminates?
+    {
+        transition (i < 43u64) {
+            true -> {
+                let off: u64 = i * 6u64 / 8u64;
+                let word: u64 = (e[off] as u64) | ((e[off + 1u64] as u64) << 8u64);
+                let digit: i64 = (((word >>((i * 6u64) % 8u64)) & 63u64) as i64) + carry;
+                let next: i64 = (digit + 32i64) >> 6i64;
+                let b: i64 in |np|::Wrapping = (digit - next * 64i64) as + |np|::Wrapping;
+                let neg_mask: i64 in |np|::Wrapping = b >>(63i64 as + |np|::Wrapping);
+                let abs_b: i64 = (((b ^ neg_mask) - neg_mask) as - |np|::Wrapping);
+                select_niels(i, abs_b, @mutable sc.pt);
+                pniels_unpack(@sc.pt, @mutable sc.t);
+                niels_cneg_mask(sc, ((neg_mask) as - |np|::Wrapping));
+                ed_madd_inplace(acc, sc);
+                comb_loop(e, acc, sc, i + 1u64, next)
+            },
+            _ -> ed25519_done()
+        }
+    }
+}
+
+machine ed_encode(
+    p: @EdPoint,
+    out: @mutable [u8; 32]
+)
+    terminates?
+{
+    mutable inv_z: [i64; 10];
+    |field|::fe_inv(@p.z, @mutable inv_z);
+    encode_inv(p, @inv_z, out);
+}
+
+public machine encode_inv(
+    p: @EdPoint,
+    inv_z: @[i64; 10],
+    out: @mutable [u8; 32]
+)
+    terminates?
+{
+    mutable x: [i64; 10];
+    mutable y: [i64; 10];
+    |field|::fe_mul_shared(@p.x, inv_z, @mutable x);
+    |field|::fe_mul_shared(@p.y, inv_z, @mutable y);
+    let sign_bit: u8 = ((x[0] ^ |field|::fe_product_sign(@x)) & 1i64) as u8;
+    |field|::fe_product_tobytes(@y, out);
+    out[31] = out[31] | ((sign_bit & 1u8) << 7u8);
+}
+
+// --- Ed25519 scalar arithmetic mod L (21-bit Ref10 limbs) ---
+
+machine sc_load3(
+    b: @[u8],
+    off: u64
+) -> i64
+    requires b.length >= 3u64 && off <= b.length - 3u64
+{
+    (b[off] as i64) | ((b[off + 1u64] as i64) << 8i64) | ((b[off + 2u64] as i64) << 16i64)
+}
+
+machine sc_load4(
+    b: @[u8],
+    off: u64
+) -> i64
+    requires b.length >= 4u64 && off <= b.length - 4u64
+{
+    (b[off] as i64) | ((b[off + 1u64] as i64) << 8i64) | ((b[off + 2u64] as i64) << 16i64) | ((b[off + 3u64] as i64) << 24i64)
+}
+
+machine sc_reduce_26(
+    s: @mutable [i64; 26],
+    out: @mutable [u8; 32]
+)
+    terminates?
+{
+    let c: [i64; 6] = [
+        -666643i64,
+        -470296i64,
+        -654183i64,
+        997805i64,
+        -136657i64,
+        683901i64
+    ];
+    prop_range(s, 0u64, 24u64);
+    red_hi(s, @c, 24u64);
+    prop_range(s, 0u64, 18u64);
+    red_hi(s, @c, 18u64);
+    prop_range(s, 0u64, 13u64);
+    red_hi(s, @c, 13u64);
+
+    // 2 floor-carry + fold passes
+    floor_fold(s, @c);
+    floor_fold(s, @c);
+    floor_carry12(s, 0u64);
+
+    // Branchless add L if s < 0 (s[12] < 0)
+    let neg: i64 in |np|::Wrapping = (s[12] as + |np|::Wrapping) >>(63i64 as + |np|::Wrapping);
+    s[12] = (((s[12] as + |np|::Wrapping) - neg) as - |np|::Wrapping);
+    sub_mul_c(s, @c, 0u64, neg, 0u64);
+    floor_carry12(s, 0u64);
+
+    // Branchless subtract L if s >= L
+    mutable t: [i64; 13];
+    copy_13(s, @mutable t, 0u64);
+    t[12] = (((t[12] as + |np|::Wrapping) - (1i64 as + |np|::Wrapping)) as - |np|::Wrapping);
+    sub_c13(@mutable t, @c, 0u64);
+    floor_carry12_13(@mutable t, 0u64);
+
+    // mask = -1 if t[12] >= 0 else 0
+    let t12_neg: i64 in |np|::Wrapping = (t[12] as + |np|::Wrapping) >>(63i64 as + |np|::Wrapping);
+    let mask: i64 in |np|::Wrapping = t12_neg ^ (-1i64 as + |np|::Wrapping);
+    cmov_13(s, @t, mask, 0u64);
+
+    // Pack 13 limbs (21-bit each, total 252+4 bits) into 32 bytes
+    pack_sc(s, out);
+
+    machine prop_range(
+        s: @mutable [i64; 26],
+        i: u64,
+        end: u64
+    )
+        requires end <= 25u64 && i <= end
+        terminates?
+    {
+        transition (i < end) {
+            true -> {
+                let si: i64 in |np|::Wrapping = s[i] as + |np|::Wrapping;
+                let carry: i64 in |np|::Wrapping = (si + (1048576i64 as + |np|::Wrapping)) >>(21i64 as + |np|::Wrapping);
+                s[i + 1u64] = (((s[i + 1u64] as + |np|::Wrapping) + carry) as - |np|::Wrapping);
+                s[i] = ((si - (carry << (21i64 as + |np|::Wrapping))) as - |np|::Wrapping);
+                prop_range(s, i + 1u64, end)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine sub_mul_c(
+        s: @mutable [i64; 26],
+        c: @[i64; 6],
+        base: u64,
+        v: i64 in |np|::Wrapping,
+        k: u64
+    )
+        requires base <= 20u64 && k <= 6u64
+        terminates?
+    {
+        transition (k < 6u64) {
+            true -> {
+                let prod: i64 in |np|::Wrapping = v * (c[k] as + |np|::Wrapping);
+                s[base + k] = (((s[base + k] as + |np|::Wrapping) - prod) as - |np|::Wrapping);
+                sub_mul_c(s, c, base, v, k + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine red_hi(
+        s: @mutable [i64; 26],
+        c: @[i64; 6],
+        hi: u64
+    )
+        requires hi <= 24u64
+        terminates?
+    {
+        transition (hi >= 12u64) {
+            true -> {
+                let v: i64 in |np|::Wrapping = s[hi] as + |np|::Wrapping;
+                s[hi] = 0i64;
+                sub_mul_c(s, c, hi - 12u64, v, 0u64);
+                red_hi(s, c, hi - 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine floor_carry12(
+        s: @mutable [i64; 26],
+        i: u64
+    )
+        requires i <= 12u64
+        terminates?
+    {
+        transition (i < 12u64) {
+            true -> {
+                let si: i64 in |np|::Wrapping = s[i] as + |np|::Wrapping;
+                let carry: i64 in |np|::Wrapping = si >>(21i64 as + |np|::Wrapping);
+                s[i + 1u64] = (((s[i + 1u64] as + |np|::Wrapping) + carry) as - |np|::Wrapping);
+                s[i] = ((si - (carry << (21i64 as + |np|::Wrapping))) as - |np|::Wrapping);
+                floor_carry12(s, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine floor_fold(
+        s: @mutable [i64; 26],
+        c: @[i64; 6]
+    )
+        terminates?
+    {
+        floor_carry12(s, 0u64);
+        let v: i64 in |np|::Wrapping = s[12] as + |np|::Wrapping;
+        s[12] = 0i64;
+        sub_mul_c(s, c, 0u64, v, 0u64);
+    }
+
+    machine copy_13(
+        s: @[i64; 26],
+        t: @mutable [i64; 13],
+        i: u64
+    )
+        requires i <= 13u64
+        terminates?
+    {
+        transition (i < 13u64) {
+            true -> {
+                t[i] = s[i];
+                copy_13(s, t, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine sub_c13(
+        t: @mutable [i64; 13],
+        c: @[i64; 6],
+        k: u64
+    )
+        requires k <= 6u64
+        terminates?
+    {
+        transition (k < 6u64) {
+            true -> {
+                t[k] = (((t[k] as + |np|::Wrapping) - (c[k] as + |np|::Wrapping)) as - |np|::Wrapping);
+                sub_c13(t, c, k + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine floor_carry12_13(
+        t: @mutable [i64; 13],
+        i: u64
+    )
+        requires i <= 12u64
+        terminates?
+    {
+        transition (i < 12u64) {
+            true -> {
+                let ti: i64 in |np|::Wrapping = t[i] as + |np|::Wrapping;
+                let carry: i64 in |np|::Wrapping = ti >>(21i64 as + |np|::Wrapping);
+                t[i + 1u64] = (((t[i + 1u64] as + |np|::Wrapping) + carry) as - |np|::Wrapping);
+                t[i] = ((ti - (carry << (21i64 as + |np|::Wrapping))) as - |np|::Wrapping);
+                floor_carry12_13(t, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine cmov_13(
+        s: @mutable [i64; 26],
+        t: @[i64; 13],
+        mask: i64 in |np|::Wrapping,
+        i: u64
+    )
+        requires i <= 13u64
+        terminates?
+    {
+        transition (i < 13u64) {
+            true -> {
+                let cur: i64 in |np|::Wrapping = s[i] as + |np|::Wrapping;
+                s[i] = ((cur ^ ((cur ^ (t[i] as + |np|::Wrapping)) & mask)) as - |np|::Wrapping);
+                cmov_13(s, t, mask, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine low8s(
+        v: i64 in |np|::Wrapping
+    ) -> u8 {
+        let r: i64 = (v as - |np|::Wrapping) & 255i64;
+        r as u8
+    }
+
+    machine pack_sc(
+        s: @[i64; 26],
+        out: @mutable [u8; 32]
+    ) {
+        let s0: i64 in |np|::Wrapping = s[0] as + |np|::Wrapping;
+        let s1: i64 in |np|::Wrapping = s[1] as + |np|::Wrapping;
+        let s2: i64 in |np|::Wrapping = s[2] as + |np|::Wrapping;
+        let s3: i64 in |np|::Wrapping = s[3] as + |np|::Wrapping;
+        let s4: i64 in |np|::Wrapping = s[4] as + |np|::Wrapping;
+        let s5: i64 in |np|::Wrapping = s[5] as + |np|::Wrapping;
+        let s6: i64 in |np|::Wrapping = s[6] as + |np|::Wrapping;
+        let s7: i64 in |np|::Wrapping = s[7] as + |np|::Wrapping;
+        let s8: i64 in |np|::Wrapping = s[8] as + |np|::Wrapping;
+        let s9: i64 in |np|::Wrapping = s[9] as + |np|::Wrapping;
+        let s10: i64 in |np|::Wrapping = s[10] as + |np|::Wrapping;
+        let s11: i64 in |np|::Wrapping = s[11] as + |np|::Wrapping;
+        let s12: i64 in |np|::Wrapping = s[12] as + |np|::Wrapping;
+        out[0] = low8s(s0);
+        out[1] = low8s(s0 >>(8i64 as + |np|::Wrapping));
+        out[2] = low8s((s0 >>(16i64 as + |np|::Wrapping)) | (s1 << (5i64 as + |np|::Wrapping)));
+        out[3] = low8s(s1 >>(3i64 as + |np|::Wrapping));
+        out[4] = low8s(s1 >>(11i64 as + |np|::Wrapping));
+        out[5] = low8s((s1 >>(19i64 as + |np|::Wrapping)) | (s2 << (2i64 as + |np|::Wrapping)));
+        out[6] = low8s(s2 >>(6i64 as + |np|::Wrapping));
+        out[7] = low8s((s2 >>(14i64 as + |np|::Wrapping)) | (s3 << (7i64 as + |np|::Wrapping)));
+        out[8] = low8s(s3 >>(1i64 as + |np|::Wrapping));
+        out[9] = low8s(s3 >>(9i64 as + |np|::Wrapping));
+        out[10] = low8s((s3 >>(17i64 as + |np|::Wrapping)) | (s4 << (4i64 as + |np|::Wrapping)));
+        out[11] = low8s(s4 >>(4i64 as + |np|::Wrapping));
+        out[12] = low8s(s4 >>(12i64 as + |np|::Wrapping));
+        out[13] = low8s((s4 >>(20i64 as + |np|::Wrapping)) | (s5 << (1i64 as + |np|::Wrapping)));
+        out[14] = low8s(s5 >>(7i64 as + |np|::Wrapping));
+        out[15] = low8s((s5 >>(15i64 as + |np|::Wrapping)) | (s6 << (6i64 as + |np|::Wrapping)));
+        out[16] = low8s(s6 >>(2i64 as + |np|::Wrapping));
+        out[17] = low8s(s6 >>(10i64 as + |np|::Wrapping));
+        out[18] = low8s((s6 >>(18i64 as + |np|::Wrapping)) | (s7 << (3i64 as + |np|::Wrapping)));
+        out[19] = low8s(s7 >>(5i64 as + |np|::Wrapping));
+        out[20] = low8s(s7 >>(13i64 as + |np|::Wrapping));
+        out[21] = low8s(s8);
+        out[22] = low8s(s8 >>(8i64 as + |np|::Wrapping));
+        out[23] = low8s((s8 >>(16i64 as + |np|::Wrapping)) | (s9 << (5i64 as + |np|::Wrapping)));
+        out[24] = low8s(s9 >>(3i64 as + |np|::Wrapping));
+        out[25] = low8s(s9 >>(11i64 as + |np|::Wrapping));
+        out[26] = low8s((s9 >>(19i64 as + |np|::Wrapping)) | (s10 << (2i64 as + |np|::Wrapping)));
+        out[27] = low8s(s10 >>(6i64 as + |np|::Wrapping));
+        out[28] = low8s((s10 >>(14i64 as + |np|::Wrapping)) | (s11 << (7i64 as + |np|::Wrapping)));
+        out[29] = low8s(s11 >>(1i64 as + |np|::Wrapping));
+        out[30] = low8s(s11 >>(9i64 as + |np|::Wrapping));
+        out[31] = low8s((s11 >>(17i64 as + |np|::Wrapping)) | (s12 << (4i64 as + |np|::Wrapping)));
+    }
+}
+
+public machine sc_reduce_words(
+    words: @[u64; 8],
+    out: @mutable [u8; 32]
+)
+    terminates?
+{
+    mutable raw: [u8; 64];
+    sha512_words_to_bytes(words, @mutable raw, 0u64);
+    mutable s: [i64; 26];
+    s[0] = 2097151i64 & sc_load3(@raw[..], 0u64);
+    s[1] = 2097151i64 & (sc_load4(@raw[..], 2u64) >> 5i64);
+    s[2] = 2097151i64 & (sc_load3(@raw[..], 5u64) >> 2i64);
+    s[3] = 2097151i64 & (sc_load4(@raw[..], 7u64) >> 7i64);
+    s[4] = 2097151i64 & (sc_load4(@raw[..], 10u64) >> 4i64);
+    s[5] = 2097151i64 & (sc_load3(@raw[..], 13u64) >> 1i64);
+    s[6] = 2097151i64 & (sc_load4(@raw[..], 15u64) >> 6i64);
+    s[7] = 2097151i64 & (sc_load3(@raw[..], 18u64) >> 3i64);
+    s[8] = 2097151i64 & sc_load3(@raw[..], 21u64);
+    s[9] = 2097151i64 & (sc_load4(@raw[..], 23u64) >> 5i64);
+    s[10] = 2097151i64 & (sc_load3(@raw[..], 26u64) >> 2i64);
+    s[11] = 2097151i64 & (sc_load4(@raw[..], 28u64) >> 7i64);
+    s[12] = 2097151i64 & (sc_load4(@raw[..], 31u64) >> 4i64);
+    s[13] = 2097151i64 & (sc_load3(@raw[..], 34u64) >> 1i64);
+    s[14] = 2097151i64 & (sc_load4(@raw[..], 36u64) >> 6i64);
+    s[15] = 2097151i64 & (sc_load3(@raw[..], 39u64) >> 3i64);
+    s[16] = 2097151i64 & sc_load3(@raw[..], 42u64);
+    s[17] = 2097151i64 & (sc_load4(@raw[..], 44u64) >> 5i64);
+    s[18] = 2097151i64 & (sc_load3(@raw[..], 47u64) >> 2i64);
+    s[19] = 2097151i64 & (sc_load4(@raw[..], 49u64) >> 7i64);
+    s[20] = 2097151i64 & (sc_load4(@raw[..], 52u64) >> 4i64);
+    s[21] = 2097151i64 & (sc_load3(@raw[..], 55u64) >> 1i64);
+    s[22] = 2097151i64 & (sc_load4(@raw[..], 57u64) >> 6i64);
+    s[23] = sc_load4(@raw[..], 60u64) >> 3i64;
+    sc_reduce_26(@mutable s, out);
+}
+
+machine sc_unpack12(
+    b: @[u8; 32],
+    dst: @mutable [i64; 12]
+) {
+    dst[0] = 2097151i64 & sc_load3(@b[..], 0u64);
+    dst[1] = 2097151i64 & (sc_load4(@b[..], 2u64) >> 5i64);
+    dst[2] = 2097151i64 & (sc_load3(@b[..], 5u64) >> 2i64);
+    dst[3] = 2097151i64 & (sc_load4(@b[..], 7u64) >> 7i64);
+    dst[4] = 2097151i64 & (sc_load4(@b[..], 10u64) >> 4i64);
+    dst[5] = 2097151i64 & (sc_load3(@b[..], 13u64) >> 1i64);
+    dst[6] = 2097151i64 & (sc_load4(@b[..], 15u64) >> 6i64);
+    dst[7] = 2097151i64 & (sc_load3(@b[..], 18u64) >> 3i64);
+    dst[8] = 2097151i64 & sc_load3(@b[..], 21u64);
+    dst[9] = 2097151i64 & (sc_load4(@b[..], 23u64) >> 5i64);
+    dst[10] = 2097151i64 & (sc_load3(@b[..], 26u64) >> 2i64);
+    dst[11] = sc_load4(@b[..], 28u64) >> 7i64;
+}
+
+public machine sc_muladd_32(
+    k: @[u8; 32],
+    a: @[u8; 32],
+    r: @[u8; 32],
+    out: @mutable [u8; 32]
+)
+    terminates?
+{
+    mutable ka: [i64; 12];
+    mutable aa: [i64; 12];
+    mutable ra: [i64; 12];
+    sc_unpack12(k, @mutable ka);
+    sc_unpack12(a, @mutable aa);
+    sc_unpack12(r, @mutable ra);
+    mutable s: [i64; 26];
+    init_r(@ra, @mutable s, 0u64);
+    mul_loop(@ka, @aa, @mutable s, 0u64, 0u64);
+    sc_reduce_26(@mutable s, out);
+
+    machine init_r(
+        ra: @[i64; 12],
+        s: @mutable [i64; 26],
+        i: u64
+    )
+        requires i <= 12u64
+        terminates?
+    {
+        transition (i < 12u64) {
+            true -> {
+                s[i] = ra[i];
+                init_r(ra, s, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine mul_loop(
+        ka: @[i64; 12],
+        aa: @[i64; 12],
+        s: @mutable [i64; 26],
+        i: u64,
+        j: u64
+    )
+        requires i <= 12u64 && j <= 12u64
+        terminates?
+    {
+        transition {
+            i < 12u64 && j < 12u64 -> {
+                let prod: i64 in |np|::Wrapping = (ka[i] as + |np|::Wrapping) * (aa[j] as + |np|::Wrapping);
+                s[i + j] = (((s[i + j] as + |np|::Wrapping) + prod) as - |np|::Wrapping);
+                mul_loop(ka, aa, s, i, j + 1u64)
+            },
+            i < 12u64 -> mul_loop(ka, aa, s, i + 1u64, 0u64),
+            _ -> ed25519_done()
+        }
+    }
+}
+public data Ed25519ExpandedKey [copy] {
+    a_scalar: [u8; 32];
+    prefix: [u8; 32];
+    pub_key: [u8; 32];
+}
+
+public data Ed25519Keypair [copy] {
+    ready: bool;
+    seed: [u8; 32];
+    key: Ed25519ExpandedKey;
+}
+
+// Signing and key expansion only need the compressed point.
+public machine ed_encode_base(
+    s: @[u8; 32],
+    out: @mutable [u8; 32]
+)
+    terminates?
+{
+    mutable point: EdPoint;
+    ed_scalarmult_base_comb(s, @mutable point);
+    ed_encode(@point, out);
+}
+
+// Defer key expansion until the first signature.
+public machine ed25519_init_lazy(
+    seed: @[u8; 32],
+    out: @mutable Ed25519Keypair
+)
+    terminates?
+{
+    out.ready = false;
+    copy_seed(seed, @mutable out.seed, 0u64);
+
+    machine copy_seed(
+        src: @[u8; 32],
+        dst: @mutable [u8; 32],
+        i: u64
+    )
+        requires i <= 32u64
+        terminates?
+    {
+        transition (i < 32u64) {
+            true -> {
+                dst[i] = src[i];
+                copy_seed(src, dst, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+}
+
+public machine ed25519_expand_seed(
+    seed: @[u8; 32],
+    out: @mutable Ed25519Keypair
+)
+    ensures out.ready
+    terminates?
+{
+    ed25519_expand_key(seed, @mutable out.key);
+    out.ready = true;
+}
+
+public machine ed25519_expand_key(
+    seed: @[u8; 32],
+    out: @mutable Ed25519ExpandedKey
+)
+    terminates?
+{
+    mutable h_bytes: [u8; 64];
+    |sha|::digest(@seed[..], @mutable h_bytes);
+
+    mutable a: [u8; 32];
+    copy_64_to_32(@h_bytes, 0u64, @mutable a, 0u64);
+    a[0] = a[0] & 248u8;
+    a[31] = (a[31] & 127u8) | 64u8;
+
+    ed_encode_base(@a, @mutable out.pub_key);
+    mutable a_ext: [i64; 26];
+    mutable a12: [i64; 12];
+    sc_unpack12(@a, @mutable a12);
+    copy_12_to_26(@a12, @mutable a_ext, 0u64);
+    sc_reduce_26(@mutable a_ext, @mutable out.a_scalar);
+    copy_64_to_32(@h_bytes, 32u64, @mutable out.prefix, 0u64);
+
+    machine copy_12_to_26(
+        src: @[i64; 12],
+        dst: @mutable [i64; 26],
+        i: u64
+    )
+        requires i <= 12u64
+        terminates?
+    {
+        transition (i < 12u64) {
+            true -> {
+                dst[i] = src[i];
+                copy_12_to_26(src, dst, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+
+    machine copy_64_to_32(
+        src: @[u8; 64],
+        off: u64,
+        dst: @mutable [u8; 32],
+        i: u64
+    )
+        requires off <= 32u64
+        terminates?
+    {
+        transition (i < 32u64) {
+            true -> {
+                dst[i] = src[off + i];
+                copy_64_to_32(src, off, dst, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+}
+
+public machine ed25519_ensure_ready(
+    kp: @mutable Ed25519Keypair
+)
+    ensures kp.ready
+    terminates?
+{
+    transition (kp.ready) {
+        true -> ed25519_done(),
+        false -> {
+            let s: [u8; 32] = kp.seed;
+            ed25519_expand_seed(@s, kp);
+        }
+    }
+}
+
+public machine ed25519_sign_expanded(
+    kp: @mutable Ed25519Keypair,
+    msg: @[u8],
+    sig_out: @mutable [u8; 64]
+)
+    requires msg.length <= 1048576u64
+    terminates?
+{
+    ed25519_ensure_ready(kp);
+    ed25519_sign_with_key(@kp.key, msg, sig_out);
+}
+
+public machine ed25519_sign_with_key(
+    kp: @Ed25519ExpandedKey,
+    msg: @[u8],
+    sig_out: @mutable [u8; 64]
+)
+    requires msg.length <= 1048576u64
+    terminates?
+{
+    let empty: [u8; 0] = [];
+
+    // r = SHA512(prefix || msg) mod L
+    let r_words: [u64; 8] = |sha|::sha512_3(@kp.prefix[..], msg, @empty[..]);
+    mutable r_scalar: [u8; 32];
+    sc_reduce_words(@r_words, @mutable r_scalar);
+
+    mutable r_enc: [u8; 32];
+    ed_encode_base(@r_scalar, @mutable r_enc);
+
+    finish_sign(kp, msg, @r_scalar, @r_enc, sig_out);
+}
+
+machine finish_sign(
+    kp: @Ed25519ExpandedKey,
+    msg: @[u8],
+    r_scalar: @[u8; 32],
+    r_enc: @[u8; 32],
+    sig_out: @mutable [u8; 64]
+)
+    requires msg.length <= 1048576u64
+    terminates?
+{
+    // k = SHA512(R || A || msg) mod L
+    let k_words: [u64; 8] = |sha|::sha512_3(@r_enc[..], @kp.pub_key[..], msg);
+    mutable k_scalar: [u8; 32];
+    sc_reduce_words(@k_words, @mutable k_scalar);
+
+    // S = (r + k * a) mod L
+    mutable s_scalar: [u8; 32];
+    sc_muladd_32(@k_scalar, @kp.a_scalar, r_scalar, @mutable s_scalar);
+
+    write_sig_e(r_enc, @s_scalar, sig_out, 0u64);
+
+    machine write_sig_e(
+        r: @[u8; 32],
+        s: @[u8; 32],
+        out: @mutable [u8; 64],
+        i: u64
+    )
+        terminates?
+    {
+        transition (i < 32u64) {
+            true -> {
+                out[i] = r[i];
+                out[32u64 + i] = s[i];
+                write_sig_e(r, s, out, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+}
+
+public machine ed25519_pubkey(
+    seed: @[u8; 32],
+    pub_out: @mutable [u8; 32]
+)
+    terminates?
+{
+    mutable kp: Ed25519Keypair;
+    ed25519_expand_seed(seed, @mutable kp);
+    copy_pub(@kp.key.pub_key, pub_out, 0u64);
+
+    machine copy_pub(
+        src: @[u8; 32],
+        dst: @mutable [u8; 32],
+        i: u64
+    )
+        terminates?
+    {
+        transition (i < 32u64) {
+            true -> {
+                dst[i] = src[i];
+                copy_pub(src, dst, i + 1u64)
+            },
+            _ -> ed25519_done()
+        }
+    }
+}
+
+public machine ed25519_sign(
+    seed: @[u8; 32],
+    msg: @[u8],
+    sig_out: @mutable [u8; 64]
+)
+    requires msg.length <= 1048576u64
+    terminates?
+{
+    mutable kp: Ed25519Keypair;
+    ed25519_expand_seed(seed, @mutable kp);
+    ed25519_sign_expanded(@mutable kp, msg, sig_out);
+}

@@ -55,8 +55,9 @@ a higher universe can store its function from natural numbers to rationals.
 - `authority/` — host capability tokens (`filesystem_authority`, `native_execution_authority`, `network_authority`, `presentation_authority`, `process_authority`, `time_authority`)
 - `collections/` — contiguous views, indexing, iteration, vectors, and byte observations
 - `concurrency/` — atomics, fences, wait/wake, tasks, scheduler, activations, replies, and generators
-- `crypto/` — `blake3`, `sha256`
+- `cryptography/` — BLAKE3, SHA-256, SHA-512, Ed25519 signing and field arithmetic
 - `defaults/build.omg` — fixed fallback Build entry; `main.omg` — validation-subject root
+- `encoding/` — Base64 and Base64url
 - `float/` — binary float carrier, formats, semantics, operations, total order, and accuracy tolerances
 - `hardware/` — inline assembly, segments, code layout, devices, and interrupts
 - `math/` — mathematical numbers (`nat`, `int`, `rat`, `cauchy`, `real`), sequences, scalar math, complex, linear algebra, and units
@@ -67,6 +68,19 @@ a higher universe can store its function from natural numbers to rationals.
 - `sandbox/` — Build-companion sandbox streams and datagrams
 - `types/` — `never`, `option`, `conversion`, `drop`, `provider`, and type-schema `reflect`
 - `wire/` — wire schemas, format migrations, and `compact_binary`
+
+## Signing and encoding
+
+Import each module explicitly. For example, use the following imports for signing and encoding a message.
+
+```omega
+use {omega}/language/core/cryptography/ed25519.omg as ed;
+use {omega}/language/core/encoding/base64.omg as b64;
+```
+
+`ed25519_pubkey` and `ed25519_sign` accept a 32-byte seed. Pure Ed25519 signing accepts messages up to 1 MiB and writes 64 bytes. For repeated signing, initialize an `Ed25519Keypair` with `ed25519_init_lazy` or `ed25519_expand_seed`, then call `ed25519_sign_expanded`. Keep expanded secret material private and preserve the derived public key. The implementation has no verification API or independent side-channel or memory erasure audit. The field operations in `cryptography/field25519.omg` require bounded limbs. The precomputed table is an implementation detail.
+
+`cryptography/sha512.omg` provides `digest` for up to 1 MiB and writes 64 bytes. The three-slice helper returns eight words. Base64 `encode` accepts up to 1,024 bytes, a 2,048-byte output buffer, and independent URL alphabet and padding flags. It returns the byte count. For `b64_encode` at an offset, reserve four bytes per three input bytes rounded up, including for an unpadded final group.
 
 ## Core integer and float APIs
 

@@ -1,0 +1,404 @@
+// SHA-512 over up to three byte slices. Each slice may contain up to
+// 1 MiB. digest writes 64 bytes in the big-endian order of FIPS 180-4.
+// sha512_3 returns the eight numerical words for scalar reduction.
+use numeric/numeric_policy.omg as np;
+
+machine sha512_done() {
+}
+
+machine add_mod64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let aw: u64 in |np|::Wrapping = a as + |np|::Wrapping;
+    let bw: u64 in |np|::Wrapping = b as + |np|::Wrapping;
+    (aw + bw) as - |np|::Wrapping
+}
+
+machine sha512_rotate(
+    x: u64,
+    bits: u64
+) -> u64
+    requires bits >= 1u64 && bits <= 63u64
+{
+    let xw: u64 in |np|::Wrapping = x as + |np|::Wrapping;
+    let lo: u64 in |np|::Wrapping = xw >>(bits as + |np|::Wrapping);
+    let hi: u64 in |np|::Wrapping = xw << ((64u64 - bits) as + |np|::Wrapping);
+    (lo | hi) as - |np|::Wrapping
+}
+
+// General SHA-512 over up to 3 concatenated byte slices (a || b || c).
+machine sha512_input_byte(
+    a: @[u8],
+    b: @[u8],
+    c: @[u8],
+    total: u64,
+    block: u64,
+    i: u64,
+    blocks: u64
+) -> u8
+    requires a.length <= 1048576u64
+        && b.length <= 1048576u64
+        && c.length <= 1048576u64
+        && total == a.length + b.length + c.length
+        && block <= 1048576u64
+        && i < 128u64
+{
+    let pos: u64 = block * 128u64 + i;
+    let ab: u64 = a.length + b.length;
+    transition {
+        pos < a.length -> a[pos],
+        pos >= a.length && pos - a.length < b.length -> b[pos - a.length],
+        pos >= ab && pos - ab < c.length -> c[pos - ab],
+        pos == total -> 128u8,
+        blocks > 0u64 && block == blocks - 1u64 && i >= 120u64 -> (((total * 8u64) >>((127u64 - i) * 8u64)) & 255u64) as u8,
+        _ -> 0u8
+    }
+}
+
+// Most words lie entirely inside one slice. Only padding and slice
+// boundaries need the per-byte SHA-512 input logic.
+machine sha512_full_word(
+    src: @[u8],
+    off: u64
+) -> u64
+    requires off <= 134217855u64 && off + 8u64 <= src.length
+{
+    ((src[off] as u64) << 56u64) | ((src[off + 1u64] as u64) << 48u64) | ((src[off + 2u64] as u64) << 40u64) | ((src[off + 3u64] as u64) << 32u64) | ((src[off + 4u64] as u64) << 24u64) | ((src[off + 5u64] as u64) << 16u64) | ((src[off + 6u64] as u64) << 8u64) | (src[off + 7u64] as u64)
+}
+
+machine sha512_word(
+    a: @[u8],
+    b: @[u8],
+    c: @[u8],
+    total: u64,
+    block: u64,
+    blocks: u64,
+    slot: u64
+) -> u64
+    requires a.length <= 1048576u64
+        && b.length <= 1048576u64
+        && c.length <= 1048576u64
+        && total == a.length + b.length + c.length
+        && block <= 1048576u64
+        && slot < 16u64
+{
+    let base: u64 = slot * 8u64;
+    let pos: u64 = block * 128u64 + base;
+    let ab: u64 = a.length + b.length;
+    transition {
+        pos + 8u64 <= a.length -> sha512_full_word(a, pos),
+        pos >= a.length && pos - a.length + 8u64 <= b.length -> sha512_full_word(b, pos - a.length),
+        pos >= ab && pos - ab + 8u64 <= c.length -> sha512_full_word(c, pos - ab),
+        pos > total && slot < 15u64 -> 0u64,
+        _ -> {
+            let b0: u64 = sha512_input_byte(a, b, c, total, block, base, blocks) as u64;
+            let b1: u64 = sha512_input_byte(a, b, c, total, block, base + 1u64, blocks) as u64;
+            let b2: u64 = sha512_input_byte(a, b, c, total, block, base + 2u64, blocks) as u64;
+            let b3: u64 = sha512_input_byte(a, b, c, total, block, base + 3u64, blocks) as u64;
+            let b4: u64 = sha512_input_byte(a, b, c, total, block, base + 4u64, blocks) as u64;
+            let b5: u64 = sha512_input_byte(a, b, c, total, block, base + 5u64, blocks) as u64;
+            let b6: u64 = sha512_input_byte(a, b, c, total, block, base + 6u64, blocks) as u64;
+            let b7: u64 = sha512_input_byte(a, b, c, total, block, base + 7u64, blocks) as u64;
+            (b0 << 56u64) | (b1 << 48u64) | (b2 << 40u64) | (b3 << 32u64) | (b4 << 24u64) | (b5 << 16u64) | (b6 << 8u64) | b7
+        }
+    }
+}
+
+machine sha512_words(
+    w: @mutable [u64; 80],
+    a: @[u8],
+    b: @[u8],
+    c: @[u8],
+    total: u64,
+    block: u64,
+    blocks: u64,
+    slot: u64
+)
+    requires a.length <= 1048576u64
+        && b.length <= 1048576u64
+        && c.length <= 1048576u64
+        && total == a.length + b.length + c.length
+        && block <= 1048576u64
+        && slot <= 16u64
+    terminates?
+{
+    transition (slot < 16u64) {
+        true -> {
+            w[slot] = sha512_word(a, b, c, total, block, blocks, slot);
+            sha512_words(w, a, b, c, total, block, blocks, slot + 1u64)
+        },
+        _ -> sha512_done()
+    }
+}
+
+machine sha512_expand(
+    w: @mutable [u64; 80],
+    i: u64
+)
+    terminates?
+{
+    transition (i >= 16u64 && i < 80u64) {
+        true -> {
+            let x: u64 = w[i - 15u64];
+            let y: u64 = w[i - 2u64];
+            let s0: u64 = sha512_rotate(x, 1u64) ^ sha512_rotate(x, 8u64) ^ (x >> 7u64);
+            let s1: u64 = sha512_rotate(y, 19u64) ^ sha512_rotate(y, 61u64) ^ (y >> 6u64);
+            w[i] = add_mod64(add_mod64(w[i - 16u64], s0), add_mod64(w[i - 7u64], s1));
+            sha512_expand(w, i + 1u64)
+        },
+        _ -> sha512_done()
+    }
+}
+
+// 8-way register-unrolled SHA-512 rounds (eliminates 5,120 stack array shifts per Ed25519 sign).
+machine sha512_rounds(
+    v: @mutable [u64; 8],
+    w: @[u64; 80],
+    k: @[u64; 80],
+    i: u64
+)
+    requires i <= 80u64
+    terminates?
+{
+    transition (i + 8u64 <= 80u64) {
+        true -> {
+            mutable a: u64 = v[0];
+            mutable b: u64 = v[1];
+            mutable c: u64 = v[2];
+            mutable d: u64 = v[3];
+            mutable e: u64 = v[4];
+            mutable f: u64 = v[5];
+            mutable g: u64 = v[6];
+            mutable h: u64 = v[7];
+            let t1_0: u64 = add_mod64(
+                add_mod64(h, sha512_rotate(e, 14u64) ^ sha512_rotate(e, 18u64) ^ sha512_rotate(e, 41u64)),
+                add_mod64(g ^ (e & (f ^ g)), add_mod64(k[i], w[i]))
+            );
+            d = add_mod64(d, t1_0);
+            h = add_mod64(t1_0, add_mod64(sha512_rotate(a, 28u64) ^ sha512_rotate(a, 34u64) ^ sha512_rotate(a, 39u64), (a & b) ^ (c & (a ^ b))));
+            let t1_1: u64 = add_mod64(
+                add_mod64(g, sha512_rotate(d, 14u64) ^ sha512_rotate(d, 18u64) ^ sha512_rotate(d, 41u64)),
+                add_mod64(f ^ (d & (e ^ f)), add_mod64(k[i + 1u64], w[i + 1u64]))
+            );
+            c = add_mod64(c, t1_1);
+            g = add_mod64(t1_1, add_mod64(sha512_rotate(h, 28u64) ^ sha512_rotate(h, 34u64) ^ sha512_rotate(h, 39u64), (h & a) ^ (b & (h ^ a))));
+            let t1_2: u64 = add_mod64(
+                add_mod64(f, sha512_rotate(c, 14u64) ^ sha512_rotate(c, 18u64) ^ sha512_rotate(c, 41u64)),
+                add_mod64(e ^ (c & (d ^ e)), add_mod64(k[i + 2u64], w[i + 2u64]))
+            );
+            b = add_mod64(b, t1_2);
+            f = add_mod64(t1_2, add_mod64(sha512_rotate(g, 28u64) ^ sha512_rotate(g, 34u64) ^ sha512_rotate(g, 39u64), (g & h) ^ (a & (g ^ h))));
+            let t1_3: u64 = add_mod64(
+                add_mod64(e, sha512_rotate(b, 14u64) ^ sha512_rotate(b, 18u64) ^ sha512_rotate(b, 41u64)),
+                add_mod64(d ^ (b & (c ^ d)), add_mod64(k[i + 3u64], w[i + 3u64]))
+            );
+            a = add_mod64(a, t1_3);
+            e = add_mod64(t1_3, add_mod64(sha512_rotate(f, 28u64) ^ sha512_rotate(f, 34u64) ^ sha512_rotate(f, 39u64), (f & g) ^ (h & (f ^ g))));
+            let t1_4: u64 = add_mod64(
+                add_mod64(d, sha512_rotate(a, 14u64) ^ sha512_rotate(a, 18u64) ^ sha512_rotate(a, 41u64)),
+                add_mod64(c ^ (a & (b ^ c)), add_mod64(k[i + 4u64], w[i + 4u64]))
+            );
+            h = add_mod64(h, t1_4);
+            d = add_mod64(t1_4, add_mod64(sha512_rotate(e, 28u64) ^ sha512_rotate(e, 34u64) ^ sha512_rotate(e, 39u64), (e & f) ^ (g & (e ^ f))));
+            let t1_5: u64 = add_mod64(
+                add_mod64(c, sha512_rotate(h, 14u64) ^ sha512_rotate(h, 18u64) ^ sha512_rotate(h, 41u64)),
+                add_mod64(b ^ (h & (a ^ b)), add_mod64(k[i + 5u64], w[i + 5u64]))
+            );
+            g = add_mod64(g, t1_5);
+            c = add_mod64(t1_5, add_mod64(sha512_rotate(d, 28u64) ^ sha512_rotate(d, 34u64) ^ sha512_rotate(d, 39u64), (d & e) ^ (f & (d ^ e))));
+            let t1_6: u64 = add_mod64(
+                add_mod64(b, sha512_rotate(g, 14u64) ^ sha512_rotate(g, 18u64) ^ sha512_rotate(g, 41u64)),
+                add_mod64(a ^ (g & (h ^ a)), add_mod64(k[i + 6u64], w[i + 6u64]))
+            );
+            f = add_mod64(f, t1_6);
+            b = add_mod64(t1_6, add_mod64(sha512_rotate(c, 28u64) ^ sha512_rotate(c, 34u64) ^ sha512_rotate(c, 39u64), (c & d) ^ (e & (c ^ d))));
+            let t1_7: u64 = add_mod64(
+                add_mod64(a, sha512_rotate(f, 14u64) ^ sha512_rotate(f, 18u64) ^ sha512_rotate(f, 41u64)),
+                add_mod64(h ^ (f & (g ^ h)), add_mod64(k[i + 7u64], w[i + 7u64]))
+            );
+            e = add_mod64(e, t1_7);
+            a = add_mod64(t1_7, add_mod64(sha512_rotate(b, 28u64) ^ sha512_rotate(b, 34u64) ^ sha512_rotate(b, 39u64), (b & c) ^ (d & (b ^ c))));
+            v[0] = a;
+            v[1] = b;
+            v[2] = c;
+            v[3] = d;
+            v[4] = e;
+            v[5] = f;
+            v[6] = g;
+            v[7] = h;
+            sha512_rounds(v, w, k, i + 8u64)
+        },
+        _ -> sha512_done()
+    }
+}
+
+machine sha512_blocks(
+    h: @mutable [u64; 8],
+    k: @[u64; 80],
+    a: @[u8],
+    b: @[u8],
+    c: @[u8],
+    total: u64,
+    block: u64,
+    blocks: u64
+)
+    requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64 && total == a.length + b.length + c.length
+    terminates?
+{
+    transition (block < blocks && block <= 1048576u64) {
+        true -> {
+            mutable w: [u64; 80];
+            sha512_words(@mutable w, a, b, c, total, block, blocks, 0u64);
+            sha512_expand(@mutable w, 16u64);
+            mutable v: [u64; 8] = [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]];
+            sha512_rounds(@mutable v, @w, k, 0u64);
+            h[0] = add_mod64(h[0], v[0]);
+            h[1] = add_mod64(h[1], v[1]);
+            h[2] = add_mod64(h[2], v[2]);
+            h[3] = add_mod64(h[3], v[3]);
+            h[4] = add_mod64(h[4], v[4]);
+            h[5] = add_mod64(h[5], v[5]);
+            h[6] = add_mod64(h[6], v[6]);
+            h[7] = add_mod64(h[7], v[7]);
+            sha512_blocks(h, k, a, b, c, total, block + 1u64, blocks)
+        },
+        _ -> sha512_done()
+    }
+}
+
+public machine sha512_3(
+    a: @[u8],
+    b: @[u8],
+    c: @[u8]
+) -> [u64; 8]
+    requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64
+    terminates?
+{
+    let k: [u64; 80] = [
+        0x428a2f98d728ae22u64,
+        0x7137449123ef65cdu64,
+        0xb5c0fbcfec4d3b2fu64,
+        0xe9b5dba58189dbbcu64,
+        0x3956c25bf348b538u64,
+        0x59f111f1b605d019u64,
+        0x923f82a4af194f9bu64,
+        0xab1c5ed5da6d8118u64,
+        0xd807aa98a3030242u64,
+        0x12835b0145706fbeu64,
+        0x243185be4ee4b28cu64,
+        0x550c7dc3d5ffb4e2u64,
+        0x72be5d74f27b896fu64,
+        0x80deb1fe3b1696b1u64,
+        0x9bdc06a725c71235u64,
+        0xc19bf174cf692694u64,
+        0xe49b69c19ef14ad2u64,
+        0xefbe4786384f25e3u64,
+        0x0fc19dc68b8cd5b5u64,
+        0x240ca1cc77ac9c65u64,
+        0x2de92c6f592b0275u64,
+        0x4a7484aa6ea6e483u64,
+        0x5cb0a9dcbd41fbd4u64,
+        0x76f988da831153b5u64,
+        0x983e5152ee66dfabu64,
+        0xa831c66d2db43210u64,
+        0xb00327c898fb213fu64,
+        0xbf597fc7beef0ee4u64,
+        0xc6e00bf33da88fc2u64,
+        0xd5a79147930aa725u64,
+        0x06ca6351e003826fu64,
+        0x142929670a0e6e70u64,
+        0x27b70a8546d22ffcu64,
+        0x2e1b21385c26c926u64,
+        0x4d2c6dfc5ac42aedu64,
+        0x53380d139d95b3dfu64,
+        0x650a73548baf63deu64,
+        0x766a0abb3c77b2a8u64,
+        0x81c2c92e47edaee6u64,
+        0x92722c851482353bu64,
+        0xa2bfe8a14cf10364u64,
+        0xa81a664bbc423001u64,
+        0xc24b8b70d0f89791u64,
+        0xc76c51a30654be30u64,
+        0xd192e819d6ef5218u64,
+        0xd69906245565a910u64,
+        0xf40e35855771202au64,
+        0x106aa07032bbd1b8u64,
+        0x19a4c116b8d2d0c8u64,
+        0x1e376c085141ab53u64,
+        0x2748774cdf8eeb99u64,
+        0x34b0bcb5e19b48a8u64,
+        0x391c0cb3c5c95a63u64,
+        0x4ed8aa4ae3418acbu64,
+        0x5b9cca4f7763e373u64,
+        0x682e6ff3d6b2b8a3u64,
+        0x748f82ee5defb2fcu64,
+        0x78a5636f43172f60u64,
+        0x84c87814a1f0ab72u64,
+        0x8cc702081a6439ecu64,
+        0x90befffa23631e28u64,
+        0xa4506cebde82bde9u64,
+        0xbef9a3f7b2c67915u64,
+        0xc67178f2e372532bu64,
+        0xca273eceea26619cu64,
+        0xd186b8c721c0c207u64,
+        0xeada7dd6cde0eb1eu64,
+        0xf57d4f7fee6ed178u64,
+        0x06f067aa72176fbau64,
+        0x0a637dc5a2c898a6u64,
+        0x113f9804bef90daeu64,
+        0x1b710b35131c471bu64,
+        0x28db77f523047d84u64,
+        0x32caab7b40c72493u64,
+        0x3c9ebe0a15c9bebcu64,
+        0x431d67c49c100d4cu64,
+        0x4cc5d4becb3e42b6u64,
+        0x597f299cfc657e2au64,
+        0x5fcb6fab3ad6faecu64,
+        0x6c44198c4a475817u64
+    ];
+    mutable h: [u64; 8] = [
+        0x6a09e667f3bcc908u64,
+        0xbb67ae8584caa73bu64,
+        0x3c6ef372fe94f82bu64,
+        0xa54ff53a5f1d36f1u64,
+        0x510e527fade682d1u64,
+        0x9b05688c2b3e6c1fu64,
+        0x1f83d9abfb41bd6bu64,
+        0x5be0cd19137e2179u64
+    ];
+    let total: u64 = a.length + b.length + c.length;
+    let blocks: u64 = (total + 17u64 + 127u64) / 128u64;
+    sha512_blocks(@mutable h, @k, a, b, c, total, 0u64, blocks);
+    h
+}
+
+machine sha512_words_to_bytes(
+    h: @[u64; 8],
+    out: @mutable [u8; 64],
+    idx: u64
+)
+    terminates?
+{
+    transition (idx < 64u64) {
+        true -> {
+            let word: u64 = h[idx / 8u64];
+            let shift: u64 = (7u64 - (idx % 8u64)) * 8u64;
+            out[idx] = ((word >> shift) & 255u64) as u8;
+            sha512_words_to_bytes(h, out, idx + 1u64)
+        },
+        _ -> sha512_done()
+    }
+}
+
+public machine digest(
+    message: @[u8],
+    output: @mutable [u8; 64]
+)
+    requires message.length <= 1048576u64
+    terminates?
+{
+    let empty: [u8; 0] = [];
+    let words: [u64; 8] = sha512_3(message, @empty[..], @empty[..]);
+    sha512_words_to_bytes(@words, output, 0u64);
+}
