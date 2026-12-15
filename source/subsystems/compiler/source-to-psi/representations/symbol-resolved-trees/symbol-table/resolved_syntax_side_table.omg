@@ -130,6 +130,15 @@ public data MachineOverload [copy] {
     parameters: u32;
 }
 
+// machine_contracts.rs::RankingViewSelection. Declarations use the same
+// one-based symbols as the rest of this table. Only typing chooses defaults.
+public data RankingViewSelection [copy] {
+    case Unresolved;
+    case Declaration(symbol: u32);
+    case Builtin(view_id: u32);
+    case CanonicalDefault(view_id: u32);
+}
+
 public data ResolvedSyntaxSideTable {
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
@@ -158,6 +167,7 @@ public data ResolvedSyntaxSideTable {
     // Attached data is distinct from the physical module containing the machine.
     machine_attached_data: [u32; MAX_SYMBOLS];
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
+    ranking_views: [RankingViewSelection; MAX_SYMBOLS];
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
     domains: [MembershipDomain; MAX_SYMBOLS];
@@ -693,6 +703,7 @@ public machine insert_symbol_raw(
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
             resolved.machine_overloads[slot] = MachineOverload { .. };
+            resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.alias_target_name[slot] = 0u32;
             resolved.symbol_count = (slot + 1u64) as u32;
