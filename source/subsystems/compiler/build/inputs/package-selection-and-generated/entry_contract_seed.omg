@@ -195,13 +195,30 @@ public machine project_installed_contract(
     }
 }
 
-// The shared vocabulary is an independent file in the toolchain closure.
-// Match its own route and bytes under the selected package root. The digest
-// on the entry descriptor authenticates only the target-specific entry file.
 public machine installed_calling_file(
     sources: @EntryContractSeeds,
     bytes: @[u8],
     contract: |driver|::SourceEntryContractDescriptor
+) -> |driver|::EntryContractSourceFile {
+    shared_file(sources, bytes, contract, |installed|::ENTRY_PKG_COUNT)
+}
+
+public machine installed_shapes_file(
+    sources: @EntryContractSeeds,
+    bytes: @[u8],
+    contract: |driver|::SourceEntryContractDescriptor
+) -> |driver|::EntryContractSourceFile {
+    shared_file(sources, bytes, contract, |installed|::ENTRY_PKG_COUNT + 1)
+}
+
+// Each shared dependency is an independent file in the toolchain closure.
+// Match its own route and bytes under the selected package root. The digest
+// on the entry descriptor authenticates only the target-specific entry file.
+machine shared_file(
+    sources: @EntryContractSeeds,
+    bytes: @[u8],
+    contract: |driver|::SourceEntryContractDescriptor,
+    route: u64
 ) -> |driver|::EntryContractSourceFile {
     let missing: |driver|::EntryContractSourceFile = |driver|::EntryContractSourceFile { .. };
     transition contract.has_package_owner || sources.byte_count > bytes.length || sources.file_count > sources.files.length {
@@ -209,7 +226,7 @@ public machine installed_calling_file(
         false -> {
             let input: @[u8] = @bytes[..sources.byte_count];
             let files: @[|driver|::EntryContractSourceFile] = @sources.files[..sources.file_count];
-            let index: u64 = calling_index(files, input, contract.installed_root_id, 0, files.length);
+            let index: u64 = shared_index(files, input, contract.installed_root_id, route, 0, files.length);
             transition index < files.length {
                 false -> missing,
                 true -> {
@@ -219,7 +236,7 @@ public machine installed_calling_file(
                             && file.resolution_stratum == |custody|::STRATUM_BASE && |views|::view_bytes_equal(
                             input,
                             file.source,
-                            |embedded|::installed_source(|installed|::ENTRY_PKG_COUNT)
+                            |embedded|::installed_source(route)
                         ) {
                         true -> file,
                         false -> missing
@@ -230,10 +247,11 @@ public machine installed_calling_file(
     }
 }
 
-machine calling_index(
+machine shared_index(
     files: @[|driver|::EntryContractSourceFile],
     input: @[u8],
     root_id: u64,
+    route: u64,
     index: u64,
     found: u64
 ) -> u64
@@ -242,10 +260,10 @@ machine calling_index(
 {
     transition {
         index == files.length -> found,
-        !files[index].is_selected || files[index].package_root_id != root_id || !|views|::view_bytes_equal(input, files[index].relative_source, |installed|::contract_source(|installed|::ENTRY_PKG_COUNT)) ->
-            calling_index(files, input, root_id, index + 1, found),
+        !files[index].is_selected || files[index].package_root_id != root_id || !|views|::view_bytes_equal(input, files[index].relative_source, |installed|::contract_source(route)) ->
+            shared_index(files, input, root_id, route, index + 1, found),
         found != files.length -> files.length,
-        _ -> calling_index(files, input, root_id, index + 1, index)
+        _ -> shared_index(files, input, root_id, route, index + 1, index)
     }
 }
 
