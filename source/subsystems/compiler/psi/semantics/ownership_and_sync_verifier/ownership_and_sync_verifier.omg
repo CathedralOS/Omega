@@ -1,0 +1,88 @@
+// Canonical Psi Affine-Ownership, Lock-Order & Synchronization Semantic Verifier.
+//
+// Composes 28 canonical `psi/semantics/` subpackages across three fail-closed
+// semantic verification pillars into a unified admission gate:
+//   1. Affine ownership, move/cleanup & partial-affine verification (10 subpackages)
+//   2. Lock-order deadlock-freedom verification (8 subpackages)
+//   3. Synchronization admission, suspension loans, native borrows, returned-address
+//      escape & shared-mutation verification (10 subpackages)
+
+use {psi_semantics_returned_addresses}/returned_addresses.omg;
+use affine_verifier.omg;
+use lock_order_verifier.omg;
+use refusals.omg;
+use sync_and_borrows_verifier.omg;
+
+public const TOTAL_VERIFIED_SUBPACKAGES: u64 = |affine_verifier|::AFFINE_SUBPACKAGE_COUNT + |lock_order_verifier|::LOCK_ORDER_SUBPACKAGE_COUNT + |sync_and_borrows_verifier|::SYNC_AND_BORROWS_SUBPACKAGE_COUNT;
+
+public data OwnershipAndSyncBundle {
+    affine: |affine_verifier|::AffineVerificationInput;
+    lock_order: |lock_order_verifier|::LockOrderVerificationInput;
+    sync_and_borrows: |sync_and_borrows_verifier|::SyncAndBorrowsVerificationInput;
+    returned_sources: |returned_addresses|::ReturnSources;
+    returned_catalog: |returned_addresses|::BodyCatalog;
+}
+
+machine verify_lock_and_sync_pillars(
+    bundle: @mutable OwnershipAndSyncBundle,
+    affine_count: u64
+) -> |refusals|::SemanticVerifyOutcome
+    requires affine_count <= 64u64
+{
+    match |lock_order_verifier|::verify_lock_order_deadlock_freedom(@bundle.lock_order) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 64u64 {
+                true -> verify_sync_pillar(bundle, affine_count, verified_subpackages),
+                false -> |refusals|::SemanticVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::LockResourceConflict
+                    }
+            }
+    }
+}
+
+machine verify_sync_pillar(
+    bundle: @mutable OwnershipAndSyncBundle,
+    affine_count: u64,
+    lock_count: u64
+) -> |refusals|::SemanticVerifyOutcome
+    requires affine_count <= 64u64
+    requires lock_count <= 64u64
+{
+    match |sync_and_borrows_verifier|::verify_sync_suspension_and_borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 64u64 {
+                true ->
+                    |refusals|::SemanticVerifyOutcome::Admitted {
+                        summary: |refusals|::SemanticVerifySummary {
+                            affine_subpackages_verified: affine_count,
+                            lock_order_subpackages_verified: lock_count,
+                            sync_and_borrows_subpackages_verified: verified_subpackages,
+                            total_subpackages_verified: affine_count + lock_count + verified_subpackages
+                        }
+                    },
+                false -> |refusals|::SemanticVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: 3u32 }
+                    }
+            }
+    }
+}
+
+// Unified fail-closed semantic verification gate. Admits a program unit only
+// when all three canonical pillars prove every obligation across all 28
+// composed `psi/semantics/` subpackages.
+public machine verify_ownership_lock_order_and_sync(
+    bundle: @mutable OwnershipAndSyncBundle
+) -> |refusals|::SemanticVerifyOutcome {
+    match |affine_verifier|::verify_affine_ownership_and_cleanup(@bundle.affine) {
+        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
+        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+            match verified_subpackages <= 64u64 {
+                true -> verify_lock_and_sync_pillars(bundle, verified_subpackages),
+                false -> |refusals|::SemanticVerifyOutcome::Refused {
+                        reason: |refusals|::SemanticVerifyRefusal::AffineFenceViolation { fence_code: 0u64 }
+                    }
+            }
+    }
+}
