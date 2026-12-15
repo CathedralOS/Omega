@@ -4739,7 +4739,7 @@ machine encode_aarch64_instruction(
                         _ -> 0u32
                     };
                     let shift_kind: u32 = ((inst.shift_amount >> 6u8) & 3u8) as u32;
-                    transition alu_base == 0u32 || shift_kind > 2u32 {
+                    transition alu_base == 0u32 || (shift_kind > 2u32 && inst.auxiliary_kind < 3u8) {
                         true -> EncodeCursor {
                                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                                 site: site,
@@ -4747,7 +4747,7 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            // Bits [7:6] of shift_amount encode shift kind: LSL = 0, LSR = 1, ASR = 2.
+                            // Bits [7:6] of shift_amount encode shift kind: LSL = 0, LSR = 1, ASR = 2, ROR = 3 (logical ops only).
                             let sh_amt: u32 = (inst.shift_amount & 63u8) as u32;
                             let word: u32 = alu_base | (shift_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
                             let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);

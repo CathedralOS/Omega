@@ -3948,3 +3948,50 @@ public machine test_emit_aarch64_split24_add_sub_and_bitwise_identities(
     // 0x9280_0003 -> 03 00 80 92 (MOVN X3, #0)
     require_ok(bufs.workspace.text_bytes[20] == 3u8 && bufs.workspace.text_bytes[21] == 0u8 && bufs.workspace.text_bytes[22] == 128u8 && bufs.workspace.text_bytes[23] == 146u8);
 }
+
+public machine test_emit_aarch64_ror_shifted_logical_alu(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // AArch64:
+    //   EOR X0, X1, X2, ROR #16 -> 0xCAC2_4020 (4B: 20 40 C2 CA)
+    //   AND X0, X1, X2, ROR #7  -> 0x8AC2_1C20 (4B: 20 1C C2 8A)
+    //   RET                     -> 4B => Total = 12B!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: 5u8, // EOR
+        shift_amount: 208u8, // (3 << 6) | 16 (ROR #16)
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: 3u8, // AND
+        shift_amount: 199u8, // (3 << 6) | 7 (ROR #7)
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.text_byte_length == 12u64);
+    require_ok(bufs.workspace.text_bytes[0] == 32u8 && bufs.workspace.text_bytes[1] == 64u8 && bufs.workspace.text_bytes[2] == 194u8 && bufs.workspace.text_bytes[3] == 202u8);
+    require_ok(bufs.workspace.text_bytes[4] == 32u8 && bufs.workspace.text_bytes[5] == 28u8 && bufs.workspace.text_bytes[6] == 194u8 && bufs.workspace.text_bytes[7] == 138u8);
+}

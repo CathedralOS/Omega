@@ -850,6 +850,63 @@ machine try_reassociate_imm_chain(
                         shift: s2 - s1
                     }
                 },
+                // 3d. UBFX narrowing and right-shift fusion:
+                //     `UBFX(x, lsb, w) >>u k` -> `UBFX(x, lsb + k, w - k)` (when k < w) or `0` (when k >= w).
+                //     `UBFX(x, lsb, w) & ((1 << w2) - 1)` / `ZEXT(UBFX(x, lsb, w))` -> `UBFX(x, lsb, min(w, w2))`.
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_SHR_U_RI && s1 >= 1u8 && s2 >= 1u8 && s2 <= 63u8 && c1 >= 1u64 && c1 <= 63u64 ->
+                    match (s2 as u64) < c1 && (s1 as u64) +% (s2 as u64) <= 63u64 {
+                        true -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_UBFX,
+                                src_vreg: base,
+                                imm: c1 -% (s2 as u64),
+                                shift: s1 +% s2
+                            },
+                        false -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                                src_vreg: 0u64,
+                                imm: 0u64,
+                                shift: 0u8
+                            }
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && is_and2 && c1 >= 1u64 && c1 <= 63u64 && c2 >= 1u64 && c2 != ALL_ONES_U64 && (c2 & (c2 +% 1u64)) == 0u64 -> {
+                    let narrow_w: u8 = power_of_two_shift(c2 +% 1u64);
+                    match narrow_w >= 1u8 && (narrow_w as u64) < c1 {
+                        true -> ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_UBFX,
+                                src_vreg: base,
+                                imm: narrow_w as u64,
+                                shift: s1
+                            },
+                        false -> no_match
+                    }
+                },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_ZEXT_U8 && c1 > 8u64 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 8u64,
+                        shift: s1
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_ZEXT_U16 && c1 > 16u64 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 16u64,
+                        shift: s1
+                    },
+                !is_x64 && op1 == |selected_ir|::SEL_OP_UBFX && op2 == |selected_ir|::SEL_OP_ZEXT_U32 && c1 > 32u64 ->
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_UBFX,
+                        src_vreg: base,
+                        imm: 32u64,
+                        shift: s1
+                    },
                 // 4. Zero-extension and sign-extension idempotence, redundant widening, and narrow-after-wide collapse.
                 op2 == |selected_ir|::SEL_OP_ZEXT_U8 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32 || op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32) ->
                     ImmReassocResult {
@@ -1305,7 +1362,12 @@ machine eval_shifted_alu_u64(
     let shifted_rhs: u64 = match shift_kind {
         0u8 -> rhs <<% shift_amt,
         1u8 -> rhs >>% shift_amt,
-        _ -> arithmetic_shr_u64(rhs, shift_amt)
+        2u8 -> arithmetic_shr_u64(rhs, shift_amt),
+        _ ->
+            match shift_amt == 0u64 {
+                true -> rhs,
+                false -> (rhs >> shift_amt) | (rhs <<% (64u64 -% shift_amt))
+            }
     };
     match alu_aux {
         1u8 -> lhs +% shifted_rhs,
@@ -1491,7 +1553,7 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst.auxiliary_kind >= 1u8 && inst.auxiliary_kind <= 8u8 && ((inst.shift_amount >> 6u8) & 3u8) <= 2u8 ->
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst.auxiliary_kind >= 1u8 && inst.auxiliary_kind <= 8u8 && (((inst.shift_amount >> 6u8) & 3u8) <= 2u8 || inst.auxiliary_kind >= 3u8) ->
             ConstantFoldOutcome {
                 kind: 1u8,
                 value: eval_shifted_alu_u64(inst.auxiliary_kind, lhs_val, rhs_val, inst.shift_amount),
@@ -2747,6 +2809,11 @@ machine rewrite_block_instructions_loop(
                                                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
                                                 |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
                                                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                |selected_ir|::SEL_OP_ROR_RI ->
+                                                    match alu_aux >= 3u8 {
+                                                        true -> 4u8,
+                                                        false -> 0u8
+                                                    },
                                                 _ -> 0u8
                                             },
                                         false -> 0u8
@@ -2757,6 +2824,11 @@ machine rewrite_block_instructions_loop(
                                                 |selected_ir|::SEL_OP_SHL_RI -> 1u8,
                                                 |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
                                                 |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
+                                                |selected_ir|::SEL_OP_ROR_RI ->
+                                                    match alu_aux >= 3u8 {
+                                                        true -> 4u8,
+                                                        false -> 0u8
+                                                    },
                                                 _ -> 0u8
                                             },
                                         false -> 0u8
