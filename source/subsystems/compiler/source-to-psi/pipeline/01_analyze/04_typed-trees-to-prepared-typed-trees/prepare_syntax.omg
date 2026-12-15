@@ -1777,7 +1777,7 @@ machine prepare_call_expression(
                                                 @mutable structures,
                                                 prepared
                                             ),
-                                        false -> extract_inferred_arguments(resolved, typed, inferred, @mutable static_type_args, prepared)
+                                        false -> extract_inferred_arguments(resolved, typed, inferred, @mutable static_type_args, @mutable structures, prepared)
                                     };
                                     match |pside|::is_ok(prepared) && extracted_count == (expected_generic_count as u64) && target_sym > 0u32 {
                                         false -> {},
@@ -3761,12 +3761,13 @@ machine extract_inferred_arguments(
     typed: @|tside|::TypedSyntaxSideTable,
     instance: u32,
     result_symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+    structures: @mutable [u32; MAX_SPEC_TYPE_ARGS],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
     ensures result <= MAX_SPEC_TYPE_ARGS
 {
     let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
-    transition count <= MAX_SPEC_TYPE_ARGS && fill(resolved, typed, |tside|::type_data_b(@typed.pool, instance), 0, count, result_symbols) {
+    transition count <= MAX_SPEC_TYPE_ARGS && fill(resolved, typed, |tside|::type_data_b(@typed.pool, instance), 0, count, result_symbols, structures) {
         true -> count,
         false -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
@@ -3780,7 +3781,8 @@ machine extract_inferred_arguments(
         base: u32,
         offset: u64,
         count: u64,
-        result_symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS]
+        result_symbols: @mutable [u32; MAX_SPEC_TYPE_ARGS],
+        structures: @mutable [u32; MAX_SPEC_TYPE_ARGS]
     ) -> bool
         requires offset <= count && count <= MAX_SPEC_TYPE_ARGS
         terminates by count - offset
@@ -3791,15 +3793,18 @@ machine extract_inferred_arguments(
             index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) -> false,
             _ -> {
                 let ty: u32 = typed.pool.args[index];
-                let symbol: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA {
-                    true -> |tside|::type_data_a(@typed.pool, ty),
-                    false -> builtin(resolved, typed, ty, 0)
+                let structure: u32 = |tside|::structured_argument(resolved, @typed.pool, ty);
+                let symbol: u32 = match {
+                    structure != |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
+                    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA -> |tside|::type_data_a(@typed.pool, ty),
+                    _ -> builtin(resolved, typed, ty, 0)
                 };
-                transition concrete_type_symbol(resolved, symbol) == 0 {
+                transition structure == |tside|::TYPE_NONE && concrete_type_symbol(resolved, symbol) == 0 {
                     true -> false,
                     false -> {
                         result_symbols[offset] = symbol;
-                        fill(resolved, typed, base, offset + 1, count, result_symbols)
+                        structures[offset] = structure;
+                        fill(resolved, typed, base, offset + 1, count, result_symbols, structures)
                     }
                 }
             }

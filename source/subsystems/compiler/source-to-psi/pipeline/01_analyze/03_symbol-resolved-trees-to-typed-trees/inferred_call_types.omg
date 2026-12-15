@@ -69,7 +69,7 @@ public machine complete_arguments(
                     false -> selected
                 };
                 transition {
-                    binding == 0 || !closed(@typed.pool, value) -> false,
+                    binding == 0 || !closed(@typed.pool, value) && |types|::structured_argument(resolved, @typed.pool, value) == |types|::TYPE_NONE -> false,
                     !|types|::append_type_arg(@mutable typed.pool, value) -> {
                         |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0);
                         false

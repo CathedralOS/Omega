@@ -646,3 +646,78 @@ public machine test_returned_binder_lands_a_bare_integer_argument()
         check(work.lowered.insts[5].op == |ir|::OP_CALL && work.lowered.insts[5].type_id == destination);
     }
 }
+
+public machine test_inferred_structures_share_explicit_machine_keys()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    inferred(
+        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @u64 { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @u64) -> @bool { identity(x) }",
+        @mutable work
+    );
+    inferred(
+        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a u64 { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run<'a>(x: @'a u64) -> @'a bool { identity(x) }",
+        @mutable work
+    );
+    inferred(
+        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable u64 { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @mutable u64) -> @mutable bool { identity(x) }",
+        @mutable work
+    );
+    inferred(
+        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [u64; 2] { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: [u64; 2]) -> [bool; 2] { identity(x) }",
+        @mutable work
+    );
+    inferred(
+        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[u64] { identity(x) }",
+        "machine identity<T>(v: T) -> T { v } machine run(x: @[u64]) -> @[bool] { identity(x) }",
+        @mutable work
+    );
+    inferred(
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<bool> { identity(x) }",
+        @mutable work
+    );
+    inferred(
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<u64> { identity(x) }",
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: @Box<u64>) -> @Box<bool> { identity(x) }",
+        @mutable work
+    );
+
+    check(|envelope|::parse_through_check_text(
+        "data Box<T> { item: T; } machine identity<T>(v: T) -> T { v } machine run(x: Box<u64>) -> Box<u64> { identity(x) } machine again(x: Box<u64>) -> Box<u64> { identity::<Box<u64>>(x) } machine other(x: Box<bool>) -> Box<bool> { identity(x) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.verdict.checked_machine_count == 5 && work.prepared.specs.type_args_count == 2);
+    let first: |ir|::LoweredMachine = work.lowered.machines[0];
+    let second: |ir|::LoweredMachine = work.lowered.machines[1];
+    check(first.return_type != second.return_type && first.spec_id != second.spec_id);
+    check(work.lowered.insts[6].op == |ir|::OP_CALL && work.lowered.insts[6].arg_a == first.spec_id);
+    check(work.lowered.insts[9].op == |ir|::OP_CALL && work.lowered.insts[9].arg_a == first.spec_id);
+    check(work.lowered.insts[12].op == |ir|::OP_CALL && work.lowered.insts[12].arg_a == second.spec_id);
+
+    check(|envelope|::parse_through_check_text(
+        "data Box<T> { item: T; } machine take<T, U>(v: T, w: U) -> U { w } machine run(x: Box<u64>) -> Box<u64> { take::<bool>(true, x) }",
+        @mutable work
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.prepared.specs.type_args[0] != 0 && work.prepared.specs.structured_types[0] == 0);
+    check(work.prepared.specs.type_args[1] == 0 && work.prepared.specs.structured_types[1] == work.lowered.machines[0].return_type);
+
+    machine inferred(
+        source: @[u8],
+        wrong_result: @[u8],
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        let concrete: u32 = work.lowered.machines[1].return_type;
+        check(concrete != 0 && work.prepared.specs.type_args[0] == 0 && work.prepared.specs.structured_types[0] == concrete);
+        check(work.lowered.machines[0].return_type == concrete && work.lowered.insts[4].type_id == concrete);
+        check(|envelope|::parse_through_check_text(wrong_result, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    }
+}
