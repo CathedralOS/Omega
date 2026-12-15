@@ -295,6 +295,23 @@ public machine test_rewritten_match_rows_survive_a_nested_arm_between_changes()
     check(saved_capture(table.nodes[6]) == 1 && saved_capture(table.nodes[12]) == 1);
 }
 
+public machine test_nested_match_restores_each_enclosing_capture()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { match packet { selected -> match selected { payload -> [match payload { item -> item }, payload, selected] } } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.subject_count == 3 && table.arm_count == 3 && table.handle_count == 3);
+    check(table.subjects[1].subject.arena_index == 4 && saved_capture(table.nodes[3]) == 1);
+    check(table.subjects[2].subject.arena_index == 7 && saved_capture(table.nodes[6]) == 2);
+    check(table.arms[0].value.arena_index == 10 && saved_capture(table.nodes[9]) == 3);
+    check(table.expression_handles[0].arena_index == 11 && table.nodes[10] in |values|::ExpressionNode::Match);
+    check(table.expression_handles[1].arena_index == 12 && saved_capture(table.nodes[11]) == 2);
+    check(table.expression_handles[2].arena_index == 13 && saved_capture(table.nodes[12]) == 1);
+}
+
 public machine test_shadowed_binding_keeps_the_original_nested_match()
     satisfies MatchTests::run
     crashes? Trap

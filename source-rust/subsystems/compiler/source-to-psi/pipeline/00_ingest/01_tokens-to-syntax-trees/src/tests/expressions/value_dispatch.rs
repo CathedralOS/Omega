@@ -773,6 +773,51 @@ fn shadowed_binding_keeps_the_original_nested_match() {
 }
 
 #[test]
+fn nested_match_restores_each_enclosing_capture() {
+    let trees = crate::tests::parse_source(
+        "machine choose() { match packet { selected -> match selected { payload -> [match payload { item -> item }, payload, selected] } } }",
+    );
+    let table = &trees.expressions;
+    let outer = table
+        .iter_expressions()
+        .filter_map(|(handle, node)| matches!(node, ExpressionNode::Match(_)).then_some(handle))
+        .last()
+        .expect("outer match");
+    let dispatch = |expression| {
+        let ExpressionNode::Match(value) = table.expression(expression) else {
+            panic!("expected a match expression");
+        };
+        (
+            table.match_captures(*value)[0],
+            table.match_arms(value.arms)[0].value,
+        )
+    };
+    let saved_capture = |expression| {
+        let ExpressionNode::SavedSubject(saved) = table.expression(expression) else {
+            panic!("expected a saved subject");
+        };
+        saved.capture
+    };
+    let (selected, middle) = dispatch(outer);
+    let (payload, array) = dispatch(middle);
+    let ExpressionNode::ArrayLiteral(elements) = table.expression(array) else {
+        panic!("expected the result array");
+    };
+    let [nested, payload_read, selected_read] = table.expression_handles(*elements) else {
+        panic!("expected three array elements");
+    };
+    let (item, item_read) = dispatch(*nested);
+    assert_eq!(
+        saved_capture(table.match_subject(payload).subject),
+        selected
+    );
+    assert_eq!(saved_capture(table.match_subject(item).subject), payload);
+    assert_eq!(saved_capture(item_read), item);
+    assert_eq!(saved_capture(*payload_read), payload);
+    assert_eq!(saved_capture(*selected_read), selected);
+}
+
+#[test]
 fn nested_match_reuses_the_unaffected_tuple_subject() {
     let trees = crate::tests::parse_source(
         "machine choose() { match packet { selected -> match (other, selected) { (first, second) -> first + second } } }",
