@@ -600,20 +600,39 @@ pub(crate) mod type_parameters {
         parameters: arena::HandleSpan<resolved::data::TypeParameter>,
     ) -> Result<arena::HandleSpan<typed::data::TypeParameter>, Diagnostic> {
         let source_parameters = lowerer.source_trees.data_type_parameters(parameters);
-        if source_parameters.is_empty() {
+        lower_type_parameter_span(lowerer, source_parameters.iter())
+    }
+
+    /// A callable parameter can lower another signature into the same table.
+    /// Keep each unfinished span on the lowerer's stack until all its nested
+    /// signatures have published their own contiguous spans.
+    pub(crate) fn lower_type_parameter_span<'source>(
+        lowerer: &mut Lowerer,
+        parameters: impl Iterator<Item = &'source resolved::data::TypeParameter>,
+    ) -> Result<arena::HandleSpan<typed::data::TypeParameter>, Diagnostic> {
+        let start = lowerer.pending_type_parameters.len();
+        lowerer
+            .pending_type_parameters
+            .reserve(parameters.size_hint().0);
+        for parameter in parameters {
+            match lower_type_parameter(lowerer, parameter) {
+                Ok(lowered) => lowerer.pending_type_parameters.push(lowered),
+                Err(diagnostic) => {
+                    lowerer.pending_type_parameters.truncate(start);
+                    return Err(diagnostic);
+                }
+            }
+        }
+        if lowerer.pending_type_parameters.len() == start {
             return Ok(arena::HandleSpan::empty());
         }
-        let parameters = source_parameters
-            .iter()
-            .map(|parameter| lower_type_parameter(lowerer, parameter))
-            .collect::<Result<Vec<_>, _>>()?;
         Ok(lowerer
             .typed_trees
             .data_type_parameters
-            .insert_many(parameters))
+            .insert_many(lowerer.pending_type_parameters.drain(start..)))
     }
 
-    pub(crate) fn lower_type_parameter(
+    fn lower_type_parameter(
         lowerer: &mut Lowerer,
         parameter: &resolved::data::TypeParameter,
     ) -> Result<typed::data::TypeParameter, Diagnostic> {

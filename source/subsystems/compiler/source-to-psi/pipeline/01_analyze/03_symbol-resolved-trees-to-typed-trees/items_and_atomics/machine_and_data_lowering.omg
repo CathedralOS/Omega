@@ -15,9 +15,9 @@ public const COMPLETE_ERR_OWNED_MISMATCH: u8 = 2u8;
 public const COMPLETE_ERR_CONFORMANCE_COUNT: u8 = 3u8;
 public const COMPLETE_ERR_STATE_REMOVED: u8 = 4u8;
 
-public const CLEANUP_SUBJ_GENERIC_INSTANCE: u8 = 0u8;
-public const CLEANUP_SUBJ_NAMED_NULLARY: u8 = 1u8;
-public const CLEANUP_SUBJ_GENERIC_PARAMS: u8 = 2u8;
+public const CLEANUP_SUBJECT_GENERIC_INSTANCE: u8 = 0u8;
+public const CLEANUP_SUBJECT_NAMED_NULLARY: u8 = 1u8;
+public const CLEANUP_SUBJECT_GENERIC_PARAMETERS: u8 = 2u8;
 
 public data GenericDataOriginCheck [copy] {
     template_source_backed: bool;
@@ -54,7 +54,7 @@ public data BodyCompletionOutcome [copy] {
     new_states_to_lower: u32;
 }
 
-public data DataParamPartition [copy] {
+public data DataParameterPartition [copy] {
     public_count: u64;
     hidden_package_count: u64;
     cleanup_subject_strategy: u8;
@@ -128,51 +128,80 @@ public machine validate_machine_body_completion(
     }
 }
 
-machine partition_params_loop(
+// Keep each group in declaration order. The public pass fills the front.
+// The package pass reads and writes backwards from the end, so neither
+// pass needs a separate index buffer or a fixed parameter limit.
+machine collect_public_parameters(
     is_some_type: @[bool],
-    cursor: u64,
-    pub_count: u64,
-    hid_count: u64,
-    has_generic_instance: bool
-) -> DataParamPartition
-    requires is_some_type.length <= 4096u64
-    requires cursor <= is_some_type.length
-    requires pub_count <= cursor
-    requires hid_count <= cursor
-    terminates by is_some_type.length - cursor
+    source_indices: @mutable [u64],
+    source_index: u64,
+    public_count: u64
+) -> u64
+    requires is_some_type.length <= source_indices.length
+    requires source_index <= is_some_type.length
+    requires public_count <= source_index
+    ensures result <= is_some_type.length
+    terminates by is_some_type.length - source_index
 {
-    transition cursor == is_some_type.length {
+    transition source_index < is_some_type.length {
         true ->
-            DataParamPartition {
-                public_count: pub_count,
-                hidden_package_count: hid_count,
-                cleanup_subject_strategy: match has_generic_instance {
-                    true -> CLEANUP_SUBJ_GENERIC_INSTANCE,
-                    false ->
-                        match pub_count == 0u64 {
-                            true -> CLEANUP_SUBJ_NAMED_NULLARY,
-                            false -> CLEANUP_SUBJ_GENERIC_PARAMS
-                        }
+            match is_some_type[source_index] {
+                true -> collect_public_parameters(is_some_type, source_indices, source_index + 1, public_count),
+                false -> {
+                    source_indices[public_count] = source_index;
+                    collect_public_parameters(is_some_type, source_indices, source_index + 1, public_count + 1)
                 }
             },
-        false -> {
-            match is_some_type[cursor] {
-                true -> partition_params_loop(is_some_type, cursor + 1u64, pub_count, hid_count + 1u64, has_generic_instance),
-                false -> partition_params_loop(is_some_type, cursor + 1u64, pub_count + 1u64, hid_count, has_generic_instance)
-            }
-        }
+        false -> public_count
     }
 }
 
-// Mirrors `lower_data_definition_contents`: partitions `SomeType` hidden package
-// parameters from public type parameters and selects cleanup subject strategy.
+machine collect_package_parameters(
+    is_some_type: @[bool],
+    source_indices: @mutable [u64],
+    remaining: u64,
+    package_start: u64
+)
+    requires remaining <= package_start
+    requires package_start <= is_some_type.length
+    requires is_some_type.length <= source_indices.length
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> {},
+        is_some_type[remaining - 1] -> {
+            source_indices[package_start - 1] = remaining - 1;
+            collect_package_parameters(is_some_type, source_indices, remaining - 1, package_start - 1)
+        },
+        _ -> collect_package_parameters(is_some_type, source_indices, remaining - 1, package_start)
+    }
+}
+
+// The public prefix supplies the cleanup subject. The remaining indices
+// select the separate package span of hidden SomeType witnesses.
 public machine partition_data_type_parameters(
     is_some_type: @[bool],
+    source_indices: @mutable [u64],
     has_generic_instance: bool
-) -> DataParamPartition
-    requires is_some_type.length <= 4096u64
+) -> DataParameterPartition
+    requires is_some_type.length <= source_indices.length
 {
-    partition_params_loop(is_some_type, 0u64, 0u64, 0u64, has_generic_instance)
+    let public_count: u64 = collect_public_parameters(is_some_type, source_indices, 0, 0);
+    match public_count < is_some_type.length {
+        true -> {
+            collect_package_parameters(is_some_type, source_indices, is_some_type.length, is_some_type.length);
+        },
+        false -> {}
+    };
+    DataParameterPartition {
+        public_count: public_count,
+        hidden_package_count: is_some_type.length - public_count,
+        cleanup_subject_strategy: match {
+            has_generic_instance -> CLEANUP_SUBJECT_GENERIC_INSTANCE,
+            public_count == 0 -> CLEANUP_SUBJECT_NAMED_NULLARY,
+            _ -> CLEANUP_SUBJECT_GENERIC_PARAMETERS
+        }
+    }
 }
 
 public const OWNED_UPDATE_SKIP_COW: u8 = 0u8;

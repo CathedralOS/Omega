@@ -39,6 +39,43 @@ fn cleanup_subject_uses_declaration_order_independent_of_machine_arguments() {
 }
 
 #[test]
+fn cleanup_subject_excludes_interleaved_package_witnesses() {
+    let resolved = crate::resolve_fixture(
+        "data Lease<some Resource, Tag, some Owner, Label> dropped by release<Tag, Label> {
+            resource: @Resource; tag: Tag; owner: @Owner; label: Label;
+        }
+        machine release<Tag, Label>(lease: Lease<Tag, Label>) {}",
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let lease = program.data_definition_by_name_str("Lease").unwrap();
+    let Some([tag, label]) = program.data_type_parameters(lease).as_array() else {
+        panic!("expected only public parameters");
+    };
+    let Some([resource, owner]) = program
+        .data_type_parameters
+        .span_or_empty(lease.package_parameters)
+        .as_array()
+    else {
+        panic!("expected both package witnesses");
+    };
+    assert_eq!([tag.name.as_str(), label.name.as_str()], ["Tag", "Label"]);
+    assert_eq!(
+        [resource.name.as_str(), owner.name.as_str()],
+        ["Resource", "Owner"]
+    );
+    let types = &program.type_reference_table;
+    let subject = lease.cleanup_selection.unwrap().subject;
+    let TypeReferenceNode::Generic { arguments, .. } = types.type_reference(subject) else {
+        panic!("expected a generic cleanup subject");
+    };
+    let [first, second] = types.type_reference_handles(*arguments) else {
+        panic!("only the two public parameters belong in the subject");
+    };
+    assert_eq!(types.type_symbol(*first), tag.symbol);
+    assert_eq!(types.type_symbol(*second), label.symbol);
+}
+
+#[test]
 fn cleanup_lifetime_arguments_must_match_the_selected_machine() {
     let resolved = crate::resolve_fixture(
         "data Guard<'storage> dropped by release<'storage> { mark: u32; }
