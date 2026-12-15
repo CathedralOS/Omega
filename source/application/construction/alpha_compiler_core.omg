@@ -236,6 +236,8 @@ public data CompilerState {
     c_span: [u64; 224];
     c_val: [u64; 224];
     c_kind: [u8; 224];
+    c_scope: [u64; 224];
+    c_public: [u8; 224];
     c_count: u64;
     d_start: [u64; 16];
     d_len: [u64; 16];
@@ -1549,12 +1551,14 @@ public machine add_const(
     st: @mutable CompilerState,
     s: u64,
     l: u64,
+    exported: bool,
     v: u64,
     kind: u8
 ) {
     let idx: u64 = st.c_count;
-    transition idx < MAX_CONSTS && s < PKT_CAP && l < PKT_CAP {
-        true -> add_const_ok(st, idx, s, l, v, kind),
+    transition {
+        find_const(st, s, l, 0) < MAX_CONSTS -> set_err(st, ERR_RESOLUTION),
+        idx < MAX_CONSTS && s < PKT_CAP && l < PKT_CAP -> add_const_ok(st, idx, s, l, exported, v, kind),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
@@ -1564,6 +1568,7 @@ machine add_const_ok(
     idx: u64,
     s: u64,
     l: u64,
+    exported: bool,
     v: u64,
     kind: u8
 )
@@ -1572,19 +1577,51 @@ machine add_const_ok(
     st.c_span[idx] = s * PKT_CAP + l;
     st.c_val[idx] = v;
     st.c_kind[idx] = kind;
+    st.c_scope[idx] = st.file_scope;
+    match exported {
+        true -> {
+            st.c_public[idx] = 1;
+        },
+        _ -> {
+            st.c_public[idx] = 0;
+        }
+    };
     st.c_count = idx + 1;
 }
 
+// A bare constant belongs to the caller's file. An imported one uses
+// the same one-based file selection and package visibility as a call.
 public machine find_const(
     st: @CompilerState,
     s: u64,
-    l: u64
+    l: u64,
+    qualified: u64
 ) -> u64 {
-    find_const_loop(st, s, l, 0)
+    transition {
+        qualified == 0 -> find_const_loop(st, st.file_scope, s, l, 0),
+        qualified > 0 && qualified <= MAX_SRC_UNITS -> imported_const(st, qualified - 1, s, l),
+        _ -> MAX_CONSTS
+    }
+}
+
+machine imported_const(
+    st: @CompilerState,
+    unit: u64,
+    s: u64,
+    l: u64
+) -> u64
+    requires unit < MAX_SRC_UNITS
+{
+    let found: u64 = find_const_loop(st, TOP_SCOPE + unit + 1, s, l, 0);
+    transition found < MAX_CONSTS && (st.u_owner[unit] == st.file_owner || st.c_public[found] == 1) {
+        true -> found,
+        _ -> MAX_CONSTS
+    }
 }
 
 machine find_const_loop(
     st: @CompilerState,
+    scope: u64,
     s: u64,
     l: u64,
     i: u64
@@ -1593,13 +1630,14 @@ machine find_const_loop(
     terminates by 2 * (MAX_CONSTS - i) + 1
 {
     transition i < st.c_count && i < MAX_CONSTS {
-        true -> find_const_step(st, s, l, i),
+        true -> find_const_step(st, scope, s, l, i),
         _ -> MAX_CONSTS
     }
 }
 
 machine find_const_step(
     st: @CompilerState,
+    scope: u64,
     s: u64,
     l: u64,
     i: u64
@@ -1608,9 +1646,9 @@ machine find_const_step(
     terminates by 2 * (MAX_CONSTS - i)
 {
     let span: u64 = st.c_span[i];
-    transition span % PKT_CAP == l && span_eq_loop(st, span / PKT_CAP, s, 0, l) {
+    transition st.c_scope[i] == scope && span % PKT_CAP == l && span_eq_loop(st, span / PKT_CAP, s, 0, l) {
         true -> i,
-        _ -> find_const_loop(st, s, l, i + 1)
+        _ -> find_const_loop(st, scope, s, l, i + 1)
     }
 }
 
