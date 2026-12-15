@@ -13,7 +13,8 @@ public data CallbackBody [copy] {
 }
 
 public data CallbackStackResult [copy] {
-    // 0 = Ok, 1 = MissingBody, 2 = Cycle, 3 = Overflow, 4 = CapacityExceeded
+    // 0 = Ok, 1 = MissingBody, 2 = Cycle, 3 = Overflow, 4 = CapacityExceeded,
+    // 5 = InvalidAlignment
     status: u32;
     total_bytes: u64;
     stack_alignment: u64;
@@ -36,6 +37,7 @@ data DfsOutcome [copy] {
 }
 
 data ChildAgg [copy] {
+    ok: bool;
     max_bytes: u64;
     max_align: u64;
 }
@@ -52,6 +54,7 @@ public const STATUS_MISSING_BODY: u32 = 1u32;
 public const STATUS_CYCLE: u32 = 2u32;
 public const STATUS_OVERFLOW: u32 = 3u32;
 public const STATUS_CAPACITY: u32 = 4u32;
+public const STATUS_INVALID_ALIGNMENT: u32 = 5u32;
 
 machine max_u64(
     a: u64,
@@ -63,6 +66,12 @@ machine max_u64(
     }
 }
 
+machine is_power_of_two_u64(
+    value: u64
+) -> bool {
+    value > 0u64 && (value & (value - 1u64)) == 0u64
+}
+
 data AlignUpResult [copy] {
     ok: bool;
     value: u64;
@@ -72,21 +81,25 @@ machine align_up_checked(
     value: u64,
     alignment: u64
 ) -> AlignUpResult {
-    match alignment <= 1u64 {
-        true -> AlignUpResult { ok: true, value: value },
-        _ -> {
-            let rem: u64 = value % alignment;
-            match rem == 0u64 {
+    match alignment == 0u64 || (alignment & (alignment - 1u64)) != 0u64 {
+        true -> AlignUpResult { ok: false, value: 0u64 },
+        false ->
+            match alignment == 1u64 {
                 true -> AlignUpResult { ok: true, value: value },
-                _ -> {
-                    let add: u64 = alignment - rem;
-                    match value <= 18446744073709551615u64 - add {
-                        true -> AlignUpResult { ok: true, value: value + add },
-                        _ -> AlignUpResult { ok: false, value: 0u64 }
+                false -> {
+                    let rem: u64 = value % alignment;
+                    match rem == 0u64 {
+                        true -> AlignUpResult { ok: true, value: value },
+                        _ -> {
+                            let add: u64 = alignment - rem;
+                            match value <= 18446744073709551615u64 - add {
+                                true -> AlignUpResult { ok: true, value: value + add },
+                                _ -> AlignUpResult { ok: false, value: 0u64 }
+                            }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -479,13 +492,13 @@ machine aggregate_children_loop(
                             let next_align: u64 = max_u64(acc_align, ws.node_align[child]);
                             aggregate_children_loop(roster, roster_sorted, edges, ws, start, count, idx + 1u64, next_bytes, next_align)
                         },
-                        _ -> aggregate_children_loop(roster, roster_sorted, edges, ws, start, count, idx + 1u64, acc_bytes, acc_align)
+                        _ -> ChildAgg { ok: false, max_bytes: 0u64, max_align: 0u64 }
                     }
                 },
-                _ -> ChildAgg { max_bytes: acc_bytes, max_align: acc_align }
+                _ -> ChildAgg { ok: false, max_bytes: 0u64, max_align: 0u64 }
             }
         },
-        _ -> ChildAgg { max_bytes: acc_bytes, max_align: acc_align }
+        _ -> ChildAgg { ok: true, max_bytes: acc_bytes, max_align: acc_align }
     }
 }
 
@@ -507,53 +520,63 @@ machine eval_post_order_loop(
             match node < roster.length {
                 true -> {
                     let body: CallbackBody = roster[node];
-                    let agg: ChildAgg = aggregate_children_loop(
-                        roster,
-                        roster_sorted,
-                        edges,
-                        ws,
-                        body.callback_start,
-                        body.callback_count,
-                        0u64,
-                        0u64,
-                        body.stack_alignment
-                    );
-                    let eff_align: u64 = max_u64(body.stack_alignment, agg.max_align);
-                    match body.local_peak_bytes <= 18446744073709551615u64 - agg.max_bytes {
+                    match is_power_of_two_u64(body.stack_alignment) {
+                        false -> STATUS_INVALID_ALIGNMENT,
                         true -> {
-                            let body_total: u64 = body.local_peak_bytes + agg.max_bytes;
-                            match node == root_idx {
+                            let agg: ChildAgg = aggregate_children_loop(
+                                roster,
+                                roster_sorted,
+                                edges,
+                                ws,
+                                body.callback_start,
+                                body.callback_count,
+                                0u64,
+                                0u64,
+                                body.stack_alignment
+                            );
+                            match agg.ok {
+                                false -> STATUS_MISSING_BODY,
                                 true -> {
-                                    let aligned: AlignUpResult = align_up_checked(body_total, eff_align);
-                                    match aligned.ok {
+                                    let eff_align: u64 = max_u64(body.stack_alignment, agg.max_align);
+                                    match body.local_peak_bytes <= 18446744073709551615u64 - agg.max_bytes {
                                         true -> {
-                                            ws.node_bytes[node] = aligned.value;
-                                            ws.node_align[node] = eff_align;
-                                            eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, post_count, idx + 1u64)
-                                        },
-                                        _ -> STATUS_OVERFLOW
-                                    }
-                                },
-                                _ -> {
-                                    match body_total <= 18446744073709551615u64 - body.entry_cost {
-                                        true -> {
-                                            let raw_total: u64 = body_total + body.entry_cost;
-                                            let aligned: AlignUpResult = align_up_checked(raw_total, eff_align);
-                                            match aligned.ok {
+                                            let body_total: u64 = body.local_peak_bytes + agg.max_bytes;
+                                            match node == root_idx {
                                                 true -> {
-                                                    ws.node_bytes[node] = aligned.value;
-                                                    ws.node_align[node] = eff_align;
-                                                    eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, post_count, idx + 1u64)
+                                                    let aligned: AlignUpResult = align_up_checked(body_total, eff_align);
+                                                    match aligned.ok {
+                                                        true -> {
+                                                            ws.node_bytes[node] = aligned.value;
+                                                            ws.node_align[node] = eff_align;
+                                                            eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, post_count, idx + 1u64)
+                                                        },
+                                                        _ -> STATUS_OVERFLOW
+                                                    }
                                                 },
-                                                _ -> STATUS_OVERFLOW
+                                                _ -> {
+                                                    match body_total <= 18446744073709551615u64 - body.entry_cost {
+                                                        true -> {
+                                                            let raw_total: u64 = body_total + body.entry_cost;
+                                                            let aligned: AlignUpResult = align_up_checked(raw_total, eff_align);
+                                                            match aligned.ok {
+                                                                true -> {
+                                                                    ws.node_bytes[node] = aligned.value;
+                                                                    ws.node_align[node] = eff_align;
+                                                                    eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, post_count, idx + 1u64)
+                                                                },
+                                                                _ -> STATUS_OVERFLOW
+                                                            }
+                                                        },
+                                                        _ -> STATUS_OVERFLOW
+                                                    }
+                                                }
                                             }
                                         },
                                         _ -> STATUS_OVERFLOW
                                     }
                                 }
                             }
-                        },
-                        _ -> STATUS_OVERFLOW
+                        }
                     }
                 },
                 _ -> STATUS_MISSING_BODY
@@ -569,46 +592,55 @@ public machine derive_callback_stack_demand(
     root_idx: u64,
     ws: @mutable CallbackStackWorkspace
 ) -> CallbackStackResult {
-    match roster.length > MAX_ROSTER_NODES || root_idx >= roster.length {
+    match roster.length > MAX_ROSTER_NODES {
         true -> CallbackStackResult {
                 status: STATUS_CAPACITY,
                 total_bytes: 0u64,
                 stack_alignment: 0u64,
                 cycle_machine: 0u32
             },
-        _ -> {
-            let roster_sorted: bool = roster_is_strictly_sorted(roster);
-            _ = clear_states_loop(@mutable ws.states, 0u64, roster.length);
-            ws.states[root_idx] = STATE_VISITING;
-            ws.stack_node[0u64] = root_idx;
-            ws.stack_edge[0u64] = 0u64;
-            let dfs: DfsOutcome = dfs_compose_loop(roster, roster_sorted, edges, ws, 1u64, 0u64, MAX_DFS_STEPS);
-            match dfs.status != STATUS_OK {
+        false ->
+            match root_idx >= roster.length {
                 true -> CallbackStackResult {
-                        status: dfs.status,
+                        status: STATUS_MISSING_BODY,
                         total_bytes: 0u64,
                         stack_alignment: 0u64,
-                        cycle_machine: dfs.cycle_machine
+                        cycle_machine: 0u32
                     },
-                _ -> {
-                    let eval_status: u32 = eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, dfs.post_count, 0u64);
-                    match eval_status != STATUS_OK {
+                false -> {
+                    let roster_sorted: bool = roster_is_strictly_sorted(roster);
+                    _ = clear_states_loop(@mutable ws.states, 0u64, roster.length);
+                    ws.states[root_idx] = STATE_VISITING;
+                    ws.stack_node[0u64] = root_idx;
+                    ws.stack_edge[0u64] = 0u64;
+                    let dfs: DfsOutcome = dfs_compose_loop(roster, roster_sorted, edges, ws, 1u64, 0u64, MAX_DFS_STEPS);
+                    match dfs.status != STATUS_OK {
                         true -> CallbackStackResult {
-                                status: eval_status,
+                                status: dfs.status,
                                 total_bytes: 0u64,
                                 stack_alignment: 0u64,
-                                cycle_machine: 0u32
+                                cycle_machine: dfs.cycle_machine
                             },
-                        _ ->
-                            CallbackStackResult {
-                                status: STATUS_OK,
-                                total_bytes: ws.node_bytes[root_idx],
-                                stack_alignment: ws.node_align[root_idx],
-                                cycle_machine: 0u32
+                        _ -> {
+                            let eval_status: u32 = eval_post_order_loop(roster, roster_sorted, edges, root_idx, ws, dfs.post_count, 0u64);
+                            match eval_status != STATUS_OK {
+                                true -> CallbackStackResult {
+                                        status: eval_status,
+                                        total_bytes: 0u64,
+                                        stack_alignment: 0u64,
+                                        cycle_machine: 0u32
+                                    },
+                                _ ->
+                                    CallbackStackResult {
+                                        status: STATUS_OK,
+                                        total_bytes: ws.node_bytes[root_idx],
+                                        stack_alignment: ws.node_align[root_idx],
+                                        cycle_machine: 0u32
+                                    }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }

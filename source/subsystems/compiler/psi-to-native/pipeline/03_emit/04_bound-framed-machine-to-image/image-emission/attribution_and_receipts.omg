@@ -166,6 +166,12 @@ machine sort_attributions_heapsort(
     }
 }
 
+machine row_span_fits_u64(
+    row: SemanticAttributionRow
+) -> bool {
+    row.code_offset <= 18446744073709551615u64 - row.byte_count
+}
+
 machine coalesce_sorted_loop(
     rows: @mutable [SemanticAttributionRow],
     len: u64,
@@ -179,59 +185,63 @@ machine coalesce_sorted_loop(
     transition idx < len {
         true -> {
             let cur: SemanticAttributionRow = rows[idx];
-            match written == 0u64 {
-                true -> {
-                    rows[0u64] = cur;
-                    coalesce_sorted_loop(rows, len, idx + 1u64, 1u64)
-                },
-                _ -> {
-                    let prev: SemanticAttributionRow = rows[written - 1u64];
-                    match attribution_row_eq(prev, cur) {
-                        true -> coalesce_sorted_loop(rows, len, idx + 1u64, written),
+            match row_span_fits_u64(cur) {
+                false -> CoalesceResult { status: 2u32, count: written },
+                true ->
+                    match written == 0u64 {
+                        true -> {
+                            rows[0u64] = cur;
+                            coalesce_sorted_loop(rows, len, idx + 1u64, 1u64)
+                        },
                         _ -> {
-                            match same_site(prev, cur) {
-                                true -> {
-                                    match prev.code_offset <= 18446744073709551615u64 - prev.byte_count {
+                            let prev: SemanticAttributionRow = rows[written - 1u64];
+                            match attribution_row_eq(prev, cur) {
+                                true -> coalesce_sorted_loop(rows, len, idx + 1u64, written),
+                                _ -> {
+                                    match same_site(prev, cur) {
                                         true -> {
-                                            let end: u64 = prev.code_offset + prev.byte_count;
-                                            match cur.code_offset > end {
+                                            match prev.code_offset <= 18446744073709551615u64 - prev.byte_count {
                                                 true -> {
-                                                    rows[written] = cur;
-                                                    coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
-                                                },
-                                                _ -> {
-                                                    match cur.code_offset < end {
-                                                        true -> CoalesceResult { status: 1u32, count: written },
+                                                    let end: u64 = prev.code_offset + prev.byte_count;
+                                                    match cur.code_offset > end {
+                                                        true -> {
+                                                            rows[written] = cur;
+                                                            coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
+                                                        },
                                                         _ -> {
-                                                            match prev.byte_count <= 18446744073709551615u64 - cur.byte_count {
-                                                                true -> {
-                                                                    rows[written - 1u64] = SemanticAttributionRow {
-                                                                        site_kind: prev.site_kind,
-                                                                        site_id: prev.site_id,
-                                                                        operation_ordinal: prev.operation_ordinal,
-                                                                        code_offset: prev.code_offset,
-                                                                        byte_count: prev.byte_count + cur.byte_count
-                                                                    };
-                                                                    coalesce_sorted_loop(rows, len, idx + 1u64, written)
-                                                                },
-                                                                _ -> CoalesceResult { status: 2u32, count: written }
+                                                            match cur.code_offset < end {
+                                                                true -> CoalesceResult { status: 1u32, count: written },
+                                                                _ -> {
+                                                                    match prev.byte_count <= 18446744073709551615u64 - cur.byte_count {
+                                                                        true -> {
+                                                                            rows[written - 1u64] = SemanticAttributionRow {
+                                                                                site_kind: prev.site_kind,
+                                                                                site_id: prev.site_id,
+                                                                                operation_ordinal: prev.operation_ordinal,
+                                                                                code_offset: prev.code_offset,
+                                                                                byte_count: prev.byte_count + cur.byte_count
+                                                                            };
+                                                                            coalesce_sorted_loop(rows, len, idx + 1u64, written)
+                                                                        },
+                                                                        _ -> CoalesceResult { status: 2u32, count: written }
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
-                                                }
+                                                },
+                                                _ -> CoalesceResult { status: 2u32, count: written }
                                             }
                                         },
-                                        _ -> CoalesceResult { status: 2u32, count: written }
+                                        _ -> {
+                                            rows[written] = cur;
+                                            coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
+                                        }
                                     }
-                                },
-                                _ -> {
-                                    rows[written] = cur;
-                                    coalesce_sorted_loop(rows, len, idx + 1u64, written + 1u64)
                                 }
                             }
                         }
                     }
-                }
             }
         },
         _ -> CoalesceResult { status: 0u32, count: written }
@@ -264,30 +274,38 @@ public machine coalesce_semantic_attributions(
     requires len <= rows.length
     ensures result.count <= len
 {
-    match len <= 1u64 {
-        true -> CoalesceResult { status: 0u32, count: len },
-        _ -> {
-            // Multiple edges can share an operation ordinal. Coalesce each
-            // site's spans before restoring the published instruction order.
-            match attributions_sorted_loop(rows, len, 1u64, true) {
-                true -> {},
-                _ -> {
-                    sort_attributions_heapsort(rows, len, true);
-                }
-            };
-            let result: CoalesceResult = coalesce_sorted_loop(rows, len, 0u64, 0u64);
-            match result.status == 0u32 && result.count > 1 && result.count <= len {
+    match len == 0u64 {
+        true -> CoalesceResult { status: 0u32, count: 0u64 },
+        false ->
+            match len == 1u64 {
                 true ->
-                    match attributions_sorted_loop(rows, result.count, 1u64, false) {
+                    match row_span_fits_u64(rows[0u64]) {
+                        true -> CoalesceResult { status: 0u32, count: 1u64 },
+                        false -> CoalesceResult { status: 2u32, count: 0u64 }
+                    },
+                false -> {
+                    // Multiple edges can share an operation ordinal. Coalesce each
+                    // site's spans before restoring the published instruction order.
+                    match attributions_sorted_loop(rows, len, 1u64, true) {
                         true -> {},
                         _ -> {
-                            sort_attributions_heapsort(rows, result.count, false);
+                            sort_attributions_heapsort(rows, len, true);
                         }
-                    },
-                _ -> {}
-            };
-            result
-        }
+                    };
+                    let result: CoalesceResult = coalesce_sorted_loop(rows, len, 0u64, 0u64);
+                    match result.status == 0u32 && result.count > 1 && result.count <= len {
+                        true ->
+                            match attributions_sorted_loop(rows, result.count, 1u64, false) {
+                                true -> {},
+                                _ -> {
+                                    sort_attributions_heapsort(rows, result.count, false);
+                                }
+                            },
+                        _ -> {}
+                    };
+                    result
+                }
+            }
     }
 }
 
@@ -341,7 +359,7 @@ machine validate_attributions_loop(
                     prev.operation_ordinal < cur.operation_ordinal || (prev.operation_ordinal == cur.operation_ordinal && prev.code_offset < cur.code_offset)
                 }
             };
-            match order_ok && !prior_same_site_conflicts(rows, cur, idx, 0u64) {
+            match order_ok && row_span_fits_u64(cur) && !prior_same_site_conflicts(rows, cur, idx, 0u64) {
                 true -> validate_attributions_loop(rows, len, idx + 1u64),
                 _ -> false
             }
