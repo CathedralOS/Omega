@@ -201,3 +201,23 @@ public machine validate_compilation_mode_inputs(
             }
     }
 }
+
+// Only the caller's limit is a host refusal. A larger or absent limit can
+// still run out of workspace. At equality the next byte violates both.
+public data ArtifactReadWindow [copy] {
+    length: u64;
+    host_limited: bool;
+}
+
+public machine artifact_read_window(
+    has_limit: bool,
+    limit_bytes: u64,
+    capacity: u64
+) -> ArtifactReadWindow
+    ensures result.length <= capacity
+{
+    transition has_limit && limit_bytes <= capacity {
+        true -> ArtifactReadWindow { length: limit_bytes, host_limited: true },
+        false -> ArtifactReadWindow { length: capacity, host_limited: false }
+    }
+}

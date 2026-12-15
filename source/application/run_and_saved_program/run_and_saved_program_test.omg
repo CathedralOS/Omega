@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -55,29 +54,25 @@ public machine test_saved_program_and_compilation_policies()
     crashes? Trap
 {
     match |rsp|::classify_host_package_env(false, false) {
-        |rsp|::HostPackageEnvState::Unconfigured -> {
-        },
+        |rsp|::HostPackageEnvState::Unconfigured -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::classify_host_package_env(true, true) {
-        |rsp|::HostPackageEnvState::Configured -> {
-        },
+        |rsp|::HostPackageEnvState::Configured -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::classify_host_package_env(true, false) {
-        |rsp|::HostPackageEnvState::IncompletePair -> {
-        },
+        |rsp|::HostPackageEnvState::IncompletePair -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::classify_host_package_env(false, true) {
-        |rsp|::HostPackageEnvState::IncompletePair -> {
-        },
+        |rsp|::HostPackageEnvState::IncompletePair -> {},
         _ -> {
             crash Trap;
         }
@@ -92,68 +87,73 @@ public machine test_saved_program_and_compilation_policies()
     assert_true(|rsp|::compiled_product_matches_request(|rsp|::ExecutionProductKind::Runtime, |rsp|::ExecutionProductKind::Runtime));
 
     match |rsp|::select_saved_program_route(true) {
-        |rsp|::SavedProgramRoute::Trusted -> {
-        },
+        |rsp|::SavedProgramRoute::Trusted -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::select_saved_program_route(false) {
-        |rsp|::SavedProgramRoute::Contained -> {
-        },
+        |rsp|::SavedProgramRoute::Contained -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |rsp|::check_artifact_read_size(true, 1024u64, 1024u64) {
-        |rsp|::ArtifactReadStatus::WithinLimit -> {
-        },
+        |rsp|::ArtifactReadStatus::WithinLimit -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::check_artifact_read_size(true, 1024u64, 1025u64) {
-        |rsp|::ArtifactReadStatus::ExceedsLimit -> {
-        },
+        |rsp|::ArtifactReadStatus::ExceedsLimit -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::check_artifact_read_size(false, 0u64, 999999u64) {
-        |rsp|::ArtifactReadStatus::WithinLimit -> {
-        },
+        |rsp|::ArtifactReadStatus::WithinLimit -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |rsp|::validate_compilation_mode_inputs(true, true, true) {
-        |rsp|::CompilationInputStatus::SavedProgramRejectsBuildInputs -> {
-        },
+        |rsp|::CompilationInputStatus::SavedProgramRejectsBuildInputs -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::validate_compilation_mode_inputs(false, false, true) {
-        |rsp|::CompilationInputStatus::SavedProgramRequiresTrust -> {
-        },
+        |rsp|::CompilationInputStatus::SavedProgramRequiresTrust -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::validate_compilation_mode_inputs(true, false, true) {
-        |rsp|::CompilationInputStatus::Valid -> {
-        },
+        |rsp|::CompilationInputStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
     match |rsp|::validate_compilation_mode_inputs(false, true, false) {
-        |rsp|::CompilationInputStatus::Valid -> {
-        },
+        |rsp|::CompilationInputStatus::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
+}
+
+public machine test_saved_input_window_keeps_the_callers_limit_distinct()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap
+{
+    let absent: |rsp|::ArtifactReadWindow = |rsp|::artifact_read_window(false, 0, 8);
+    let empty: |rsp|::ArtifactReadWindow = |rsp|::artifact_read_window(true, 0, 8);
+    let equal: |rsp|::ArtifactReadWindow = |rsp|::artifact_read_window(true, 8, 8);
+    let larger: |rsp|::ArtifactReadWindow = |rsp|::artifact_read_window(true, 18446744073709551615u64, 8);
+    assert_true(!absent.host_limited && absent.length == 8);
+    assert_true(empty.host_limited && empty.length == 0);
+    assert_true(equal.host_limited && equal.length == 8);
+    assert_true(!larger.host_limited && larger.length == 8);
 }
