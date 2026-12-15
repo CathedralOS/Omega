@@ -368,7 +368,10 @@ machine compare(
             let symbol: u32 = resolved.expr_syms[variable];
             let returned: bool = target.postcondition;
             let owner: u64 = target.owner;
-            let id: u64 = |ir|::find_local_by_sym(program, target.callable.param_start, target.callable.param_count, symbol) as u64;
+            let id: u64 = match returned {
+                true -> 0,
+                false -> |ir|::find_local_by_sym(program, target.callable.param_start, target.callable.param_count, symbol) as u64
+            };
             transition {
                 returned && (owner >= program.result_ranges.length || resolved.result_owner[variable] == 0 || resolved.result_owner[variable] != target.callable.sym_id) ->
                     false,
@@ -430,16 +433,15 @@ machine compare(
                                         false -> false,
                                         true -> {
                                             let range: |ir|::EntryRange = |ir|::EntryRange::Unsigned { minimum: minimum, maximum: limit };
-                                            transition {
-                                                returned && owner < program.result_ranges.length -> {
+                                            transition returned {
+                                                true -> {
                                                     program.result_ranges[owner] = range;
                                                     true
                                                 },
-                                                !returned && id > 0 && id <= program.locals.length -> {
+                                                false -> {
                                                     program.locals[id - 1].entry_range = range;
                                                     true
-                                                },
-                                                _ -> false
+                                                }
                                             }
                                         }
                                     }

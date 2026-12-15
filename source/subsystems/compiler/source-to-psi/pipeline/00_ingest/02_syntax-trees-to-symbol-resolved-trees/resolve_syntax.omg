@@ -3329,7 +3329,8 @@ machine drain_worklist(
                                 let start: u64 = name.source_span.span.start;
                                 let imported: bool = pattern_head && start < name.source_span.span.end && start < source.length && source[start] == 124u8;
                                 let owner: u32 = stack.postcondition_owner;
-                                let subject: bool = match owner != 0 && !imported && members.count == 0 {
+                                let subject: bool = match owner != 0 && !imported && members.count <= 1 && !|exprs|::has_application(application)
+                                        && application.member.arena_index == 0 {
                                     false -> false,
                                     true -> {
                                         let key: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);

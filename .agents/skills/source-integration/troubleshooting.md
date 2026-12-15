@@ -247,3 +247,15 @@ function from the full compiler entry. Keeping that function unchanged and
 limiting the temporary graph to parsing and resolution ran four comparisons
 on 278 source files. Verify both test files and implementations with `cmp`
 and record this as scoped evidence. The full hosted build remains separate.
+
+## Return promises
+
+Check the callee by itself first. Pair a return of 68 with a return of 69
+under `ensures result < 69u64`. If both pass, inspect the clause traversal
+from resolution through every normal exit. A bare source name can have one
+path segment. Check for a parameter shadowing `result` before binding the
+return subject. If both fail, separate lookup, typing and proof refusals.
+Then hold the returned value fixed and change only the promised limit at
+a caller that subtracts the result from 68. Run
+`--group source-syntax::ParameterBoundsTests::run` and give separate
+failure cases distinct test names so a trap identifies the failing program.
