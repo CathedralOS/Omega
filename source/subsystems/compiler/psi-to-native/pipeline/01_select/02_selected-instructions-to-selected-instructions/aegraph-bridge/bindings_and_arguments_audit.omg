@@ -60,6 +60,8 @@ public const BIND_SITE_SIGN_EXTEND_I32: u8 = 7u8;
 public const BIND_SITE_ZERO_EXTEND_OR_MASK: u8 = 8u8;
 public const BIND_SITE_COMPARE_ZERO: u8 = 9u8;
 public const BIND_SITE_COMPARE_IMM: u8 = 10u8;
+public const BIND_SITE_NORMALIZED_FOREIGN_CALL: u8 = 11u8;
+public const BIND_SITE_RETURN: u8 = 12u8;
 
 // Anchor kinds (`bindings/arguments.rs::Anchor`).
 public const ANCHOR_LEAF: u8 = 0u8;
@@ -1718,6 +1720,7 @@ public machine observe_forwarded_arguments(
 // The return value is separate because TerminatorData carries only control
 // and storage metadata. Keep it independent of the boundary operation result.
 public data ForeignReturnContract [copy] {
+    operation_id: u64;
     declaration: |boundary_result|::BoundaryMachineResult;
     operation: |operation_result|::OperationResult;
     terminator: |psi_exit|::TerminatorData;
@@ -1819,6 +1822,18 @@ machine walk_foreign_return_chain(
     }
 }
 
+machine matches_foreign_call(
+    call: BindingSite,
+    region_ops: @[u64],
+    operation_id: u64
+) -> bool {
+    let start: u64 = call.operation_start as u64;
+    match call.kind == BIND_SITE_NORMALIZED_FOREIGN_CALL && call.operation_len == 1u32 && start < region_ops.length {
+        false -> false,
+        true -> region_ops[start] == operation_id
+    }
+}
+
 // Follow every selected return copy back to the call. Compare each writer
 // with the original result, even when there is only one writer.
 public machine verify_foreign_result_chain(
@@ -1826,6 +1841,7 @@ public machine verify_foreign_result_chain(
     block_count: u64,
     call_index: u64,
     sites: @[BindingSite],
+    region_ops: @[u64],
     registers: @[BindingRegister],
     reg_origins: @[RegisterOriginMeta]
 ) -> ForeignResultCheck {
@@ -1841,41 +1857,46 @@ public machine verify_foreign_result_chain(
                             let term_index: u64 = sites.length - 1u64;
                             let terminator: BindingSite = sites[term_index];
                             let call: BindingSite = sites[call_index];
-                            match terminator.kind == BIND_SITE_OTHER && terminator.write_count == 0u8 && expected.terminator.single_cleanup_len == 0u64
-                                    && expected.terminator.succ_len == 0u64 {
-                                false -> foreign_result_err(BIND_STATUS_FOREIGN_BAD_TERMINATOR),
+                            match matches_foreign_call(call, region_ops, expected.operation_id) {
+                                false -> foreign_result_err(BIND_STATUS_FOREIGN_UNVERIFIED_OP),
                                 true ->
-                                    match |operation_result|::operation_result_is_scalar(expected.operation) {
-                                        false ->
-                                            match expected.operation.kind == |operation_result|::RESULT_UNIT && |boundary_result|::result_is_unit(expected.declaration)
-                                                    && expected.terminator.kind == |psi_exit|::TERM_RETURN_UNIT && expected.returned_value == 0u64
-                                                    && expected.operation.scalar_value_id == 0u64 && expected.operation.scalar_type == 0u8 && call.write_count == 0u8
-                                                    && term_index == call_index + 1u64 && terminator.read_count == 0u8 {
-                                                false -> foreign_result_err(BIND_STATUS_FOREIGN_CHANGED_RESULT),
-                                                true -> ForeignResultCheck {
-                                                        status: BIND_STATUS_OK,
-                                                        has_result: false,
-                                                        value_id: 0u64,
-                                                        scalar_type_tag: 0u32
-                                                    }
-                                            },
+                                    match terminator.kind == BIND_SITE_RETURN && terminator.write_count == 0u8 && expected.terminator.single_cleanup_len == 0u64
+                                            && expected.terminator.succ_len == 0u64 {
+                                        false -> foreign_result_err(BIND_STATUS_FOREIGN_BAD_TERMINATOR),
                                         true ->
-                                            match |boundary_result|::result_has_scalar(expected.declaration) && |boundary_result|::result_scalar_type(expected.declaration) == (expected.operation.scalar_type as u32)
-                                                    && expected.terminator.kind == |psi_exit|::TERM_RETURN && expected.returned_value != 0u64
-                                                    && expected.operation.scalar_value_id == expected.returned_value && call.write_count == 1u8
-                                                    && terminator.read_count == 1u8 {
-                                                false -> foreign_result_err(BIND_STATUS_FOREIGN_CHANGED_RESULT),
+                                            match |operation_result|::operation_result_is_scalar(expected.operation) {
+                                                false ->
+                                                    match expected.operation.kind == |operation_result|::RESULT_UNIT && |boundary_result|::result_is_unit(expected.declaration)
+                                                            && expected.terminator.kind == |psi_exit|::TERM_RETURN_UNIT && expected.returned_value == 0u64
+                                                            && expected.operation.scalar_value_id == 0u64 && expected.operation.scalar_type == 0u8
+                                                            && call.write_count == 0u8 && term_index == call_index + 1u64 && terminator.read_count == 0u8 {
+                                                        false -> foreign_result_err(BIND_STATUS_FOREIGN_CHANGED_RESULT),
+                                                        true ->
+                                                            ForeignResultCheck {
+                                                                status: BIND_STATUS_OK,
+                                                                has_result: false,
+                                                                value_id: 0u64,
+                                                                scalar_type_tag: 0u32
+                                                            }
+                                                    },
                                                 true ->
-                                                    walk_foreign_return_chain(
-                                                        call_index,
-                                                        term_index - 1u64,
-                                                        terminator.read0,
-                                                        expected.operation.scalar_value_id,
-                                                        expected.operation.scalar_type as u32,
-                                                        sites,
-                                                        registers,
-                                                        reg_origins
-                                                    )
+                                                    match |boundary_result|::result_has_scalar(expected.declaration) && |boundary_result|::result_scalar_type(expected.declaration) == (expected.operation.scalar_type as u32)
+                                                            && expected.terminator.kind == |psi_exit|::TERM_RETURN && expected.returned_value != 0u64
+                                                            && expected.operation.scalar_value_id == expected.returned_value && call.write_count == 1u8
+                                                            && terminator.read_count == 1u8 {
+                                                        false -> foreign_result_err(BIND_STATUS_FOREIGN_CHANGED_RESULT),
+                                                        true ->
+                                                            walk_foreign_return_chain(
+                                                                call_index,
+                                                                term_index - 1u64,
+                                                                terminator.read0,
+                                                                expected.operation.scalar_value_id,
+                                                                expected.operation.scalar_type as u32,
+                                                                sites,
+                                                                registers,
+                                                                reg_origins
+                                                            )
+                                                    }
                                             }
                                     }
                             }
