@@ -68,6 +68,8 @@ Require the original plan to work in memory and after reload. With the other pub
 
 For an ordinary retained pair, use `--psi-mandatory` in the proofs checkout. Require `identity=checked` alongside the installed graph and VM checks. Keep the dispatch and instructions fixed. Flip the same manifest bit in both copies of `psi.identity`. Even though the two records agree, Lean must refuse them against the independently published image. Also try a single stale record and a missing one. Restore the originals and rerun the positive check.
 
+Then keep the publication and both records **unchanged**. In a scratch copy, shorten the control, VM, report and both dispatch descriptions together to a valid entry with no callees. Try adding an invented dormant machine as well. The mandatory check must reject each for a machine directory mismatch. A failure due to malformed syntax misses the point. The original must still pass with `directory=checked`. This checks the full ordered roster. A separate proof must still relate each instruction to its machine body.
+
 Check the bytes already held by each validated installation. Reopening the path can compare a different snapshot. A record is evidence for the checker and grants no permission to execute. If a previous compiler omitted it, keep that earlier result scoped to its original checks and capture a fresh pair.
 
 ## Test a coordinated control change
