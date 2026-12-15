@@ -1,4 +1,4 @@
-﻿//! Fixed-activation coroutine and step-function lowering for Wasm.
+//! Fixed-activation coroutine and step-function lowering for Wasm.
 
 use crate::wasm::id_table::FlatIdMap;
 
