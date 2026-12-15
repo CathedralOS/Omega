@@ -1,0 +1,13 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "forwarded_range" };
+    Optimizations::emit_report(@mutable builder.optimizations);
+    _ = builder.tests.group::<|app|::ForwardedRangeTests::run>();
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}

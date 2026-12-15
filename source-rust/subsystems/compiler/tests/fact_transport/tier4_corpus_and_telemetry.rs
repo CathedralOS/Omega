@@ -299,13 +299,22 @@ fn tier4_native_fact_transport_returned_range() {
 
 #[test]
 fn tier4_native_fact_transport_private_range() {
+    check_private_ranges("private_range");
+}
+
+#[test]
+fn tier4_native_fact_transport_forwarded_range() {
+    check_private_ranges("forwarded_range");
+}
+
+fn check_private_ranges(name: &'static str) {
     // Like the packet checksum, this multi-machine program needs the
     // compiler worker's stack while building debug representations.
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
-        .spawn(|| {
+        .spawn(move || {
             check_range_program(
-                "private_range",
+                name,
                 ("byte_merge", Some(255)),
                 &[("wide_merge", Some(256)), ("extra_merge", Some(256))],
             )
