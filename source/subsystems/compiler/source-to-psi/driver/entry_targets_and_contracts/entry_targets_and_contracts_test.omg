@@ -1,3 +1,5 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
 use entry_contracts.omg as contracts;
 use entry_shapes.omg as shapes;
@@ -117,9 +119,9 @@ public machine test_entry_contract_custody_and_schema_selection()
         relative_source: |views|::FieldSpan { offset: 19, length: 9 },
         has_package_identity: false,
         package_identity_id: 0u64,
-        dependency_scope: |targets|::SCOPE_PRODUCT,
-        origin_kind: |targets|::ORIGIN_TOOLCHAIN_CONTRACT,
-        resolution_stratum: |targets|::STRATUM_BASE,
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        origin_kind: |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
+        resolution_stratum: |custody|::STRATUM_BASE,
         source: |views|::FieldSpan { offset: 28, length: 23 },
         is_selected: true
     };
@@ -127,13 +129,31 @@ public machine test_entry_contract_custody_and_schema_selection()
 
     // Negative twin: Build scope fails custody
     mutable wrong_scope_file: |targets|::EntryContractSourceFile = good_file;
-    wrong_scope_file.dependency_scope = |targets|::SCOPE_BUILD;
+    wrong_scope_file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
     require_true(!|targets|::entry_contract_owns_file(profile.entry_contract, wrong_scope_file, @input[..]));
 
     // Negative twin: User origin without package identity fails custody
     mutable wrong_origin_file: |targets|::EntryContractSourceFile = good_file;
-    wrong_origin_file.origin_kind = |targets|::ORIGIN_USER;
+    wrong_origin_file.origin_kind = |custody|::SOURCE_ORIGIN_USER;
     require_true(!|targets|::entry_contract_owns_file(profile.entry_contract, wrong_origin_file, @input[..]));
+
+    wrong_origin_file.origin_kind = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    require_true(!|targets|::entry_contract_owns_file(profile.entry_contract, wrong_origin_file, @input[..]));
+
+    // A package-owned contract accepts a base Product file from that package.
+    mutable packaged: |targets|::SourceEntryContractDescriptor = profile.entry_contract;
+    packaged.has_package_owner = true;
+    packaged.package_owner_id = 12;
+    mutable user: |targets|::EntryContractSourceFile = good_file;
+    user.origin_kind = |custody|::SOURCE_ORIGIN_USER;
+    user.has_package_identity = true;
+    user.package_identity_id = 12;
+    require_true(|targets|::entry_contract_owns_file(packaged, user, @input[..]));
+    user.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    require_true(!|targets|::entry_contract_owns_file(packaged, user, @input[..]));
+    user.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    user.resolution_stratum = |custody|::STRATUM_DEP_ACTIVATION_EXT;
+    require_true(!|targets|::entry_contract_owns_file(packaged, user, @input[..]));
 
     // Schema resolution succeeds when unique owned file declares unique top-level boundary trait
     let files: [|targets|::EntryContractSourceFile; 1] = [good_file];
