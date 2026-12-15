@@ -7,7 +7,15 @@ public data AuthoredAssembly [copy] {
     is_machine_body: bool;
     source_span: |rel|::SyntaxSourceSpan;
     contract: Contract;
+    registers: |rel|::PageHandleSpan;
     blocks: |rel|::PageHandleSpan;
+}
+
+// Only the independent graph entry can bind registers. A nested block
+// inherits its incoming values and has no initialization range.
+public data RegisterBinding [copy] {
+    name: |ids|::Identifier;
+    expression: |rel|::PageHandle;
 }
 
 public data Contract [copy] {
@@ -38,7 +46,7 @@ public data Instruction [copy] {
 }
 
 // File-local ranges use the same one-based handles as the statement page.
-// A failed parse rewinds all six columns together.
+// A failed parse rewinds all columns together.
 public data Checkpoint [copy] {
     graphs: u32;
     blocks: u32;
@@ -46,6 +54,7 @@ public data Checkpoint [copy] {
     operands: u32;
     facts: u32;
     clobbers: u32;
+    registers: u32;
 }
 
 public data Page {
@@ -56,4 +65,5 @@ public data Page {
     operands: [|rel|::PageHandle; 1536];
     facts: [Fact; 256];
     clobbers: [|ids|::Identifier; 512];
+    registers: [RegisterBinding; 512];
 }

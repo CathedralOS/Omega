@@ -27,6 +27,7 @@ public data Issue [copy] {
     case DuplicateClobbers;
     case EmptyClobbers;
     case Registers;
+    case DuplicateRegisters;
     case Clause;
     case MachineClause;
 }
@@ -89,20 +90,16 @@ public machine parse_statement(
                 true -> cursor,
                 false -> |input|::cursor_advance(stream, cursor)
             };
-            let header: Result = read_contract(source, stream, start, generation, table, @mutable contract, false, |tokens|::COMPACT_MAX_TOKENS);
+            let owner: ContractOwner = match is_machine_body {
+                true -> ContractOwner::Entry { first_register: first.registers },
+                false -> ContractOwner::Block
+            };
+            let header: Result = read_contract(source, stream, start, generation, table, @mutable contract, owner, |tokens|::COMPACT_MAX_TOKENS);
             let result: Result = match header {
                 Result::Parsed { rest } ->
                     match contract.ranking.arena_index == 0 {
                         true -> read_blocks(is_machine_body, source, stream, rest, generation, table, |spans|::PageHandle { .. }, |tokens|::COMPACT_MAX_TOKENS),
                         false -> Result::Invalid { issue: Issue::RootRank, site: cursor }
-                    },
-                // Entry register bindings need their own syntax rows. Do not
-                // reinterpret them as clobbers or ordinary machine facts.
-                Result::Invalid { issue, site } ->
-                    match {
-                        is_machine_body && (issue in Issue::Registers) -> Result::Incomplete,
-                        is_machine_body && (issue in Issue::Clause) -> Result::Invalid { issue: Issue::MachineClause, site: site },
-                        _ -> header
                     },
                 _ -> header
             };
@@ -113,6 +110,7 @@ public machine parse_statement(
                         is_machine_body: is_machine_body,
                         source_span: location(stream, cursor, rest),
                         contract: contract,
+                        registers: rows(first.registers, table.statements.assembly.used.registers, generation),
                         blocks: blocks
                     };
                     table.statements.assembly.used.graphs = (index + 1) as u32;
@@ -141,6 +139,12 @@ machine skip_semicolon(
     }
 }
 
+data ContractOwner [copy] {
+    case Entry(first_register: u32);
+    case Block;
+    case Label;
+}
+
 machine read_contract(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -148,13 +152,14 @@ machine read_contract(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables,
     contract: @mutable |ir|::Contract,
-    label: bool,
+    owner: ContractOwner,
     remaining: u64
 ) -> Result
     terminates by remaining
 {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let label: bool = owner in ContractOwner::Label;
     let clause: u32 = |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
     transition {
         remaining == 0 -> Result::Incomplete,
@@ -185,7 +190,7 @@ machine read_contract(
                                 true -> rest,
                                 false -> skip_semicolon(stream, rest)
                             };
-                            read_contract(source, stream, next, generation, table, contract, label, remaining - 1)
+                            read_contract(source, stream, next, generation, table, contract, owner, remaining - 1)
                         }
                     }
                 }
@@ -195,11 +200,24 @@ machine read_contract(
                 code: |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON,
                 site: cursor
             },
-        clause == |rules|::ASSEMBLY_CLAUSE_REGISTERS -> Result::Invalid { issue: Issue::Registers, site: cursor },
+        clause == |rules|::ASSEMBLY_CLAUSE_REGISTERS -> {
+            let bindings: Result = match owner {
+                ContractOwner::Entry { first_register } ->
+                    match table.statements.assembly.used.registers == first_register {
+                        true -> register_bindings(source, stream, after, generation, table, |tokens|::COMPACT_MAX_TOKENS),
+                        false -> Result::Invalid { issue: Issue::DuplicateRegisters, site: cursor }
+                    },
+                _ -> Result::Invalid { issue: Issue::Registers, site: cursor }
+            };
+            transition bindings {
+                Result::Parsed { rest } -> read_contract(source, stream, skip_semicolon(stream, rest), generation, table, contract, owner, remaining - 1),
+                _ -> bindings
+            }
+        },
         clause == |rules|::ASSEMBLY_CLAUSE_TERMINATES -> {
             let parsed: Result = rank(source, stream, cursor, generation, table, contract);
             transition parsed {
-                Result::Parsed { rest } -> read_contract(source, stream, rest, generation, table, contract, label, remaining - 1),
+                Result::Parsed { rest } -> read_contract(source, stream, rest, generation, table, contract, owner, remaining - 1),
                 _ -> parsed
             }
         },
@@ -214,12 +232,60 @@ machine read_contract(
                 Result::Parsed { rest } -> {
                     contract.has_clobbers = true;
                     contract.clobbers = rows(first, table.statements.assembly.used.clobbers, generation);
-                    read_contract(source, stream, skip_semicolon(stream, rest), generation, table, contract, label, remaining - 1)
+                    read_contract(source, stream, skip_semicolon(stream, rest), generation, table, contract, owner, remaining - 1)
                 },
                 _ -> result
             }
         },
+        owner in ContractOwner::Entry -> Result::Invalid { issue: Issue::MachineClause, site: cursor },
         _ -> Result::Invalid { issue: Issue::Clause, site: cursor }
+    }
+}
+
+// A comma commits to another binding. Preserve the source order and
+// expression handles for simultaneous entry evaluation by later stages.
+machine register_bindings(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let equal: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
+        |input|::IdentifierResult::Taken { member, rest as assignment } -> {
+            transition {
+                |input|::cursor_code(stream, assignment) != equal -> Result::Expected { code: equal, site: assignment },
+                remaining == 0 -> Result::Incomplete,
+                _ -> {
+                    let start: |input|::ParserCursor = |input|::cursor_advance(stream, assignment);
+                    let goal: |expressions|::Goal = |expressions|::Goal::NoStructLiteral { logical: false };
+                    transition |refs|::parse_expression_handle(source, stream, start, generation, goal, table) {
+                        |expressions|::ExpressionResult::Incomplete -> Result::Incomplete,
+                        |expressions|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
+                        |expressions|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
+                        |expressions|::ExpressionResult::Parsed { handle, rest } -> {
+                            let slot: u64 = table.statements.assembly.used.registers as u64;
+                            transition slot < table.statements.assembly.registers.length {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    table.statements.assembly.registers[slot] = |ir|::RegisterBinding { name: member, expression: handle };
+                                    table.statements.assembly.used.registers = (slot + 1) as u32;
+                                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
+                                        false -> Result::Parsed { rest: rest },
+                                        true -> register_bindings(source, stream, |input|::cursor_advance(stream, rest), generation, table, remaining - 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -353,7 +419,11 @@ machine block_header(
                 |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     block.label = member;
-                    read_contract(source, stream, rest, generation, table, @mutable block.contract, !nested, |tokens|::COMPACT_MAX_TOKENS)
+                    let owner: ContractOwner = match nested {
+                        true -> ContractOwner::Block,
+                        false -> ContractOwner::Label
+                    };
+                    read_contract(source, stream, rest, generation, table, @mutable block.contract, owner, |tokens|::COMPACT_MAX_TOKENS)
                 }
             }
         }
