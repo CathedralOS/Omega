@@ -30,6 +30,39 @@ timeout 60 lean -DwarningAsError=true --run PsiCompatibilitySources.lean "$manif
 
 The restricted prelude accepts the atomic store and classifies Dijkstra at its first import. Expect `certified-v6` and `first-import` in that order for this grammar. Replace the second path with the workload under review. Keep the known witness. Investigate a changed witness or missing result before attempting an expensive publication run. The diagnostic tokenizer groups refusals and cannot issue a certificate.
 
+## Test a coordinated control change
+
+Use this when a compiler inlines machines, reorders branches or turns a tail call into a jump. A direct call count can change legitimately. First hold the original publication and source fixed. Require a full source check with `--psi-workload` on `samples/programs/arithmetic/wrapping_collatz_max/main.omg`. Look for `loop-source=checked` on the paired result. A zero obligation count alone gives no control guarantee.
+
+For a quick experiment, reuse an already checked pair from the same revision. Set `PAIR` to a private directory containing `published.psi`, `published.control`, the projection line in `rows` and the retained `direct/` and `saved/` files below. Use a matching `PsiCompatibilityCheck.olean` and imports on `LEAN_PATH`. The example expects the Linux x86-64 sample with entry 1 and an indexed first branch. It never runs a guest.
+
+```bash
+(
+set -eu
+root="$OMEGA/samples/programs/arithmetic/wrapping_collatz_max"
+trial=$(mktemp -d)
+printf 'import PsiCompatibilityCheck\n' > "$trial/check.lean"
+check=(timeout 60 lean -DwarningAsError=true --run "$trial/check.lean")
+pair=("$PAIR/rows" "$PAIR/saved/psi.dispatch" 1 "$PAIR/published.psi"
+      "$PAIR/saved/program.oterm" "$PAIR/direct/psi.dispatch" "$PAIR/direct/program.oterm")
+source_check=(--loop-source "$root")
+cmp "$PAIR/direct/psi.vm" "$PAIR/saved/psi.vm"
+"${check[@]}" "${source_check[@]}" --control "$PAIR/published.control" "$PAIR/saved/psi.vm" "${pair[@]}" </dev/null
+sed -E 's/q:([0-9]+):([0-9]+):([0-9]+):([0-9]+)/q:\1:\4:\3:\2/' "$PAIR/published.control" > "$trial/control"
+sed -E 's/q:([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)/q:\1:\5:\6:\4:\2:\3/' "$PAIR/saved/psi.vm" > "$trial/vm"
+changed=(--control "$trial/control" "$trial/vm" "${pair[@]}")
+"${check[@]}" "${changed[@]}" </dev/null
+status=0
+"${check[@]}" "${source_check[@]}" "${changed[@]}" </dev/null > "$trial/refusal" 2>&1 || status=$?
+test "$status" -eq 1
+grep -F 'Unsupported or mismatched dispatch' "$trial/refusal"
+)
+```
+
+The first check must accept the original. The second swaps both branch targets and their VM indices while preserving the edge IDs. If that check fails, first confirm the selected branch is the same in both records. A rejection there does not isolate the source check. The final check must reject the coordinated change for the stated reason. These are altered reports in a verifier experiment. They cannot be used as a deployment test or to authorize a launch.
+
+For a second control, replace a forward jump with a jump back to its own block in both records. Check that the proof demands a finite path past local operations and jumps. Bound the search for that evidence, leaving the theorem quantified over all execution lengths. A loop with genuine source operations may run indefinitely.
+
 ## Check two workers with the same name
 
 Use this drill for changes to import resolution or ordered calls. Use the matching compiled imports of `PsiCompatibilityCheck.lean` on `LEAN_PATH`, including `PsiCallAdmission` and `PsiExitOrigin` when present. The control here is synthetic. Both files define a valid `worker`. Switch only the first call's owner. The total number of calls, available machines and neutral synchronization rows stay fixed.
