@@ -250,37 +250,37 @@ machine find_simplicial_vertex_loop(
     }
 }
 
-machine fill_u64_64_loop(
-    buf: @mutable [u64; 64],
+machine fill_u64_slice_loop(
+    buf: @mutable [u64],
     fill_value: u64,
     slot_index: u64
 ) -> u64
-    requires slot_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - slot_index
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    match slot_index < MAX_GRAPH_VERTICES {
+    match slot_index < buf.length {
         false -> slot_index,
         true -> {
             buf[slot_index] = fill_value;
-            fill_u64_64_loop(buf, fill_value, slot_index + 1u64)
+            fill_u64_slice_loop(buf, fill_value, slot_index + 1u64)
         }
     }
 }
 
-machine copy_u64_64_loop(
-    source_buf: @[u64; 64],
-    dest_buf: @mutable [u64; 64],
+machine copy_u64_slice_loop(
+    source_buf: @[u64],
+    dest_buf: @mutable [u64],
     copy_len: u64,
     slot_index: u64
 ) -> u64
-    requires slot_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - slot_index
+    requires copy_len <= source_buf.length && copy_len <= dest_buf.length && slot_index <= copy_len
+    terminates by copy_len - slot_index
 {
-    match slot_index < copy_len && slot_index < MAX_GRAPH_VERTICES {
+    match slot_index < copy_len {
         false -> slot_index,
         true -> {
             dest_buf[slot_index] = source_buf[slot_index];
-            copy_u64_64_loop(source_buf, dest_buf, copy_len, slot_index + 1u64)
+            copy_u64_slice_loop(source_buf, dest_buf, copy_len, slot_index + 1u64)
         }
     }
 }
@@ -290,7 +290,7 @@ machine collect_live_neighbors_loop(
     vertex_count: u64,
     vertex_index: u64,
     out_count: @mutable u64,
-    neighbors_buf: @mutable [u64; 64]
+    neighbors_buf: @mutable [u64]
 ) -> u64
     requires vertex_index <= MAX_GRAPH_VERTICES
     terminates by MAX_GRAPH_VERTICES - vertex_index
@@ -301,7 +301,7 @@ machine collect_live_neighbors_loop(
             match (neighbor_mask & vertex_bit(vertex_index)) != 0u64 {
                 true -> {
                     let pos: u64 = $out_count;
-                    match pos < MAX_GRAPH_VERTICES {
+                    match pos < neighbors_buf.length {
                         true -> {
                             neighbors_buf[pos] = vertex_index;
                             $out_count = pos + 1u64;
@@ -431,8 +431,12 @@ machine check_hole_ends_loop(
                     let improves: bool = $best_len == 0u64 || cand_len < $best_len;
                     match improves {
                         true -> {
-                            _ = copy_u64_64_loop(@workspace.candidate_cycle, @mutable workspace.best_cycle, cand_len, 0u64);
-                            $best_len = cand_len;
+                            let safe_cand_len: u64 = match cand_len <= MAX_GRAPH_VERTICES {
+                                true -> cand_len,
+                                false -> MAX_GRAPH_VERTICES
+                            };
+                            _ = copy_u64_slice_loop(@workspace.candidate_cycle[..], @mutable workspace.best_cycle[..], safe_cand_len, 0u64);
+                            $best_len = safe_cand_len;
                         },
                         false -> {}
                     };
@@ -462,7 +466,7 @@ machine hole_starts_for_pivot_loop(
             let start_vertex: u64 = workspace.neighbors_buf[offset_index];
             match start_vertex < MAX_GRAPH_VERTICES {
                 true -> {
-                    _ = fill_u64_64_loop(@mutable workspace.previous_vertex, VERTEX_NONE, 0u64);
+                    _ = fill_u64_slice_loop(@mutable workspace.previous_vertex[..], VERTEX_NONE, 0u64);
                     workspace.previous_vertex[start_vertex] = start_vertex;
                     workspace.bfs_queue[0u64] = start_vertex;
                     mutable queue_tail: u64 = 1u64;
@@ -493,7 +497,7 @@ machine shortest_hole_pivots_loop(
                 true -> {
                     mutable neighbor_count: u64 = 0u64;
                     let live_adj: u64 = graph.adjacency_masks[pivot_vertex] & live_mask;
-                    _ = collect_live_neighbors_loop(live_adj, graph.vertex_count, 0u64, @mutable neighbor_count, @mutable workspace.neighbors_buf);
+                    _ = collect_live_neighbors_loop(live_adj, graph.vertex_count, 0u64, @mutable neighbor_count, @mutable workspace.neighbors_buf[..]);
                     match neighbor_count <= MAX_GRAPH_VERTICES {
                         true -> {
                             _ = hole_starts_for_pivot_loop(graph, live_mask, pivot_vertex, neighbor_count, 0u64, best_len, workspace);
@@ -544,10 +548,14 @@ machine eliminate_simplicial_loop(
                 true -> {
                     mutable best_len: u64 = 0u64;
                     _ = shortest_hole_pivots_loop(graph, live_mask, 0u64, @mutable best_len, workspace);
+                    let safe_best_len: u64 = match best_len <= MAX_GRAPH_VERTICES {
+                        true -> best_len,
+                        false -> MAX_GRAPH_VERTICES
+                    };
                     cert.kind = CERT_HOLE;
-                    cert.witness_len = best_len;
-                    _ = copy_u64_64_loop(@workspace.best_cycle, @mutable cert.witness_vertices, best_len, 0u64);
-                    best_len
+                    cert.witness_len = safe_best_len;
+                    _ = copy_u64_slice_loop(@workspace.best_cycle[..], @mutable cert.witness_vertices[..], safe_best_len, 0u64);
+                    safe_best_len
                 },
                 false -> {
                     cert.witness_vertices[order_len] = simp;
@@ -567,7 +575,7 @@ public machine classify_chordal_graph(
     mutable cert: ChordalCertificate;
     cert.kind = CERT_NONE;
     cert.witness_len = 0u64;
-    _ = fill_u64_64_loop(@mutable cert.witness_vertices, 0u64, 0u64);
+    _ = fill_u64_slice_loop(@mutable cert.witness_vertices[..], 0u64, 0u64);
     match graph.valid && graph.vertex_count <= MAX_GRAPH_VERTICES {
         false -> cert,
         true -> {
@@ -582,7 +590,7 @@ machine fill_ranks_and_check_unique_loop(
     graph: @ChordalGraph,
     cert: @ChordalCertificate,
     pos_index: u64,
-    rank_table: @mutable [u64; 64]
+    rank_table: @mutable [u64]
 ) -> bool
     requires pos_index <= MAX_GRAPH_VERTICES
     terminates by MAX_GRAPH_VERTICES - pos_index
@@ -591,7 +599,7 @@ machine fill_ranks_and_check_unique_loop(
         false -> true,
         true -> {
             let vertex: u64 = cert.witness_vertices[pos_index];
-            match vertex >= graph.vertex_count || vertex >= MAX_GRAPH_VERTICES {
+            match vertex >= graph.vertex_count || vertex >= rank_table.length {
                 true -> false,
                 false ->
                     match rank_table[vertex] != VERTEX_NONE {
@@ -708,8 +716,8 @@ public machine verify_chordal_certificate(
     match !graph.valid || cert.witness_len > MAX_GRAPH_VERTICES {
         true -> false,
         false -> {
-            _ = fill_u64_64_loop(@mutable workspace.rank_table, VERTEX_NONE, 0u64);
-            let unique_ok: bool = fill_ranks_and_check_unique_loop(graph, cert, 0u64, @mutable workspace.rank_table);
+            _ = fill_u64_slice_loop(@mutable workspace.rank_table[..], VERTEX_NONE, 0u64);
+            let unique_ok: bool = fill_ranks_and_check_unique_loop(graph, cert, 0u64, @mutable workspace.rank_table[..]);
             match unique_ok {
                 false -> false,
                 true ->
@@ -922,9 +930,9 @@ machine write_rotated_cycle_loop(
     pivot_index: u64,
     reverse_tail: bool,
     out_index: u64,
-    out_path: @mutable [u64; 65]
+    out_path: @mutable [u64]
 ) -> u64
-    requires cycle_ids.length >= 2u64 && cycle_ids.length <= MAX_GRAPH_VERTICES
+    requires cycle_ids.length >= 2u64 && cycle_ids.length <= out_path.length
     requires pivot_index < cycle_ids.length
     requires out_index <= cycle_ids.length
     terminates by cycle_ids.length - out_index
@@ -936,7 +944,11 @@ machine write_rotated_cycle_loop(
                 true -> out_index,
                 false -> cycle_ids.length - out_index
             };
-            let src_index: u64 = (pivot_index + logical_offset) % cycle_ids.length;
+            let dist_to_end: u64 = cycle_ids.length - pivot_index;
+            let src_index: u64 = match logical_offset < dist_to_end {
+                true -> pivot_index + logical_offset,
+                false -> logical_offset - dist_to_end
+            };
             out_path[out_index] = cycle_ids[src_index];
             write_rotated_cycle_loop(cycle_ids, pivot_index, reverse_tail, out_index + 1u64, out_path)
         }
@@ -945,11 +957,11 @@ machine write_rotated_cycle_loop(
 
 machine verify_lifted_path_inner_loop(
     graph: @ChordalGraph,
-    path_ids: @[u64; 65],
+    path_ids: @[u64],
     offset_index: u64,
     other_index: u64
 ) -> bool
-    requires other_index <= offset_index && offset_index <= MAX_GRAPH_VERTICES
+    requires other_index <= offset_index && offset_index < path_ids.length
     terminates by offset_index - other_index
 {
     match other_index < offset_index {
@@ -970,11 +982,11 @@ machine verify_lifted_path_inner_loop(
 
 machine verify_lifted_path_outer_loop(
     graph: @ChordalGraph,
-    path_ids: @[u64; 65],
+    path_ids: @[u64],
     path_len: u64,
     offset_index: u64
 ) -> bool
-    requires path_len <= 65u64
+    requires path_len <= path_ids.length
     requires offset_index <= path_len
     terminates by path_len - offset_index
 {
@@ -985,22 +997,6 @@ machine verify_lifted_path_outer_loop(
                 false -> false,
                 true -> verify_lifted_path_outer_loop(graph, path_ids, path_len, offset_index + 1u64)
             }
-    }
-}
-
-machine zero_u64_65_loop(
-    buf: @mutable [u64; 65],
-    slot_index: u64
-) -> u64
-    requires slot_index <= 65u64
-    terminates by 65u64 - slot_index
-{
-    match slot_index < 65u64 {
-        false -> slot_index,
-        true -> {
-            buf[slot_index] = 0u64;
-            zero_u64_65_loop(buf, slot_index + 1u64)
-        }
     }
 }
 
@@ -1015,7 +1011,7 @@ public machine lift_quotient_hole(
     mutable res: LiftedPathResult;
     res.valid = false;
     res.path_len = 0u64;
-    _ = zero_u64_65_loop(@mutable res.path_ids, 0u64);
+    _ = fill_u64_slice_loop(@mutable res.path_ids[..], 0u64, 0u64);
     match graph.valid && graph.vertex_count <= MAX_GRAPH_VERTICES && cycle_ids.length >= 4u64 && cycle_ids.length <= MAX_GRAPH_VERTICES {
         false -> res,
         true -> {
@@ -1028,11 +1024,11 @@ public machine lift_quotient_hole(
                     let next_pos: u64 = (pivot_index + 1u64) % cycle_ids.length;
                     let next_v: u64 = find_vertex_by_id_loop(graph, cycle_ids[next_pos], 0u64);
                     let reverse_tail: bool = next_v == VERTEX_NONE || !are_adjacent(graph, first_v, next_v);
-                    _ = write_rotated_cycle_loop(cycle_ids, pivot_index, reverse_tail, 0u64, @mutable res.path_ids);
+                    _ = write_rotated_cycle_loop(cycle_ids, pivot_index, reverse_tail, 0u64, @mutable res.path_ids[..]);
                     res.path_ids[cycle_ids.length] = second_id;
                     let total_len: u64 = cycle_ids.length + 1u64;
                     res.path_len = total_len;
-                    res.valid = verify_lifted_path_outer_loop(graph, @res.path_ids, total_len, 0u64);
+                    res.valid = verify_lifted_path_outer_loop(graph, @res.path_ids[..], total_len, 0u64);
                     res
                 }
             }
