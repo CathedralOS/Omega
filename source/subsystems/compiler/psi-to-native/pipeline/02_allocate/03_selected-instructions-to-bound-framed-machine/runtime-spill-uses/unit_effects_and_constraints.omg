@@ -163,49 +163,53 @@ machine check_defs_live_units_loop(
                     let blk: UnitBlockLiveness = blocks[def_spec.block_index];
                     let istart: u64 = blk.inst_start as u64;
                     let ilen: u64 = blk.inst_len as u64;
-                    let step_status: u8 = match def_spec.position_kind == STORAGE_POS_BLOCK_START {
-                        true ->
-                            match (blk.unit_live_in_mask & store_clobber_mask) != 0u64 {
-                                true -> UNIT_STATUS_UNSUPPORTED_USE,
-                                _ -> UNIT_STATUS_OK
-                            },
-                        _ -> {
-                            let pos: u64 = index_in_bounds(istart, def_spec.inst_index, insts.length);
-                            match def_spec.inst_index < ilen && pos < insts.length {
-                                false -> UNIT_STATUS_SOURCE_MISMATCH,
-                                true -> {
-                                    let row: UnitInstLiveness = insts[pos];
-                                    match (row.unit_live_out_mask & store_clobber_mask) == 0u64 {
-                                        true -> UNIT_STATUS_OK,
-                                        _ ->
-                                            match allow_defer && def_spec.position_kind == STORAGE_POS_AFTER_INST && def_spec.inst_index < ilen {
-                                                false -> UNIT_STATUS_UNSUPPORTED_USE,
-                                                true -> {
-                                                    let found: DeferSearchResult = search_defer_anchor_loop(
-                                                        insts,
-                                                        istart,
-                                                        ilen,
-                                                        store_clobber_mask,
-                                                        def_spec.inst_index + 1u64
-                                                    );
-                                                    match found.found && $defer_count < out_defers.length {
+                    let step_status: u8 = match def_spec.position_kind > STORAGE_POS_AFTER_USE_DEF {
+                        true -> UNIT_STATUS_SOURCE_MISMATCH,
+                        _ ->
+                            match def_spec.position_kind == STORAGE_POS_BLOCK_START {
+                                true ->
+                                    match (blk.unit_live_in_mask & store_clobber_mask) != 0u64 {
+                                        true -> UNIT_STATUS_UNSUPPORTED_USE,
+                                        _ -> UNIT_STATUS_OK
+                                    },
+                                _ -> {
+                                    let pos: u64 = index_in_bounds(istart, def_spec.inst_index, insts.length);
+                                    match def_spec.inst_index < ilen && pos < insts.length {
+                                        false -> UNIT_STATUS_SOURCE_MISMATCH,
+                                        true -> {
+                                            let row: UnitInstLiveness = insts[pos];
+                                            match (row.unit_live_out_mask & store_clobber_mask) == 0u64 {
+                                                true -> UNIT_STATUS_OK,
+                                                _ ->
+                                                    match allow_defer && def_spec.position_kind == STORAGE_POS_AFTER_INST && def_spec.inst_index < ilen {
+                                                        false -> UNIT_STATUS_UNSUPPORTED_USE,
                                                         true -> {
-                                                            out_defers[$defer_count] = DeferredDefUpdate {
-                                                                def_ordinal: def_ordinal,
-                                                                deferred_inst_id: found.deferred_inst_id,
-                                                                anchor_index: found.anchor_index
-                                                            };
-                                                            $defer_count = $defer_count + 1u64;
-                                                            UNIT_STATUS_OK
-                                                        },
-                                                        _ -> UNIT_STATUS_UNSUPPORTED_USE
+                                                            let found: DeferSearchResult = search_defer_anchor_loop(
+                                                                insts,
+                                                                istart,
+                                                                ilen,
+                                                                store_clobber_mask,
+                                                                def_spec.inst_index + 1u64
+                                                            );
+                                                            match found.found && $defer_count < out_defers.length {
+                                                                true -> {
+                                                                    out_defers[$defer_count] = DeferredDefUpdate {
+                                                                        def_ordinal: def_ordinal,
+                                                                        deferred_inst_id: found.deferred_inst_id,
+                                                                        anchor_index: found.anchor_index
+                                                                    };
+                                                                    $defer_count = $defer_count + 1u64;
+                                                                    UNIT_STATUS_OK
+                                                                },
+                                                                _ -> UNIT_STATUS_UNSUPPORTED_USE
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
                                 }
                             }
-                        }
                     };
                     match step_status != UNIT_STATUS_OK {
                         true -> step_status,
@@ -287,8 +291,20 @@ public machine preserve_or_defer_live_units(
         _ -> {
             let def_st: u8 = check_defs_live_units_loop(allow_defer, blocks, insts, defs, store_clobber_mask, out_defers, defer_count, 0u64);
             match def_st != UNIT_STATUS_OK {
-                true -> def_st,
-                _ -> check_uses_live_units_loop(blocks, insts, uses, reload_clobber_mask, 0u64)
+                true -> {
+                    $defer_count = 0u64;
+                    def_st
+                },
+                _ -> {
+                    let use_st: u8 = check_uses_live_units_loop(blocks, insts, uses, reload_clobber_mask, 0u64);
+                    match use_st != UNIT_STATUS_OK {
+                        true -> {
+                            $defer_count = 0u64;
+                            use_st
+                        },
+                        _ -> UNIT_STATUS_OK
+                    }
+                }
             }
         }
     }
@@ -358,12 +374,23 @@ public machine spill_slot_descriptor(
                                                         direct_float_frame: false
                                                     },
                                                 _ ->
-                                                    SpillSlotDescriptor {
-                                                        byte_size: 64u32,
-                                                        alignment: 16u16,
-                                                        direct_frame_load: false,
-                                                        direct_frame_store: false,
-                                                        direct_float_frame: false
+                                                    match transfer_kind == SPILL_TRANSFER_PACKED512_INDIRECT {
+                                                        true ->
+                                                            SpillSlotDescriptor {
+                                                                byte_size: 64u32,
+                                                                alignment: 16u16,
+                                                                direct_frame_load: false,
+                                                                direct_frame_store: false,
+                                                                direct_float_frame: false
+                                                            },
+                                                        _ ->
+                                                            SpillSlotDescriptor {
+                                                                byte_size: 0u32,
+                                                                alignment: 0u16,
+                                                                direct_frame_load: false,
+                                                                direct_frame_store: false,
+                                                                direct_float_frame: false
+                                                            }
                                                     }
                                             }
                                     }
@@ -424,7 +451,7 @@ public machine derive_spill_access_plan(
         store_cost: 0u64,
         has_access_clobbers: false
     };
-    match width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 8u64 {
+    match arch > SPILL_ARCH_AARCH64 || width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 8u64 {
         true -> mismatch,
         _ -> {
             let packed: bool = width != SPILL_WIDTH_WORD;
