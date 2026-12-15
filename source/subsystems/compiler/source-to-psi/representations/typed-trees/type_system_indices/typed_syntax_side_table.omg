@@ -74,6 +74,9 @@ public const TYPE_REFUSAL_MISSING_ANNOTATION: u8 = 12u8;
 public const TYPE_REFUSAL_INVALID_CAST: u8 = 13u8;
 public const TYPE_REFUSAL_AUTHORED_ASSEMBLY: u8 = 14u8;
 
+public const TYPE_REFUSAL_DOMAIN_CARRIER: u8 = 15u8;
+public const TYPE_REFUSAL_DOMAIN_AMBIGUOUS: u8 = 16u8;
+
 public data TypePool {
     kind: [u8; MAX_TYPES];
     data_a: [u32; MAX_TYPES];
@@ -99,9 +102,21 @@ public data TypedSyntaxSideTable {
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
+    // Domain symbols carry their declared subject type in sym_types.
+    domain_index_arity: [u32; MAX_TYPED_SYMBOLS];
+    // Includes late selections. The frozen Stage 02 expression stays unchanged.
+    membership_domains: [u32; MAX_EXPR_TYPES];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
     expr_types: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
+}
+
+public machine domain_arity_matches(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32,
+    arity: u32
+) -> bool {
+    symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.domain_index_arity[(symbol - 1) as u64] == arity
 }
 
 public machine is_variant(
@@ -490,6 +505,8 @@ public machine init_typed_side_table(
     clear_types(@mutable typed.sym_types[..], 0u64);
     clear_types(@mutable typed.variant_owner[..], 0u64);
     clear_types(@mutable typed.variant_arity[..], 0u64);
+    clear_types(@mutable typed.domain_index_arity[..], 0u64);
+    clear_types(@mutable typed.membership_domains[..], 0u64);
     clear_types(@mutable typed.type_ref_types[..], 0u64);
     clear_types(@mutable typed.expr_types[..], 0u64);
 

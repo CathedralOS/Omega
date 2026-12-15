@@ -248,13 +248,74 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
     require_ok(!workspace.verdict.admitted);
 }
 
-public machine test_membership_does_not_lower_an_unknown_target_as_a_case()
+public machine test_membership_refuses_an_unknown_target_during_typing()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
-    mutable workspace: |envelope|::Stage05Workspace;
-    let source: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in A::Missing }";
-    require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
+    mutable workspace: |envelope|::Stage03Workspace;
+    let unknown: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in A::Missing }";
+    match |envelope|::parse_resolve_and_type_text(unknown, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_CARRIER);
+            require_ok(refusal.span_start == 52 && refusal.span_end == 62);
+        },
+        _ -> require_ok(false)
+    };
+    let wrong_owner: @[u8] = "data A {} domain A::Point; machine f(x: A) -> bool { x in Other::Point }";
+    require_ok(|envelope|::parse_resolve_and_type_text(wrong_owner, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let bare: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in One }";
+    require_ok(|envelope|::parse_resolve_and_type_text(bare, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
+public machine test_membership_uses_the_operand_to_choose_a_domain()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let forward: @[u8] = "machine f(x: u16) -> bool { x in Small } domain u16::Small; domain u8::Small;";
+    require_ok(|envelope|::parse_through_prepare_text(forward, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(workspace.resolved.expr_syms[1] == 0 && workspace.prepared.metrics.domain_checks_count == 1);
+    let selected: u32 = workspace.typed.membership_domains[1];
+    require_ok(selected > 0 && (selected as u64) <= workspace.typed.sym_types.length);
+    require_ok(workspace.typed.sym_types[(selected - 1) as u64] == workspace.typed.expr_types[0]);
+    let absent: @[u8] = "domain u8::Small; domain u16::Small; machine f(x: u32) -> bool { x in Small }";
+    require_ok(|envelope|::parse_through_prepare_text(absent, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
+    require_ok(workspace.typed.membership_domains[1] == 0);
+    let borrowed: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool { x in Point }";
+    require_ok(|envelope|::parse_through_prepare_text(borrowed, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(workspace.resolved.expr_syms[1] == 0 && workspace.typed.membership_domains[1] != 0);
+    let ambiguous: @[u8] = "data A {} data Alias = A; domain A::Point; domain Alias::Point; machine f(x: A) -> bool { x in Point }";
+    match |envelope|::parse_through_prepare_text(ambiguous, @mutable workspace) {
+        |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_AMBIGUOUS),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_membership_respects_fixed_carriers_and_written_indices()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let mismatch: @[u8] = "domain u8::Small; machine f(x: u16) -> bool { x in Small }";
+    match |envelope|::parse_through_prepare_text(mismatch, @mutable workspace) {
+        |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_CARRIER);
+            require_ok(refusal.expected_type != refusal.found_type);
+        },
+        _ -> require_ok(false)
+    };
+    let literal: @[u8] = "domain u8::Small; machine f() -> bool { 5 in Small }";
+    require_ok(|envelope|::parse_through_prepare_text(literal, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let applied: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in Selected::<u8> }";
+    require_ok(|envelope|::parse_through_prepare_text(applied, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(workspace.typed.membership_domains[1] == workspace.resolved.expr_syms[1] && workspace.prepared.metrics.domain_checks_count == 1);
+    let missing: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in Selected }";
+    match |envelope|::parse_through_prepare_text(missing, @mutable workspace) {
+        |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_ARITY_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let excess: @[u8] = "domain u8::Small; machine f(x: u8) -> bool { x in Small::<u16> }";
+    require_ok(|envelope|::parse_through_prepare_text(excess, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
 }
 
 public machine test_domain_constraints_require_the_complete_domain_name()
