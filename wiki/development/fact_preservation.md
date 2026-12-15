@@ -23,6 +23,7 @@ This ledger records individual native code experiments. The [transport inventory
 | [15](https://github.com/CathedralOS/Omega/pull/17674) | A checked byte access establishes the index bound for that view. A prefix ending at the same index excludes it. | Preserve the seal through widening and other shared length observations. Keep the two lengths distinct even at one address. | The read helper fell from 9 instructions / 24 bytes to 5 / 15. The write helper fell from 9 / 26 to 5 / 17. Both controls kept their bytes. | `masked_pattern_search` exited zero. |
 | [16](https://github.com/CathedralOS/Omega/pull/17674) | Two shared byte reads prove independent bounds. Index 2 is valid in a three-byte view and outside its two-byte prefix. | Retain both orders and pick the seal for the requested index and length. | Both helpers using the earlier read fell from 10 instructions / 28 bytes to 6 / 19. The later and crossed checks kept their bytes. | `masked_pattern_search` exited zero. |
 | [17](https://github.com/CathedralOS/Omega/pull/17674) | Widening two words before addition must preserve the carry. A third word of the same type cannot stand in for either operand. | Check register origins, exact casts, materialized literals and temporaries independently of the selected operator. | The validator accepts the widened sum and rejects a substituted register. The full sweep retained its executable bytes. | `fixed_limb_bignum` printed its expected result and exited zero. |
+| [18](https://github.com/CathedralOS/Omega/pull/17674) | A guarded masked index lies below the full view length. An inclusive guard or wider mask can exceed the last valid index. | The lowered checker chains an exact expression through a value bound. | All three validators passed. Psi and native execution agreed on byte 6. | The prefix variant still fails. |
 
 ## Run 1. Guarded masks
 
@@ -509,11 +510,11 @@ The x86-64 application now passes all three validators. It matches the [expected
 
 Both new fixtures passed all three validators for Linux, macOS and Windows on x86-64 and Arm64. Native and interpreted tests agreed on Linux x86-64. The Linux Arm64 programs ran under QEMU. The other four targets were checked at emission.
 
-### A masked index at a call
+## Run 18. A masked index at a call
 
-Where does a computed index lose the implication `index < size ≤ bytes.length`? The paired sweep initially failed to prove its call contracts when it used only `second < size` as the guard. A smaller example fails even when there is no subslice.
+At `311acca6e56` the checker refused a call that needed `index < bytes.length`. The guard supplied `(trial & 255) < size` and the contract supplied `size <= bytes.length`. Tracing the call showed both premises and the same unfolded mask in the goal. The order search only started from a value ID. The separate integer difference solver could not express the mask as a value plus a constant.
 
-In a temporary copy of `paired_reads`, replace the read helpers with the following code. Keep the trait, `main`, `done` and `wrong`. In `check`, keep the original three bytes and test `observe(@bytes[..], 2, 1) == 6`.
+In a temporary copy of `paired_reads` at `/tmp/index`, replace the read helpers with the following code. Keep the trait, `main`, `done` and `wrong`. In `check`, keep the original three bytes and test `observe(@bytes[..], 2, 1) == 6`.
 
 ```omega
 machine fetch(
@@ -545,9 +546,27 @@ machine observe(
 }
 ```
 
-A local copy and `trial + 0` pass all three validators on Linux x86-64 and return the expected byte. Replace the initializer of `index` with `trial & 255`. The checker fails to prove `index < bytes.length` at the call to `fetch`. Comparing the masked index directly with `bytes.length` passes. Compare the two terms and the facts available at the call. The [transitive order test](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/tests.rs) uses three plain values. In [`relation_steps`](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/proofs/prove/ordering/comparison.rs), the search starts from a value ID. Check whether the masked local is still a value at that point and whether [`premise_order`](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/proofs/prove/ordering/premise_order/premise_order.rs) can represent the same relation. The refusal alone does not identify the failing proof rule.
+The [order search](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/proofs/prove/ordering/comparison.rs) now uses one operand of an expression to look up candidate facts. It checks the entire expression for equality before taking an order or equality step. The remaining search still goes through value IDs and the kernel checks the resulting proof.
 
-The prefix version creates `let prefix: @[u8] = @bytes[..size];` in the true arm and passes it to `fetch`. Both the masked version of that call and the direct expression `prefix[index]` fail. A shifted size with a plain index also fails. Creating the prefix before the guard and using `index < prefix.length` passes. For the negative control require `1 <= size` and take `@bytes[1..size]`. At size 2 and index 1 the new slice has length 1 and the checker correctly rejects the access.
+The [regression](../../source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/tests/proofs/required_floor.rs) uses `trial & 255` in place of `trial`. The strict guard passes with the required rules alone. With `index <= size`, index 1 can equal a one-byte view’s length. With the strict guard but `trial & 511` at the call, trial 256 and size 1 give a guarded index of zero and an actual index of 256. Both calls fail their precondition.
+
+```sh
+timeout 650 mbx test -p source-compiler --features test-support --test checking_required_floor --test checking_equation_facts </dev/null
+timeout 300 mbx clippy -p lowered-program-to-checked-program --all-targets -- -D warnings </dev/null
+```
+
+On Linux x86-64 the masked example returned the expected byte 6. Psi and native execution both exited zero with empty streams. The registered test agreed and all three validators passed. After making the temporary copy above with `trial & 255`, run the following commands.
+
+```sh
+timeout 1500 mbx build -p omega </dev/null
+export OMEGA_LIBRARY_ROOT="$PWD/source/library"
+timeout 180 target/debug/omega run /tmp/index/main.omg </dev/null
+timeout 240 target/debug/omega build --target linux_x86_64 --validator FactTransportAccounting --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir /tmp/index-native /tmp/index/build.omg </dev/null &&
+    timeout 10 /tmp/index-native/omega-program </dev/null
+timeout 90 target/debug/omega build --compare-tests --target linux_x86_64 --build-dir /tmp/index-comp /tmp/index/build.omg </dev/null
+```
+
+The prefix case remains open. Create `let prefix: @[u8] = @bytes[..size];` inside the true arm and pass it to `fetch`. A plain index passes, but the masked call and the direct read `prefix[index]` still fail. Compare the length equation at prefix creation with the endpoint required by each obligation. Keep the negative control with `1 <= size` and `@bytes[1..size]`. At size 2 and index 1 that slice has length 1 and the checker correctly refuses the call.
 
 Use identical inputs for the positive controls. In an earlier probe, removing the mask on 513 while expecting the byte at index 1 made the program trap. The unmasked index correctly took the zero branch. With trial 1 the expected byte stays the same in both cases.
 

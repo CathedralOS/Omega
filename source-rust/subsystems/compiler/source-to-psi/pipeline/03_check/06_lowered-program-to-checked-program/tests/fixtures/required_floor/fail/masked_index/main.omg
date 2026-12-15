@@ -1,0 +1,29 @@
+machine fetch(
+    view: @[u8],
+    index: u64
+) -> u8
+    requires index < view.length
+{
+    transition {
+        _ -> view[index]
+    }
+}
+
+machine observe(
+    bytes: @[u8],
+    size: u64,
+    trial: u64
+) -> u8
+    requires size <= bytes.length
+{
+    let index: u64 = trial & 255;
+    let value: u8 = match index <= size {
+        true -> {
+            fetch(bytes, index)
+        },
+        false -> 0
+    };
+    transition { _ -> value }
+}
+
+machine main() {}
