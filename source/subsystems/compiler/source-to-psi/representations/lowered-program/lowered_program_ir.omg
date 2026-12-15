@@ -254,7 +254,14 @@ public data ResultFieldIdentity [copy] {
     position: u32;
 }
 
+// Match the service set capacity of a canonical machine. Rows are
+// sorted boundary symbols until the artifact assigns service IDs.
+public const MAX_SERVICE_REACH: u64 = 32;
+public const SERVICE_ROW_CAPACITY: u64 = MAX_LOWERED_MACHINES * MAX_SERVICE_REACH;
 public data LoweredProgram {
+    authored_reach: [bool; MAX_LOWERED_MACHINES];
+    service_rows: [u64; SERVICE_ROW_CAPACITY];
+    service_counts: [u64; MAX_LOWERED_MACHINES];
     result_fields: [ResultFieldIdentity; MAX_LOWERED_MACHINES];
     // The ownership rule survives release of the declaring syntax page.
     affine_records: [bool; MAX_RECORD_SYMBOLS];
@@ -322,6 +329,8 @@ public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
     program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+    program.authored_reach = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+    program.service_counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
     program.literal_count = 0;
     program.machine_count = 0u32;
     program.identity_count = 0;

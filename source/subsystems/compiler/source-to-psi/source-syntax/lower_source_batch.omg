@@ -202,7 +202,8 @@ public machine lower_prepared_file(
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
             emit(Pass::Records, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
-            emit(Pass::Machines, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0)
+            emit(Pass::Machines, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
+            |stage05|::finish_lowered_program(program)
         }
     }
 }
@@ -289,9 +290,19 @@ public machine lower_with_entry(
                 prepared,
                 program
             );
-            let result: ModuleResult = match records in ModuleResult::Complete {
+            let lowered: ModuleResult = match records in ModuleResult::Complete {
                 false -> records,
                 true -> run_pass(Pass::Machines, source, parsed, entry, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program)
+            };
+            let result: ModuleResult = match lowered in ModuleResult::Complete {
+                false -> lowered,
+                true -> {
+                    |stage05|::finish_lowered_program(program);
+                    match |lpir|::is_ok(program) {
+                        true -> lowered,
+                        false -> ModuleResult::Capacity
+                    }
+                }
             };
             |typing|::load_binding(@saved, resolved);
             |typing|::load_page(@prior, typed);
