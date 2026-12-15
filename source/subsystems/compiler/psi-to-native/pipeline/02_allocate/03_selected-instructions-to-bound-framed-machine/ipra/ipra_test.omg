@@ -456,3 +456,53 @@ public machine test_csr_sccs_with_scratch_above_512_dirty_scratch_and_fail_close
     }
 }
 
+public machine test_ipra_fail_closed_truncation_and_csr_oob()
+    satisfies AllocateIpraTests::run
+    crashes? Trap
+{
+    // 1. refine_span_candidates must never silently truncate matching views when `out` is too small:
+    //    if `original_candidates` fits, fall back to it; otherwise fail closed with 0.
+    let v0: |ipra|::ViewUnitDesc = |ipra|::ViewUnitDesc {
+        view_id: 10u16,
+        read_units: |ipra|::unit_mask_single(0u16),
+        write_units: |ipra|::unit_mask_single(0u16)
+    };
+    let v1: |ipra|::ViewUnitDesc = |ipra|::ViewUnitDesc {
+        view_id: 20u16,
+        read_units: |ipra|::unit_mask_single(1u16),
+        write_units: |ipra|::unit_mask_single(1u16)
+    };
+    let views: [|ipra|::ViewUnitDesc; 2] = [v0, v1];
+    let single_orig: [u16; 1] = [99u16];
+    let wide_orig: [u16; 2] = [99u16, 100u16];
+    mutable out_one: [u16; 1] = [0u16];
+
+    // Both views match, `out_one` only holds 1, so filtering overflows and falls back to `single_orig`.
+    let n_fb: u64 = |ipra|::refine_span_candidates(@views[..], |ipra|::unit_mask_empty(), false, @single_orig[..], @mutable out_one[..]);
+    require_ok(n_fb == 1u64 && out_one[0u64] == 99u16);
+
+    // When `original_candidates` also exceeds `out_one`, fail closed with 0 rather than truncating.
+    let n_fail: u64 = |ipra|::refine_span_candidates(@views[..], |ipra|::unit_mask_empty(), false, @wide_orig[..], @mutable out_one[..]);
+    require_ok(n_fail == 0u64);
+
+    // 2. build_call_graph_csr rejects edges with out-of-bounds caller or callee and zeros adj_offsets.
+    let bad_callee_edges: [|ipra|::CallEdge; 2] = [
+        |ipra|::CallEdge { caller: 0u32, callee: 1u32, is_tail: false },
+        |ipra|::CallEdge { caller: 1u32, callee: 5u32, is_tail: false }
+    ];
+    let bad_caller_edges: [|ipra|::CallEdge; 1] = [|ipra|::CallEdge { caller: 4u32, callee: 0u32, is_tail: false }];
+    mutable offsets: [u64; 3] = [7u64, 8u64, 9u64];
+    mutable cursors: [u64; 2] = [0u64, 0u64];
+    mutable targets: [u32; 2] = [0u32, 0u32];
+
+    let r1: u64 = |ipra|::build_call_graph_csr(2u64, @bad_callee_edges[..], @mutable offsets[..], @mutable cursors[..], @mutable targets[..]);
+    require_ok(r1 == |ipra|::CSR_BUILD_FAILED);
+    require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 0u64);
+
+    offsets[0u64] = 11u64;
+    offsets[1u64] = 12u64;
+    offsets[2u64] = 13u64;
+    let r2: u64 = |ipra|::build_call_graph_csr(2u64, @bad_caller_edges[..], @mutable offsets[..], @mutable cursors[..], @mutable targets[..]);
+    require_ok(r2 == |ipra|::CSR_BUILD_FAILED);
+    require_ok(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 0u64);
+}

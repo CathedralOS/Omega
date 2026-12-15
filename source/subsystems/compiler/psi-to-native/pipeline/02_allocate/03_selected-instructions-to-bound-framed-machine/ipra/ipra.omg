@@ -901,6 +901,13 @@ public machine compute_blocked_units_at_site(
     unit_mask_union(unit_mask_union(live_fragment_units, non_clobber_action_units), active_clobbers)
 }
 
+public const CSR_BUILD_FAILED: u64 = 18446744073709551615u64;
+
+data FilterViewsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
 machine filter_views_loop(
     base_views: @[ViewUnitDesc],
     blocked: UnitMask128,
@@ -908,9 +915,9 @@ machine filter_views_loop(
     idx: u64,
     out: @mutable [u16],
     written: u64
-) -> u64
+) -> FilterViewsResult
     requires idx <= base_views.length && written <= out.length
-    ensures result <= out.length
+    ensures result.count <= out.length
     terminates by base_views.length - idx
 {
     transition idx < base_views.length {
@@ -918,44 +925,44 @@ machine filter_views_loop(
             let v: ViewUnitDesc = base_views[idx];
             let read_ok: bool = unit_mask_disjoint(v.read_units, blocked);
             let write_ok: bool = !is_write || unit_mask_disjoint(v.write_units, blocked);
-            match read_ok && write_ok && written < out.length {
+            match read_ok && write_ok {
                 true -> {
-                    out[written] = v.view_id;
-                    filter_views_loop(base_views, blocked, is_write, idx + 1u64, out, written + 1u64)
+                    match written < out.length {
+                        true -> {
+                            out[written] = v.view_id;
+                            filter_views_loop(base_views, blocked, is_write, idx + 1u64, out, written + 1u64)
+                        },
+                        false -> FilterViewsResult { ok: false, count: 0u64 }
+                    }
                 },
-                _ -> filter_views_loop(base_views, blocked, is_write, idx + 1u64, out, written)
+                false -> filter_views_loop(base_views, blocked, is_write, idx + 1u64, out, written)
             }
         },
-        _ -> written
+        _ -> FilterViewsResult { ok: true, count: written }
     }
 }
 
 machine copy_u16_slice_loop(
     src: @[u16],
     idx: u64,
-    out: @mutable [u16],
-    written: u64
+    out: @mutable [u16]
 ) -> u64
-    requires idx <= src.length && written <= out.length
+    requires idx <= src.length && src.length <= out.length
     ensures result <= out.length
     terminates by src.length - idx
 {
     transition idx < src.length {
         true -> {
-            match written < out.length {
-                true -> {
-                    out[written] = src[idx];
-                    copy_u16_slice_loop(src, idx + 1u64, out, written + 1u64)
-                },
-                _ -> written
-            }
+            out[idx] = src[idx];
+            copy_u16_slice_loop(src, idx + 1u64, out)
         },
-        _ -> written
+        _ -> idx
     }
 }
 
-// Filters `base_views` against `blocked`; if filtering produces zero views,
-// preserves `original_candidates` (matching the soundness guard in `ipra.rs`).
+// Filters `base_views` against `blocked`; if filtering produces zero views or overflows
+// `out`, falls back to `original_candidates` when they fit in `out`, and fails closed
+// with `0u64` rather than returning a truncated candidate slice.
 public machine refine_span_candidates(
     base_views: @[ViewUnitDesc],
     blocked: UnitMask128,
@@ -965,16 +972,22 @@ public machine refine_span_candidates(
 ) -> u64
     ensures result <= out.length
 {
-    let refined: u64 = filter_views_loop(base_views, blocked, is_write, 0u64, out, 0u64);
-    match refined == 0u64 {
-        true -> copy_u16_slice_loop(original_candidates, 0u64, out, 0u64),
-        _ -> refined
+    let filtered: FilterViewsResult = filter_views_loop(base_views, blocked, is_write, 0u64, out, 0u64);
+    match filtered.ok && filtered.count > 0u64 {
+        true -> filtered.count,
+        false -> {
+            match original_candidates.length <= out.length {
+                true -> copy_u16_slice_loop(original_candidates, 0u64, out),
+                false -> 0u64
+            }
+        }
     }
 }
 
 // 1:1 port of flat CSR call-graph adjacency construction in `CallGraphOrder::compute`:
-// counts non-self-loop outgoing call edges per caller, prefix-sums offsets, and
-// scatters callee targets into flat CSR storage (`adj_offsets`, `adj_targets`).
+// rejects out-of-bounds edges (zeroing `adj_offsets[0..=node_count]` and returning
+// `CSR_BUILD_FAILED`), counts non-self-loop outgoing call edges per caller, prefix-sums
+// offsets, and scatters callee targets into flat CSR storage (`adj_offsets`, `adj_targets`).
 public machine build_call_graph_csr(
     node_count: u64,
     edges: @[CallEdge],
@@ -988,11 +1001,36 @@ public machine build_call_graph_csr(
         && edges.length <= adj_targets.length
         && edges.length <= 1048576u64
 {
-    zero_cursors(node_count, cursors, 0u64);
-    let total_edges: u64 = count_non_self_edges(node_count, edges, cursors, 0u64, 0u64);
-    prefix_sum_adj_offsets(node_count, cursors, adj_offsets, 0u64, 0u64);
-    scatter_call_targets(node_count, edges, cursors, adj_targets, 0u64);
-    total_edges
+    match call_edges_in_bounds(node_count, edges, 0u64) {
+        false -> {
+            zero_offsets(node_count, adj_offsets, 0u64);
+            CSR_BUILD_FAILED
+        },
+        true -> {
+            zero_cursors(node_count, cursors, 0u64);
+            let total_edges: u64 = count_non_self_edges(node_count, edges, cursors, 0u64, 0u64);
+            prefix_sum_adj_offsets(node_count, cursors, adj_offsets, 0u64, 0u64);
+            scatter_call_targets(node_count, edges, cursors, adj_targets, 0u64);
+            total_edges
+        }
+    }
+
+    machine zero_offsets(
+        node_count: u64,
+        adj_offsets: @mutable [u64],
+        node_index: u64
+    )
+        requires node_count < adj_offsets.length && node_index <= node_count + 1u64
+        terminates by node_count + 1u64 - node_index
+    {
+        transition node_index <= node_count {
+            false -> {},
+            true -> {
+                adj_offsets[node_index] = 0u64;
+                zero_offsets(node_count, adj_offsets, node_index + 1u64)
+            }
+        }
+    }
 
     machine zero_cursors(
         node_count: u64,
@@ -1124,15 +1162,13 @@ public machine compute_csr_sccs_with_scratch(
     requires node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
 {
     zero_outputs(node_count, component_root, component_size, 0u64);
-    let scratch_ok: bool = node_count <= 4294967294u64
-        && node_count <= indices.length
-        && node_count <= lowlink.length
-        && node_count <= on_stack.length
-        && node_count <= tarjan_stack.length
-        && node_count <= frames.length
-        && adj_targets.length <= 18446744073709551614u64 - node_count * 2u64;
-    match scratch_ok && adj_offsets[0u64] == 0u64 && csr_offsets_valid(node_count, adj_offsets, adj_targets.length, 0u64)
-            && csr_targets_valid(node_count, adj_targets, 0u64) {
+    let scratch_ok: bool = node_count <= 4294967294u64 && node_count <= indices.length && node_count <= lowlink.length && node_count <= on_stack.length
+        && node_count <= tarjan_stack.length && node_count <= frames.length && adj_targets.length <= 18446744073709551614u64 - node_count * 2u64;
+    match scratch_ok && adj_offsets[0u64] == 0u64 && csr_offsets_valid(node_count, adj_offsets, adj_targets.length, 0u64) && csr_targets_valid(
+            node_count,
+            adj_targets,
+            0u64
+        ) {
         false -> false,
         true -> {
             mutable next_index: u32 = 0u32;
@@ -1350,12 +1386,8 @@ public machine compute_csr_sccs_with_scratch(
                                     true -> {
                                         frames[top] = TarjanFrame { node: cur.node, edge_scan: cur.edge_scan + 1u64 };
                                         let target_idx: u64 = adj_targets[cur.edge_scan] as u64;
-                                        match target_idx < node_count
-                                                && target_idx <= 4294967294u64
-                                                && target_idx < adj_offsets.length
-                                                && target_idx < indices.length
-                                                && target_idx < lowlink.length
-                                                && target_idx < on_stack.length {
+                                        match target_idx < node_count && target_idx <= 4294967294u64 && target_idx < adj_offsets.length && target_idx < indices.length
+                                                && target_idx < lowlink.length && target_idx < on_stack.length {
                                             false -> false,
                                             true -> {
                                                 let target_stamp: u32 = indices[target_idx];
