@@ -1567,7 +1567,19 @@ machine finish_prep_expr(
                                     },
                                 |exprs|::UnaryOperator::BitwiseNot ->
                                     match operand.kind == |pside|::CONST_UINT {
-                                        true -> |pside|::const_uint(~operand.u64_val),
+                                        true -> {
+                                            // A complement flips only the carrier's bits. Check the
+                                            // operand before masking so an oversized literal cannot fit.
+                                            let limits: IntegerRange = integer_range(typed, typed.expr_types[expr_slot]);
+                                            match {
+                                                limits.negative != 0 -> |pside|::const_uint(~operand.u64_val),
+                                                operand.u64_val > limits.positive -> {
+                                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+                                                    |pside|::const_none()
+                                                },
+                                                _ -> |pside|::const_uint(limits.positive ^ operand.u64_val)
+                                            }
+                                        },
                                         false -> {
                                             match require_const {
                                                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),

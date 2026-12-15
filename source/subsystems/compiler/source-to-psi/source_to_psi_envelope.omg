@@ -1393,6 +1393,19 @@ machine supported_comparison(
     }
 }
 
+machine supported_unsigned_operation(
+    expression: |values|::TableBinaryExpression
+) -> bool {
+    transition {
+        expression.negation -> false,
+        expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
+            expression.policy == |numeric|::ARITH_EXACT,
+        expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply ->
+            expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING,
+        _ -> false
+    }
+}
+
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1409,9 +1422,10 @@ machine supported_expressions(
             let supported: bool = match node {
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
-                        || (unsigned_scalar(typed.expr_types[index]) && !expression.negation && (expression.policy == |numeric|::ARITH_EXACT || expression.policy == |numeric|::ARITH_WRAPPING
-                        || expression.policy == |numeric|::ARITH_SATURATING) && (expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract
-                        || expression.operator in |values|::BinaryOperator::Multiply))),
+                        || (unsigned_scalar(typed.expr_types[index]) && supported_unsigned_operation(expression))),
+                |values|::ExpressionNode::Unary { expression } ->
+                    index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
+                        || (unsigned_scalar(typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
                 |values|::ExpressionNode::Block { value } -> crash_arm(@roots.tables.statements, value),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,

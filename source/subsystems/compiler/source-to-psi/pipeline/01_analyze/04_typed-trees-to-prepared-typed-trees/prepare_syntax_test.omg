@@ -217,6 +217,42 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
 
+public machine test_complement_uses_the_unsigned_width()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "A");
+    let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = make_uint_node(1);
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::BitwiseNot,
+            operand: make_handle(0)
+        }
+    };
+    tables.expressions.count = 2;
+    typed.expr_types[0] = |tside|::TYPE_U8;
+    typed.expr_types[1] = |tside|::TYPE_U8;
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1), .. };
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
+    require_ok(value.kind == |pside|::CONST_UINT && value.u64_val == 254);
+
+    tables.expressions.nodes[0] = make_uint_node(256);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared));
+}
+
 public machine test_signed_difference_and_named_operands()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
