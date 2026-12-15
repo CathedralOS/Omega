@@ -51,16 +51,21 @@ machine admit_machine(
 {
     let slot: u64 = (symbol - 1) as u64;
     let parent: u32 = resolved.symbol_parent[slot];
-    let valid: bool = parent != 0 && parent == page.module_scope && parent <= resolved.symbol_count && (parent as u64) <= |symbols|::MAX_SYMBOLS;
     let kind: u64 = match {
-        !valid -> |receiver|::SYMBOL_KIND_OTHER,
-        resolved.symbol_kind[(parent - 1) as u64] == |symbols|::KIND_ROOT -> |receiver|::SYMBOL_KIND_ROOT,
-        resolved.symbol_kind[(parent - 1) as u64] == |symbols|::KIND_MODULE -> |receiver|::SYMBOL_KIND_MODULE,
-        _ -> |receiver|::SYMBOL_KIND_OTHER
+        parent == 0 || parent != page.module_scope || parent > resolved.symbol_count || (parent as u64) > resolved.symbol_kind.length ->
+            |receiver|::SYMBOL_KIND_OTHER,
+        _ -> {
+            let parent_kind: u8 = resolved.symbol_kind[(parent - 1) as u64];
+            match {
+                parent_kind == |symbols|::KIND_ROOT -> |receiver|::SYMBOL_KIND_ROOT,
+                parent_kind == |symbols|::KIND_MODULE -> |receiver|::SYMBOL_KIND_MODULE,
+                _ -> |receiver|::SYMBOL_KIND_OTHER
+            }
+        }
     };
     mutable entry: |receiver|::SourceMachineEntry = |receiver|::SourceMachineEntry {
         symbol_id: symbol as u64,
-        parent_valid: valid,
+        parent_valid: kind != |receiver|::SYMBOL_KIND_OTHER,
         parent_kind: kind,
         has_attached_data: resolved.machine_attached_data[slot] != 0,
         has_entry_state: !declaration.bodyless,
@@ -70,7 +75,7 @@ machine admit_machine(
     let first: u64 = declaration.parameters.start.arena_index as u64;
     let empty: [|receiver|::TypeRefEntry; 0] = [];
     transition entry.entry_param_count == 1 && first > 0 && first <= (roots.parameters.used as u64) && first <= roots.parameters.items.length
-            && declaration.parameters.start.generation == page.generation && slot < info.sym_types.length {
+            && declaration.parameters.start.generation == page.generation {
         false -> |receiver|::source_receiver(entry, @empty[..]),
         true -> {
             let parameter: |machines|::StateParameterNode = roots.parameters.items[first - 1];
