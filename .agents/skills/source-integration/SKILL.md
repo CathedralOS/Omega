@@ -17,6 +17,13 @@ case cannot establish that PE or Mach-O forwards the same failure. Keep the
 last passing consumer in the next batch and replace its input with the real
 upstream producer. Record cross-target byte checks separately from execution.
 
+Derive each temporary manifest from its own root. For all retained packages,
+keep the original direct dependencies between them, even without a matching
+import. Accessing a field through another package can require its declaring
+package. For example, compiler_build reads BuildSourceSelection.source_id
+through the planner and needs inputs/anonymous-owner. Verify every retained
+path exists before compiling the group.
+
 If compilation grows before the first test, measure cache writes and resident
 memory independently. Trace the root test imports through package names and
 package-relative paths, including imports in nested files. Compare this set
