@@ -571,6 +571,13 @@ machine dedup_u64_sorted(
     }
 }
 
+machine truth_connective_result(
+) -> ConnectiveResult
+    ensures result.child_count == 0u64
+{
+    ConnectiveResult { kind: PROP_TRUTH, single_node: INVALID_ID, child_count: 0u64 }
+}
+
 machine flatten_connective_step(
     nodes: @[PropNode],
     children: @[u64],
@@ -588,7 +595,7 @@ machine flatten_connective_step(
     ensures result.child_count <= flat.length
     terminates by steps_remaining
 {
-    match sp == 0u64 || steps_remaining == 0u64 {
+    match sp == 0u64 {
         true -> {
             match f_len > 1u64 {
                 true -> {
@@ -613,35 +620,21 @@ machine flatten_connective_step(
                     }
             }
         },
-        false -> {
-            let top: u64 = sp - 1u64;
-            let nid: u64 = stack[top];
-            match nid < nodes.length {
-                false -> flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, top, flat, f_len, steps_remaining - 1u64),
-                true -> {
-                    let node: PropNode = nodes[nid];
-                    match node.kind == zero_kind {
-                        true -> ConnectiveResult { kind: zero_kind, single_node: nid, child_count: 0u64 },
-                        false ->
-                            match node.kind == unit_kind {
-                                true ->
-                                    flatten_connective_step(
-                                        nodes,
-                                        children,
-                                        conjunction,
-                                        unit_kind,
-                                        zero_kind,
-                                        same_kind,
-                                        stack,
-                                        top,
-                                        flat,
-                                        f_len,
-                                        steps_remaining - 1u64
-                                    ),
+        false ->
+            match steps_remaining == 0u64 {
+                true -> truth_connective_result(),
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let nid: u64 = stack[top];
+                    match nid < nodes.length {
+                        false -> truth_connective_result(),
+                        true -> {
+                            let node: PropNode = nodes[nid];
+                            match node.kind == zero_kind {
+                                true -> ConnectiveResult { kind: zero_kind, single_node: nid, child_count: 0u64 },
                                 false ->
-                                    match node.kind == same_kind && node.child_start <= node.child_end && node.child_end <= children.length {
-                                        true -> {
-                                            let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
+                                    match node.kind == unit_kind {
+                                        true ->
                                             flatten_connective_step(
                                                 nodes,
                                                 children,
@@ -650,56 +643,66 @@ machine flatten_connective_step(
                                                 zero_kind,
                                                 same_kind,
                                                 stack,
-                                                next_sp,
+                                                top,
                                                 flat,
                                                 f_len,
                                                 steps_remaining - 1u64
-                                            )
-                                        },
+                                            ),
                                         false ->
-                                            match f_len < flat.length {
+                                            match node.kind == same_kind {
+                                                true ->
+                                                    match node.child_start <= node.child_end && node.child_end <= children.length && node.child_end - node.child_start <= stack.length - top {
+                                                        false -> truth_connective_result(),
+                                                        true -> {
+                                                            let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
+                                                            flatten_connective_step(
+                                                                nodes,
+                                                                children,
+                                                                conjunction,
+                                                                unit_kind,
+                                                                zero_kind,
+                                                                same_kind,
+                                                                stack,
+                                                                next_sp,
+                                                                flat,
+                                                                f_len,
+                                                                steps_remaining - 1u64
+                                                            )
+                                                        }
+                                                    },
                                                 false ->
-                                                    flatten_connective_step(
-                                                        nodes,
-                                                        children,
-                                                        conjunction,
-                                                        unit_kind,
-                                                        zero_kind,
-                                                        same_kind,
-                                                        stack,
-                                                        top,
-                                                        flat,
-                                                        f_len,
-                                                        steps_remaining - 1u64
-                                                    ),
-                                                true -> {
-                                                    flat[f_len] = nid;
-                                                    flatten_connective_step(
-                                                        nodes,
-                                                        children,
-                                                        conjunction,
-                                                        unit_kind,
-                                                        zero_kind,
-                                                        same_kind,
-                                                        stack,
-                                                        top,
-                                                        flat,
-                                                        f_len + 1u64,
-                                                        steps_remaining - 1u64
-                                                    )
-                                                }
+                                                    match f_len < flat.length {
+                                                        false -> truth_connective_result(),
+                                                        true -> {
+                                                            flat[f_len] = nid;
+                                                            flatten_connective_step(
+                                                                nodes,
+                                                                children,
+                                                                conjunction,
+                                                                unit_kind,
+                                                                zero_kind,
+                                                                same_kind,
+                                                                stack,
+                                                                top,
+                                                                flat,
+                                                                f_len + 1u64,
+                                                                steps_remaining - 1u64
+                                                            )
+                                                        }
+                                                    }
                                             }
                                     }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
 // 1:1 port of `scope::connective`: flattens nested same-kind connectives,
 // short-circuits on zero, drops units, sorts/dedups, and collapses 0/1 results.
+// Conservatively returns `PROP_TRUTH` on overflow, malformed spans, or invalid node IDs.
 public machine normalize_connective(
     nodes: @[PropNode],
     children: @[u64],
@@ -728,7 +731,7 @@ public machine normalize_connective(
                 true -> {
                     let only_node_index: u64 = parts[0u64];
                     match only_node_index < nodes.length {
-                        false -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
+                        false -> truth_connective_result(),
                         true -> {
                             let only_node: PropNode = nodes[only_node_index];
                             match only_node.kind == zero_kind {
@@ -752,7 +755,7 @@ public machine normalize_connective(
                                                                 child_count: 1u64
                                                             }
                                                         },
-                                                        false -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 }
+                                                        false -> truth_connective_result()
                                                     },
                                                 true -> {
                                                     mutable stack: [u64; 64];
@@ -779,8 +782,25 @@ public machine normalize_connective(
                 },
                 false -> {
                     mutable stack: [u64; 64];
-                    let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
-                    flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, @mutable stack[..], sp, flat_out, 0u64, 1048576u64)
+                    match parts.length <= 64u64 {
+                        false -> truth_connective_result(),
+                        true -> {
+                            let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
+                            flatten_connective_step(
+                                nodes,
+                                children,
+                                conjunction,
+                                unit_kind,
+                                zero_kind,
+                                same_kind,
+                                @mutable stack[..],
+                                sp,
+                                flat_out,
+                                0u64,
+                                1048576u64
+                            )
+                        }
+                    }
                 }
             }
     }
