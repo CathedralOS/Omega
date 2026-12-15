@@ -77,9 +77,13 @@ consumer. Its checked source supplies the body. Installed source selection
 supplies target names, digests, applications and service surfaces. Compare
 each surface byte for byte with Rust Psi across all six targets. Exercise
 zero arguments and unsigned returns on Windows and four arguments on macOS.
-Check that missing policy fails before adding the test calling policy. Order
-ABI rows by signature ID and preserve each request’s application and operand
-range. Verify retention and saved emission, wrong fingerprints, truncated
+Check that missing policy fails before adding the test calling policy.
+Derive each closed ABI key from its requirement and declaring receiver.
+The root application owns the policy instance. Compare the ordered pair of
+IDs with the calling instance in Rust Psi, including the shared storage
+entry. Linux and Windows together have four references to three distinct
+ABIs. A matching service surface alone does not prove the calling keys.
+Verify retention and saved emission, wrong fingerprints, truncated
 bytes and absent targets. Report fixture-backed results separately until
 the installed plan produces the policy. On an interrupted comparison, confirm
 the compiler PID has exited before moving its stale .omega-occupant.
