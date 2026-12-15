@@ -98,6 +98,8 @@ const ARM64_OPC_ANDS_X_IMM: u32 = 4060086272u32; // 0xF200_0000
 const ARM64_OPC_BIC_X: u32 = 2317352960u32; // 0x8A20_0000
 const ARM64_OPC_ORN_X: u32 = 2854223872u32; // 0xAA20_0000
 const ARM64_OPC_EON_X: u32 = 3391094784u32; // 0xCA20_0000
+const ARM64_OPC_STP_X_OFF: u32 = 2835349504u32; // 0xA900_0000
+const ARM64_OPC_LDP_X_OFF: u32 = 2839543808u32; // 0xA940_0000
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -507,35 +509,91 @@ machine emit_callee_saved_slots(
     workspace: @mutable EmitPipelineWorkspace
 ) -> u64
     requires reg_index <= reg_limit && reg_limit <= 30u64
-    terminates by reg_limit - reg_index
 {
-    transition reg_index >= reg_limit || text_len > MAX_TEXT_BYTES {
-        true -> text_len,
-        false -> {
-            let is_sp: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && reg_index == 4u64;
-            let bit: u32 = 1u32 << (reg_index as u32);
-            match !is_sp && (callee_saved_mask & bit) != 0u32 {
-                false -> emit_callee_saved_slots(target_arch, callee_saved_mask, is_restore, slot_cursor, reg_index + 1u64, reg_limit, text_len, workspace),
-                true ->
-                    match slot_cursor == 0u16 {
-                        true -> MAX_TEXT_BYTES + 1u64,
-                        false -> {
-                            let next_len: u64 = match is_restore {
-                                true -> emit_spill_load(target_arch, reg_index as u8, slot_cursor, text_len, workspace),
-                                false -> emit_spill_store(target_arch, reg_index as u8, slot_cursor, text_len, workspace)
-                            };
-                            emit_callee_saved_slots(
-                                target_arch,
-                                callee_saved_mask,
-                                is_restore,
-                                slot_cursor - 1u16,
-                                reg_index + 1u64,
-                                reg_limit,
-                                next_len,
-                                workspace
-                            )
+    emit_callee_saved_loop(target_arch, callee_saved_mask, is_restore, slot_cursor, reg_index, reg_limit, false, 0u8, text_len, workspace)
+
+    machine emit_callee_saved_loop(
+        arch: u8,
+        mask: u32,
+        restore: bool,
+        cur_slot: u16,
+        cur_reg: u64,
+        limit: u64,
+        has_pending: bool,
+        pending_reg: u8,
+        cur_len: u64,
+        ws: @mutable EmitPipelineWorkspace
+    ) -> u64
+        requires cur_reg <= limit && limit <= 30u64
+        terminates by limit - cur_reg
+    {
+        transition cur_reg >= limit || cur_len > MAX_TEXT_BYTES {
+            true ->
+                match has_pending && cur_len <= MAX_TEXT_BYTES {
+                    true ->
+                        match cur_slot == 0u16 {
+                            true -> MAX_TEXT_BYTES + 1u64,
+                            false ->
+                                match restore {
+                                    true -> emit_spill_load(arch, pending_reg, cur_slot, cur_len, ws),
+                                    false -> emit_spill_store(arch, pending_reg, cur_slot, cur_len, ws)
+                                }
+                        },
+                    false -> cur_len
+                },
+            false -> {
+                let is_sp: bool = arch == |bound_ir|::BOUND_ARCH_X86_64 && cur_reg == 4u64;
+                let bit: u32 = 1u32 << (cur_reg as u32);
+                match !is_sp && (mask & bit) != 0u32 {
+                    false -> emit_callee_saved_loop(arch, mask, restore, cur_slot, cur_reg + 1u64, limit, has_pending, pending_reg, cur_len, ws),
+                    true ->
+                        match arch == |bound_ir|::BOUND_ARCH_AARCH64 {
+                            true ->
+                                match has_pending {
+                                    false -> emit_callee_saved_loop(arch, mask, restore, cur_slot, cur_reg + 1u64, limit, true, cur_reg as u8, cur_len, ws),
+                                    true ->
+                                        match cur_slot < 2u16 {
+                                            true -> MAX_TEXT_BYTES + 1u64,
+                                            false -> {
+                                                let next_len: u64 = match cur_slot - 2u16 <= 63u16 {
+                                                    true -> {
+                                                        // Pair two adjacent AArch64 callee-saved slots into one 4-byte `STP`/`LDP cur_reg, pending_reg, [SP, #(cur_slot - 2) * 8]`.
+                                                        let imm7: u32 = ((cur_slot - 2u16) & 127u16) as u32;
+                                                        let pair_base: u32 = match restore {
+                                                            true -> ARM64_OPC_LDP_X_OFF,
+                                                            false -> ARM64_OPC_STP_X_OFF
+                                                        };
+                                                        let pair_word: u32 = pair_base | (imm7 <<% 15u32) | (((pending_reg & 31u8) as u32) <<% 10u32) | (31u32 <<% 5u32) | ((cur_reg & 31u64) as u32);
+                                                        append_u32_le_text(pair_word, cur_len, @mutable ws.text_bytes)
+                                                    },
+                                                    false -> {
+                                                        let after_first: u64 = match restore {
+                                                            true -> emit_spill_load(arch, pending_reg, cur_slot, cur_len, ws),
+                                                            false -> emit_spill_store(arch, pending_reg, cur_slot, cur_len, ws)
+                                                        };
+                                                        match restore {
+                                                            true -> emit_spill_load(arch, cur_reg as u8, cur_slot - 1u16, after_first, ws),
+                                                            false -> emit_spill_store(arch, cur_reg as u8, cur_slot - 1u16, after_first, ws)
+                                                        }
+                                                    }
+                                                };
+                                                emit_callee_saved_loop(arch, mask, restore, cur_slot - 2u16, cur_reg + 1u64, limit, false, 0u8, next_len, ws)
+                                            }
+                                        }
+                                },
+                            false ->
+                                match cur_slot == 0u16 {
+                                    true -> MAX_TEXT_BYTES + 1u64,
+                                    false -> {
+                                        let next_len: u64 = match restore {
+                                            true -> emit_spill_load(arch, cur_reg as u8, cur_slot, cur_len, ws),
+                                            false -> emit_spill_store(arch, cur_reg as u8, cur_slot, cur_len, ws)
+                                        };
+                                        emit_callee_saved_loop(arch, mask, restore, cur_slot - 1u16, cur_reg + 1u64, limit, false, 0u8, next_len, ws)
+                                    }
+                                }
                         }
-                    }
+                }
             }
         }
     }
