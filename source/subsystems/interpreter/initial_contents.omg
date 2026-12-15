@@ -118,9 +118,9 @@ public machine stage_byte_sequence_field(
     let last_root: u64 = vm.next_root_id;
     transition {
         index >= |st|::MAX_FIELD_MAP || position >= vm.tmp_places.length -> false,
-        count >= |st|::MAX_BYTE_FIELDS || spans.length >= |st|::MAX_BYTE_FIELDS - count -> false,
-        start > |st|::MAX_BYTE_ARENA || backing.length > |st|::MAX_BYTE_ARENA - start -> false,
-        last_root >= 18446744073709551615u64 -> false,
+        count >= |st|::MAX_BYTE_FIELDS || spans.length >= |st|::MAX_BYTE_FIELDS || spans.length >= |st|::MAX_BYTE_FIELDS - count -> false,
+        start > |st|::MAX_BYTE_ARENA || backing.length > |st|::MAX_BYTE_ARENA || backing.length > |st|::MAX_BYTE_ARENA - start -> false,
+        last_root == 18446744073709551615u64 -> false,
         _ -> {
             let root: u64 = vm.tmp_places[position].root_id;
             let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, vm.field_identities[index] as u64);
@@ -128,7 +128,7 @@ public machine stage_byte_sequence_field(
             let sequence: |st|::PlaceBinding = |st|::PlaceBinding {
                 access: |tags|::ACCESS_SHARED_BORROW,
                 kind: |st|::PLACE_ELEM_VIEW,
-                root_id: last_root + 1,
+                root_id: last_root + 1u64,
                 type_id: element,
                 len: spans.length,
                 cap: spans.length,
