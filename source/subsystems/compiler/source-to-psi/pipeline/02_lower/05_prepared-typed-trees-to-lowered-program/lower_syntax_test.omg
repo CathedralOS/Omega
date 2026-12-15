@@ -49,6 +49,41 @@ machine make_span(
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
+public machine test_machine_supply_precedes_instance_emission()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable program: |lpir|::LoweredProgram;
+    let header: |machines|::Machine = |machines|::Machine { bodyless: true, .. };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, header, owner, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_MACHINE_SUPPLY && program.refusal.related_symbol == owner);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, owner, 0, false) != |pside|::SPEC_NONE);
+    match owner > 0 && (owner as u64) <= resolved.installed_machine_header.length {
+        true -> {
+            resolved.installed_machine_header[(owner - 1) as u64] = true;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, header, owner, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.machine_count == 0 && program.inst_count == 0);
+}
+
 public machine test_proof_integer_is_not_a_runtime_scalar()
     satisfies LowerSyntaxTests::run
     crashes? Trap

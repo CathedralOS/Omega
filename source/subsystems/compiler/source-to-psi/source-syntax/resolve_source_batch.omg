@@ -89,6 +89,12 @@ machine index_roots(
                         false,
                         resolved
                     );
+                    match declaration.bodyless && !(origin in PageOrigin::User) && machine_sym > 0 && (machine_sym as u64) <= resolved.installed_machine_header.length {
+                        true -> {
+                            resolved.installed_machine_header[(machine_sym - 1) as u64] = true;
+                        },
+                        false -> {}
+                    };
                     let installed: bool = match origin {
                         PageOrigin::NaturalRankings { source_id } ->
                             machine_sym > 0 && (machine_sym as u64) <= resolved.machine_name_spans.length && resolved.machine_name_spans[(machine_sym - 1) as u64].source_id == source_id,

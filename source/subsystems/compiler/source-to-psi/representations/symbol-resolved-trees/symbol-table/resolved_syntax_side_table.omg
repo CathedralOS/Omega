@@ -196,6 +196,9 @@ public data ResolvedSyntaxSideTable {
     // Authored machine name spans, indexed by symbol rather than interned text.
     machine_name_spans: [|rel|::SyntaxSourceSpan; MAX_SYMBOLS];
     // Attached data is distinct from the physical module containing the machine.
+    // Installed signatures participate in lookup. This does not authorize
+    // a primitive implementation or supply a body for an ordinary call.
+    installed_machine_header: [bool; MAX_SYMBOLS];
     machine_attached_data: [u32; MAX_SYMBOLS];
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
     // Preparation needs only the tag. Premises belong to the checked body.
@@ -745,6 +748,7 @@ public machine insert_symbol_raw(
                 false -> {}
             };
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
+            resolved.installed_machine_header[slot] = false;
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
             resolved.machine_overloads[slot] = MachineOverload { .. };
             // The published interface and ranking witness stay on the
