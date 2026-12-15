@@ -16,6 +16,7 @@ use declaration_lookup.omg as declarations;
 use spelled_integers.omg;
 use root_bindings.omg;
 use stored_view.omg;
+use {stage02_service_reaches_and_requirements}/service_reaches.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
@@ -4487,6 +4488,52 @@ public machine resolve_proposition(
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
 }
 
+// selections/service_reaches.rs resolves the authored ceiling in module
+// scope. Invocations have a separate namespace and are not part of this row.
+machine bind_service_reaches(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    first: u64,
+    count: u64,
+    span: |rel|::SyntaxSpan,
+    owner: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    terminates by count
+{
+    transition {
+        count == 0 || !is_ok(resolved) -> {},
+        first == 0 || first > tables.type_references.arguments.length || first > tables.type_references.argument_count ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+        _ -> {
+            let reference: |rel|::PageHandle = tables.type_references.arguments[first - 1];
+            let target: u32 = bind_trait_reference(source, tables, reference, span, owner, stack, resolved);
+            let id: u64 = target as u64;
+            let at: u64 = reference.arena_index as u64;
+            transition {
+                !is_ok(resolved) -> {},
+                id == 0 || id > resolved.symbol_is_boundary_trait.length || !resolved.symbol_is_boundary_trait[id - 1] ->
+                    record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, target, owner),
+                at == 0 || at > tables.type_references.nodes.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                _ -> {
+                    let generic: bool = resolved.type_parameters[id - 1].count != 0 || resolved.generic_binders[id - 1].lifetimes != 0;
+                    let node: |types|::TypeReferenceNode = tables.type_references.nodes[at - 1];
+                    let status: u32 = match node {
+                        |types|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
+                            |service_reaches|::validate_service_application(generic, arguments.count != 0, lifetime_arguments.count != 0),
+                        _ -> |service_reaches|::validate_service_application(generic, false, false)
+                    };
+                    transition status == |service_reaches|::REACH_OK {
+                        true -> bind_service_reaches(source, tables, first + 1, count - 1, span, owner, stack, resolved),
+                        false -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, target, owner)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine enqueue_signature(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4496,6 +4543,16 @@ machine enqueue_signature(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    bind_service_reaches(
+        source,
+        tables,
+        declaration.service_reaches.start.arena_index as u64,
+        declaration.service_reaches.count as u64,
+        declaration.span.span,
+        machine_sym,
+        stack,
+        resolved
+    );
     push_work(stack, WORK_TYPE, declaration.return_type, machine_sym, resolved);
     enqueue_parameters(source, tables, parameters, declaration.parameters, machine_sym, stack, resolved)
 }
