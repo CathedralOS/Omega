@@ -87,7 +87,21 @@ public machine test_local_diagnostics_and_reuse()
 {
     mutable file: |syntax|::ParsedText;
     refusal(@mutable file, "machine f() { let (x, x) = data_pair; }", 22, 23, "pattern binding `x` is introduced more than once in this pattern");
-    refusal(@mutable file, "machine f() { let {a as x,b as x} = data_pair; }", 26, 27, "pattern binding `x` is introduced more than once in this pattern");
+    refusal(
+        @mutable file,
+        "machine inspect() { let { item, ignored as _, items, entry as item } = packet; }",
+        53,
+        58,
+        "pattern binding `item` is introduced more than once in this pattern"
+    );
+    check(file.roots.tables.expressions.match_field_count == 0);
+    refusal(
+        @mutable file,
+        "machine inspect() { let { left as item, right as item } = pair; }",
+        40,
+        45,
+        "pattern binding `item` is introduced more than once in this pattern"
+    );
     refusal(
         @mutable file,
         "machine f() { let (x,..,) = data_pair; }",
@@ -286,6 +300,20 @@ public machine test_positional_binding_captures_computed_subject_once()
             }
         }
     }
+}
+
+public machine test_named_patterns_compare_only_bound_names_in_the_current_pattern()
+    satisfies LocalTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine inspect() { let { item } = first; let { item as _, ignored as _, items, entry as item } = second; }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.match_field_count == 5);
+    let marker: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[2]);
+    check(marker.pattern_fields.start.arena_index == 2 && marker.pattern_fields.count == 4);
+    check(binding(file.roots.tables.statements.statements[3]).name.source_span.span.start == 73);
+    check(binding(file.roots.tables.statements.statements[4]).name.source_span.span.start == 89);
 }
 
 public machine test_named_binding_keeps_type_and_projects_the_original_member()

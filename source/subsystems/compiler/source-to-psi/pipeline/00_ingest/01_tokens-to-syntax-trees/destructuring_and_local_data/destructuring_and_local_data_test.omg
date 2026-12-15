@@ -141,21 +141,6 @@ public machine test_qualified_type_and_proof_output_lookahead()
     assert_true(!|dld|::opens_proof_output_binding(@reserved[..], 0u64));
 }
 
-public machine test_duplicate_bindings()
-    satisfies Stage01DestructuringAndLocalDataTests::run
-    crashes? Trap
-{
-    let source: @[u8] = "item items item";
-    let earlier: [|cm|::TokenSpan; 2] = [
-        |cm|::TokenSpan { start: 0u32, end: 4u32 },
-        |cm|::TokenSpan { start: 5u32, end: 10u32 }
-    ];
-    let repeated: |cm|::TokenSpan = |cm|::TokenSpan { start: 11u32, end: 15u32 };
-    assert_true(|dld|::has_duplicate_pattern_binding(source, @earlier[..], repeated));
-    assert_true(!|dld|::has_duplicate_pattern_binding(source, @earlier[1u64..], repeated));
-    assert_true(!|dld|::has_duplicate_pattern_binding(source, @earlier[0u64..0u64], repeated));
-}
-
 public machine test_retired_root_receiver()
     satisfies Stage01DestructuringAndLocalDataTests::run
     crashes? Trap
