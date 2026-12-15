@@ -288,4 +288,27 @@ public machine test_queries_and_roles()
     mutable over_ctx: |rc|::ReviewContext = ctx;
     over_ctx.component_count = 17;
     require_true(|rc|::component_authority(@over_ctx, 40).status == |rc|::RC_ERR_CAPACITY);
+
+    // 5. Failed settlement build leaves counts zero and all queries fail closed on non-OK status
+    mutable fail_inp: |rc|::ReviewContextInput = make_valid_context_input();
+    fail_inp.settlements[0].boundary_id = 99;
+    let fail_ctx: |rc|::ReviewContext = |rc|::build_review_context(@fail_inp);
+    require_true(fail_ctx.status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
+    require_true(fail_ctx.boundary_count == 0 && fail_ctx.mechanism_count == 0 && fail_ctx.component_count == 0 && fail_ctx.candidate_count == 0);
+    require_true(!|rc|::lookup_boundary(@fail_ctx, 20).found);
+    require_true(!|rc|::lookup_mechanism(@fail_ctx, 30).found);
+    require_true(!|rc|::lookup_native_binding(@fail_ctx, 20).found);
+    require_true(|rc|::component_authority(@fail_ctx, 40).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
+    require_true(|rc|::exact_mechanism(@fail_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
+
+    mutable bad_status_ctx: |rc|::ReviewContext = ctx;
+    bad_status_ctx.status = |rc|::RC_ERR_FOREIGN_COMPETING;
+    require_true(!|rc|::lookup_boundary(@bad_status_ctx, 20).found);
+    require_true(!|rc|::lookup_mechanism(@bad_status_ctx, 30).found);
+    require_true(!|rc|::lookup_native_binding(@bad_status_ctx, 20).found);
+    require_true(|rc|::component_authority(@bad_status_ctx, 40).status == |rc|::RC_ERR_FOREIGN_COMPETING);
+    spec.binding_kind = |rc|::BIND_CHECKED_ADAPTER;
+    spec.has_specialization = false;
+    require_true(|rc|::checked_adapter(@bad_status_ctx, 100, @spec).status == |rc|::RC_ERR_FOREIGN_COMPETING);
+    require_true(|rc|::exact_mechanism(@bad_status_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_FOREIGN_COMPETING);
 }

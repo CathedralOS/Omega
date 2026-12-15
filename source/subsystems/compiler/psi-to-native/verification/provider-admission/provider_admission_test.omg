@@ -34,8 +34,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -89,6 +88,10 @@ public machine test_file_handle_and_bits_clear_two_pointer_join(
     require_ok(bn == 1u64);
     require_ok(bufs.bits_out[0u64].value_id == 1u32);
     require_ok(bufs.bits_out[0u64].mask == 6u64);
+
+    // Unknown handle state tags fail closed to HANDLE_UNKNOWN even when equal.
+    require_ok(|ah|::join_handle_state(99u8, 99u8) == |ah|::HANDLE_UNKNOWN);
+    require_ok(|ah|::join_handle_state(99u8, |ah|::HANDLE_OPEN) == |ah|::HANDLE_UNKNOWN);
 }
 
 public machine test_review_context_table_validation(
@@ -440,6 +443,10 @@ public machine test_provider_candidate_selection(
         }
     ];
     require_ok(|ib|::select_provider_candidates(@bad_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
+
+    // Ungrouped / interleaved duplicate boundary fails closed as invalid catalog.
+    let ungrouped_cat: [|ib|::CandidateRow; 3] = [cands[0u64], cands[2u64], cands[1u64]];
+    require_ok(|ib|::select_provider_candidates(@ungrouped_cat[..], @sel_ok[..], @mutable bufs.memo_bytes[..]).code == |ib|::INST_INVALID_CATALOG);
 }
 
 public machine test_source_evaluated_import_rejoin(
@@ -466,5 +473,14 @@ public machine test_source_evaluated_import_rejoin(
 
     let sup_mismatch: [|ib|::SuppliedImportRow; 1] = [|ib|::SuppliedImportRow { req_id: 10u64, plan_fingerprint: 999u64 }];
     require_ok(|ib|::rejoin_source_evaluated_imports(@plans[..], @sup_mismatch[..]) == |ib|::BIND_PLAN_MISMATCH);
+
+    let sup_missing: [|ib|::SuppliedImportRow; 1] = [sup_ok[0u64]];
+    require_ok(|ib|::rejoin_source_evaluated_imports(@plans[..], @sup_missing[..]) == |ib|::BIND_MISSING_SUPPLY);
+
+    let plans_dup: [|ib|::ExactPlanRow; 2] = [
+        |ib|::ExactPlanRow { req_id: 10u64, plan_fingerprint: 111u64 },
+        |ib|::ExactPlanRow { req_id: 10u64, plan_fingerprint: 222u64 }
+    ];
+    require_ok(|ib|::rejoin_source_evaluated_imports(@plans_dup[..], @sup_ok[..]) == |ib|::BIND_DUP_PLAN);
     require_ok(bufs.memo_bytes.length == 8u64);
 }
