@@ -609,6 +609,7 @@ machine expr_qual_read(
 {
     |acor|::expect(st, |acor|::TK_RPAREN);
     st.used_stdin = 1;
+    |acor|::record_process_call(st);
     |acor|::emit_r1(st, |acor|::OP_READ, 0);
     st.last_expr_kind = |acor|::EXPR_READ_CALL;
     transition {
@@ -628,10 +629,12 @@ machine expr_qual_arg(
     match is_write {
         true -> {
             st.used_stdout = 1;
+            |acor|::record_process_call(st);
             |acor|::op_push(st, |acor|::OPK_BUILTIN, 1, 0, 0);
         },
         _ -> {
             st.used_exit = 1;
+            |acor|::record_process_call(st);
             |acor|::op_push(st, |acor|::OPK_BUILTIN, 2, 0, 0);
         }
     };
@@ -3508,7 +3511,7 @@ machine skip_clause_tok(
             let index: u64 = st.cur_fn;
             match |acor|::tok_is5(st, 102, 97, 108, 115, 101) {
                 true -> |acor|::require_nonblocking(st, index),
-                _ -> |acor|::mark_blocking(st, index)
+                _ -> |acor|::mark_effect(st, index)
             };
         },
         _ -> {}
@@ -3561,7 +3564,7 @@ machine finish_unit(
             let addr: u64 = st.entry_addr;
             |acor|::patch_entry(st, entry_patch, addr);
             apply_fixups(st, 0);
-            |acor|::check_blocking(st, 0);
+            |acor|::check_effects(st);
             match st.err == 0 {
                 true -> |acor|::check_cycles(st),
                 _ -> {}

@@ -1215,13 +1215,23 @@ machine entry_start()
     installed = units + [(1, "console.omg", console.read_bytes()), (2, "process/process_exit.omg", core.read_bytes())]
     packages = app + [("vendor", 2), ("omega_language_core", 1)]
     edges = [(0, 1, "system")]
-    for packet in (
-        encode_packet(app, [], units, 0, "entry_start"),
-        encode_packet(packages, edges, installed, 0, "entry_start"),
-        encode_packet(packages, [(0, 1, "tools")], [
-            (0, "main.omg", source.replace(b"{system}", b"{tools}")), *installed[1:]
-        ], 0, "entry_start"),
-    ):
+    # Only the standalone bootstrap adapter supplies services without a
+    # Build. Resolving the same aliases in a graph does not grant them.
+    authorized = [encode_packet(app, [], units, 0, "entry_start")]
+    build = (ROOT / "source/application/construction/build.omg").read_bytes()
+    for alias in ("system", "tools"):
+        graph = [(0, 1, alias)]
+        files = [(0, "main.omg", source.replace(b"{system}", b"{" + alias.encode() + b"}")), *installed[1:]]
+        packet = encode_packet(packages, graph, files, 0, "entry_start")
+        check_resolution(native, rebuilt, packet, 247, None, f"ungranted {alias}")
+        authorized.append(
+            encode_packet(
+                packages, graph, files, 0, "entry_start",
+                build_sources=[(0, "build.omg", build), (1, "build.omg", b""), (2, "build.omg", b"")],
+                build_entries=[(0, 0), (1, 1), (2, 2)],
+            )
+        )
+    for packet in authorized:
         tapes = []
         for compiler in (native, rebuilt):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
@@ -1256,6 +1266,42 @@ machine entry_start()
     ):
         packet = encode_packet(packages, links, files, 0, "entry_start")
         check_resolution(native, rebuilt, packet, 248, None, label)
+
+    # All subject declarations count, along with the helpers they call.
+    pure = b"machine main() -> u8 { 42 }"
+    reach = (
+        b"use {omega}/language/core/authority/process_authority.omg as cap; "
+        b"public machine send() reaches |cap|::StandardOutput "
+    )
+    halt = (
+        b"use {omega}/language/core/process/process_exit.omg as ender; "
+        b"machine halt() { |ender|::ProcessExit::exit_process(9); }"
+    )
+    read = (
+        b"use {system}/console.omg as io; "
+        b"machine read() blocks? { let b: |io|::ByteRead = blocks? |io|::Console::read_byte(); }"
+    )
+    write = b"use {system}/console.omg as io; " + reach + b"{ |io|::Console::write_byte(65); }"
+    tools = b"use {tools}/helper.omg; "
+    indirect = tools + b"machine other() { |helper|::send(); } " + pure
+    indirect_entry = tools + b"machine main() -> u8 { |helper|::send(); 42 }"
+    forwarded = write.replace(b"public machine send()", b"public machine send() { forward(); } machine forward()")
+    controls = packages + [("tools", 0)]
+    links = edges + [(0, 3, "tools"), (3, 1, "system")]
+    for label, entry, supplier, helper, status in (
+        ("unused subject", pure, 0, write, 247),
+        ("unused dependency", pure, 3, write, 0),
+        ("indirect subject", indirect, 3, write, 247),
+        ("indirect entry", indirect_entry, 3, write, 247),
+        ("forwarded service", indirect, 3, forwarded, 247),
+        ("unused forwarder", pure, 3, forwarded, 0),
+        ("ceiling alone", pure, 0, reach + b"{}", 0),
+        ("hidden input", pure, 0, read, 247),
+        ("hidden exit", pure, 0, halt, 247),
+    ):
+        files = [(supplier, "helper.omg", helper), (0, "main.omg", entry), *installed[1:]]
+        packet = encode_packet(controls if supplier else packages, links if supplier else edges, files, 1, "main")
+        check_resolution(native, rebuilt, packet, status, None if status else 42, label)
 
 
 def check_resolution(
