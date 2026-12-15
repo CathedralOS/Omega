@@ -419,10 +419,14 @@ machine tarjan_outer_step(
                         },
                         false -> st.call_len
                     };
+                    let dfs_budget: u64 = match edge_targets.length <= 1073741824u64 && count <= 1073741824u64 {
+                        true -> edge_targets.length + count + 1u64,
+                        false -> 2147483649u64
+                    };
                     let after: TarjanState = match next_tlen <= tarjan_stack.length && next_clen <= call_node.length && next_clen <= call_pos.length {
                         true ->
                             tarjan_dfs_loop(
-                                4096u64,
+                                dfs_budget,
                                 count,
                                 edge_offsets,
                                 edge_targets,
@@ -809,7 +813,7 @@ public machine compute_scc_waves(
                 false -> count
             };
             _ = init_wave_depths(sc, 0u64, scc_wave);
-            _ = relax_waves_loop(128u64, count, sc, edge_offsets, edge_targets, scc_of, scc_wave);
+            _ = relax_waves_loop(sc + 1u64, count, sc, edge_offsets, edge_targets, scc_of, scc_wave);
             let max_d: u64 = find_max_wave(0u64, sc, scc_wave, 0u64);
             let depth_lim: u64 = match max_d < count {
                 true -> max_d + 1u64,
