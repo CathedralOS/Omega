@@ -100,10 +100,15 @@ public machine test_requirements_and_memberships()
     // Mismatched clause rejected
     require_true(!|ps|::requirements_same(@reqs[..], 0u64, 2u64, 3u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
 
+    // Wrapping/OOB span starts rejected (including zero-length OOB spans)
+    require_true(!|ps|::requirements_same(@reqs[..], 18446744073709551615u64, 2u64, 0u64, 2u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+    require_true(!|ps|::requirements_same(@reqs[..], 99u64, 0u64, 0u64, 0u64, @fields[..], 0u64, 2u64, 2u64, 2u64));
+
     let pairs: [|ps|::DomainPair; 1] = [|ps|::DomainPair { from_domain: 100u64, to_domain: 200u64 }];
     let whole_domains: [u64; 4] = [100u64, 50u64, 50u64, 200u64];
     require_true(|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 2u64));
     require_true(!|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 0u64, 2u64, @whole_domains[..], 2u64, 1u64));
+    require_true(!|ps|::match_whole_domains(@pairs[..], @whole_domains[..], 18446744073709551615u64, 2u64, @whole_domains[..], 0u64, 2u64));
 
     let proj_quals: [|ps|::PathQualRow; 4] = [
         |ps|::PathQualRow { path_tag: 1u64, domain_id: 100u64 },
@@ -113,6 +118,7 @@ public machine test_requirements_and_memberships()
     ];
     require_true(|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 0u64, 2u64, @proj_quals[..], 2u64, 2u64));
     require_true(!|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 0u64, 1u64, @proj_quals[..], 2u64, 1u64));
+    require_true(!|ps|::match_projected_quals(@pairs[..], @proj_quals[..], 18446744073709551615u64, 2u64, @proj_quals[..], 0u64, 2u64));
 }
 
 public machine test_storage_and_callable_substitution()
@@ -565,6 +571,93 @@ public machine test_storage_and_callable_substitution()
         @act_w[..],
         102u64,
         102u64,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+
+    // Unknown FieldRow.kind rejected even when both sides match
+    let bad_kind_field: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: 99u8,
+        payload_id: 20u64,
+        meta_tag: 0u64
+    };
+    require_true(!|ps|::substitution_admits_field(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        bad_kind_field,
+        bad_kind_field,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+
+    // Unknown TypeRow.shape_kind rejected even when from_id == to_id
+    let bad_shape_types: [|ps|::TypeRow; 1] = [|ps|::TypeRow { id: 500u64, shape_kind: 99u8, decl_identity: 500u64, ref_referent: 0u64, ref_access: 0u8, array_elem: 0u64, array_len: 0u64, fields_start: 0u64, fields_len: 0u64, storage_tag: 0u64, uses_witness: false, req_start: 0u64, req_len: 0u64, meta_tag: 0u64 }];
+    let bad_shape_field: |ps|::FieldRow = |ps|::FieldRow {
+        id: 0u64,
+        decl_identity: 1u64,
+        kind: |ps|::FIELD_STRUCTURAL,
+        payload_id: 500u64,
+        meta_tag: 0u64
+    };
+    require_true(!|ps|::substitution_admits_field(
+        @bad_shape_types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @act_w[..],
+        bad_shape_field,
+        bad_shape_field,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+
+    // Mismatched witness slice lengths rejected
+    let extra_act_w: [u64; 2] = [2u64, 3u64];
+    require_true(!|ps|::lookup_witness(@pub_w[..], @extra_act_w[..], 1u64).found);
+    require_true(!|ps|::substitution_admits_field(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @extra_act_w[..],
+        arr_pub,
+        arr_act,
+        @mutable pending[..],
+        @mutable seen[..]
+    ));
+    require_true(!|ps|::substitution_admits_callable(
+        @types[..],
+        @fields[..],
+        @reqs[..],
+        @callables[..],
+        @params[..],
+        @whole_domains[..],
+        @proj_quals[..],
+        @pairs[..],
+        @pub_w[..],
+        @extra_act_w[..],
+        100u64,
+        101u64,
         @mutable pending[..],
         @mutable seen[..]
     ));
