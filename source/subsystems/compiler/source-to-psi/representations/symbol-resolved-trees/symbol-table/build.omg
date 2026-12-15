@@ -8,6 +8,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "symbol_table" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../syntax-trees" }));
     _ = builder.tests.group::<|sttest|::SymbolTableTests::run, |sttest|::with_symbol_table_bufs>();
     _ = builder.tests.group::<|hstest|::HierarchySelectionTests::run, |hstest|::with_hierarchy_selection_bufs>();

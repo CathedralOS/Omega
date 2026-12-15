@@ -4,6 +4,7 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {compiler_foundation}/declaration-identity/builtin.omg;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/relocation.omg as rel;
@@ -684,7 +685,39 @@ machine seed_builtin_symbol(
     name_text: @[u8]
 ) {
     let name_id: u32 = intern_name(@mutable resolved.names, name_text);
-    _ = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name_id, true, NO_ROOT_DECLARATION, 0u64, 0u64);
+    match name_id == 0 {
+        true -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0),
+        false -> {
+            _ = insert_symbol_raw(resolved, kind, ROOT_SYMBOL, name_id, true, NO_ROOT_DECLARATION, 0, 0);
+        }
+    };
+}
+
+// source_symbols/builtin.rs::builtin_type_symbols installs root children
+// in BuiltinTypeAtom::SPELLINGS order, using symbol names. These differ from the
+// diagnostic identities (notably Int and UInt).
+machine seed_builtin_types(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    ordinal: u64
+)
+    requires ordinal <= |builtin|::BUILTIN_TYPE_COUNT
+    terminates by |builtin|::BUILTIN_TYPE_COUNT - ordinal
+{
+    transition ordinal < |builtin|::BUILTIN_TYPE_COUNT && is_ok(resolved) {
+        true -> {
+            let row: |builtin|::AtomResult = |builtin|::atom_from_ordinal(ordinal);
+            mutable spelling: [u8; 32];
+            let len: u64 = |builtin|::atom_symbol_name(row.atom, @mutable spelling[..]);
+            transition row.found && len > 0 && len <= spelling.length {
+                true -> {
+                    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, @spelling[..len]);
+                    seed_builtin_types(resolved, ordinal + 1)
+                },
+                false -> record_refusal(resolved, REFUSAL_CAPACITY, 0, 0, 0, 0)
+            }
+        },
+        false -> {}
+    }
 }
 
 public machine init_side_table(
@@ -715,21 +748,7 @@ public machine init_side_table(
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
     _ = insert_symbol_raw(resolved, KIND_ROOT, SYMBOL_NONE, root_name, true, 0u32, 0u64, 0u64);
 
-    // Seed built-in scalar types matching Rust `seed_builtin_types`.
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "u8");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "u16");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "u32");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "u64");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "i8");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "i16");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "i32");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "i64");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "f32");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "f64");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "bool");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "address");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "str");
-    seed_builtin_symbol(resolved, KIND_BUILTIN_TYPE, "Never");
+    seed_builtin_types(resolved, 0);
 
     // Seed built-in semantic domains.
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Wrapping");

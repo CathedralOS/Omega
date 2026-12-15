@@ -1979,7 +1979,7 @@ CLI_DEPENDENCIES = {
     'symbol_resolved_trees_source_inputs': ('compiler_foundation', 'omega_source_text', 'source_admission',),
     'symbol_resolved_trees_state_bodies_and_headers': (),
     'symbol_resolved_trees_statements_and_selections': (),
-    'symbol_table': ('syntax_trees_text',),
+    'symbol_table': ('compiler_foundation', 'syntax_trees_text'),
     'symbol_resolved_trees_symbol_copies': (),
     'symbol_resolved_trees_type_system': (),
     'syntax_trees_display_and_root_bindings': (),
