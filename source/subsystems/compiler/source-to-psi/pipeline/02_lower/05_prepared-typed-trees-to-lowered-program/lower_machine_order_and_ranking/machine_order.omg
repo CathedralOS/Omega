@@ -1345,11 +1345,10 @@ machine expand_frontier_loop(
             },
         false -> {
             let scc_id: u64 = frontier[frontier_cursor];
-            let next_scc: u64 = scc_id +% 1u64;
-            let after_members: u64 = match scc_id < 1000000u64 && scc_id < scc_offsets.length && next_scc < scc_offsets.length {
+            let after_members: u64 = match scc_id < 1000000u64 && scc_id < scc_offsets.length && scc_id + 1u64 < scc_offsets.length {
                 true -> {
                     let member_start: u64 = scc_offsets[scc_id];
-                    let member_end: u64 = scc_offsets[next_scc];
+                    let member_end: u64 = scc_offsets[scc_id + 1u64];
                     match member_start <= member_end && member_end <= scc_values.length {
                         true -> append_active_scc_members_loop(scc_values, is_active, member_start, member_end, wave_values, wave_write_cursor),
                         false -> wave_write_cursor
@@ -1357,10 +1356,10 @@ machine expand_frontier_loop(
                 },
                 false -> wave_write_cursor
             };
-            let after_callers: u64 = match scc_id < 1000000u64 && scc_id < scc_caller_offsets.length && next_scc < scc_caller_offsets.length {
+            let after_callers: u64 = match scc_id < 1000000u64 && scc_id < scc_caller_offsets.length && scc_id + 1u64 < scc_caller_offsets.length {
                 true -> {
                     let caller_start: u64 = scc_caller_offsets[scc_id];
-                    let caller_end: u64 = scc_caller_offsets[next_scc];
+                    let caller_end: u64 = scc_caller_offsets[scc_id + 1u64];
                     match caller_start <= caller_end && caller_end <= scc_caller_values.length {
                         true -> release_scc_callers_loop(scc_caller_values, caller_start, caller_end, remaining_callees, next_frontier, next_frontier_len),
                         false -> next_frontier_len

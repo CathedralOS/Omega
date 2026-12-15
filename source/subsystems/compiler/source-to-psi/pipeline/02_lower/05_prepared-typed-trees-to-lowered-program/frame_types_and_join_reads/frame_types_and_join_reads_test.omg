@@ -332,6 +332,15 @@ public machine test_small_identifier_map_inline_and_spill()
     assert_equal_bool(id_map.spilled, false);
     assert_equal_bool(id_map.entry_count == 16u64, true);
 
+    // Undersized open-addressed table must refuse the 17th insert without corrupting inline state.
+    assert_equal_bool(
+        |frame_type_mapping|::identifier_map_insert_open(@mutable id_map, @mutable entries[..], @mutable slots[0u64..16u64], 17u32, 2017u32),
+        false
+    );
+    assert_equal_bool(id_map.spilled, false);
+    assert_equal_bool(id_map.entry_count == 16u64, true);
+    assert_equal_u32(|frame_type_mapping|::identifier_map_lookup_open(@id_map, @entries[..], @slots[0u64..16u64], 5u32), 2005u32);
+
     // 17th identifier triggers open-addressed spill while preserving earlier entries.
     assert_equal_bool(|frame_type_mapping|::identifier_map_insert_open(@mutable id_map, @mutable entries[..], @mutable slots[..], 17u32, 2017u32), true);
     assert_equal_bool(id_map.spilled, true);

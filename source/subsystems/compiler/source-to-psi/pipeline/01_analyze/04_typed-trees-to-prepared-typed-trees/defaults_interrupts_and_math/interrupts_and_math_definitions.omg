@@ -178,17 +178,15 @@ public machine lookup_cached_generated_definition(
     {
         transition argument_index >= actual_type_symbols.length {
             true -> true,
-            false -> {
-                let cached_slot: u64 = cached_offset +% argument_index;
-                transition cached_slot >= cached_argument_symbols.length {
-                    true -> false,
-                    false ->
-                        match cached_argument_symbols[cached_slot] == actual_type_symbols[argument_index] {
+            false ->
+                match cached_offset <= cached_argument_symbols.length && argument_index < cached_argument_symbols.length - cached_offset {
+                    false -> false,
+                    true ->
+                        match cached_argument_symbols[cached_offset + argument_index] == actual_type_symbols[argument_index] {
                             true -> arguments_match(cached_argument_symbols, cached_offset, actual_type_symbols, argument_index + 1u64),
                             false -> false
                         }
                 }
-            }
         }
     }
 

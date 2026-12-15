@@ -183,7 +183,10 @@ public machine build_reverse_csr(
                 let start: u32 = caller_offsets[m];
                 let delta: u32 = caller_offsets[m + 1u64];
                 next_slot[m] = start;
-                caller_offsets[m + 1u64] = start +% delta;
+                caller_offsets[m + 1u64] = match start <= 4294967295u32 - delta {
+                    true -> start + delta,
+                    false -> 4294967295u32
+                };
                 prefix_sum(count, caller_offsets, next_slot, m + 1u64)
             },
             _ -> {}

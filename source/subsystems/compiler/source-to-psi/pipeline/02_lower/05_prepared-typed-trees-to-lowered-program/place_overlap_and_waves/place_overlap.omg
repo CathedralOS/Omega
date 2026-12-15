@@ -50,12 +50,18 @@ public machine root_place_of(
     }
 }
 
+data LineageOutcome [copy] {
+    reached_root: bool;
+    depth: u64;
+}
+
 // Decide whether writing `written_place` may affect `subject_place`:
 // 1. Different roots -> immediately false with zero path collection.
 // 2. Identical place handle -> immediately true with zero path collection.
 // 3. Same root -> collect both root-first paths into fixed stack buffers and
 //    compare segment-by-segment (distinct field/case/fixed-index segments are
-//    disjoint; dynamic indices conservatively overlap).
+//    disjoint; dynamic indices or lineages exceeding the 16-segment buffer
+//    conservatively overlap).
 public machine places_may_touch(
     places: @[ExactPlaceNode],
     subject_place: u32,
@@ -73,23 +79,34 @@ public machine places_may_touch(
                     mutable subject_values: [u32; 16];
                     mutable written_kinds: [u32; 16];
                     mutable written_values: [u32; 16];
-                    let subject_depth: u64 = collect_lineage_reversed(
+                    let subject_lineage: LineageOutcome = collect_lineage_reversed(
                         places,
                         subject_place,
                         @mutable subject_kinds[..],
                         @mutable subject_values[..],
                         0u64,
-                        16u32
+                        17u32
                     );
-                    let written_depth: u64 = collect_lineage_reversed(
+                    let written_lineage: LineageOutcome = collect_lineage_reversed(
                         places,
                         written_place,
                         @mutable written_kinds[..],
                         @mutable written_values[..],
                         0u64,
-                        16u32
+                        17u32
                     );
-                    compare_from_root(@subject_kinds[..], @subject_values[..], subject_depth, @written_kinds[..], @written_values[..], written_depth)
+                    match subject_lineage.reached_root && written_lineage.reached_root {
+                        false -> true,
+                        true ->
+                            compare_from_root(
+                                @subject_kinds[..],
+                                @subject_values[..],
+                                subject_lineage.depth,
+                                @written_kinds[..],
+                                @written_values[..],
+                                written_lineage.depth
+                            )
+                    }
                 }
             }
     }
@@ -101,21 +118,25 @@ public machine places_may_touch(
         values_buffer: @mutable [u32],
         depth: u64,
         remaining_steps: u32
-    ) -> u64
+    ) -> LineageOutcome
         terminates by remaining_steps
     {
         let slot: u64 = current_place as u64;
-        transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length || depth >= kinds_buffer.length || depth >= values_buffer.length {
-            true -> depth,
+        transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length {
+            true -> LineageOutcome { reached_root: false, depth: depth },
             false -> {
                 let node: ExactPlaceNode = places[slot];
                 match node.is_root {
-                    true -> depth,
-                    false -> {
-                        kinds_buffer[depth] = node.segment_kind;
-                        values_buffer[depth] = node.segment_value;
-                        collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth + 1u64, remaining_steps - 1u32)
-                    }
+                    true -> LineageOutcome { reached_root: true, depth: depth },
+                    false ->
+                        match depth < kinds_buffer.length && depth < values_buffer.length {
+                            false -> LineageOutcome { reached_root: false, depth: depth },
+                            true -> {
+                                kinds_buffer[depth] = node.segment_kind;
+                                values_buffer[depth] = node.segment_value;
+                                collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth + 1u64, remaining_steps - 1u32)
+                            }
+                        }
                 }
             }
         }
@@ -198,7 +219,10 @@ public machine invalidate_touched_dispatches(
                             subject_place: current.subject_place,
                             payload_parameter_count: 0u32
                         };
-                        cleared_count +% 1u32
+                        match cleared_count < 4294967295u32 {
+                            true -> cleared_count + 1u32,
+                            false -> 4294967295u32
+                        }
                     },
                     false -> cleared_count
                 };

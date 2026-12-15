@@ -936,7 +936,13 @@ public machine push_case_failure_intrusive(
                 }
             };
             case_tail[case_index] = node_id;
-            case_counts[case_index] = case_counts[case_index] +% 1u64;
+            let current_count: u64 = case_counts[case_index];
+            match current_count < 18446744073709551615u64 {
+                true -> {
+                    case_counts[case_index] = current_count + 1u64;
+                },
+                false -> {}
+            };
             node_count + 1u64
         }
     }
