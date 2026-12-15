@@ -1800,3 +1800,136 @@ public machine test_fuses_aarch64_lsr_and_asr_shifted_alu_in_stage02(
     require_ok(inst1.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst1.auxiliary_kind == 3u8 && inst1.shift_amount == 136u8 && inst1.source_left_vreg == 3u64
         && inst1.source_right_vreg == 0u64);
 }
+
+public machine test_store_to_load_forward_load_cse_call_invalidation_and_self_cmp(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. Store-to-load forwarding (64-bit):
+    //    STORE_MEM(v0, v1, off=16, w=8)
+    //    v2 = LOAD_MEM(v0, off=16, w=8)   -> COPY_I64(v1) -> propagated into RETURN_VALUE(v1) & swept by DCE!
+    //    Only STORE_MEM remains!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 1u64,
+        memory_offset: 16u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        memory_offset: 16u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s1: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(s1 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_STORE_MEM);
+    require_ok(bufs.selected_program.terminators[0u64].condition_vreg == 1u64);
+
+    // 2. Redundant load CSE + CALL_DIRECT invalidation:
+    //    v2 = LOAD_MEM(v0, off=8, w=8)
+    //    v3 = LOAD_MEM(v0, off=8, w=8)    -> CSE to COPY_I64(v2) -> swept!
+    //    v4 = CALL_DIRECT(target=1)       -> invalidates memory table!
+    //    v5 = LOAD_MEM(v0, off=8, w=8)    -> MUST NOT forward across call!
+    //    v6 = ADD_RR(v3, v5)              -> ADD_RR(v2, v5)
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 5u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 5u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u64,
+        source_left_vreg: 0u64,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u64,
+        call_target_id: 1u64,
+        ..
+    };
+    bufs.selected_program.instructions[3u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u64,
+        source_left_vreg: 0u64,
+        memory_offset: 8u32,
+        memory_width_bytes: 8u8,
+        ..
+    };
+    bufs.selected_program.instructions[4u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 6u64,
+        source_left_vreg: 3u64,
+        source_right_vreg: 5u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 6u64,
+        ..
+    };
+    let s2: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(s2 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    // 4 instructions remain: LOAD(v2), CALL(v4), LOAD(v5), ADD(v2, v5).
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 4u64);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_LOAD_MEM && bufs.selected_program.instructions[2u64].destination_vreg == 5u64);
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[3u64].source_left_vreg == 2u64);
+
+    // 3. Self-compare CMP_RR(v0, v0) + MAT_BOOL(EQ=0) -> MOV_IMM64(1)!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.instruction_count = 2u64;
+    bufs.selected_program.blocks[0u64].instructions_len = 2u64;
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        source_left_vreg: 0u64,
+        source_right_vreg: 0u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        auxiliary_kind: 0u8, // EQ
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 2u64,
+        ..
+    };
+    let s3: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(s3 == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[1u64].immediate_value == 1u64);
+}
