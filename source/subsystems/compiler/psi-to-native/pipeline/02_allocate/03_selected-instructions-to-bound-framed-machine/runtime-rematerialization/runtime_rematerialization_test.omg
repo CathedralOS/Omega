@@ -1360,4 +1360,87 @@ public machine test_runtime_rematerialization_fail_closed_guards()
         @mutable rr[..]
     );
     assert_true(r_bad_term.status == |adm|::ERR_SOURCE_MISMATCH && r_bad_term.emitted_copies == 0u64 && rw_ops[1u64].vreg == 0u64);
+
+    // 8. build_batch_admit_index fails closed when op_write_indices or inst_accesses overflows or acc.inst_id >= max_inst.
+    let one_write: [|adm|::MemoryAccessInfo; 1] = [|adm|::MemoryAccessInfo { inst_id: 1u64, role: |adm|::MEM_ROLE_WRITE_PLACE, origin_kind: |adm|::MEM_ORIGIN_OPERATION, origin_id: 1u64, place: 5u64, slot_id: 1u64, byte_offset: 0u64, byte_count: 8u64 }];
+    mutable b_offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable b_accesses: [u64; 1] = [0u64];
+    mutable b_cursors: [u64; 2] = [0u64, 0u64];
+    mutable b_writes: [u64; 1] = [0u64];
+    let ov_writes_meta: |adm|::BatchAdmitMeta = |adm|::build_batch_admit_index(
+        @one_write[..],
+        2u64,
+        @mutable b_offsets[..],
+        @mutable b_accesses[..],
+        @mutable b_cursors[..],
+        @mutable b_writes[0u64..0u64],
+        2u64,
+        50u64,
+        10u64,
+        10u64
+    );
+    assert_true(ov_writes_meta.op_write_count == |adm|::U64_MAX);
+    let r_ov_writes: |adm|::AdmissionResult = |adm|::admit_candidate(
+        reg,
+        @insts[..],
+        @ops[..],
+        @term_starts[..],
+        @term_lens[..],
+        @ops[0u64..0u64],
+        @empty_succs[0u64..0u64],
+        @one_write[..],
+        @b_offsets[..],
+        @b_accesses[..],
+        @b_writes[0u64..0u64],
+        ov_writes_meta,
+        pure_const_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_ov_writes.status == |adm|::ERR_SOURCE_MISMATCH);
+
+    let oob_acc_meta: |adm|::BatchAdmitMeta = |adm|::build_batch_admit_index(
+        @one_write[..],
+        1u64,
+        @mutable b_offsets[..],
+        @mutable b_accesses[..],
+        @mutable b_cursors[..],
+        @mutable b_writes[..],
+        2u64,
+        50u64,
+        10u64,
+        10u64
+    );
+    assert_true(oob_acc_meta.op_write_count == |adm|::U64_MAX);
+
+    // 9. Duplicate def_inst ID in insts fails closed with ERR_SOURCE_MISMATCH.
+    let dup_def_insts: [|adm|::SelectedInstInfo; 3] = [
+        mk_plain_inst(0u64, 0u64, |adm|::CLASS_MATERIALIZE_I64, false, 0u64, 10u64, 0u64, 1u64),
+        mk_plain_inst(0u64, 0u64, |adm|::CLASS_MATERIALIZE_I64, false, 0u64, 10u64, 0u64, 1u64),
+        mk_plain_inst(1u64, 0u64, |adm|::CLASS_NONE, false, 0u64, 99u64, 1u64, 1u64)
+    ];
+    let r_dup_def: |adm|::AdmissionResult = |adm|::admit_candidate(
+        reg,
+        @dup_def_insts[..],
+        @ops[..],
+        @term_starts[..],
+        @term_lens[..],
+        @ops[0u64..0u64],
+        @empty_succs[0u64..0u64],
+        @empty_accesses[0u64..0u64],
+        @ok_offsets[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        ok_meta,
+        pure_const_row(),
+        |adm|::ARCH_X86_64,
+        1u64,
+        @dom[..],
+        false,
+        @mutable use_blocks[..]
+    );
+    assert_true(r_dup_def.status == |adm|::ERR_SOURCE_MISMATCH);
 }
