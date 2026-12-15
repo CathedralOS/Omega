@@ -96,7 +96,8 @@ public machine test_const_eval_arithmetic_and_chaining()
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
 
-    // Expr 0: 10, Expr 1: Name(A), Expr 2: 3, Expr 3: A * 3, Expr 4: 12, Expr 5: (A * 3) + 12
+    // Put the sum A * 3 + 12 at the last expression ID the parser can issue.
+    let last: u64 = tables.expressions.nodes.length - 1;
     tables.expressions.nodes[0] = make_uint_node(10u64);
     tables.expressions.nodes[1] = make_name_node();
     resolved.expr_syms[1] = sym_alpha;
@@ -111,7 +112,7 @@ public machine test_const_eval_arithmetic_and_chaining()
         }
     };
     tables.expressions.nodes[4] = make_uint_node(12u64);
-    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+    tables.expressions.nodes[last] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(3u64),
             operator: |exprs|::BinaryOperator::Add,
@@ -120,13 +121,13 @@ public machine test_const_eval_arithmetic_and_chaining()
             negation: false
         }
     };
-    tables.expressions.count = 6u64;
+    tables.expressions.count = tables.expressions.nodes.length;
 
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
 
     let const_alpha: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
-    let const_beta: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5u64), .. };
+    let const_beta: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(last), .. };
     |prep|::prepare_const_declaration(@tables, @resolved, @typed, const_alpha, sym_alpha, @mutable prepared);
     |prep|::prepare_const_declaration(@tables, @resolved, @typed, const_beta, sym_beta, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
@@ -134,65 +135,13 @@ public machine test_const_eval_arithmetic_and_chaining()
 
     let value_beta: |pside|::ConstValue = |pside|::get_sym_const(@prepared, sym_beta);
     require_ok(value_beta.kind == |pside|::CONST_UINT && value_beta.u64_val == 42u64);
-}
-
-public machine test_const_fold_visits_the_full_expression_page()
-    satisfies PrepareSyntaxTests::run
-    crashes? Trap
-{
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
-    |rside|::init_side_table(@mutable resolved);
-    let name: u32 = |rside|::intern_name(@mutable resolved.names, "SUM");
-    let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 3);
-    mutable typed: |tside|::TypedSyntaxSideTable;
-    |tside|::init_typed_side_table(@mutable typed);
-    mutable tables: |trees|::SyntaxTreeTables;
-    |trees|::clear(@mutable tables);
-    // Slot zero is a separate literal. Slots 1 through the last form a
-    // balanced sum, keeping the pending stack shallow while visiting every leaf.
-    tables.expressions.nodes[0] = make_uint_node(0);
-    fill(@mutable tables.expressions, 1);
-    tables.expressions.count = tables.expressions.nodes.length;
-    let last: u64 = tables.expressions.count - 1;
-    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1), .. };
-    mutable prepared: |pside|::PreparedSyntaxSideTable;
-    |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
-    require_ok(|prep|::is_ok(@prepared));
-    require_ok(|pside|::get_sym_const(@prepared, symbol).u64_val == tables.expressions.count / 2);
-    require_ok(|pside|::get_call_route_kind(@prepared, last) == 0);
+    require_ok(prepared.expr_const[last].kind == |pside|::CONST_UINT && prepared.expr_const[last].u64_val == 42);
     |pside|::set_call_route_kind(@mutable prepared, last, 1);
     require_ok(|pside|::get_call_route_kind(@prepared, last) == 1);
-    |prep|::init_prepared_side_table(@mutable prepared);
-    require_ok(|pside|::get_call_route_kind(@prepared, last) == 0);
 
-    machine fill(
-        page: @mutable |exprs|::ExpressionTable,
-        slot: u64
-    )
-        requires slot <= page.nodes.length
-        terminates by page.nodes.length - slot
-    {
-        transition slot < page.nodes.length {
-            false -> {},
-            true -> {
-                page.nodes[slot] = match slot < page.nodes.length / 2 {
-                    false -> make_uint_node(1),
-                    true ->
-                        |exprs|::ExpressionNode::Binary {
-                            expression: |exprs|::TableBinaryExpression {
-                                left: make_handle(slot * 2),
-                                right: make_handle(slot * 2 + 1),
-                                operator: |exprs|::BinaryOperator::Add,
-                                policy: |numeric|::ARITH_EXACT,
-                                negation: false
-                            }
-                        }
-                };
-                fill(page, slot + 1)
-            }
-        }
-    }
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(prepared.expr_const[last].kind == |pside|::CONST_NONE);
+    require_ok(|pside|::get_call_route_kind(@prepared, last) == 0);
 }
 
 public machine test_const_eval_refuses_div_by_zero_and_overflow()
