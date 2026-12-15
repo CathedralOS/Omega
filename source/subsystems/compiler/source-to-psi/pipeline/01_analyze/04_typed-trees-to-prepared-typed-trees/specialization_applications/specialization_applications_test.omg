@@ -391,92 +391,78 @@ public machine test_copied_symbol_rebinding_and_operand_partition()
 
 // 7. Call-site routing separates missing-contract args, bodyless vs sealed-header,
 //    explicit proof requirements, generated copies, and remaining-arg trimming.
+public machine test_application_routes_require_a_machine_declaration()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    mutable facts: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
+        application_valid: true,
+        entered_valid: true,
+        has_owned_proof_parameter: true,
+        ..
+    };
+    assert_equal_u32(|application_dispatch|::classify_application_site(facts) as u32, |application_dispatch|::ROUTE_SKIP as u32);
+    facts.has_machine_declaration = true;
+    assert_equal_u32(|application_dispatch|::classify_application_site(facts) as u32, |application_dispatch|::ROUTE_REFUSE_MISSING_PROOF_ARG as u32);
+
+    facts.has_owned_proof_parameter = false;
+    facts.argument_count = 1;
+    facts.is_generated_copy = true;
+    assert_equal_u32(|application_dispatch|::classify_application_site(facts) as u32, |application_dispatch|::ROUTE_ENTER_GENERATED as u32);
+    facts.has_machine_declaration = false;
+    assert_equal_u32(|application_dispatch|::classify_application_site(facts) as u32, |application_dispatch|::ROUTE_APPLY_REQUIREMENT as u32);
+    facts.is_evidence_requirement = true;
+    assert_equal_u32(|application_dispatch|::classify_application_site(facts) as u32, |application_dispatch|::ROUTE_BIND_EVIDENCE_REQUIREMENT as u32);
+    facts.selected_otherwise = true;
+    assert_equal_u32(|application_dispatch|::classify_application_site(facts) as u32, |application_dispatch|::ROUTE_SKIP as u32);
+}
+
 public machine test_application_site_routing_and_forwarded_binder_shifting()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
 {
-    let missing_contract_args: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
-        selected_otherwise: false,
-        application_valid: false,
+    let missing_contract_arguments: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
         is_static_machine_contract: true,
-        contract_param_count: 2u32,
-        is_closed_requirement: false,
-        entered_valid: false,
-        is_bodyless_preparable: false,
-        specializes_sealed_header: false,
-        is_trait_requirement: false,
-        arg_count: 0u32,
-        has_owned_proof_param: false,
-        is_generated_copy: false,
-        has_machine_decl: false,
-        is_evidence_requirement: false,
-        callable_param_count: 0u32,
-        is_declaration_query: false
+        contract_parameter_count: 2u32,
+        ..
     };
     assert_equal_u32(
-        |application_dispatch|::classify_application_site(missing_contract_args) as u32,
+        |application_dispatch|::classify_application_site(missing_contract_arguments) as u32,
         |application_dispatch|::ROUTE_REFUSE_MISSING_CONTRACT_ARGS as u32
     );
 
     let missing_proof: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
-        selected_otherwise: false,
         application_valid: true,
-        is_static_machine_contract: false,
-        contract_param_count: 0u32,
-        is_closed_requirement: false,
         entered_valid: true,
-        is_bodyless_preparable: false,
-        specializes_sealed_header: false,
-        is_trait_requirement: false,
-        arg_count: 0u32,
-        has_owned_proof_param: true,
-        is_generated_copy: false,
-        has_machine_decl: true,
-        is_evidence_requirement: false,
-        callable_param_count: 1u32,
-        is_declaration_query: false
+        has_owned_proof_parameter: true,
+        has_machine_declaration: true,
+        callable_parameter_count: 1u32,
+        ..
     };
     assert_equal_u32(|application_dispatch|::classify_application_site(missing_proof) as u32, |application_dispatch|::ROUTE_REFUSE_MISSING_PROOF_ARG as u32);
 
-    let trimmed_spec: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
-        selected_otherwise: false,
+    let trimmed_specialization: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
         application_valid: true,
-        is_static_machine_contract: false,
-        contract_param_count: 0u32,
-        is_closed_requirement: false,
         entered_valid: true,
         is_bodyless_preparable: true,
         specializes_sealed_header: true,
-        is_trait_requirement: false,
-        arg_count: 3u32,
-        has_owned_proof_param: false,
-        is_generated_copy: false,
-        has_machine_decl: true,
-        is_evidence_requirement: false,
-        callable_param_count: 1u32,
-        is_declaration_query: false
+        argument_count: 3u32,
+        has_machine_declaration: true,
+        callable_parameter_count: 1u32,
+        ..
     };
-    assert_equal_u32(|application_dispatch|::classify_application_site(trimmed_spec) as u32, |application_dispatch|::ROUTE_SPECIALIZE_TRIMMED as u32);
+    assert_equal_u32(|application_dispatch|::classify_application_site(trimmed_specialization) as u32, |application_dispatch|::ROUTE_SPECIALIZE_TRIMMED as u32);
 
-    let decl_query: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
-        selected_otherwise: false,
+    let declaration_query: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
         application_valid: true,
-        is_static_machine_contract: false,
-        contract_param_count: 0u32,
-        is_closed_requirement: false,
         entered_valid: true,
-        is_bodyless_preparable: false,
-        specializes_sealed_header: false,
-        is_trait_requirement: false,
-        arg_count: 1u32,
-        has_owned_proof_param: false,
-        is_generated_copy: false,
-        has_machine_decl: true,
-        is_evidence_requirement: false,
-        callable_param_count: 1u32,
-        is_declaration_query: true
+        argument_count: 1u32,
+        has_machine_declaration: true,
+        callable_parameter_count: 1u32,
+        is_declaration_query: true,
+        ..
     };
-    assert_equal_u32(|application_dispatch|::classify_application_site(decl_query) as u32, |application_dispatch|::ROUTE_SKIP as u32);
+    assert_equal_u32(|application_dispatch|::classify_application_site(declaration_query) as u32, |application_dispatch|::ROUTE_SKIP as u32);
 
     // Forwarded machine binder shifting drops prefix positions < dropped and rebases survivors.
     let forwarded: [|argument_and_overload_substitution|::ForwardedMachineBinder; 3] = [

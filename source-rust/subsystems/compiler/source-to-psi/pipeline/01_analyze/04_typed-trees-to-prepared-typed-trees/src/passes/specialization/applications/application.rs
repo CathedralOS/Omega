@@ -44,9 +44,10 @@ pub(super) fn serve(
     generated: &mut GeneratedMachines,
     index: &mut super::SpecializationIndex,
 ) -> Served<()> {
-    if let Site::MachineValue(expr) = site {
+    if let Site::MachineValue(expression) = site {
         let before = program.machines().len();
-        let handled = super::finite_families::specialize_machine_value(program, expr, generated)?;
+        let handled =
+            super::finite_families::specialize_machine_value(program, expression, generated)?;
         if program.machines().len() != before {
             index.mark_closed_requirements_dirty();
         }
@@ -133,13 +134,13 @@ pub(super) fn serve(
         && let Some(contract) = program.retained_static_machine_contract(applied.target)
     {
         let declaration = contract.signature().symbol;
-        let param_slice = program.state_signature_type_parameters(contract.signature());
-        let arg_slice = program
+        let parameters = program.state_signature_type_parameters(contract.signature());
+        let arguments = program
             .expression_table
             .static_machine_application_arguments(applied.application);
-        if !param_slice.is_empty() || !arg_slice.is_empty() {
-            let parameters = param_slice.to_vec();
-            let arguments = arg_slice.to_vec();
+        if !parameters.is_empty() || !arguments.is_empty() {
+            let parameters = parameters.to_vec();
+            let arguments = arguments.to_vec();
             return bind_callable_parameter(
                 program,
                 &applied,
@@ -157,15 +158,14 @@ pub(super) fn serve(
         if let Some((callee, _)) = entered
             && index.has_proof_parameter(program, callee)
             && let Some(machine) = program.machine_by_symbol(callee)
-            && let Some(proof) =
-                program
-                    .machine_callable_parameters(machine)
-                    .iter()
-                    .find(|parameter| {
-                        matches!(parameter.kind, TypeParameterKind::Proof { .. })
-                            && program.symbols.symbols().nodes().is_valid(parameter.symbol)
-                            && program.symbols.get(parameter.symbol).parent == machine.symbol
-                    })
+            && let Some(proof) = program
+                .machine_type_parameters(machine)
+                .iter()
+                .find(|parameter| {
+                    matches!(parameter.kind, TypeParameterKind::Proof { .. })
+                        && program.symbols.symbols().nodes().is_valid(parameter.symbol)
+                        && program.symbols.get(parameter.symbol).parent == machine.symbol
+                })
         {
             return Err(Stop::Rejected(format!(
                 "call to `{}` must explicitly supply the proof argument `{}`",
@@ -182,20 +182,7 @@ pub(super) fn serve(
     let Some((callee, names_state)) = entered else {
         return Ok(());
     };
-    let machine = program.machine_by_symbol(callee);
-    if machine.is_some_and(|machine| !machine_has_callable_parameters(machine))
-        && program
-            .executable_application_template(callee)
-            .map_err(Stop::Defect)?
-            .is_some()
-    {
-        let arguments = program
-            .expression_table
-            .static_machine_application_arguments(applied.application)
-            .to_vec();
-        return enter_generated(program, site, &applied, callee, &arguments);
-    }
-    let Some(machine) = machine else {
+    let Some(machine) = program.machine_by_symbol(callee) else {
         let mut arguments = program
             .expression_table
             .static_machine_application_arguments(applied.application)
@@ -211,11 +198,19 @@ pub(super) fn serve(
         return result;
     };
     if !machine_has_callable_parameters(machine) {
-        return Ok(());
+        if program
+            .executable_application_template(callee)
+            .map_err(Stop::Defect)?
+            .is_none()
+        {
+            return Ok(());
+        }
+        let arguments = program
+            .expression_table
+            .static_machine_application_arguments(applied.application)
+            .to_vec();
+        return enter_generated(program, site, &applied, callee, &arguments);
     }
-    // Its type and value parameters, then each implementation parameter
-    // its bounds declare: the order a call's static arguments are given in.
-    let parameters = program.machine_callable_parameters(machine);
     // A declaration query reads its actual type or callable operand; it
     // does not execute this generic declaration's placeholder body. Check
     // that ownership only for requests that would otherwise specialize.
@@ -226,6 +221,8 @@ pub(super) fn serve(
     {
         return Ok(());
     }
+    // Collect the callable parameters only for a specialization request.
+    let parameters = program.machine_callable_parameters(machine);
     let mut arguments = program
         .expression_table
         .static_machine_application_arguments(applied.application)

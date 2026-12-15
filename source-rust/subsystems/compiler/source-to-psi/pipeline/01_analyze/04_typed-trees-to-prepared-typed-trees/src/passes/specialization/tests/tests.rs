@@ -737,6 +737,57 @@ fn a_retained_type_parameter_stays_open_and_keeps_its_selected_declaration() {
 }
 
 #[test]
+fn missing_proof_arguments_only_reject_the_declaring_machine() {
+    let Source {
+        mut program,
+        main,
+        relay,
+        forward,
+        ..
+    } = source();
+    let main_position = program
+        .machines()
+        .iter()
+        .position(|machine| machine.symbol == main)
+        .unwrap();
+    let site = super::call_sites(&program, main_position)[0];
+    let application = site.applied(&program).unwrap().application;
+    program
+        .expression_table
+        .set_static_machine_application_arguments(application, &[]);
+    *site.static_fields_mut(&mut program).unwrap().arguments = Box::default();
+    let parameter = program
+        .machine_by_symbol(relay.machine)
+        .unwrap()
+        .type_parameters
+        .start();
+    for symbol in [SymbolHandle::invalid(), forward.parameter, relay.parameter] {
+        program
+            .data_type_parameters
+            .mutate_handle(parameter, |declaration| {
+                declaration.symbol = symbol;
+                declaration.name = Identifier::generated("Step");
+                declaration.kind = TypeParameterKind::Proof {
+                    contract: Box::default(),
+                };
+            });
+        let mut index = super::SpecializationIndex::new(&program);
+        let result = super::serve(
+            &mut program,
+            site,
+            &mut super::GeneratedMachines::default(),
+            &mut index,
+        );
+        if symbol == relay.parameter {
+            assert!(matches!(result, Err(super::Stop::Rejected(reason))
+                if reason == "call to `relay` must explicitly supply the proof argument `Step`"));
+        } else {
+            result.unwrap();
+        }
+    }
+}
+
+#[test]
 fn a_closed_type_application_enters_one_generated_machine_per_argument_tuple() {
     let Source {
         mut program,

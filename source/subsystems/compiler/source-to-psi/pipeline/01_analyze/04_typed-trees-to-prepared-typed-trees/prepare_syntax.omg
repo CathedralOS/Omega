@@ -1826,43 +1826,39 @@ machine prepare_call_expression(
                 true -> call_value.machine_arguments.count,
                 false -> |tside|::type_data_c(@typed.pool, inferred)
             };
+            // A state entry names the call target directly. Resolving its
+            // owning machine does not select another requirement realization.
             let site_row: |call_sites|::CallNodeRow = |call_sites|::CallNodeRow {
                 site_kind: |call_sites|::SITE_KIND_EXPRESSION,
-                target_symbol: target_sym as u64,
+                target_symbol: callee_sym as u64,
                 application_handle: expr_slot + 1u64,
-                has_dispatch: entered.entered_via_state,
-                dispatch_realization_state: callee_sym as u64,
                 static_argument_count: supplied_static_count as u64,
-                argument_offset: 0u64,
-                argument_count: call_value.arguments.count as u64
+                argument_count: call_value.arguments.count as u64,
+                ..
             };
             let applied_site: |call_sites|::AppliedSiteInfo = |call_sites|::classify_applied_site(site_row);
 
             let expected_generic_count: u32 = |pside|::get_sym_generic_param_count(prepared, target_sym);
-            let is_bodyless: bool = |pside|::has_sym_flag_bits(prepared, target_sym, |pside|::SYM_FLAG_BODYLESS);
+            let target_flags: u8 = |pside|::get_sym_flags(prepared, target_sym);
+            let has_declaration: bool = (target_flags & |pside|::SYM_FLAG_PARAM_COUNT_KNOWN) != 0;
             let site_facts: |spec_app|::ApplicationSiteFacts = |spec_app|::ApplicationSiteFacts {
                 selected_otherwise: applied_site.selected_otherwise,
                 application_valid: supplied_static_count > 0u32 || expected_generic_count > 0u32,
-                is_static_machine_contract: false,
-                contract_param_count: 0u32,
-                is_closed_requirement: false,
                 entered_valid: entered.found,
-                is_bodyless_preparable: is_bodyless,
-                specializes_sealed_header: false,
-                is_trait_requirement: false,
-                arg_count: supplied_static_count,
-                has_owned_proof_param: false,
-                is_generated_copy: false,
-                has_machine_decl: entered.found,
-                is_evidence_requirement: false,
-                callable_param_count: expected_generic_count,
-                is_declaration_query: false
+                is_bodyless_preparable: (target_flags & |pside|::SYM_FLAG_BODYLESS) != 0,
+                argument_count: supplied_static_count,
+                has_machine_declaration: entered.found && has_declaration,
+                callable_parameter_count: expected_generic_count,
+                ..
             };
             let route_kind: u8 = |spec_app|::classify_application_site(site_facts);
             |pside|::set_call_route_kind(prepared, expr_slot, route_kind);
 
             // Runtime parameter arity check when the target's parameter count was prepared.
-            let arity_known: bool = |pside|::has_sym_flag_bits(prepared, body_sym, |pside|::SYM_FLAG_PARAM_COUNT_KNOWN);
+            let arity_known: bool = match body_sym == target_sym {
+                true -> has_declaration,
+                false -> |pside|::has_sym_flag_bits(prepared, body_sym, |pside|::SYM_FLAG_PARAM_COUNT_KNOWN)
+            };
             let expected_runtime_count: u32 = |pside|::get_sym_param_count(prepared, body_sym);
             let runtime_arity_mismatch: bool = arity_known && call_value.arguments.count != expected_runtime_count;
 
