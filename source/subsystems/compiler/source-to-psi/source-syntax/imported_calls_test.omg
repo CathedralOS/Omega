@@ -52,6 +52,27 @@ public machine test_imported_calls_select_the_named_file()
     check(call("use other.omg as src; machine f() -> bool { |src|::g(true) }machine g(x: bool) -> bool { x } public machine g(x: u8) -> u8 { x }", 60, false) in Result::Typed);
 }
 
+public machine test_imported_constant_uses_the_selected_file()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    check(call(
+        "use other.omg as src; data A {} const A::N: bool = false; machine f() -> u64 { | src | :: A :: N }public data A {} public const A::N: u64 = 42u64;",
+        98,
+        true
+    ) in Result::Typed);
+    check(call(
+        "use other.omg as src; data A {} const A::N: bool = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
+        98,
+        true
+    ) in Result::Unresolved);
+    check(call(
+        "use other.omg as src; data A {} const A::N: bool = false; machine f() -> u64 { | src | :: A :: N }public data A {} const A::N: u64 = 42u64;",
+        98,
+        false
+    ) in Result::Typed);
+}
+
 data Result [copy] {
     case Typed;
     case Unresolved;
