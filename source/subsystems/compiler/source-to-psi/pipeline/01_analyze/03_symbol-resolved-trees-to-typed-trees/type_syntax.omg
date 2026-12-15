@@ -46,9 +46,11 @@ use type_domains_and_patterns.omg as dom_pat;
 use type_packages_and_borrows.omg as pkg_bor;
 
 const TYPE_WORKLIST_CAP: u64 = 256u64;
-const TYPE_WORKLIST_FUEL: u64 = 2048u64;
+// A node can be expanded and finished. Statement checks share the
+// expression worklist with the expressions they schedule.
+const TYPE_WORKLIST_FUEL: u64 = |types|::TYPE_NODE_CAPACITY * 2u64;
 const EXPR_WORKLIST_CAP: u64 = 512u64;
-const EXPR_WORKLIST_FUEL: u64 = 8192u64;
+const EXPR_WORKLIST_FUEL: u64 = (|exprs|::EXPRESSION_CAPACITY + |flow|::STATEMENT_CAPACITY) * 2u64;
 const LOCAL_TYPE_CAPACITY: u64 = 64u64;
 const LOWERED_EXPR_INDEX_CAPACITY: u64 = 64u64;
 const SIGNATURE_SCOPE_CAPACITY: u64 = 32u64;

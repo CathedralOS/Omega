@@ -76,7 +76,7 @@ machine make_ident(
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
-    requires slot < 4096u64
+    requires slot < 4294967295u64
 {
     |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
 }
@@ -85,7 +85,7 @@ machine make_span(
     slot: u64,
     count: u64
 ) -> |rel|::PageHandleSpan
-    requires slot < 4096u64 && count < 4096u64
+    requires slot < 4294967295u64 && count <= 4294967295u64
 {
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }

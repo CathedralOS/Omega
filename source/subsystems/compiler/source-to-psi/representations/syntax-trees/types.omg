@@ -39,7 +39,7 @@ public data TypeReferenceNode [copy] {
 
 // Node handles index syntax, resolution and typing. Path components have
 // their own offsets. A qualified name can consume more than one component.
-public const TYPE_NODE_CAPACITY: u64 = 768u64;
+public const TYPE_NODE_CAPACITY: u64 = 1536u64;
 public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
 
 public data TypeReferenceTable {
