@@ -29,6 +29,8 @@ pub enum CoreVocabulary {
     CountedQuantity,
     /// The proof-natural constructor family in core nat.omg.
     ProofNatural,
+    NaturalAddition,
+    NaturalMultiplication,
     /// `succ_of_sub_between` in core nat.omg, cited by fuel sufficiency laws
     /// for machines recursing on a computed natural.
     NaturalFuelBound,
@@ -566,6 +568,18 @@ const ROWS: &[CoreVocabularyRow] = &[
         "Nat",
         BundledFile::CoreNat,
         CoreVocabulary::ProofNatural,
+    ),
+    row(
+        "math/nat.omg",
+        "add",
+        BundledFile::CoreNat,
+        CoreVocabulary::NaturalAddition,
+    ),
+    row(
+        "math/nat.omg",
+        "mul",
+        BundledFile::CoreNat,
+        CoreVocabulary::NaturalMultiplication,
     ),
     row(
         "math/nat.omg",

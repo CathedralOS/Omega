@@ -116,6 +116,11 @@ in `inside` uses the squared scale directly. Its contract expresses both strict
 comparisons as a gap of at least one in mathematical integers. The accepted endpoint limit of 10^17
 keeps each square below 10^34 + 1, well inside u128.
 
+[equations.omg](equations.omg) defines the two step identities and the two
+margin identities once. The running contracts of `remainders` and `margins`
+use the same predicates as the proof machines. The executable supplies
+exact nonnegative inputs, including the successor of each margin field.
+
 Both `encloses` and `inside` use `embed` on the individual executable inputs
 before multiplication. Omega checks that successful u64 and u128 comparisons
 imply the corresponding unbounded integer inequalities. In particular,

@@ -1,0 +1,21 @@
+use {omega}/language/core/proof/foundation.omg as proof;
+use {omega}/language/core/math/nat.omg;
+
+// Both arithmetic.remainders and the series induction use these identities.
+public let LowerStep(previous: |nat|::Nat, factor: |nat|::Nat, next: |nat|::Nat, divisor: |nat|::Nat, discarded: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    |nat|::mul(previous, factor),
+    |nat|::add(|nat|::mul(next, divisor), discarded)
+);
+public let UpperStep(previous: |nat|::Nat, factor: |nat|::Nat, next: |nat|::Nat, divisor: |nat|::Nat, added: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    |nat|::mul(next, divisor),
+    |nat|::add(|nat|::mul(previous, factor), added)
+);
+
+public let LowerMargin(lower: |nat|::Nat, half: |nat|::Nat, center: |nat|::Nat, margin: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(|nat|::mul(lower, lower), half),
+    |nat|::add(center, margin)
+);
+public let UpperMargin(upper: |nat|::Nat, half: |nat|::Nat, center: |nat|::Nat, margin: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    |nat|::add(center, half),
+    |nat|::add(|nat|::mul(upper, upper), margin)
+);

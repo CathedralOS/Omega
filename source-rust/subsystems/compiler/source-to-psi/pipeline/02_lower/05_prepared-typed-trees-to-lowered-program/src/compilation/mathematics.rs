@@ -48,6 +48,9 @@ pub(crate) fn read_demanded(
             && program.kernel_mathematical_definition(definition)
             && !program.returns_indexed_data(definition)
         {
+            program
+                .read_definition_inputs(first, definition)
+                .map_err(alone)?;
             definitions.push(definition.symbol);
         }
     }

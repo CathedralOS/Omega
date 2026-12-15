@@ -692,6 +692,16 @@ fn inline_member_helper_pair() {
 
 #[test]
 fn exact_natural_conversions_keep_the_integer_contract_and_formation_rules() {
+    // Checking the imported semiring proofs needs the compiler worker stack.
+    std::thread::Builder::new()
+        .stack_size(worker_budget::WORKER_STACK_BYTES)
+        .spawn(check_natural_contracts)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn check_natural_contracts() {
     macro_rules! core_file {
         ($file:literal) => {
             (
@@ -735,6 +745,45 @@ fn exact_natural_conversions_keep_the_integer_contract_and_formation_rules() {
     .unwrap()
     .judged(|_| {})
     .accepted();
+    lower(include_str!(
+        "../fixtures/natural_identity/contracts/product_gap/main.omg"
+    ))
+    .unwrap()
+    .judged(|_| {})
+    .accepted();
+    let wrong = lower(include_str!(
+        "../fixtures/natural_identity/contracts/false_gap/main.omg"
+    ))
+    .unwrap()
+    .judged(|_| {})
+    .rejected();
+    assert!(
+        wrong
+            .unproved
+            .iter()
+            .any(|failure| failure.starts_with("NormalGuarantee {")),
+        "{wrong:?}"
+    );
+    // Keep the proof machine out of the harness list of runtime entries.
+    let other = Program::try_of(&[
+        (
+            "product/main.omg",
+            include_str!("../fixtures/natural_identity/contracts/other_product/main.omg"),
+        ),
+        (
+            "core/math/other.omg",
+            include_str!("../fixtures/natural_identity/contracts/other_product/other.omg"),
+        ),
+        core_file!("proof/foundation.omg"),
+        core_file!("proof/algebra.omg"),
+        core_file!("math/nat.omg"),
+    ])
+    .err()
+    .expect("a local mul is not core multiplication");
+    assert!(
+        other.message.contains("core addition and multiplication"),
+        "{other:?}"
+    );
     let failure = lower(include_str!(
         "../fixtures/natural_identity/contracts/signed/main.omg"
     ))
