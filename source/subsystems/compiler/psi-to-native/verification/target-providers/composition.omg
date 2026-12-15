@@ -656,7 +656,7 @@ machine push_callees_loop(
     m_len: u64,
     stack: @mutable [u64],
     stack_top: @mutable u64
-)
+) -> bool
     requires c_start <= callee_ids.length && c_len <= callee_ids.length - c_start && ci <= c_len
     requires m_start <= machines.length && m_len <= machines.length - m_start
     terminates by c_len - ci
@@ -674,13 +674,13 @@ machine push_callees_loop(
                             $stack_top = top + 1u64;
                             push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
                         },
-                        _ -> {}
+                        _ -> false
                     }
                 },
                 _ -> push_callees_loop(callee_ids, c_start, c_len, ci + 1u64, machines, m_start, m_len, stack, stack_top)
             }
         },
-        _ -> {}
+        _ -> true
     }
 }
 
@@ -733,110 +733,70 @@ machine derive_inventory_dfs_loop(
     requires stack.length <= 128u64 && rem_unvisited <= 128u64 && cur_top <= 128u64
     terminates by 129u64 * rem_unvisited + cur_top
 {
-    transition cur_top == 0u64 || cur_top > stack.length {
+    transition cur_top == 0u64 {
         true -> COMP_OK,
         _ -> {
-            let next_top: u64 = cur_top - 1u64;
-            let local_idx: u64 = stack[next_top];
-            $stack_top = next_top;
-            transition local_idx >= m_len || local_idx >= visited.length {
-                true ->
-                    derive_inventory_dfs_loop(
-                        machines,
-                        m_start,
-                        m_len,
-                        callee_ids,
-                        boundary_call_ids,
-                        sync_service_ids,
-                        boundaries,
-                        bdecl_start,
-                        bdecl_len,
-                        services,
-                        svc_start,
-                        svc_len,
-                        schemas,
-                        sch_start,
-                        sch_len,
-                        receivers,
-                        visited,
-                        stack,
-                        stack_top,
-                        out_slots,
-                        out_slot_count,
-                        out_entries,
-                        out_entry_count,
-                        rem_unvisited,
-                        next_top
-                    ),
+            transition cur_top > stack.length {
+                true -> COMP_ERR_CAPACITY,
                 _ -> {
-                    transition visited[local_idx] != 0u8 {
-                        true ->
-                            derive_inventory_dfs_loop(
-                                machines,
-                                m_start,
-                                m_len,
-                                callee_ids,
-                                boundary_call_ids,
-                                sync_service_ids,
-                                boundaries,
-                                bdecl_start,
-                                bdecl_len,
-                                services,
-                                svc_start,
-                                svc_len,
-                                schemas,
-                                sch_start,
-                                sch_len,
-                                receivers,
-                                visited,
-                                stack,
-                                stack_top,
-                                out_slots,
-                                out_slot_count,
-                                out_entries,
-                                out_entry_count,
-                                rem_unvisited,
-                                next_top
-                            ),
+                    let next_top: u64 = cur_top - 1u64;
+                    let local_idx: u64 = stack[next_top];
+                    $stack_top = next_top;
+                    transition local_idx >= m_len || local_idx >= visited.length {
+                        true -> COMP_ERR_CAPACITY,
                         _ -> {
-                            visited[local_idx] = 1u8;
-                            let m: MachineCallNode = machines[m_start + local_idx];
-                            let m_se_s: u64 = m.sync_entries_start;
-                            let m_se_l: u64 = m.sync_entries_len;
-                            let m_cb_s: u64 = m.callback_entries_start;
-                            let m_cb_l: u64 = m.callback_entries_len;
-                            let m_bd_s: u64 = m.boundaries_start;
-                            let m_bd_l: u64 = m.boundaries_len;
-                            let m_cl_s: u64 = m.callees_start;
-                            let m_cl_l: u64 = m.callees_len;
-                            transition m_se_s > sync_service_ids.length || m_cb_s > sync_service_ids.length || m_bd_s > boundary_call_ids.length {
-                                true -> COMP_ERR_CAPACITY,
+                            transition visited[local_idx] != 0u8 {
+                                true ->
+                                    derive_inventory_dfs_loop(
+                                        machines,
+                                        m_start,
+                                        m_len,
+                                        callee_ids,
+                                        boundary_call_ids,
+                                        sync_service_ids,
+                                        boundaries,
+                                        bdecl_start,
+                                        bdecl_len,
+                                        services,
+                                        svc_start,
+                                        svc_len,
+                                        schemas,
+                                        sch_start,
+                                        sch_len,
+                                        receivers,
+                                        visited,
+                                        stack,
+                                        stack_top,
+                                        out_slots,
+                                        out_slot_count,
+                                        out_entries,
+                                        out_entry_count,
+                                        rem_unvisited,
+                                        next_top
+                                    ),
                                 _ -> {
-                                    transition m_se_l > sync_service_ids.length - m_se_s || m_cb_l > sync_service_ids.length - m_cb_s || m_bd_l > boundary_call_ids.length - m_bd_s {
+                                    visited[local_idx] = 1u8;
+                                    let m: MachineCallNode = machines[m_start + local_idx];
+                                    let m_se_s: u64 = m.sync_entries_start;
+                                    let m_se_l: u64 = m.sync_entries_len;
+                                    let m_cb_s: u64 = m.callback_entries_start;
+                                    let m_cb_l: u64 = m.callback_entries_len;
+                                    let m_bd_s: u64 = m.boundaries_start;
+                                    let m_bd_l: u64 = m.boundaries_len;
+                                    let m_cl_s: u64 = m.callees_start;
+                                    let m_cl_l: u64 = m.callees_len;
+                                    transition m_se_s > sync_service_ids.length || m_cb_s > sync_service_ids.length || m_bd_s > boundary_call_ids.length
+                                            || m_cl_s > callee_ids.length {
                                         true -> COMP_ERR_CAPACITY,
                                         _ -> {
-                                            let st1: u8 = collect_service_entries_loop(
-                                                sync_service_ids,
-                                                m_se_s,
-                                                m_se_l,
-                                                0u64,
-                                                services,
-                                                svc_start,
-                                                svc_len,
-                                                schemas,
-                                                sch_start,
-                                                sch_len,
-                                                receivers,
-                                                out_entries,
-                                                out_entry_count
-                                            );
-                                            transition st1 != COMP_OK {
-                                                true -> st1,
+                                            transition m_se_l > sync_service_ids.length - m_se_s || m_cb_l > sync_service_ids.length - m_cb_s
+                                                    || m_bd_l > boundary_call_ids.length - m_bd_s || m_cl_l > callee_ids.length - m_cl_s {
+                                                true -> COMP_ERR_CAPACITY,
                                                 _ -> {
-                                                    let st2: u8 = collect_service_entries_loop(
+                                                    let st1: u8 = collect_service_entries_loop(
                                                         sync_service_ids,
-                                                        m_cb_s,
-                                                        m_cb_l,
+                                                        m_se_s,
+                                                        m_se_l,
                                                         0u64,
                                                         services,
                                                         svc_start,
@@ -848,18 +808,14 @@ machine derive_inventory_dfs_loop(
                                                         out_entries,
                                                         out_entry_count
                                                     );
-                                                    transition st2 != COMP_OK {
-                                                        true -> st2,
+                                                    transition st1 != COMP_OK {
+                                                        true -> st1,
                                                         _ -> {
-                                                            let st3: u8 = collect_machine_boundaries_loop(
-                                                                boundary_call_ids,
-                                                                m_bd_s,
-                                                                m_bd_l,
-                                                                0u64,
-                                                                boundaries,
-                                                                bdecl_start,
-                                                                bdecl_len,
+                                                            let st2: u8 = collect_service_entries_loop(
                                                                 sync_service_ids,
+                                                                m_cb_s,
+                                                                m_cb_l,
+                                                                0u64,
                                                                 services,
                                                                 svc_start,
                                                                 svc_len,
@@ -867,30 +823,51 @@ machine derive_inventory_dfs_loop(
                                                                 sch_start,
                                                                 sch_len,
                                                                 receivers,
-                                                                out_slots,
-                                                                out_slot_count,
                                                                 out_entries,
                                                                 out_entry_count
                                                             );
-                                                            transition st3 != COMP_OK {
-                                                                true -> st3,
+                                                            transition st2 != COMP_OK {
+                                                                true -> st2,
                                                                 _ -> {
-                                                                    transition m_cl_s <= callee_ids.length {
-                                                                        true -> {
-                                                                            transition m_cl_l <= callee_ids.length - m_cl_s {
-                                                                                true -> {
-                                                                                    push_callees_loop(
-                                                                                        callee_ids,
-                                                                                        m_cl_s,
-                                                                                        m_cl_l,
-                                                                                        0u64,
-                                                                                        machines,
-                                                                                        m_start,
-                                                                                        m_len,
-                                                                                        stack,
-                                                                                        stack_top
-                                                                                    );
-                                                                                    let pushed_top: u64 = $stack_top;
+                                                                    let st3: u8 = collect_machine_boundaries_loop(
+                                                                        boundary_call_ids,
+                                                                        m_bd_s,
+                                                                        m_bd_l,
+                                                                        0u64,
+                                                                        boundaries,
+                                                                        bdecl_start,
+                                                                        bdecl_len,
+                                                                        sync_service_ids,
+                                                                        services,
+                                                                        svc_start,
+                                                                        svc_len,
+                                                                        schemas,
+                                                                        sch_start,
+                                                                        sch_len,
+                                                                        receivers,
+                                                                        out_slots,
+                                                                        out_slot_count,
+                                                                        out_entries,
+                                                                        out_entry_count
+                                                                    );
+                                                                    transition st3 != COMP_OK {
+                                                                        true -> st3,
+                                                                        _ -> {
+                                                                            let push_ok: bool = push_callees_loop(
+                                                                                callee_ids,
+                                                                                m_cl_s,
+                                                                                m_cl_l,
+                                                                                0u64,
+                                                                                machines,
+                                                                                m_start,
+                                                                                m_len,
+                                                                                stack,
+                                                                                stack_top
+                                                                            );
+                                                                            let pushed_top: u64 = $stack_top;
+                                                                            transition !push_ok {
+                                                                                true -> COMP_ERR_CAPACITY,
+                                                                                _ -> {
                                                                                     transition rem_unvisited > 0u64 && pushed_top <= 128u64 && (129u64 * (rem_unvisited - 1u64) + pushed_top) < (129u64 * rem_unvisited + cur_top) {
                                                                                         true ->
                                                                                             derive_inventory_dfs_loop(
@@ -920,67 +897,11 @@ machine derive_inventory_dfs_loop(
                                                                                                 rem_unvisited - 1u64,
                                                                                                 pushed_top
                                                                                             ),
-                                                                                        _ -> COMP_OK
+                                                                                        _ -> COMP_ERR_CAPACITY
                                                                                     }
-                                                                                },
-                                                                                _ ->
-                                                                                    derive_inventory_dfs_loop(
-                                                                                        machines,
-                                                                                        m_start,
-                                                                                        m_len,
-                                                                                        callee_ids,
-                                                                                        boundary_call_ids,
-                                                                                        sync_service_ids,
-                                                                                        boundaries,
-                                                                                        bdecl_start,
-                                                                                        bdecl_len,
-                                                                                        services,
-                                                                                        svc_start,
-                                                                                        svc_len,
-                                                                                        schemas,
-                                                                                        sch_start,
-                                                                                        sch_len,
-                                                                                        receivers,
-                                                                                        visited,
-                                                                                        stack,
-                                                                                        stack_top,
-                                                                                        out_slots,
-                                                                                        out_slot_count,
-                                                                                        out_entries,
-                                                                                        out_entry_count,
-                                                                                        rem_unvisited,
-                                                                                        next_top
-                                                                                    )
+                                                                                }
                                                                             }
-                                                                        },
-                                                                        _ ->
-                                                                            derive_inventory_dfs_loop(
-                                                                                machines,
-                                                                                m_start,
-                                                                                m_len,
-                                                                                callee_ids,
-                                                                                boundary_call_ids,
-                                                                                sync_service_ids,
-                                                                                boundaries,
-                                                                                bdecl_start,
-                                                                                bdecl_len,
-                                                                                services,
-                                                                                svc_start,
-                                                                                svc_len,
-                                                                                schemas,
-                                                                                sch_start,
-                                                                                sch_len,
-                                                                                receivers,
-                                                                                visited,
-                                                                                stack,
-                                                                                stack_top,
-                                                                                out_slots,
-                                                                                out_slot_count,
-                                                                                out_entries,
-                                                                                out_entry_count,
-                                                                                rem_unvisited,
-                                                                                next_top
-                                                                            )
+                                                                        }
                                                                     }
                                                                 }
                                                             }

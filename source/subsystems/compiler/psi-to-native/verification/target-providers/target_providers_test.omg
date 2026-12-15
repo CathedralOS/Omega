@@ -1963,4 +1963,100 @@ machine test_target_providers_fail_closed_guards(
         @mutable bufs.tp_scratch.folded_preimages[..]
     );
     require_true(admit_dup.status == |tp|::TP_ERR_CATALOG_ADMISSION);
+
+    // 5. derive_provider_realization_inventory fails closed on out-of-range callees_start/callees_len.
+    let bad_callees_machines: [|comp|::MachineCallNode; 1] = [|comp|::MachineCallNode { machine_id: 10u64, callees_start: 5u64, callees_len: 1u64, boundaries_start: 0u64, boundaries_len: 0u64, sync_entries_start: 0u64, sync_entries_len: 0u64, callback_entries_start: 0u64, callback_entries_len: 0u64 }];
+    mutable inv_slot_count: u64 = 0u64;
+    mutable inv_entry_count: u64 = 0u64;
+    let st_bad_callees: u8 = |comp|::derive_provider_realization_inventory(
+        10u64,
+        @bad_callees_machines[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_b[..],
+        0u64,
+        0u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @empty_schemas[..],
+        0u64,
+        0u64,
+        @valid_receivers[..],
+        @mutable bufs.tp_scratch.comp_scratch.inv_scratch,
+        @mutable inv_slot_count,
+        @mutable inv_entry_count
+    );
+    require_true(st_bad_callees == |comp|::COMP_ERR_CAPACITY);
+
+    // 6. derive_provider_realization_inventory fails closed when callee push overflows the 128-entry DFS stack.
+    let overflow_machines: [|comp|::MachineCallNode; 2] = [
+        |comp|::MachineCallNode {
+            machine_id: 10u64,
+            callees_start: 0u64,
+            callees_len: 129u64,
+            boundaries_start: 0u64,
+            boundaries_len: 0u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        },
+        |comp|::MachineCallNode {
+            machine_id: 11u64,
+            callees_start: 0u64,
+            callees_len: 0u64,
+            boundaries_start: 0u64,
+            boundaries_len: 0u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            callback_entries_start: 0u64,
+            callback_entries_len: 0u64
+        }
+    ];
+    mutable many_callees: [u64; 129];
+    fill_u64_val(@mutable many_callees[..], 0u64, 11u64);
+    let st_stack_ov: u8 = |comp|::derive_provider_realization_inventory(
+        10u64,
+        @overflow_machines[..],
+        0u64,
+        2u64,
+        @many_callees[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_b[..],
+        0u64,
+        0u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @empty_schemas[..],
+        0u64,
+        0u64,
+        @valid_receivers[..],
+        @mutable bufs.tp_scratch.comp_scratch.inv_scratch,
+        @mutable inv_slot_count,
+        @mutable inv_entry_count
+    );
+    require_true(st_stack_ov == |comp|::COMP_ERR_CAPACITY);
+}
+
+machine fill_u64_val(
+    arr: @mutable [u64],
+    idx: u64,
+    val: u64
+)
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    transition idx < arr.length {
+        true -> {
+            arr[idx] = val;
+            fill_u64_val(arr, idx + 1u64, val)
+        },
+        _ -> {}
+    }
 }
