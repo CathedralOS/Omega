@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -63,6 +62,7 @@ public machine test_import_stubs_and_helper_short_branches()
     assert_true(|tsi|::helper_branch_opcode(|tsi|::BRANCH_COND_UGE) == 0x73u8);
     assert_true(|tsi|::helper_branch_opcode(|tsi|::BRANCH_COND_NE) == 0x75u8);
     assert_true(|tsi|::helper_branch_opcode(|tsi|::BRANCH_COND_NONE) == 0xebu8);
+    assert_true(|tsi|::helper_branch_opcode(99u64) == 0u8);
 
     mutable code: [u8; 16];
     assert_true(|tsi|::patch_short_helper_branch(@mutable code[..], 1u64, 10u64));
@@ -70,4 +70,42 @@ public machine test_import_stubs_and_helper_short_branches()
     assert_true(|tsi|::patch_short_helper_branch(@mutable code[..], 5u64, 0u64));
     assert_true(code[5u64] == 0xfau8);
     assert_true(!|tsi|::patch_short_helper_branch(@mutable code[..], 1u64, 200u64));
+
+    // Unknown ForeignFieldRow.state fails closed without mutating out_imports or out_bindings.
+    let sentinel_imp: |tsi|::NormalizedImportDecl = |tsi|::NormalizedImportDecl { symbol: 777u64, boundary: 7u64, ordinal: 7u64 };
+    let sentinel_bind: |tsi|::BoundImportField = |tsi|::BoundImportField { symbol: 888u64, field_index: 8u64 };
+    mutable imports_guard: [|tsi|::NormalizedImportDecl; 2] = [sentinel_imp, sentinel_imp];
+    mutable bindings_guard: [|tsi|::BoundImportField; 2] = [sentinel_bind, sentinel_bind];
+    let bad_state_fields: [|tsi|::ForeignFieldRow; 2] = [
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 1u64, ordinal: 1u64 },
+        |tsi|::ForeignFieldRow { state: 99u64, boundary: 2u64, ordinal: 2u64 }
+    ];
+    let bad_res: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(
+        1u64,
+        @bad_state_fields[..],
+        @mutable imports_guard[..],
+        @mutable bindings_guard[..]
+    );
+    assert_true(!bad_res.ok && bad_res.fixed_activation_count == 0u64);
+    assert_true(imports_guard[0u64].symbol == 777u64 && bindings_guard[0u64].symbol == 888u64);
+
+    // Undersized out_bindings fails closed without mutating out_imports or leaking fixed_activation_count.
+    mutable tiny_bindings: [|tsi|::BoundImportField; 1] = [sentinel_bind];
+    let two_imports: [|tsi|::ForeignFieldRow; 3] = [
+        |tsi|::ForeignFieldRow {
+            state: |tsi|::STATE_FIXED_ACTIVATION,
+            boundary: 9u64,
+            ordinal: 0u64
+        },
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 1u64, ordinal: 1u64 },
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 1u64, ordinal: 2u64 }
+    ];
+    let ovf_res: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(
+        1u64,
+        @two_imports[..],
+        @mutable imports_guard[..],
+        @mutable tiny_bindings[..]
+    );
+    assert_true(!ovf_res.ok && ovf_res.fixed_activation_count == 0u64);
+    assert_true(imports_guard[0u64].symbol == 777u64 && tiny_bindings[0u64].symbol == 888u64);
 }
