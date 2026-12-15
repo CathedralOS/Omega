@@ -330,7 +330,7 @@
   "hosts": [
     {
       "target": "linux_x86_64",
-      "status": "partial",
+      "status": "pass",
       "mode": "full gate",
       "dirty": false,
       "report_sha256": "949c5af0a49732a2ac7015dd7753133acfcdd0ec53c5f3f26cd5e5e629831799",
@@ -364,7 +364,7 @@
     },
     {
       "target": "macos_arm64",
-      "status": "partial",
+      "status": "pass",
       "mode": "full gate",
       "dirty": false,
       "report_sha256": "666d1ef704ab05e11b975f744881ba243cefca57a8237bf779ce4b8ea3844f49",
@@ -381,24 +381,24 @@
     },
     {
       "target": "macos_x86_64",
-      "status": "not_run",
-      "mode": null,
+      "status": "pass",
+      "mode": "full gate",
       "dirty": false,
-      "report_sha256": null,
+      "report_sha256": "b8ba9c465c6d7487f3fc439b4d5a3a2d5fd24b8e117fcb8fd02ebe9446e3dc0f",
       "counts": {
-        "total": 0,
-        "pass": 0,
-        "rejected": 0,
-        "incomplete": 0,
-        "checked": 0,
-        "no_oracle": 0,
-        "not_host_runnable": 0,
+        "total": 2033,
+        "pass": 1122,
+        "rejected": 747,
+        "incomplete": 2,
+        "checked": 84,
+        "no_oracle": 71,
+        "not_host_runnable": 7,
         "fail": 0
       }
     },
     {
       "target": "windows_x86_64",
-      "status": "partial",
+      "status": "pass",
       "mode": "full gate",
       "dirty": false,
       "report_sha256": "1e818fc8f462195a59a199d7375c69cc51605ccdab613bd4739d2e3194e20fb6",
@@ -454,7 +454,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "partial",
         "macos_arm64": "partial",
-        "macos_x86_64": "not_run",
+        "macos_x86_64": "partial",
         "windows_arm64": "not_run",
         "windows_x86_64": "partial"
       },
@@ -468,7 +468,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "partial",
         "macos_arm64": "partial",
-        "macos_x86_64": "not_run",
+        "macos_x86_64": "partial",
         "windows_arm64": "not_run",
         "windows_x86_64": "partial"
       },
@@ -480,11 +480,11 @@
       "subtitle": "Real binaries on each OS matching the Psi interpreter",
       "targets": {
         "linux_arm64": "not_run",
-        "linux_x86_64": "open",
-        "macos_arm64": "open",
-        "macos_x86_64": "not_run",
+        "linux_x86_64": "pass",
+        "macos_arm64": "pass",
+        "macos_x86_64": "pass",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "pass"
       },
       "note": "Matching-host native execution agreeing with Psi; cross-target bytes do not close this gate."
     },
@@ -494,11 +494,11 @@
       "subtitle": "Invalid programs fail with the right compile-time error",
       "targets": {
         "linux_arm64": "not_run",
-        "linux_x86_64": "open",
-        "macos_arm64": "open",
-        "macos_x86_64": "not_run",
+        "linux_x86_64": "pass",
+        "macos_arm64": "pass",
+        "macos_x86_64": "pass",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "pass"
       },
       "note": "Intended-invalid samples must fail at their expected compile-time error."
     },
@@ -508,11 +508,11 @@
       "subtitle": "Unfiltered samples/ programs match expected outputs",
       "targets": {
         "linux_arm64": "not_run",
-        "linux_x86_64": "open",
-        "macos_arm64": "open",
-        "macos_x86_64": "not_run",
+        "linux_x86_64": "pass",
+        "macos_arm64": "pass",
+        "macos_x86_64": "pass",
         "windows_arm64": "not_run",
-        "windows_x86_64": "open"
+        "windows_x86_64": "pass"
       },
       "note": "Unfiltered sample-gate on each required host with result categories inspected."
     }
@@ -1145,6 +1145,319 @@
       ]
     },
     {
+      "target": "macos_x86_64",
+      "categories": [
+        {
+          "category": "programs/algorithms",
+          "group": "programs",
+          "counts": {
+            "total": 13,
+            "pass": 11,
+            "rejected": 2,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/arithmetic",
+          "group": "programs",
+          "counts": {
+            "total": 25,
+            "pass": 24,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/audio",
+          "group": "programs",
+          "counts": {
+            "total": 6,
+            "pass": 4,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 2,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/basics",
+          "group": "programs",
+          "counts": {
+            "total": 11,
+            "pass": 11,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/collections",
+          "group": "programs",
+          "counts": {
+            "total": 19,
+            "pass": 17,
+            "rejected": 2,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/games",
+          "group": "programs",
+          "counts": {
+            "total": 9,
+            "pass": 9,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/gui",
+          "group": "programs",
+          "counts": {
+            "total": 8,
+            "pass": 3,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 1,
+            "no_oracle": 4,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/interpreters",
+          "group": "programs",
+          "counts": {
+            "total": 9,
+            "pass": 8,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/rendering",
+          "group": "programs",
+          "counts": {
+            "total": 11,
+            "pass": 11,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/scientific",
+          "group": "programs",
+          "counts": {
+            "total": 231,
+            "pass": 96,
+            "rejected": 96,
+            "incomplete": 0,
+            "checked": 1,
+            "no_oracle": 38,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/simulation",
+          "group": "programs",
+          "counts": {
+            "total": 19,
+            "pass": 19,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/systems",
+          "group": "programs",
+          "counts": {
+            "total": 14,
+            "pass": 14,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/text",
+          "group": "programs",
+          "counts": {
+            "total": 20,
+            "pass": 19,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/uefi",
+          "group": "programs",
+          "counts": {
+            "total": 1,
+            "pass": 0,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 1,
+            "fail": 0
+          }
+        },
+        {
+          "category": "programs/verification",
+          "group": "programs",
+          "counts": {
+            "total": 8,
+            "pass": 6,
+            "rejected": 1,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 1,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/build",
+          "group": "spec",
+          "counts": {
+            "total": 193,
+            "pass": 97,
+            "rejected": 88,
+            "incomplete": 1,
+            "checked": 3,
+            "no_oracle": 4,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/language",
+          "group": "spec",
+          "counts": {
+            "total": 888,
+            "pass": 478,
+            "rejected": 351,
+            "incomplete": 0,
+            "checked": 41,
+            "no_oracle": 12,
+            "not_host_runnable": 6,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/layouts",
+          "group": "spec",
+          "counts": {
+            "total": 135,
+            "pass": 79,
+            "rejected": 56,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/packages",
+          "group": "spec",
+          "counts": {
+            "total": 78,
+            "pass": 21,
+            "rejected": 27,
+            "incomplete": 0,
+            "checked": 28,
+            "no_oracle": 2,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/resources",
+          "group": "spec",
+          "counts": {
+            "total": 260,
+            "pass": 160,
+            "rejected": 97,
+            "incomplete": 0,
+            "checked": 0,
+            "no_oracle": 3,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/support",
+          "group": "spec",
+          "counts": {
+            "total": 7,
+            "pass": 0,
+            "rejected": 0,
+            "incomplete": 0,
+            "checked": 7,
+            "no_oracle": 0,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        },
+        {
+          "category": "spec/verification",
+          "group": "spec",
+          "counts": {
+            "total": 68,
+            "pass": 35,
+            "rejected": 24,
+            "incomplete": 1,
+            "checked": 1,
+            "no_oracle": 7,
+            "not_host_runnable": 0,
+            "fail": 0
+          }
+        }
+      ]
+    },
+    {
       "target": "windows_x86_64",
       "categories": [
         {
@@ -1468,7 +1781,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not-host-runnable",
         "macos_arm64": "pass",
-        "macos_x86_64": "not_run",
+        "macos_x86_64": "pass",
         "windows_arm64": "not_run",
         "windows_x86_64": "pass"
       }
@@ -1481,7 +1794,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "checked",
         "macos_arm64": "checked",
-        "macos_x86_64": "not_run",
+        "macos_x86_64": "checked",
         "windows_arm64": "not_run",
         "windows_x86_64": "checked"
       }
@@ -1494,7 +1807,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not-host-runnable",
         "macos_arm64": "no-oracle",
-        "macos_x86_64": "not_run",
+        "macos_x86_64": "no-oracle",
         "windows_arm64": "not_run",
         "windows_x86_64": "no-oracle"
       }
@@ -1507,7 +1820,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not-host-runnable",
         "macos_arm64": "no-oracle",
-        "macos_x86_64": "not_run",
+        "macos_x86_64": "no-oracle",
         "windows_arm64": "not_run",
         "windows_x86_64": "no-oracle"
       }
@@ -1520,7 +1833,7 @@
         "linux_arm64": "not_run",
         "linux_x86_64": "not-host-runnable",
         "macos_arm64": "not-host-runnable",
-        "macos_x86_64": "not_run",
+        "macos_x86_64": "not-host-runnable",
         "windows_arm64": "not_run",
         "windows_x86_64": "not-host-runnable"
       }
