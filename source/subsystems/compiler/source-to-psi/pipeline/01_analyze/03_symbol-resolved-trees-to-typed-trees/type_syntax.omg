@@ -1124,9 +1124,47 @@ public machine type_domain_declaration(
             bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate {
                 indices: declaration.index_arguments,
+                direct_const_indices: direct_const_indices(tables, resolved, symbol, declaration.generics.type_parameters, declaration.index_arguments, 0),
                 subject: subject,
                 facts: declaration.requires_facts
             };
+        }
+    }
+}
+
+// For a fixed carrier, every written index must name the corresponding
+// constant parameter exactly once, in declaration order.
+machine direct_const_indices(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
+    indices: |rel|::PageHandleSpan,
+    offset: u32
+) -> bool
+    requires offset <= indices.count
+    terminates by indices.count - offset
+{
+    transition {
+        parameters.count != indices.count -> false,
+        offset == indices.count -> true,
+        parameters.start.arena_index == 0 -> false,
+        _ -> {
+            let parameter: u64 = ((parameters.start.arena_index - 1) as u64) + (offset as u64);
+            let reference: u64 = domain_argument(@tables.type_references, indices, offset);
+            transition {
+                reference == 0 || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length -> false,
+                parameter >= (tables.generics.type_count as u64) || parameter >= tables.generics.types.length -> false,
+                _ -> {
+                    let binder: u32 = resolved.type_syms[reference - 1];
+                    transition {
+                        !(tables.type_references.nodes[reference - 1] in |types|::TypeReferenceNode::Named) -> false,
+                        !(tables.generics.types[parameter].kind in |decl|::TypeParameterKind::Const) -> false,
+                        binder == 0 || binder != |rside|::find_child_by_decl_and_kind(resolved, owner, parameter as u32, |rside|::KIND_GENERIC_PARAM) -> false,
+                        _ -> direct_const_indices(tables, resolved, owner, parameters, indices, offset + 1)
+                    }
+                }
+            }
         }
     }
 }
@@ -2420,12 +2458,18 @@ machine check_domain_indices(
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
                 _ -> {
                     let binder: u32 = resolved.type_syms[parameter - 1];
+                    // Always overwrite this occurrence, including type and symbolic indices
+                    // when a workspace is reused across files.
+                    mutable binding: |tside|::DomainIndex = |tside|::DomainIndex { .. };
                     match const_parameter(@tables.generics, resolved, binder) {
                         true -> {
                             let expected: u32 = get_sym_type(typed, binder);
                             let node: |types|::TypeReferenceNode = tables.type_references.nodes[argument - 1];
                             let actual: u32 = match node {
-                                |types|::TypeReferenceNode::ConstExpression { expression } -> get_expr_type(typed, expression),
+                                |types|::TypeReferenceNode::ConstExpression { expression } -> {
+                                    binding = |tside|::DomainIndex { binder: binder, value: expression };
+                                    get_expr_type(typed, expression)
+                                },
                                 |types|::TypeReferenceNode::Named { .. } -> {
                                     let target: u32 = resolved.type_syms[argument - 1];
                                     match lookup_symbol_kind(resolved, target) == |rside|::KIND_CONSTANT || const_parameter(@tables.generics, resolved, target) {
@@ -2442,7 +2486,28 @@ machine check_domain_indices(
                         },
                         false -> {}
                     };
+                    retain_index(typed, supplied.start.arena_index, offset, binding);
                     check_domain_indices(tables, resolved, declared, supplied, offset + 1, span, typed)
+                }
+            }
+        }
+    }
+
+    machine retain_index(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        first: u32,
+        offset: u32,
+        binding: |tside|::DomainIndex
+    ) {
+        transition first > 0 {
+            false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            true -> {
+                let slot: u64 = ((first - 1) as u64) + (offset as u64);
+                transition slot < typed.domain_indices.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                    true -> {
+                        typed.domain_indices[slot] = binding;
+                    }
                 }
             }
         }
@@ -3550,16 +3615,18 @@ machine type_domain_facts(
         _ -> {
             let slot: u64 = ((facts.start.arena_index - 1) as u64) + (offset as u64);
             transition {
-                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length ->
+                slot >= (clauses.fact_count as u64) || slot >= clauses.facts.length || slot >= clauses.fact_spans.length || slot >= resolved.fact_syms.length || slot >= typed.fact_targets.length || slot >= typed.fact_indices.length ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                 _ -> {
                     let fact: |machines|::ProofFact = clauses.facts[slot];
                     let value: |rel|::PageHandle = match fact {
                         |machines|::ProofFact::Expression { value } -> {
+                            typed.fact_indices[slot] = |rel|::PageHandleSpan { .. };
                             push_expr_work(stack, WORK_CHECK_BOOL, value, |tside|::TYPE_BOOL, 0, typed);
                             value
                         },
                         |machines|::ProofFact::Membership { test } -> {
+                            typed.fact_indices[slot] = test.domain_arguments;
                             push_index_values(@tables.type_references, test.domain_arguments, test.domain_arguments.count, stack, typed);
                             test.value
                         }
