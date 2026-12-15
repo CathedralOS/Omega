@@ -234,3 +234,36 @@ machine test_provider_window_rejects_invalid_extents()
     rep.length = |rv|::U64_MAX_REP;
     assert_true(!|rv|::provider_byte_window(rep, 0u64, |rv|::U64_MAX_REP).ok);
 }
+
+machine packed_provider_view(
+) -> |rv|::RepresentationViewMeta {
+    let field: |rv|::RepLeaf = |rv|::RepLeaf {
+        path_tag: 7u64,
+        scalar_type_tag: 42u64,
+        closed_kind: |rv|::CLOSED_SCALAR_INT,
+        closed_bits: 16u64,
+        closed_is_address: false,
+        offset: 1u64
+    };
+    let el: |rv|::RepLeaf = |rv|::empty_rep_leaf();
+    |rv|::of_provider_bytes(3u64, 2u64, 12u64, 4u64, [field, el, el, el, el, el, el, el], 1u64)
+}
+
+machine test_provider_scalar_rejects_conflicting_width()
+    satisfies InterpreterElementViewsTests::run
+    crashes? Trap
+{
+    let rep: |rv|::RepresentationViewMeta = packed_provider_view();
+    let field: |rv|::ScalarPositionResult = |rv|::rep_scalar_position(rep, 1u64, 3u64, 0u64, 7u64, 42u64, |rv|::CLOSED_SCALAR_INT, 16u64, false);
+    assert_true(field.ok && field.byte_position == 5u64 && field.width == 2u64);
+    assert_true(!|rv|::rep_scalar_position(rep, 1u64, 3u64, 0u64, 7u64, 42u64, |rv|::CLOSED_SCALAR_INT, 8u64, false).ok);
+}
+
+machine test_provider_scalar_rejects_overlong_window()
+    satisfies InterpreterElementViewsTests::run
+    crashes? Trap
+{
+    let rep: |rv|::RepresentationViewMeta = packed_provider_view();
+    assert_true(!|rv|::provider_byte_window(rep, 1u64, 4u64).ok);
+    assert_true(!|rv|::rep_scalar_position(rep, 1u64, 4u64, 0u64, 7u64, 42u64, |rv|::CLOSED_SCALAR_INT, 16u64, false).ok);
+}
