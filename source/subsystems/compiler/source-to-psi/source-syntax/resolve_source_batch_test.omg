@@ -199,7 +199,45 @@ public machine test_mathematical_symbols_use_their_own_binders()
 
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
-    check(typed.refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS && typed.refusal.span_start == 11);
+    check(|typed_side|::is_ok(@typed));
+    let rigid: u32 = symbol_type(@typed, generic);
+    check(rigid != 0 && symbol_type(@typed, same) == rigid && typed.expr_types[0] == rigid);
+    check(symbol_type(@typed, other) == |typed_side|::TYPE_U64 && typed.expr_types[1] == |typed_side|::TYPE_U64);
+    check(symbol_type(@typed, a) == rigid && symbol_type(@typed, b) == |typed_side|::TYPE_U64);
+    typed_case("let answer(): bool = true;", 0);
+    typed_case("let keep<T [copy]>(x: T): T = x;", 0);
+    typed_case("let keep<T [linear]>(x: T): T = x;", 0);
+    typed_case("let swap<A, B>(a: A, b: B): B = a;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed_case("let wrong(x: u64): bool = x;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed_case("let wrong(): u64 = true;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed_case("let wrong(x: u64): u64 = x + 1;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+    typed_case("let wrong(x: f64): f64 = x;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+
+    machine symbol_type(
+        typed: @|typed_side|::TypedSyntaxSideTable,
+        symbol: u32
+    ) -> u32 {
+        transition symbol > 0 && (symbol as u64) <= typed.sym_types.length {
+            true -> typed.sym_types[(symbol as u64) - 1],
+            false -> 0
+        }
+    }
+
+    machine typed_case(
+        source: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable file: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |typed_side|::TypedSyntaxSideTable;
+        check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+        check(|side|::is_ok(@symbols));
+        |envelope|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+        check(typed.refusal.kind == expected);
+    }
 }
 
 public machine test_mathematical_names_and_handles_fail_closed()
