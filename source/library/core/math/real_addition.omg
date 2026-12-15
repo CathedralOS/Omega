@@ -146,3 +146,101 @@ public machine commutative(
 {
     |rat|::rat_add_comm(|cauchy|::sample(source(pair.left), twice(index)), |cauchy|::sample(source(pair.right), twice(index)));
 }
+
+// The two existential state types may differ. Capture the samples in a
+// mathematical function so neither state needs to be repacked at a lower level.
+public data PackedPair {
+    left: |cauchy|::Samples;
+    right: |cauchy|::Samples;
+}
+
+public let added(pair: PackedPair, index: |nat|::Nat): |rat|::Rat = |rat|::rat_add(
+    |cauchy|::sample(pair.left, twice(index)),
+    |cauchy|::sample(pair.right, twice(index))
+);
+
+public machine packed_positive(
+    pair: PackedPair,
+    index: |nat|::Nat
+)
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(source(added(pair)), index).den), |nat|::Nat::Zero)
+{
+    |real|::positive_at(pair.left, twice(index));
+    |real|::positive_at(pair.right, twice(index));
+    |nat_metric|::one_le_mul(|cauchy|::sample(pair.left, twice(index)).den, |cauchy|::sample(pair.right, twice(index)).den);
+}
+
+public machine packed_regular(
+    pair: PackedPair,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |real|::Regularity(pair.left), |real|::Regularity(pair.right)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(|cauchy|::sample(source(added(pair)), next(first)), |cauchy|::sample(source(added(pair)), next(second)), |nat|::add(next(first), next(second)), |nat|::mul(next(first), next(second))), |nat|::Nat::Zero)
+{
+    |real|::regular_at(pair.left, previous_double(first), previous_double(second));
+    |real|::regular_at(pair.right, previous_double(first), previous_double(second));
+    |rat|::regular_add_at(
+        |cauchy|::sample(pair.left, twice(next(first))),
+        |cauchy|::sample(pair.left, twice(next(second))),
+        |cauchy|::sample(pair.right, twice(next(first))),
+        |cauchy|::sample(pair.right, twice(next(second))),
+        next(first),
+        next(second)
+    );
+}
+
+// At precision n the quotient relation permits distance 4/n. The two
+// input distances each spend half that allowance at precision 2n.
+public machine packed_related(
+    first: PackedPair,
+    second: PackedPair,
+    index: |nat|::Nat
+)
+    requires |real|::Positive(first.left), |real|::Positive(first.right), |real|::Positive(second.left), |real|::Positive(second.right), |proof|::Identity::<|nat|::Nat>(distance_excess(first.left, second.left, twice(index)), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(distance_excess(first.right, second.right, twice(index)), |nat|::zero())
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(source(added(first)), index).den), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), |cauchy|::sample(source(added(second)), index).den), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(distance_excess(source(added(first)), source(added(second)), index), |nat|::zero())
+{
+    packed_positive(first, index);
+    packed_positive(second, index);
+    |rat|::related_add_at(
+        |cauchy|::sample(first.left, twice(index)),
+        |cauchy|::sample(second.left, twice(index)),
+        |cauchy|::sample(first.right, twice(index)),
+        |cauchy|::sample(second.right, twice(index)),
+        index
+    );
+}
+
+public machine packed_commutative(
+    pair: PackedPair,
+    index: |nat|::Nat
+)
+    ensures |proof|::Identity::<|rat|::Rat>(|cauchy|::sample(source(added(pair)), index), |rat|::rat_add(|cauchy|::sample(pair.right, twice(index)), |cauchy|::sample(pair.left, twice(index))))
+{
+    |rat|::rat_add_comm(|cauchy|::sample(pair.left, twice(index)), |cauchy|::sample(pair.right, twice(index)));
+}
+
+public machine packed_valid(
+    pair: PackedPair,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right)
+    ensures |real|::Positive(source(added(pair))), |real|::Regularity(source(added(pair)))
+{
+    packed_positive(pair, first);
+    packed_regular(pair, first, second);
+}
+
+public machine packed_sum(
+    pair: PackedPair,
+    output: |cauchy|::Samples
+) -> |real|::Real
+    requires |real|::Positive(pair.left), |real|::Positive(pair.right), |real|::Regularity(pair.left), |real|::Regularity(pair.right), |proof|::Identity::<|cauchy|::Samples>(output, source(added(pair)))
+{
+    packed_valid(pair, |nat|::zero(), |nat|::zero());
+    transition {
+        _ -> (|real|::project(output))
+    }
+}
