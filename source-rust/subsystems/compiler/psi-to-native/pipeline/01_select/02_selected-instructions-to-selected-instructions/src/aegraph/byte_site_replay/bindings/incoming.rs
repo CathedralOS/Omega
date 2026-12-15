@@ -95,6 +95,28 @@ pub(in crate::aegraph::byte_site_replay) struct Incoming {
 }
 
 impl Incoming {
+    pub(in crate::aegraph::byte_site_replay) fn pointer_place(
+        &self,
+        owner: usize,
+        machine: u64,
+        placement: &str,
+    ) -> u64 {
+        let function = self
+            .functions
+            .iter()
+            .find(|function| (function.owner, function.machine) == (owner, machine))
+            .expect("missing pointer callee");
+        let mut matches = function
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.scalar.is_none())
+            .zip(function.places.as_ref().expect("missing pointer loads"))
+            .filter(|(parameter, _)| parameter.placement == placement);
+        let (_, place) = matches.next().expect("missing pointer placement");
+        assert!(matches.next().is_none(), "ambiguous pointer placement");
+        *place
+    }
+
     pub(in crate::aegraph::byte_site_replay) fn required(
         &self,
         owner: usize,

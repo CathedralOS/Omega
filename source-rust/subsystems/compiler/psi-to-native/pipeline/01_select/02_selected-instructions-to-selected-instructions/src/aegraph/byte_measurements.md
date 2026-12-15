@@ -397,10 +397,21 @@ place IDs across observations within each function. Caller and callee
 place IDs belong to separate namespaces. Report incoming pointer formals
 and matched pointer arguments separately from scalars.
 
-The audit assumes the selected contract and register declarations.
-A forwarded pointer can name an earlier place. Proving the relation to
-the original borrow, pointee contents, input writer semantics, physical
-frame layout and machine encoding still needs separate evidence. The separate retained-call
+For stack pointers, capture with `OMEGA_DAG_PSI=1` and
+`OMEGA_DAG_INVOCATIONS=1` and replay with `OMEGA_DAG_REQUIRE_SEALED=1`.
+The final operand audit requires the canonical Psi fingerprint to match
+the sealed invocation inventory. It checks the direct call, borrow access,
+whole-place argument, source operation and callee parameter against Psi.
+Trace block parameters through every incoming edge and require a common
+initializer. Follow whole shared leaf copies to their source, including
+copies on loop back edges. Reject projected arguments, conflicting roots,
+uninitialized cycles and missing evidence. The forwarded count covers
+arguments whose Psi place differs from the transport root. The copy count
+covers explicit copies at the argument home.
+
+This proves origin under the captured Psi and register declarations.
+It leaves the contents at the time of the call, physical address generation,
+frame layout and machine encoding for separate verification. The retained-call
 gate continues to refuse x86 stack inputs.
 This register audit does not cover Windows x64 or vector calling conventions.
 
