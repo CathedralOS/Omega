@@ -4755,7 +4755,9 @@ machine exec_struct_leaf_copy(
                 },
                 copy_view -> {
                     mutable vb: |st|::PlaceBinding = pl.binding;
-                    match vb.layout.projected_size == 0u64 {
+                    // An element view carries its element type across aliases.
+                    // Later conversions need it to recover the source stride.
+                    match vb.kind != |st|::PLACE_ELEM_VIEW {
                         true -> {
                             vb.type_id = pres_ty;
                         },

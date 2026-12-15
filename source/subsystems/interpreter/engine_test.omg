@@ -1955,6 +1955,12 @@ machine write_word_suffix(
     _ = |wire|::write_id(writer, buffer, 4u64);
     _ = |wire|::write_id(writer, buffer, 981u64);
     write_op_trailer(writer, buffer);
+    // Bind the narrowed view to a local before converting its representation.
+    write_op_header_struct(writer, buffer, 615u64, 8u64, 33u64);
+    _ = |wire|::write_u8(writer, buffer, 84u8);
+    _ = |wire|::write_id(writer, buffer, 3u64);
+    _ = |wire|::write_u32(writer, buffer, 0u32);
+    write_op_trailer(writer, buffer);
 }
 
 machine write_word_field(
@@ -2170,8 +2176,8 @@ machine run_scalar_representation(
         10u64,
         match {
             wrapped -> 13u32,
-            copy_element -> 12u32,
-            suffix || nested -> 11u32,
+            copy_element || suffix -> 12u32,
+            nested -> 11u32,
             _ -> 9u32
         }
     );
@@ -2229,9 +2235,10 @@ machine run_scalar_representation(
     write_whole_struct_arg(
         @mutable writer,
         @mutable bufs.semantic[..],
-        match suffix || nested {
-            true -> 3u64,
-            false -> 1u64
+        match {
+            suffix -> 8u64,
+            nested -> 3u64,
+            _ -> 1u64
         },
         2u8
     );
