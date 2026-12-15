@@ -466,7 +466,7 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
         is_vec256: false
     };
 
-    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts, 12u64, @quads, 3u64, false, 100u32, 50u32);
+    let res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts[0u64..12u64], @quads[0u64..3u64], false, 100u32, 50u32);
     // 12 instructions compacted to 4: [0] Load256, [1] Store256, [2] Load128, [3] Store128.
     assert_eq_bool(res.changed, true);
     assert_eq_u64(res.oct_count, 1u64);
@@ -493,7 +493,7 @@ public machine test_32byte_copy_oct_pairing_and_block_rewrite()
     };
     mutable q0_hazard: |co|::CopyQuad = quads[0u64];
     q0_hazard.hi.store_idx = 12u64;
-    let blocked: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q0_hazard, quads[1u64], @hazard_insts, 13u64, false);
+    let blocked: |co|::CopyOctMatchResult = |co|::match_32byte_copy_oct(q0_hazard, quads[1u64], @hazard_insts[0u64..13u64], false);
     assert_eq_bool(blocked.matched, false);
 }
 
@@ -804,7 +804,7 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         store_ptr: 10u32,
         is_vec256: true
     };
-    assert_eq_bool(|co|::match_32byte_copy_oct(q0_overlap, q1_overlap, @insts, 8u64, false).matched, false);
+    assert_eq_bool(|co|::match_32byte_copy_oct(q0_overlap, q1_overlap, @insts[0u64..8u64], false).matched, false);
 
     // 4. plan_and_rewrite_copy_block skips rewrite cleanly when instruction_id would overflow u32.
     mutable quads: [|co|::CopyQuad; 8];
@@ -829,8 +829,211 @@ public machine test_fail_closed_source_window_overlap_and_id_overflow()
         store_ptr: 11u32,
         is_vec256: false
     };
-    let ov_res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts, 4u64, @quads, 1u64, false, 4294967294u32, 50u32);
+    let ov_res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts[0u64..4u64], @quads[0u64..1u64], false, 4294967294u32, 50u32);
     assert_eq_bool(ov_res.changed, false);
     assert_eq_u64(ov_res.quad128_count, 0u64);
     assert_eq_u64(ov_res.instruction_count, 4u64);
+}
+
+public machine test_copy_block_rewrite_slices_above_64_and_dirty_scratch()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    // 72-instruction block with a 32-byte oct placed at indices 64..71 (above both
+    // the former 16-instruction fixed-array cap and 64-bit bitmask cap).
+    mutable insts: [|co|::CopyBlockInst; 72];
+    insts[64u64] = |co|::CopyBlockInst {
+        instruction_id: 64u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 0u32,
+        ptr_vreg: 10u32,
+        val_vreg: 20u32,
+        has_def: true,
+        def_vreg: 20u32,
+        provenance_mask: 1u64,
+        mem_access_bytes: 8u32
+    };
+    insts[65u64] = |co|::CopyBlockInst {
+        instruction_id: 65u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 8u32,
+        ptr_vreg: 10u32,
+        val_vreg: 21u32,
+        has_def: true,
+        def_vreg: 21u32,
+        provenance_mask: 2u64,
+        mem_access_bytes: 8u32
+    };
+    insts[66u64] = |co|::CopyBlockInst {
+        instruction_id: 66u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 16u32,
+        ptr_vreg: 10u32,
+        val_vreg: 22u32,
+        has_def: true,
+        def_vreg: 22u32,
+        provenance_mask: 4u64,
+        mem_access_bytes: 8u32
+    };
+    insts[67u64] = |co|::CopyBlockInst {
+        instruction_id: 67u32,
+        kind_tag: |co|::INST_LOAD64,
+        byte_offset: 24u32,
+        ptr_vreg: 10u32,
+        val_vreg: 23u32,
+        has_def: true,
+        def_vreg: 23u32,
+        provenance_mask: 8u64,
+        mem_access_bytes: 8u32
+    };
+    insts[68u64] = |co|::CopyBlockInst {
+        instruction_id: 68u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 0u32,
+        ptr_vreg: 11u32,
+        val_vreg: 20u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 16u64,
+        mem_access_bytes: 8u32
+    };
+    insts[69u64] = |co|::CopyBlockInst {
+        instruction_id: 69u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 8u32,
+        ptr_vreg: 11u32,
+        val_vreg: 21u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 32u64,
+        mem_access_bytes: 8u32
+    };
+    insts[70u64] = |co|::CopyBlockInst {
+        instruction_id: 70u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 16u32,
+        ptr_vreg: 11u32,
+        val_vreg: 22u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 64u64,
+        mem_access_bytes: 8u32
+    };
+    insts[71u64] = |co|::CopyBlockInst {
+        instruction_id: 71u32,
+        kind_tag: |co|::INST_STORE64,
+        byte_offset: 24u32,
+        ptr_vreg: 11u32,
+        val_vreg: 23u32,
+        has_def: false,
+        def_vreg: 0u32,
+        provenance_mask: 128u64,
+        mem_access_bytes: 8u32
+    };
+
+    mutable quads: [|co|::CopyQuad; 2];
+    quads[0u64] = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 64u64,
+            store_idx: 68u64,
+            src: make_copy_addr(1u32, 0u32),
+            dst: make_copy_addr(2u32, 0u32),
+            load_off: 0u32,
+            store_off: 0u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 65u64,
+            store_idx: 69u64,
+            src: make_copy_addr(1u32, 8u32),
+            dst: make_copy_addr(2u32, 8u32),
+            load_off: 8u32,
+            store_off: 8u32
+        },
+        load_ptr: 10u32,
+        store_ptr: 11u32,
+        is_vec256: true
+    };
+    quads[1u64] = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 66u64,
+            store_idx: 70u64,
+            src: make_copy_addr(1u32, 16u32),
+            dst: make_copy_addr(2u32, 16u32),
+            load_off: 16u32,
+            store_off: 16u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 67u64,
+            store_idx: 71u64,
+            src: make_copy_addr(1u32, 24u32),
+            dst: make_copy_addr(2u32, 24u32),
+            load_off: 24u32,
+            store_off: 24u32
+        },
+        load_ptr: 10u32,
+        store_ptr: 11u32,
+        is_vec256: true
+    };
+
+    mutable working: [|co|::CopyBlockInst; 72];
+    mutable octs: [|co|::CopyOct; 2];
+    mutable quad_used: [bool; 2];
+    mutable inst_removed: [bool; 72];
+    mutable inst_touched: [bool; 72];
+    mutable out_insts: [|co|::CopyBlockInst; 72];
+    // Dirty scratch entries must be cleared by plan_and_rewrite_copy_block_into.
+    quad_used[0u64] = true;
+    quad_used[1u64] = true;
+    inst_removed[64u64] = true;
+    inst_touched[64u64] = true;
+
+    let res: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
+        @insts[..],
+        @quads[..],
+        false,
+        200u32,
+        80u32,
+        @mutable working[..],
+        @mutable octs[..],
+        @mutable quad_used[..],
+        @mutable inst_removed[..],
+        @mutable inst_touched[..],
+        @mutable out_insts[..]
+    );
+    assert_eq_bool(res.overflow, false);
+    assert_eq_bool(res.changed, true);
+    assert_eq_u64(res.oct_count, 1u64);
+    assert_eq_u64(res.quad128_count, 0u64);
+    assert_eq_u64(res.instruction_count, 66u64);
+    require_true(out_insts[64u64].kind_tag == |co|::INST_PACKED_LOAD256 && out_insts[64u64].provenance_mask == 15u64
+        && out_insts[64u64].mem_access_bytes == 32u32 && out_insts[65u64].kind_tag == |co|::INST_PACKED_STORE256
+        && out_insts[65u64].provenance_mask == 240u64 && out_insts[65u64].mem_access_bytes == 32u32);
+
+    // Undersized output buffer fails closed with overflow = true.
+    mutable small_out: [|co|::CopyBlockInst; 4];
+    let ov: |co|::CopyBlockSliceRewriteResult = |co|::plan_and_rewrite_copy_block_into(
+        @insts[..],
+        @quads[..],
+        false,
+        200u32,
+        80u32,
+        @mutable working[..],
+        @mutable octs[..],
+        @mutable quad_used[..],
+        @mutable inst_removed[..],
+        @mutable inst_touched[..],
+        @mutable small_out[..]
+    );
+    assert_eq_bool(ov.overflow, true);
+    assert_eq_bool(ov.changed, false);
+
+    // propagate_vector_slot_mask_with_scratch clears dirty adjacency scratch on entry.
+    let src_slots: [u64; 2] = [1u64, 2u64];
+    let dst_slots: [u64; 2] = [2u64, 5u64];
+    mutable dirty_adj: [u64; 64];
+    mutable dirty_wl: [u64; 64];
+    dirty_adj[1u64] = |ec|::bit_u64(9u64);
+    dirty_wl[0u64] = 9u64;
+    let mask: u64 = |ec|::propagate_vector_slot_mask_with_scratch(@src_slots[..], @dst_slots[..], 2u64, |ec|::bit_u64(1u64), @mutable dirty_adj[..], @mutable dirty_wl[..]);
+    assert_eq_u64(mask, |ec|::bit_u64(1u64) | |ec|::bit_u64(2u64) | |ec|::bit_u64(5u64));
 }
