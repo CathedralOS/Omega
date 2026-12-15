@@ -202,6 +202,7 @@ machine build(
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
+    _ = builder.tests.group::<|imported_types_test|::InstalledIdentityTests::run>();
     _ = builder.tests.group::<|imported_calls_test|::ImportedCallsTests::run>();
     _ = builder.tests.group::<|module_namespaces_test|::ModuleNamespaceTests::run>();
     _ = builder.tests.group::<|build_selection_protocol_test|::BuildSelectionProtocolTests::run>();

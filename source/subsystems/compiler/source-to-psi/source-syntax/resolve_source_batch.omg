@@ -142,8 +142,14 @@ machine index_roots(
                     };
                     match {
                         !resolved.symbol_is_public[slot] || resolved.symbol_parent[slot] != |rside|::ROOT_SYMBOL || name == 0 -> {},
-                        resolved.symbol_kind[slot] == |rside|::KIND_DATA && |rside|::name_equals(@resolved.names, name, "BuildPlan") -> {
-                            resolved.build_plan = sym;
+                        resolved.symbol_kind[slot] == |rside|::KIND_DATA -> {
+                            resolved.build_prelude_data[slot] = true;
+                            match |rside|::name_equals(@resolved.names, name, "BuildPlan") {
+                                true -> {
+                                    resolved.build_plan = sym;
+                                },
+                                false -> {}
+                            };
                         },
                         boundary && name == |rside|::lookup_name_id(@resolved.names, |ops|::selection_protocol_name()) -> {
                             resolved.selection_protocol = sym;
@@ -769,6 +775,7 @@ public machine resolve_imported_with_entry(
                         // dependency scope, including files reached through imports.
                         resolved.module_in_build_scope[(owner - 1) as u64] = pages[index].file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
                         resolved.module_is_foundation[(owner - 1) as u64] = |foundation|::is_foundation(bytes, pages[index].file);
+                        resolved.module_isa_file[(owner - 1) as u64] = |foundation|::isa_file(bytes, pages[index].file);
                     },
                     false -> {}
                 };

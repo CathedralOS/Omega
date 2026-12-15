@@ -1,4 +1,9 @@
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {bundled_declarations}/hardware.omg;
+use {bundled_declarations}/bundled_declarations.omg as bundled;
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {omega_source}/source.omg as src;
+use source-syntax/foundation_import.omg as foundation;
 use source-syntax/type_source_batch.omg as type_batch;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -43,6 +48,125 @@ machine file(
         source: |custody|::TextSpan { start: start, len: len },
         ..
     }
+}
+
+public trait InstalledIdentityTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_foundation_bytes_belong_only_to_the_foundation_path()
+    satisfies InstalledIdentityTests::run
+    crashes? Trap
+{
+    mutable storage: [u8; 256];
+    let path: @[u8] = |core_files|::bundled_file_core_relative_path(|core_files|::BF_CORE_ACCESS);
+    let start: u64 = |src|::append_bytes(@mutable storage[..], 0, path);
+    let end: u64 = |src|::append_bytes(@mutable storage[..], start, |bundled|::foundation_bytes());
+    check(start == path.length && end > start && end - start == |bundled|::foundation_bytes().length);
+    mutable page: |custody|::SourceFile = file(1, start, end - start);
+    page.path = |custody|::TextSpan { start: 0, len: start };
+    page.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(!|foundation|::is_core(@storage[..end], page, |core_files|::BF_CORE_ACCESS));
+}
+
+public machine test_installed_feature_identity_uses_the_declaration_file()
+    satisfies InstalledIdentityTests::run
+    crashes? Trap
+{
+    // The alias is deliberately identical in both compilations.
+    verify_architecture("language/core/hardware/x86_64.omg", |hardware|::x86_64_bytes(), "x86_64::");
+    verify_architecture("language/core/hardware/aarch64.omg", |hardware|::aarch64_bytes(), "aarch64::");
+}
+
+machine verify_architecture(
+    path: @[u8],
+    source: @[u8],
+    expected: @[u8]
+)
+    crashes? Trap
+{
+    mutable storage: [u8; 1024];
+    let entry: @[u8] = "machine build() {}";
+    let marker: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
+    let prelude: u64 = |src|::append_bytes(@mutable storage[..], marker, "<build-prelude>");
+    let start: u64 = |src|::append_bytes(@mutable storage[..], prelude, "use {omega}/");
+    let end: u64 = |src|::append_bytes(@mutable storage[..], start, path);
+    let body: u64 = |src|::append_bytes(@mutable storage[..], end, " as chip; public data Settings { feature: |chip|::Feature; }");
+    let limit: u64 = |src|::append_bytes(@mutable storage[..], body, source);
+    check(marker == entry.length && marker <= prelude && prelude <= start && start < end && end <= body && body < limit);
+    mutable files: [|custody|::SourceFile; 3] = [
+        file(0, 0, marker),
+        file(1, prelude, body - prelude),
+        file(2, body, limit - body)
+    ];
+    files[1].path = |custody|::TextSpan { start: marker, len: prelude - marker };
+    files[2].path = |custody|::TextSpan { start: start, len: end - start };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[2].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[2].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 1, import_ordinal: 0, declaration_source_id: 2 }];
+    check(|batch|::parse_selected(@files[..], @storage[..limit], @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        @storage[..limit],
+        @pages[1..],
+        |sources|::SourceRoots { shared_count: 1, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    let config: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Settings"), |side|::NS_TYPE);
+    check(config > 0 && (config as u64) <= symbols.build_prelude_data.length && symbols.build_prelude_data[(config - 1) as u64]);
+    let selected: u32 = bindings[0].type_syms[0];
+    check(selected != 0 && selected == bindings[1].root_syms[0] && (selected as u64) <= symbols.symbol_parent.length);
+    let slot: u64 = (selected - 1) as u64;
+    let prefix: @[u8] = |side|::isa_module_prefix(@symbols, symbols.symbol_parent[slot]);
+    check(|custody|::text_span_eq(
+        |custody|::TextSpan { start: 0, len: prefix.length },
+        prefix,
+        |custody|::TextSpan { start: 0, len: expected.length },
+        expected
+    ));
+    check(!symbols.build_prelude_data[slot] && |side|::isa_module_prefix(@symbols, selected).length == 0);
+    mutable other: |custody|::SourceFile = files[2];
+    other.has_package_identity = true;
+    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    other = files[2];
+    other.path.len = end - start - 1;
+    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    let initial: u8 = storage[body];
+    storage[body] = initial ^ 1u8;
+    check(|foundation|::isa_file(@storage[..limit], files[2]) == 0);
+    storage[body] = initial;
+    other = files[2];
+    other.origin = |custody|::SOURCE_ORIGIN_USER;
+    check(|foundation|::isa_file(@storage[..limit], other) == 0);
+    // Resolve again in the same tables with user-supplied lookalikes.
+    pages[1].file.origin = |custody|::SOURCE_ORIGIN_USER;
+    pages[2].file.has_package_identity = true;
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        @storage[..limit],
+        @pages[1..],
+        |sources|::SourceRoots { shared_count: 1, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(!symbols.build_prelude_data[(config - 1) as u64] && |side|::isa_module_prefix(@symbols, bindings[1].module_scope).length == 0);
 }
 
 public machine test_distinct_exported_types_survive_file_qualification()
