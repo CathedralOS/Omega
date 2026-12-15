@@ -12,8 +12,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -392,4 +391,48 @@ public machine test_disjunction_elimination_three_way_and_equality_symmetry()
             crash Trap;
         }
     }
+}
+
+public machine test_props_equal_rejects_unknown_kind_and_out_of_range_handles()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+{
+    let props: [|ed|::PropDesc; 4] = [
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 7u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 7u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: 99u8,
+            lhs: 0u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: 99u8,
+            lhs: 0u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        }
+    ];
+    let prop_lists: [u32; 1] = [0u32];
+
+    // Valid equal atoms pass; unknown proposition kinds (distinct or reflexive) and out-of-range handles fail closed.
+    require_true(|ed|::props_equal(@props[..], @prop_lists[..], 0u32, 1u32));
+    require_true(|ed|::props_equal(@props[..], @prop_lists[..], 0u32, 0u32));
+    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 2u32, 3u32));
+    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 2u32, 2u32));
+    require_true(!|ed|::props_equal(@props[..], @prop_lists[..], 99u32, 99u32));
 }
