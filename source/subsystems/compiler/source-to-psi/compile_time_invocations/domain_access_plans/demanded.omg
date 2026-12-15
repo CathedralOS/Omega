@@ -444,6 +444,86 @@ machine clamp_u64(
     }
 }
 
+machine zero_u32_slice_loop(
+    values: @mutable [u32],
+    index: u64
+)
+    reaches none
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        false -> {},
+        true -> {
+            values[index] = 0u32;
+            zero_u32_slice_loop(values, index + 1u64)
+        }
+    }
+}
+
+machine zero_bool_slice_loop(
+    values: @mutable [bool],
+    index: u64
+)
+    reaches none
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        false -> {},
+        true -> {
+            values[index] = false;
+            zero_bool_slice_loop(values, index + 1u64)
+        }
+    }
+}
+
+// Advances a 1-based visited-epoch counter, clearing the epoch table on `u32::MAX`
+// rollover so active epochs never wrap to `0` and collide with unvisited slots.
+public machine advance_epoch_single(
+    epochs: @mutable [u32],
+    counter: @mutable u32
+) -> u32
+    reaches none
+    ensures result >= 1u32
+{
+    match $counter < 4294967295u32 {
+        true -> {
+            let next: u32 = $counter + 1u32;
+            $counter = next;
+            next
+        },
+        false -> {
+            zero_u32_slice_loop(epochs, 0u64);
+            $counter = 1u32;
+            1u32
+        }
+    }
+}
+
+public machine advance_epoch_pair(
+    first_epochs: @mutable [u32],
+    second_epochs: @mutable [u32],
+    counter: @mutable u32
+) -> u32
+    reaches none
+    ensures result >= 1u32
+{
+    match $counter < 4294967295u32 {
+        true -> {
+            let next: u32 = $counter + 1u32;
+            $counter = next;
+            next
+        },
+        false -> {
+            zero_u32_slice_loop(first_epochs, 0u64);
+            zero_u32_slice_loop(second_epochs, 0u64);
+            $counter = 1u32;
+            1u32
+        }
+    }
+}
+
 // Mirrors `domain_access_plans.rs::policy_roots`.
 machine find_symbol_meta_loop(
     symbol_metas: @[SymbolMeta],
@@ -1449,7 +1529,7 @@ machine admit_live_candidates_loop(
                             match candidate_count < candidates.length && candidate_count < candidate_index.length {
                                 false -> CandidateAdmission { count: 0u64, status: DEMAND_ERR_CAPACITY },
                                 true -> {
-                                    $next_epoch = $next_epoch +% 1u32;
+                                    _ = advance_epoch_single(visited_type_epochs, next_epoch);
                                     let is_scalar: bool = is_scalar_domain(
                                         symbol_metas,
                                         type_nodes,
@@ -2303,7 +2383,7 @@ public machine scan_type_domains(
     match root_type == INVALID_HANDLE || scratch_type_frames.length == 0u64 {
         true -> {},
         false -> {
-            $next_epoch = $next_epoch +% 1u32;
+            _ = advance_epoch_pair(visited_full_epochs, visited_sig_epochs, next_epoch);
             scratch_type_frames[0u64] = TypeScanFrame {
                 type_handle: root_type,
                 only_scalar_or_layout: only_scalar_or_layout_storage
@@ -2857,7 +2937,7 @@ machine scan_zeroed_type_domains(
     match root_type == INVALID_HANDLE || scratch_zero_types.length == 0u64 {
         true -> {},
         false -> {
-            $zero_epoch_counter = $zero_epoch_counter +% 1u32;
+            _ = advance_epoch_pair(visited_zero_type_epochs, visited_zero_data_epochs, zero_epoch_counter);
             scratch_zero_types[0u64] = root_type;
             let max_steps: u64 = saturating_add_u64(
                 saturating_add_u64(type_nodes.length, data_fields.length),
@@ -3163,7 +3243,7 @@ machine scan_logical_input_type(
     match root_type == INVALID_HANDLE || scratch_zero_types.length == 0u64 {
         true -> {},
         false -> {
-            $zero_epoch_counter = $zero_epoch_counter +% 1u32;
+            _ = advance_epoch_pair(visited_zero_type_epochs, visited_zero_data_epochs, zero_epoch_counter);
             scratch_zero_types[0u64] = root_type;
             let max_steps: u64 = saturating_add_u64(saturating_add_u64(type_nodes.length, data_fields.length), 2u64);
             scan_logical_input_type_loop(
@@ -7604,7 +7684,7 @@ machine scan_declaration(
             };
             mutable local_count: u64 = 0u64;
             mutable work_count: u64 = 0u64;
-            $seen_expr_epoch_counter = $seen_expr_epoch_counter +% 1u32;
+            _ = advance_epoch_single(seen_expr_epochs, seen_expr_epoch_counter);
             match machine_entry.states_start <= states.length && machine_entry.states_length <= states.length - machine_entry.states_start {
                 true -> {
                     scan_machine_states_loop(
@@ -7697,7 +7777,7 @@ machine scan_declaration(
                     );
                     mutable local_count: u64 = 0u64;
                     mutable work_count: u64 = 0u64;
-                    $seen_expr_epoch_counter = $seen_expr_epoch_counter +% 1u32;
+                    _ = advance_epoch_single(seen_expr_epochs, seen_expr_epoch_counter);
                     push_work_item(worklist, @mutable work_count, WORK_KIND_EXPRESSION, const_entry.evaluation_expression);
                     push_work_item(worklist, @mutable work_count, WORK_KIND_EXPRESSION, const_entry.materialized_initializer);
                     push_work_item(worklist, @mutable work_count, WORK_KIND_EXPRESSION, const_entry.authored_initializer);
@@ -8057,7 +8137,7 @@ machine scan_declaration(
                                                             );
                                                             mutable local_count: u64 = 0u64;
                                                             mutable work_count: u64 = 0u64;
-                                                            $seen_expr_epoch_counter = $seen_expr_epoch_counter +% 1u32;
+                                                            _ = advance_epoch_single(seen_expr_epochs, seen_expr_epoch_counter);
                                                             match measure_entry.body_exprs_start <= expression_arg_pool.length && measure_entry.body_exprs_length <= expression_arg_pool.length - measure_entry.body_exprs_start {
                                                                 true -> {
                                                                     push_work_slice_reverse_loop(
@@ -9594,9 +9674,15 @@ public machine demanded_policy_domains(
     reaches none
     ensures result.demanded_count <= output_handles.length
 {
-    mutable epoch_counter: u32 = 1u32;
-    mutable zero_epoch_counter: u32 = 1u32;
-    mutable seen_expr_epoch_counter: u32 = 1u32;
+    zero_u32_slice_loop(visited_full_epochs, 0u64);
+    zero_u32_slice_loop(visited_sig_epochs, 0u64);
+    zero_u32_slice_loop(visited_zero_type_epochs, 0u64);
+    zero_u32_slice_loop(visited_zero_data_epochs, 0u64);
+    zero_u32_slice_loop(seen_expr_epochs, 0u64);
+    zero_bool_slice_loop(visited_dep_rows, 0u64);
+    mutable epoch_counter: u32 = 0u32;
+    mutable zero_epoch_counter: u32 = 0u32;
+    mutable seen_expr_epoch_counter: u32 = 0u32;
     let admission: CandidateAdmission = admit_live_candidates_loop(
         symbol_metas,
         type_nodes,

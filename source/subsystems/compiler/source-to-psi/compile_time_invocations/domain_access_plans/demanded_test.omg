@@ -29,8 +29,7 @@ machine assert_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -1192,6 +1191,34 @@ public machine test_boundary_entry_bindings_only_described_and_alias_error()
     assert_true(alias_err_outcome.status == |demanded|::DEMAND_ERR_ALIAS_EXPANSION);
 }
 
+machine test_epoch_rollover_clears_tables_and_avoids_zero_collision()
+    crashes? Trap
+{
+    mutable single_epochs: [u32; 3] = [1u32, 4294967295u32, 7u32];
+    mutable counter_a: u32 = 4294967294u32;
+    let at_max: u32 = |demanded|::advance_epoch_single(@mutable single_epochs[..], @mutable counter_a);
+    assert_true(at_max == 4294967295u32);
+    assert_true(counter_a == 4294967295u32);
+    assert_true(single_epochs[0u64] == 1u32);
+
+    // Rolling past u32::MAX clears stale entries to 0 and resets the active epoch to 1 (never 0).
+    let wrapped: u32 = |demanded|::advance_epoch_single(@mutable single_epochs[..], @mutable counter_a);
+    assert_true(wrapped == 1u32);
+    assert_true(counter_a == 1u32);
+    assert_true(single_epochs[0u64] == 0u32);
+    assert_true(single_epochs[1u64] == 0u32);
+    assert_true(single_epochs[2u64] == 0u32);
+
+    mutable first_pair: [u32; 2] = [4294967295u32, 2u32];
+    mutable second_pair: [u32; 2] = [3u32, 4294967295u32];
+    mutable counter_b: u32 = 4294967295u32;
+    let wrapped_pair: u32 = |demanded|::advance_epoch_pair(@mutable first_pair[..], @mutable second_pair[..], @mutable counter_b);
+    assert_true(wrapped_pair == 1u32);
+    assert_true(counter_b == 1u32);
+    assert_true(first_pair[0u64] == 0u32 && first_pair[1u64] == 0u32);
+    assert_true(second_pair[0u64] == 0u32 && second_pair[1u64] == 0u32);
+}
+
 public machine run_all_demanded_policy_domain_tests()
     satisfies DemandedPolicyDomainsTests::run
     crashes? Trap
@@ -1199,4 +1226,5 @@ public machine run_all_demanded_policy_domain_tests()
     test_signature_only_vs_scalar_layout_and_run_custody();
     test_zero_init_patterns_statement_arena_and_superseded_copies();
     test_boundary_entry_bindings_only_described_and_alias_error();
+    test_epoch_rollover_clears_tables_and_avoids_zero_collision();
 }
