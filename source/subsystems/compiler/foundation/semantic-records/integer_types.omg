@@ -455,6 +455,83 @@ public machine int_type_widen_val(
     }
 }
 
+// The wide scalar record stores a sign and two magnitude limbs. Compact
+// operands use this representation only when paired with a wide literal.
+public data SignedMagnitude [copy] {
+    negative: bool;
+    high: u64;
+    low: u64;
+}
+
+public machine compact_magnitude(
+    value: IntegerVal
+) -> SignedMagnitude {
+    SignedMagnitude {
+        negative: value.is_signed && value.signed_val < 0i64,
+        high: 0u64,
+        low: absolute_value(value)
+    }
+}
+
+public machine compare_signed_magnitudes(
+    left: SignedMagnitude,
+    right: SignedMagnitude
+) -> u8 {
+    transition {
+        left.negative != right.negative ->
+            match left.negative {
+                true -> INT_CMP_LT,
+                false -> INT_CMP_GT
+            },
+        left.high == right.high && left.low == right.low -> INT_CMP_EQ,
+        _ -> {
+            let smaller: bool = left.high < right.high || (left.high == right.high && left.low < right.low);
+            match smaller != left.negative {
+                true -> INT_CMP_LT,
+                false -> INT_CMP_GT
+            }
+        }
+    }
+}
+
+// Verify both the carrier bound and the choice of a wide record. The
+// negative endpoint of a signed range is inclusive.
+public machine int_type_admits_wide(
+    carrier: IntegerType,
+    value: SignedMagnitude
+) -> bool {
+    let signed: bool = carrier.sign == |ic|::SIGN_SIGNED;
+    let width: u64 = carrier.width.bits as u64;
+    let compact_limit: u64 = match value.negative {
+        true -> 0x8000000000000000u64,
+        false -> 0x7fffffffffffffffu64
+    };
+    transition {
+        carrier.width.is_param || (!signed && carrier.sign != |ic|::SIGN_UNSIGNED) -> false,
+        !signed && (value.negative || value.high == 0u64) -> false,
+        signed && value.high == 0u64 && value.low <= compact_limit -> false,
+        int_type_is_unbounded(carrier) -> true,
+        width <= 64u64 -> false,
+        int_type_is_address(carrier) -> !signed && carrier.width.bits <= |sc|::MAX_CLOSED_ADDRESS_WIDTH && fits_high(value, width - 64u64),
+        carrier.carrier != |sc|::INT_CARRIER_FIXED || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> false,
+        signed -> fits_high(value, width - 65u64),
+        _ -> fits_high(value, width - 64u64)
+    }
+
+    machine fits_high(
+        value: SignedMagnitude,
+        bits: u64
+    ) -> bool {
+        transition {
+            bits >= 64u64 -> true,
+            _ -> {
+                let limit: u64 = 1u64 << bits;
+                value.high < limit || (value.negative && value.high == limit && value.low == 0u64)
+            }
+        }
+    }
+}
+
 public machine int_type_compare_with(
     lt: IntegerType,
     lv: IntegerVal,

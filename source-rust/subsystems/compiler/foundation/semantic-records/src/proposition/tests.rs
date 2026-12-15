@@ -1251,6 +1251,46 @@ fn wide_integer_comparisons_keep_the_mathematical_order() {
 }
 
 #[test]
+fn wide_comparisons_require_closed_admitted_operands() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::unbounded(IntegerSign::Signed);
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let magnitude = BigInt::from_u128(u128::MAX);
+    let wide = ScalarTerm::integer_literal(signed, magnitude.clone()).unwrap();
+    let compact = ScalarTerm::integer_literal(unsigned, magnitude).unwrap();
+    assert_eq!(
+        ScalarTerm::integer_equal(signed, wide.clone(), compact)
+            .unwrap()
+            .boolean_value(),
+        Some(true)
+    );
+    for right in [
+        ScalarTerm::value(ValueId::FIRST, ScalarType::Integer(unsigned)),
+        ScalarTerm::integer(
+            IntegerType::address(128).unwrap(),
+            IntegerValue::Unsigned(1),
+        )
+        .unwrap(),
+        ScalarTerm::Integer {
+            scalar_type: unsigned,
+            value: IntegerValue::Signed(1),
+        },
+        ScalarTerm::WideInteger {
+            scalar_type: unsigned,
+            value: Box::new(BigInt::from_u64(1).shl_bits(128)),
+        },
+    ] {
+        let comparison = ScalarTerm::IntegerLessOrEqual {
+            scalar_type: signed,
+            left: Box::new(wide.clone()),
+            right: Box::new(right),
+        };
+        assert_eq!(comparison.boolean_value(), None);
+    }
+}
+
+#[test]
 fn mixed_integer_comparisons_preserve_both_carriers_and_mathematical_values() {
     use std::cmp::Ordering;
     let signed = IntegerType::new(IntegerSign::Signed, 64).unwrap();
