@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -117,4 +116,41 @@ public machine test_access_views_lifecycles_and_structural_paths()
     // Zero Field ID (tag=1, value=0) must be rejected
     let bad_zero_field: [u8; 9] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     require_true(!|avp|::decode_structural_path_segments(@bad_zero_field[..], 0u64, 1u64, @mutable segs[..]).ok);
+}
+
+public machine test_term_table_bounds_forward_refs_and_zero_mutation_paths()
+    satisfies TermTablesAndAccessTests::run
+    crashes? Trap
+{
+    mutable stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    // 1. Single-row leaf with OOB first_handle returns 4 (OutOfBounds), not 0.
+    let bad_leaf: [|ptt|::EncodedTermRow; 1] = [|ptt|::EncodedTermRow { tag: 1u8, first_handle: 5u64, handle_count: 0u64 }];
+    let empty_handles: [u32; 0] = [];
+    require_true(|ptt|::validate_single_root_term_table(@bad_leaf[..], @empty_handles[..], @mutable stack[..]) == 4u8);
+
+    // 2. Single-row leaf with OOB handle_count returns 4 (OutOfBounds), not 2.
+    let bad_leaf_count: [|ptt|::EncodedTermRow; 1] = [|ptt|::EncodedTermRow { tag: 1u8, first_handle: 0u64, handle_count: 3u64 }];
+    let one_handle: [u32; 1] = [0u32];
+    require_true(|ptt|::validate_single_root_term_table(@bad_leaf_count[..], @one_handle[..], @mutable stack[..]) == 4u8);
+
+    // 3. When sp < count, forward reference in handles[start + 1] returns 2 (ForwardReference), not 3.
+    let fwd_second_rows: [|ptt|::EncodedTermRow; 2] = [
+        |ptt|::EncodedTermRow { tag: 1u8, first_handle: 0u64, handle_count: 0u64 },
+        |ptt|::EncodedTermRow { tag: 2u8, first_handle: 0u64, handle_count: 2u64 }
+    ];
+    let fwd_second_handles: [u32; 2] = [0u32, 1u32];
+    require_true(|ptt|::validate_single_root_term_table(@fwd_second_rows[..], @fwd_second_handles[..], @mutable stack[..]) == 2u8);
+
+    // 4. Empty path with OOB offset fails closed.
+    let g: |avp|::StructuralPathSegment = |avp|::StructuralPathSegment { tag: 9u8, value: 99u64 };
+    mutable segs: [|avp|::StructuralPathSegment; 2] = [g, g];
+    let empty_wire: [u8; 1] = [4u8];
+    let oob_empty: |avp|::PathDecodeResult = |avp|::decode_structural_path_segments(@empty_wire[..], 5u64, 0u64, @mutable segs[..]);
+    require_true(!oob_empty.ok && oob_empty.next_offset == 5u64);
+
+    // 5. Invalid second structural path segment leaves segs[0] untouched and restores original offset.
+    let bad_second: [u8; 10] = [4u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let dec_bad: |avp|::PathDecodeResult = |avp|::decode_structural_path_segments(@bad_second[..], 0u64, 2u64, @mutable segs[..]);
+    require_true(!dec_bad.ok && dec_bad.segment_count == 0u64 && dec_bad.next_offset == 0u64 && segs[0u64].tag == 9u8 && segs[0u64].value == 99u64);
 }

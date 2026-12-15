@@ -26,7 +26,11 @@ public machine validate_single_root_term_table(
                     // Single-row leaf fast path: zero stack touches!
                     let r0: EncodedTermRow = rows[0u64];
                     match r0.handle_count == 0u64 {
-                        true -> 0u8,
+                        true ->
+                            match r0.first_handle <= handles.length {
+                                true -> 0u8,
+                                false -> 4u8
+                            },
                         false -> check_leaf_handles(handles, r0.first_handle, r0.handle_count)
                     }
                 },
@@ -39,7 +43,7 @@ public machine validate_single_root_term_table(
         start: u64,
         count: u64
     ) -> u8 {
-        match start >= handles.length || count == 0u64 {
+        match start >= handles.length || count == 0u64 || count > handles.length - start {
             true -> 4u8,
             false -> {
                 // Row 0 has no earlier entries, so any handle >= 0 is a forward reference.
@@ -74,12 +78,16 @@ public machine validate_single_root_term_table(
                         let r: EncodedTermRow = rows[row_idx];
                         match r.handle_count == 0u64 {
                             true ->
-                                match sp >= pending.length {
-                                    true -> 5u8,
-                                    false -> {
-                                        pending[sp] = row_u32;
-                                        walk_rows(rows, handles, pending, sp + 1u64, row_idx + 1u64)
-                                    }
+                                match r.first_handle > handles.length {
+                                    true -> 4u8,
+                                    false ->
+                                        match sp >= pending.length {
+                                            true -> 5u8,
+                                            false -> {
+                                                pending[sp] = row_u32;
+                                                walk_rows(rows, handles, pending, sp + 1u64, row_idx + 1u64)
+                                            }
+                                        }
                                 },
                             false ->
                                 match r.first_handle > handles.length || handles.length - r.first_handle < r.handle_count {
@@ -130,7 +138,7 @@ public machine validate_single_root_term_table(
             false ->
                 match sp < count {
                     true ->
-                        match start < handles.length && handles[start] >= cur_row {
+                        match has_forward_ref(handles, start, 0u64, count, cur_row) {
                             true -> 2u8,
                             false -> 3u8
                         },
@@ -139,6 +147,27 @@ public machine validate_single_root_term_table(
                         scan(handles, start, cur_row, pending, base, 0u64, count)
                     }
                 }
+        }
+
+        machine has_forward_ref(
+            handles: @[u32],
+            start: u64,
+            pos: u64,
+            count: u64,
+            cur_row: u32
+        ) -> bool
+            requires start <= handles.length && count <= handles.length - start
+            requires pos <= count
+            terminates by count - pos
+        {
+            transition pos < count {
+                false -> false,
+                true ->
+                    match handles[start + pos] >= cur_row {
+                        true -> true,
+                        false -> has_forward_ref(handles, start, pos + 1u64, count, cur_row)
+                    }
+            }
         }
 
         machine scan(

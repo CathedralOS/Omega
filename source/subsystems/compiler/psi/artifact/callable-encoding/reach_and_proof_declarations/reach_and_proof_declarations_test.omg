@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -172,4 +171,45 @@ public machine test_proof_formals_binder_args_and_predicate_telescopes()
     require_true(|pdfc|::is_valid_proposition_evidence_tag(2u8) && !|pdfc|::is_valid_proposition_evidence_tag(0u8));
     require_true(|pdfc|::is_valid_callable_invocation_tag(3u8) && !|pdfc|::is_valid_callable_invocation_tag(0u8));
     require_true(|pdfc|::is_valid_callable_termination_tag(1u8) && !|pdfc|::is_valid_callable_termination_tag(2u8));
+}
+
+public machine test_reach_and_formals_zero_mutation_on_error()
+    satisfies ReachAndProofDeclarationsTests::run
+    crashes? Trap
+{
+    // 1. Invalid second reach parameter kind leaves out_kinds[0] untouched and restores offset.
+    let bad_second_kind: [u8; 6] = [2u8, 0u8, 0u8, 0u8, 3u8, 9u8];
+    mutable out_kinds: [u8; 4] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8];
+    let kr: |rwc|::KindsDecodeResult = |rwc|::decode_reach_parameter_kinds(@bad_second_kind[..], 0u64, @mutable out_kinds[..]);
+    require_true(!kr.ok && kr.count == 0u64 && kr.next_offset == 0u64 && out_kinds[0u64] == 0xAAu8 && out_kinds[1u64] == 0xBBu8);
+
+    // 2. Invalid second erased proof formal (type_identity == 0) leaves out_formals[0] untouched and restores offset.
+    let bad_second_formal: [u8; 22] = [
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let guard: |pdfc|::ErasedProofFormal = |pdfc|::ErasedProofFormal { source_kind: 9u8, position: 77u32, type_identity: 88u32 };
+    mutable out_formals: [|pdfc|::ErasedProofFormal; 2] = [guard, guard];
+    let fr: |pdfc|::ProofFormalsDecodeResult = |pdfc|::decode_erased_proof_formals(@bad_second_formal[..], 0u64, @mutable out_formals[..]);
+    require_true(!fr.ok && fr.count == 0u64 && fr.next_offset == 0u64 && out_formals[0u64].source_kind == 9u8 && out_formals[0u64].type_identity == 88u32);
 }

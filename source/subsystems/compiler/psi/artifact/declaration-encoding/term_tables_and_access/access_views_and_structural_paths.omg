@@ -105,17 +105,58 @@ public machine decode_structural_path_segments(
     count: u64,
     out: @mutable [StructuralPathSegment]
 ) -> PathDecodeResult {
-    match count > out.length {
+    match offset > bytes.length || count > out.length {
         true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: offset },
         false ->
             match count == 0u64 {
                 true -> PathDecodeResult { ok: true, segment_count: 0u64, next_offset: offset },
-                false -> walk(bytes, offset, out, 0u64, count)
+                false ->
+                    match validate_walk(bytes, offset, 0u64, count) {
+                        false -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: offset },
+                        true -> walk(bytes, offset, offset, out, 0u64, count)
+                    }
             }
+    }
+
+    machine validate_walk(
+        bytes: @[u8],
+        cur: u64,
+        seen: u64,
+        count: u64
+    ) -> bool
+        requires seen <= count
+        terminates by count - seen
+    {
+        transition seen < count {
+            false -> true,
+            true ->
+                match cur >= bytes.length {
+                    true -> false,
+                    false -> {
+                        let tag: u8 = bytes[cur];
+                        let p1: u64 = cur + 1u64;
+                        match tag == 4u8 {
+                            true -> validate_walk(bytes, p1, seen + 1u64, count),
+                            false ->
+                                match tag == 1u8 || tag == 2u8 || tag == 3u8 {
+                                    false -> false,
+                                    true -> {
+                                        let u_res: ReadU64Res = read_u64_le(bytes, p1);
+                                        match !u_res.ok || ((tag == 1u8 || tag == 3u8) && u_res.value == 0u64) {
+                                            true -> false,
+                                            false -> validate_walk(bytes, u_res.next_offset, seen + 1u64, count)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
     }
 
     machine walk(
         bytes: @[u8],
+        start_offset: u64,
         cur: u64,
         out: @mutable [StructuralPathSegment],
         written: u64,
@@ -128,25 +169,25 @@ public machine decode_structural_path_segments(
             false -> PathDecodeResult { ok: true, segment_count: written, next_offset: cur },
             true ->
                 match cur >= bytes.length {
-                    true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: cur },
+                    true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: start_offset },
                     false -> {
                         let tag: u8 = bytes[cur];
                         let p1: u64 = cur + 1u64;
                         match tag == 4u8 {
                             true -> {
                                 out[written] = StructuralPathSegment { tag: 4u8, value: 0u64 };
-                                walk(bytes, p1, out, written + 1u64, count)
+                                walk(bytes, start_offset, p1, out, written + 1u64, count)
                             },
                             false ->
                                 match tag == 1u8 || tag == 2u8 || tag == 3u8 {
-                                    false -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: cur },
+                                    false -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: start_offset },
                                     true -> {
                                         let u_res: ReadU64Res = read_u64_le(bytes, p1);
                                         match !u_res.ok || ((tag == 1u8 || tag == 3u8) && u_res.value == 0u64) {
-                                            true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: cur },
+                                            true -> PathDecodeResult { ok: false, segment_count: 0u64, next_offset: start_offset },
                                             false -> {
                                                 out[written] = StructuralPathSegment { tag: tag, value: u_res.value };
-                                                walk(bytes, u_res.next_offset, out, written + 1u64, count)
+                                                walk(bytes, start_offset, u_res.next_offset, out, written + 1u64, count)
                                             }
                                         }
                                     }
