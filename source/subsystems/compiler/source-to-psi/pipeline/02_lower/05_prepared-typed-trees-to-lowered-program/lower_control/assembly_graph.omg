@@ -425,32 +425,41 @@ public machine analyze_reachability(
     }
 }
 
+data PredPushResult [copy] {
+    len: u64;
+    overflow: bool;
+}
+
 machine push_preds_to_stack(
     p_idx: u64,
     p_end: u64,
     pred_nodes: @[u32],
     stack: @mutable [u32],
     s_len: u64
-) -> u64
+) -> PredPushResult
     requires p_end <= pred_nodes.length
     requires p_idx <= p_end
     requires s_len <= stack.length
-    ensures result <= stack.length
+    ensures result.len <= stack.length
     terminates by p_end - p_idx
 {
     transition p_idx == p_end {
-        true -> s_len,
+        true -> PredPushResult { len: s_len, overflow: false },
         false ->
             match s_len < stack.length {
                 true -> {
                     stack[s_len] = pred_nodes[p_idx];
                     push_preds_to_stack(p_idx + 1u64, p_end, pred_nodes, stack, s_len + 1u64)
                 },
-                false -> s_len
+                false -> PredPushResult { len: s_len, overflow: true }
             }
     }
 }
 
+// Reverse DFS from `target`'s predecessors checking whether `target` can reach
+// itself. Fails closed (`true` = treat block as on a cycle) if the DFS stack
+// overflows, the step budget runs out, a predecessor index is out of range, or
+// the CSR slice bounds are malformed.
 machine rev_dfs_cycle(
     target: u64,
     count: u64,
@@ -467,33 +476,42 @@ machine rev_dfs_cycle(
     requires s_len <= stack.length
     terminates by budget
 {
-    transition s_len == 0u64 || budget == 0u64 {
+    transition s_len == 0u64 {
         true -> false,
-        false -> {
-            let nxt: u64 = stack[s_len - 1u64] as u64;
-            let rem_len: u64 = s_len - 1u64;
-            match nxt == target {
+        false ->
+            match budget == 0u64 {
                 true -> true,
-                false ->
-                    match nxt < count && nxt < seen.length && nxt < pred_offsets.length - 1u64 {
-                        false -> rev_dfs_cycle(target, count, budget - 1u64, rem_len, pred_offsets, pred_nodes, seen, stack),
-                        true ->
-                            match seen[nxt] {
-                                true -> rev_dfs_cycle(target, count, budget - 1u64, rem_len, pred_offsets, pred_nodes, seen, stack),
-                                false -> {
-                                    seen[nxt] = true;
-                                    let ps: u64 = pred_offsets[nxt] as u64;
-                                    let pe: u64 = pred_offsets[nxt + 1u64] as u64;
-                                    let next_len: u64 = match ps <= pe && pe <= pred_nodes.length {
-                                        true -> push_preds_to_stack(ps, pe, pred_nodes, stack, rem_len),
-                                        false -> rem_len
-                                    };
-                                    rev_dfs_cycle(target, count, budget - 1u64, next_len, pred_offsets, pred_nodes, seen, stack)
-                                }
+                false -> {
+                    let nxt: u64 = stack[s_len - 1u64] as u64;
+                    let rem_len: u64 = s_len - 1u64;
+                    match nxt == target {
+                        true -> true,
+                        false ->
+                            match nxt < count && nxt < seen.length && nxt < pred_offsets.length - 1u64 {
+                                false -> true,
+                                true ->
+                                    match seen[nxt] {
+                                        true -> rev_dfs_cycle(target, count, budget - 1u64, rem_len, pred_offsets, pred_nodes, seen, stack),
+                                        false -> {
+                                            seen[nxt] = true;
+                                            let ps: u64 = pred_offsets[nxt] as u64;
+                                            let pe: u64 = pred_offsets[nxt + 1u64] as u64;
+                                            match ps <= pe && pe <= pred_nodes.length {
+                                                false -> true,
+                                                true -> {
+                                                    let pushed: PredPushResult = push_preds_to_stack(ps, pe, pred_nodes, stack, rem_len);
+                                                    match pushed.overflow {
+                                                        true -> true,
+                                                        false -> rev_dfs_cycle(target, count, budget - 1u64, pushed.len, pred_offsets, pred_nodes, seen, stack)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                             }
                     }
+                }
             }
-        }
     }
 }
 
@@ -526,14 +544,25 @@ machine scan_unranked_loops(
                     _ = clear_bool_slice(count, 0u64, seen);
                     let ps: u64 = pred_offsets[idx] as u64;
                     let pe: u64 = pred_offsets[idx + 1u64] as u64;
-                    let init_len: u64 = match ps <= pe && pe <= pred_nodes.length {
-                        true -> push_preds_to_stack(ps, pe, pred_nodes, stack, 0u64),
-                        false -> 0u64
-                    };
-                    let cyclic: bool = rev_dfs_cycle(idx, count, 1024u64, init_len, pred_offsets, pred_nodes, seen, stack);
-                    match cyclic {
-                        true -> idx,
-                        false -> scan_unranked_loops(idx + 1u64, count, blocks, reachable, pred_offsets, pred_nodes, seen, stack)
+                    match ps <= pe && pe <= pred_nodes.length {
+                        false -> idx,
+                        true -> {
+                            let init: PredPushResult = push_preds_to_stack(ps, pe, pred_nodes, stack, 0u64);
+                            match init.overflow {
+                                true -> idx,
+                                false -> {
+                                    let budget: u64 = match pred_nodes.length < 18446744073709551615u64 {
+                                        true -> pred_nodes.length + 1u64,
+                                        false -> pred_nodes.length
+                                    };
+                                    let cyclic: bool = rev_dfs_cycle(idx, count, budget, init.len, pred_offsets, pred_nodes, seen, stack);
+                                    match cyclic {
+                                        true -> idx,
+                                        false -> scan_unranked_loops(idx + 1u64, count, blocks, reachable, pred_offsets, pred_nodes, seen, stack)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -613,6 +642,24 @@ machine init_must_init_step(
     }
 }
 
+machine clear_u64_slice(
+    count: u64,
+    i: u64,
+    buf: @mutable [u64]
+) -> u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i == count {
+        true -> count,
+        false -> {
+            buf[i] = 0u64;
+            clear_u64_slice(count, i + 1u64, buf)
+        }
+    }
+}
+
 machine intersect_preds(
     p_idx: u64,
     p_end: u64,
@@ -632,7 +679,7 @@ machine intersect_preds(
             let p: u64 = pred_nodes[p_idx] as u64;
             let next_acc: u64 = match p < count && p < out_init.length {
                 true -> acc & out_init[p],
-                false -> acc
+                false -> 0u64
             };
             intersect_preds(p_idx + 1u64, p_end, count, next_acc, pred_nodes, out_init)
         }
@@ -715,7 +762,13 @@ machine must_init_fixpoint(
     terminates by budget
 {
     transition budget == 0u64 {
-        true -> 0u64,
+        true -> {
+            // Non-convergence leaves greatest-fixpoint slots over-approximated;
+            // reset to empty must-init sets so callers never assume uninitialized scratch.
+            _ = clear_u64_slice(count, 0u64, in_init);
+            _ = clear_u64_slice(count, 0u64, out_init);
+            0u64
+        },
         false ->
             match count <= 1u64 {
                 true -> 1u64,
@@ -750,7 +803,11 @@ public machine compute_must_init_dataflow(
     requires count <= out_init.length
 {
     let _: u64 = init_must_init_step(0u64, count, scratch_mask, blocks, reachable, in_init, out_init);
-    must_init_fixpoint(128u64, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init)
+    let budget: u64 = match count <= 1048576u64 {
+        true -> count * 64u64 + 2u64,
+        false -> 67108866u64
+    };
+    must_init_fixpoint(budget, count, scratch_mask, blocks, reachable, pred_offsets, pred_nodes, in_init, out_init)
 }
 
 machine collect_written_outer_step(
