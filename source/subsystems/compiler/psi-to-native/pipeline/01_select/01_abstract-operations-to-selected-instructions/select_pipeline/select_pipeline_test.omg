@@ -179,3 +179,84 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
     let bad_term_kind: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
     require_ok(bad_term_kind == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
+
+public machine test_select_saturating_arithmetic_and_signed_div(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    // 1. Saturating ADD after SHL on AArch64 must NOT fuse into wrapping SHIFTED_ALU_RR
+    // and must carry SEL_ARITH_SAT_U64; signed saturating MUL carries SEL_ARITH_SAT_I64;
+    // signed DIV carries SEL_DIV_SIGNED and unsigned REM carries SEL_DIV_UNSIGNED.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    bufs.abstract_program.operation_count = 5u64;
+    bufs.abstract_program.blocks[0u64].row.op_count = 5u64;
+    bufs.abstract_program.blocks[0u64].operations_len = 5u64;
+    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_MUL,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        right_value_id: 1u64,
+        overflow_policy: 2u8,
+        ..
+    };
+    bufs.abstract_program.operations[3u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_DIV,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 4u64,
+        right_value_id: 0u64,
+        overflow_policy: 1u8,
+        ..
+    };
+    bufs.abstract_program.operations[4u64] = |abstract_ir|::AbstractOperationEntry {
+        operation_kind: |abstract_ir|::ADMIT_OP_REM,
+        result_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 5u64,
+        right_value_id: 1u64,
+        overflow_policy: 1u8,
+        ..
+    };
+    bufs.abstract_program.terminators[0u64].value_id = 6u64;
+    let ok_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(ok_status == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.shifted_alu_fusions == 0u64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+    require_ok(bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_MUL_RR);
+    require_ok(bufs.selected_program.instructions[2u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_I64);
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_DIV_RR);
+    require_ok(bufs.selected_program.instructions[3u64].auxiliary_kind == |selected_ir|::SEL_DIV_SIGNED);
+    require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_REM_RR);
+    require_ok(bufs.selected_program.instructions[4u64].auxiliary_kind == |selected_ir|::SEL_DIV_UNSIGNED);
+
+    // 2. Negative twin: narrow U32 saturating ADD must fail closed.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    bufs.abstract_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    let narrow_sat: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(narrow_sat == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    // 3. Negative twin: saturating ADD with immediate must fail closed.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    bufs.abstract_program.operations[1u64].has_immediate = true;
+    bufs.abstract_program.operations[1u64].immediate_magnitude = 5u64;
+    let imm_sat: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(imm_sat == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+
+    // 4. Negative twin: saturating DIV (overflow_policy = 2) must fail closed.
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_DIV;
+    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    let sat_div: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
+    require_ok(sat_div == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+}
+

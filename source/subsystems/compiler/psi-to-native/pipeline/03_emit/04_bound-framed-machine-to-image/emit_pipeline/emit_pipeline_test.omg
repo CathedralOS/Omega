@@ -1087,3 +1087,191 @@ public machine test_coalesced_copy_elision(
         require_ok(!invalid.admitted && invalid.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
     }
 }
+
+machine seed_saturating_arith_program(
+    arch: u8,
+    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    out_prog.admitted = true;
+    out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+    out_prog.refusal_site = 0u64;
+    out_prog.target_arch = arch;
+    out_prog.abi = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 1u8,
+        false -> 3u8
+    };
+    out_prog.entry_machine_id = 1u64;
+    out_prog.function_count = 1u64;
+    out_prog.block_count = 1u64;
+    out_prog.instruction_count = 6u64;
+    out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        spill_slot_count: 0u64,
+        has_calls: false,
+        ..
+    };
+    out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 6u64
+    };
+    // Exercise all 6 saturating 64-bit forms plus aliased dst==lhs and dst==rhs cases
+    // (including r14/r15 swap on x86-64 and dst==lhs on AArch64).
+    let r_a: u8 = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 14u8,
+        false -> 0u8
+    };
+    let r_b: u8 = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 15u8,
+        false -> 1u8
+    };
+    out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_preg: r_a,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: r_b,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: r_a,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        ..
+    };
+    out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        destination_preg: r_b,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: r_a,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: r_b,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        ..
+    };
+    out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        destination_preg: 0u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 0u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: 1u8,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        ..
+    };
+    out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_preg: 0u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 0u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: 1u8,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_I64,
+        ..
+    };
+    out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        destination_preg: 2u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 0u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: 1u8,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_I64,
+        ..
+    };
+    out_prog.instructions[5] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        destination_preg: 0u8,
+        destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_left_preg: 2u8,
+        source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        source_right_preg: 0u8,
+        source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
+        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_I64,
+        ..
+    };
+    out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+}
+
+public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. x86-64: all 6 saturating forms (including r14/r15 swap & dst==lhs/rhs aliasing) emit cleanly.
+    seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    let x64_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_sat.admitted && x64_sat.status == |emitter|::EMIT_OK);
+    require_ok(x64_sat.encoded_instruction_count == 7u64);
+    require_ok(x64_sat.text_byte_length > 120u64);
+
+    // 2. AArch64: all 6 saturating forms (including aliased dst==lhs/rhs staging) emit cleanly.
+    seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    let arm_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_sat.admitted && arm_sat.status == |emitter|::EMIT_OK);
+    require_ok(arm_sat.encoded_instruction_count == 7u64);
+    // 2 + 2 + (4+1) + (4+1) + 4 + (6+1) = 25 instructions (100 bytes) + Linux exit epilogue.
+    require_ok(arm_sat.text_byte_length >= 100u64);
+
+    // 3. Negative twins: unknown auxiliary_kind on ADD_RR and DIV_RR fail closed on both architectures.
+    seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instructions[0].auxiliary_kind = 9u8;
+    let bad_x64_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_x64_sat.admitted && bad_x64_sat.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instructions[0].auxiliary_kind = 9u8;
+    let bad_arm_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_arm_sat.admitted && bad_arm_sat.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instructions[2].auxiliary_kind = 2u8;
+    let bad_x64_div: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_x64_div.admitted && bad_x64_div.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instructions[2].auxiliary_kind = 2u8;
+    let bad_arm_div: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_arm_div.admitted && bad_arm_div.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+}
+

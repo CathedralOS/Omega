@@ -294,24 +294,30 @@ machine translate_scalar_ops(
                         |scalar_body|::SATURATING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
                         _ -> |abstract_ir|::ADMIT_OP_MUL
                     };
-                    let ovf_policy: u8 = match op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT
-                            || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY {
-                        true -> 2u8,
-                        false -> 0u8
-                    };
-                    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: admit_kind,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
-                        right_value_id: op.right,
-                        result_scalar_type: mapped_result_type,
-                        register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        overflow_policy: ovf_policy,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
-                        ..
-                    };
-                    true
+                    let is_sat: bool = op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT
+                        || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY;
+                    match is_sat && op.result.scalar_type.width != 64u16 {
+                        true -> false,
+                        false -> {
+                            let ovf_policy: u8 = match is_sat {
+                                true -> 2u8,
+                                false -> 0u8
+                            };
+                            out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: admit_kind,
+                                result_value_id: op.result.id,
+                                left_value_id: op.left,
+                                right_value_id: op.right,
+                                result_scalar_type: mapped_result_type,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                overflow_policy: ovf_policy,
+                                scalar_application_kind: 1u8,
+                                carrier_matches_result: true,
+                                ..
+                            };
+                            true
+                        }
+                    }
                 },
                 op_kind == |scalar_body|::BOOLEAN_NOT || op_kind == |scalar_body|::INTEGER_BITWISE_NOT -> {
                     let mask_imm: u64 = match op_kind == |scalar_body|::BOOLEAN_NOT {
