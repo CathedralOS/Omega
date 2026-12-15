@@ -39,6 +39,21 @@ public machine test_opcodes_support_matrix_and_compact_bswap()
     require_true(|ops_mod|::classify_wasm_operation_support(|ops_mod|::OP_FAMILY_HARDWARE_PRIVILEGE) == |ops_mod|::OP_SUPPORT_REJECT_HARDWARE_PRIVILEGE);
     require_true(|ops_mod|::classify_wasm_operation_support(|ops_mod|::OP_FAMILY_CFG_TERMINATOR) == |ops_mod|::OP_SUPPORT_REJECT_UNEXPECTED_TERMINATOR);
     require_true(|ops_mod|::classify_wasm_operation_support(|ops_mod|::OP_FAMILY_PACKED_BINARY16_CONVERT) == |ops_mod|::OP_SUPPORT_REJECT_BINARY16_SIMD);
+    require_true(|ops_mod|::classify_wasm_operation_support(99u64) == |ops_mod|::OP_SUPPORT_REJECT_UNSUPPORTED_OP);
+
+    // Negative twins: invalid value kinds and operators must fail closed to OPCODE_NONE.
+    require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_F32, |ops_mod|::ARITH_OP_ADD, true) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_I32, 99u64, true) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_arithmetic_opcode(|ops_mod|::WASM_VALUE_I64, 99u64, false) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_F64, |ops_mod|::SHIFT_DIR_LEFT, false) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_I32, 99u64, true) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_shift_opcode(|ops_mod|::WASM_VALUE_I64, 99u64, false) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_comparison_opcode(|ops_mod|::WASM_VALUE_F32, |ops_mod|::CMP_OP_EQUAL, true) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_comparison_opcode(|ops_mod|::WASM_VALUE_I32, 99u64, true) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_integer_comparison_opcode(|ops_mod|::WASM_VALUE_I64, 99u64, false) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_float_comparison_opcode(|ops_mod|::WASM_VALUE_I32, |ops_mod|::FLOAT_CMP_EQUAL) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_float_comparison_opcode(|ops_mod|::WASM_VALUE_F32, 99u64) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_float_comparison_opcode(|ops_mod|::WASM_VALUE_F64, 99u64) == |ops_mod|::OPCODE_NONE);
 
     require_true(|ops_mod|::eval_compact_bswap32(0x12345678u32) == 0x78563412u32);
     require_true(|ops_mod|::eval_compact_bswap32(0xDEADBEEFu32) == 0xEFBEADDEu32);
@@ -51,11 +66,17 @@ public machine test_atomics_float_classify_and_element_view_range()
     crashes? Trap
 {
     require_true(|ops_mod|::select_atomic_load_subopcode(2u64) == |ops_mod|::ATOMIC_SUBOP_I32_LOAD16_U);
+    require_true(|ops_mod|::select_atomic_load_subopcode(3u64) == |ops_mod|::OPCODE_NONE);
     require_true(|ops_mod|::select_atomic_store_subopcode(1u64) == |ops_mod|::ATOMIC_SUBOP_I32_STORE8);
+    require_true(|ops_mod|::select_atomic_store_subopcode(16u64) == |ops_mod|::OPCODE_NONE);
     require_true(|ops_mod|::select_atomic_rmw_subopcode(|ops_mod|::ATOMIC_RMW_ADD, 1u64) == |ops_mod|::ATOMIC_SUBOP_I32_RMW8_ADD_U);
     require_true(|ops_mod|::select_atomic_rmw_subopcode(|ops_mod|::ATOMIC_RMW_XOR, 8u64) == |ops_mod|::ATOMIC_SUBOP_I64_RMW_XOR);
+    require_true(|ops_mod|::select_atomic_rmw_subopcode(|ops_mod|::ATOMIC_RMW_ADD, 0u64) == |ops_mod|::OPCODE_NONE);
+    require_true(|ops_mod|::select_atomic_rmw_subopcode(99u64, 4u64) == |ops_mod|::OPCODE_NONE);
     require_true(|ops_mod|::select_atomic_xchg_subopcode(8u64) == |ops_mod|::ATOMIC_SUBOP_I64_RMW_XCHG);
+    require_true(|ops_mod|::select_atomic_xchg_subopcode(5u64) == |ops_mod|::OPCODE_NONE);
     require_true(|ops_mod|::select_atomic_cmpxchg_subopcode(8u64) == |ops_mod|::ATOMIC_SUBOP_I64_RMW_CMPXCHG);
+    require_true(|ops_mod|::select_atomic_cmpxchg_subopcode(0u64) == |ops_mod|::OPCODE_NONE);
 
     let nan32: |ops_mod|::FloatClassificationResult = |ops_mod|::classify_ieee_binary32_bits(0xFFC00001u32);
     require_true(nan32.class_tag == |ops_mod|::FLOAT_CLASS_NAN && !nan32.is_negative);
