@@ -1,0 +1,137 @@
+// lowering/machines/machine_supply.rs. Only a bare signature asks the
+// compiler to supply a body. A checked machine may share a catalog name.
+use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {compiler_foundation}/language-core/sealed_intrinsics.omg as sealed;
+use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {psi_tokens}/keywords.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/types.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+
+public machine check_supply(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: @|machines|::Machine,
+    symbol: u32,
+    installed: bool,
+    resolved: @mutable |side|::ResolvedSyntaxSideTable
+) {
+    let index: u64 = symbol as u64;
+    transition {
+        !declaration.bodyless || declaration.boundary || declaration.satisfies_clause.arena_index != 0 || declaration.path.count != 2 -> {},
+        !|side|::is_ok(resolved) || index == 0 || index > resolved.symbol_name.length -> {},
+        _ -> {
+            let name: u64 = resolved.symbol_name[index - 1] as u64;
+            let row: |catalog|::RankingViewCatalogRow = lookup(@resolved.names, name);
+            match {
+                !row.valid -> {},
+                installed && valid_header(source, roots, declaration, row.subject_count) -> {
+                    resolved.natural_ranking_view[index - 1] = row.view_id;
+                },
+                _ -> {
+                    let span: |rel|::SyntaxSpan = resolved.machine_name_spans[index - 1].span;
+                    |side|::record_refusal(resolved, |side|::REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION, span.start, span.end, 0, symbol);
+                }
+            };
+        }
+    }
+}
+
+// Indexing has already joined the path components, dropping trivia.
+machine lookup(
+    names: @|side|::NamePool,
+    name: u64
+) -> |catalog|::RankingViewCatalogRow {
+    transition name > 0 && name <= names.starts.length {
+        false -> |catalog|::RankingViewCatalogRow { .. },
+        true -> {
+            let start: u64 = names.starts[name - 1] as u64;
+            let stop: u64 = start + (names.lengths[name - 1] as u64);
+            transition start < stop && stop <= names.bytes.length {
+                false -> |catalog|::RankingViewCatalogRow { .. },
+                true -> {
+                    let path: @[u8] = @names.bytes[start..stop];
+                    let supply: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(|core_files|::BF_CORE_NAT, path);
+                    transition supply.found && supply.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && supply.intrinsic.sub == |sealed|::CP_NATURAL_RANKING {
+                        true -> |catalog|::ranking_view_catalog_row(|catalog|::ranking_view_from_canonical_path(path)),
+                        false -> |catalog|::RankingViewCatalogRow { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine valid_header(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: @|machines|::Machine,
+    arity: u64
+) -> bool {
+    let generation: u32 = roots.tables.text.sources[0].generation;
+    let first: u64 = declaration.parameters.start.arena_index as u64;
+    transition {
+        declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> false,
+        (declaration.parameters.count as u64) != arity || first == 0 || declaration.parameters.start.generation != generation -> false,
+        !named_u64(source, @roots.tables.type_references, declaration.return_type, generation) -> false,
+        _ -> parameters(source, roots, generation, first - 1, arity)
+    }
+    machine parameters(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        generation: u32,
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            slot >= (roots.parameters.used as u64) || slot >= roots.parameters.items.length -> false,
+            _ -> {
+                let param: |machines|::StateParameterNode = roots.parameters.items[slot];
+                !param.is_const && !param.is_mutable && named_u64(source, @roots.tables.type_references, param.type_reference, generation) && parameters(
+                    source,
+                    roots,
+                    generation,
+                    slot + 1,
+                    remaining - 1
+                )
+            }
+        }
+    }
+}
+
+machine named_u64(
+    source: @[u8],
+    table: @|types|::TypeReferenceTable,
+    handle: |rel|::PageHandle,
+    generation: u32
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition handle.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
+        false -> false,
+        true ->
+            match table.nodes[index - 1] {
+                |types|::TypeReferenceNode::Named { name } -> {
+                    let first: u64 = name.path.start.arena_index as u64;
+                    transition {
+                        name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
+                        first == 0 || first > table.used || first > table.names.length -> false,
+                        _ -> {
+                            let ident: |ids|::Identifier = table.names[first - 1];
+                            let span: |rel|::SyntaxSpan = ident.source_span.span;
+                            ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length && |keywords|::lexeme_equals(
+                                @source[span.start..span.end],
+                                "u64"
+                            )
+                        }
+                    }
+                },
+                _ -> false
+            }
+    }
+}
