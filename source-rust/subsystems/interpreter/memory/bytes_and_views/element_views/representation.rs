@@ -17,6 +17,7 @@ use terminal_semantics::{RepresentationElementLayout, RepresentationScalarLeaf, 
 
 pub(crate) struct RepresentationView {
     storage: ByteStorage,
+    // Byte offset within storage. Length and view windows count elements.
     start: usize,
     pub(crate) length: usize,
     layout: RepresentationElementLayout,
@@ -149,6 +150,10 @@ impl RepresentationView {
         })
     }
 
+    fn element_byte_offset(&self, element: usize, stride: usize) -> Option<usize> {
+        self.start.checked_add(element.checked_mul(stride)?)
+    }
+
     pub(crate) fn provider_byte_window(
         &self,
         view_window: std::ops::Range<usize>,
@@ -167,17 +172,19 @@ impl RepresentationView {
                 length,
             } => {
                 let stride = usize::try_from(self.layout.size).map_err(|_| malformed())?;
-                let start_elem = self
-                    .start
-                    .checked_add(view_window.start)
-                    .ok_or(malformed())?;
-                let end_elem = self.start.checked_add(view_window.end).ok_or(malformed())?;
-                if end_elem > self.start + self.length {
+                if stride == 0
+                    || view_window.start > view_window.end
+                    || view_window.end > self.length
+                {
                     return Err(malformed());
                 }
-                let rel_start = start_elem.checked_mul(stride).ok_or(malformed())?;
-                let rel_end = end_elem.checked_mul(stride).ok_or(malformed())?;
-                if rel_end > *length {
+                let rel_start = self
+                    .element_byte_offset(view_window.start, stride)
+                    .ok_or(malformed())?;
+                let rel_end = self
+                    .element_byte_offset(view_window.end, stride)
+                    .ok_or(malformed())?;
+                if rel_end > *length || offset.checked_add(rel_end).is_none() {
                     return Err(malformed());
                 }
                 Ok(Some((
@@ -238,9 +245,8 @@ impl RepresentationView {
         if offset.checked_add(width).is_none_or(|end| end > stride) {
             return Err(malformed());
         }
-        let position = element
-            .checked_mul(stride)
-            .and_then(|offset| self.start.checked_add(offset))
+        let position = self
+            .element_byte_offset(element, stride)
             .and_then(|position| position.checked_add(offset))
             .ok_or(malformed())?;
         Ok((position, leaf))
@@ -637,27 +643,94 @@ mod closed_geometry_tests {
         StructuralTypeDeclaration, TerminalIdentityTableBuilder, TerminalModule,
     };
 
+    fn word_layout() -> RepresentationElementLayout {
+        RepresentationElementLayout {
+            size: 4,
+            alignment: 1,
+            leaves: vec![RepresentationScalarLeaf {
+                path: Vec::new(),
+                offset: 0,
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+                ),
+            }],
+        }
+    }
+
     #[test]
     fn provider_window_scales_only_element_indices() {
         let allocation = arena::Handle::from_arena_index(9);
-        let layout = RepresentationElementLayout {
-            size: 4,
-            alignment: 1,
-            leaves: Vec::new(),
-        };
+        let layout = word_layout();
+        let scalar = layout.leaves[0].scalar_type;
         let mut view = RepresentationView::of_provider_bytes(allocation, 20, 24, layout).unwrap();
         // Three four-byte elements, starting two bytes into the backing window.
         view.start = 2;
         view.length = 3;
         assert_eq!(
-            view.provider_byte_window(1..3).unwrap(),
-            Some((allocation, 26, 8))
-        );
-        assert_eq!(
             view.provider_byte_window(3..3).unwrap(),
             Some((allocation, 34, 0))
         );
         assert!(view.provider_byte_window(0..4).is_err());
+
+        let access = StructuralAccess::SharedBorrow;
+        let descriptor = crate::boundary::values::TerminalStructuralValue::minted(
+            17,
+            StructuralTypeId::new(1).unwrap(),
+            Vec::new(),
+        );
+        let elements = ElementView::representation(
+            view,
+            descriptor,
+            access,
+            semantic_vocabulary::PlaceId::new(1).unwrap(),
+        );
+        let window = elements.subslice(1, 3, access).unwrap();
+        let ElementViewBacking::Representation(rep) = &window.backing else {
+            unreachable!();
+        };
+        let closed = ClosedScalarType::Integer(
+            semantic_vocabulary::ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap(),
+        );
+        let (position, _) = rep
+            .scalar_position(&window, 0, &[], scalar, closed)
+            .unwrap();
+        assert_eq!(position, 6);
+        assert_eq!(
+            window.provider_byte_window().unwrap(),
+            Some((allocation, 20 + position, 8))
+        );
+    }
+
+    #[test]
+    fn provider_window_rejects_invalid_extents() {
+        let allocation = arena::Handle::from_arena_index(9);
+        let mut view =
+            RepresentationView::of_provider_bytes(allocation, usize::MAX - 4, 8, word_layout())
+                .unwrap();
+        assert_eq!(
+            view.provider_byte_window(0..1).unwrap(),
+            Some((allocation, usize::MAX - 4, 4))
+        );
+        assert!(view.provider_byte_window(0..2).is_err());
+        view.storage = ByteStorage::Provider {
+            allocation,
+            offset: 0,
+            length: 8,
+        };
+        let reversed = std::ops::Range { start: 2, end: 1 };
+        assert!(view.provider_byte_window(reversed).is_err());
+        view.start = 1;
+        assert!(view.provider_byte_window(0..2).is_err());
+        view.storage = ByteStorage::Provider {
+            allocation,
+            offset: 0,
+            length: usize::MAX,
+        };
+        view.start = usize::MAX - 3;
+        assert!(view.provider_byte_window(0..1).is_err());
+        view.start = 0;
+        view.length = usize::MAX;
+        assert!(view.provider_byte_window(0..usize::MAX).is_err());
     }
 
     #[test]

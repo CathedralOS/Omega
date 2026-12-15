@@ -214,3 +214,23 @@ machine test_provider_window_scales_only_element_indices()
     assert_true(end.ok && end.byte_offset == 34u64 && end.byte_len == 0u64);
     assert_true(!|rv|::provider_byte_window(rep, 0u64, 4u64).ok);
 }
+
+machine test_provider_window_rejects_invalid_extents()
+    satisfies InterpreterElementViewsTests::run
+    crashes? Trap
+{
+    let el: |rv|::RepLeaf = |rv|::empty_rep_leaf();
+    mutable rep: |rv|::RepresentationViewMeta = |rv|::of_provider_bytes(9u64, |rv|::U64_MAX_REP - 4u64, 8u64, 4u64, [el, el, el, el, el, el, el, el], 0u64);
+    assert_true(|rv|::provider_byte_window(rep, 0u64, 1u64).ok);
+    assert_true(!|rv|::provider_byte_window(rep, 0u64, 2u64).ok);
+    rep.storage_offset = 0u64;
+    assert_true(!|rv|::provider_byte_window(rep, 2u64, 1u64).ok);
+    rep.start = 1u64;
+    assert_true(!|rv|::provider_byte_window(rep, 0u64, 2u64).ok);
+    rep.storage_byte_len = |rv|::U64_MAX_REP;
+    rep.start = |rv|::U64_MAX_REP - 3u64;
+    assert_true(!|rv|::provider_byte_window(rep, 0u64, 1u64).ok);
+    rep.start = 0u64;
+    rep.length = |rv|::U64_MAX_REP;
+    assert_true(!|rv|::provider_byte_window(rep, 0u64, |rv|::U64_MAX_REP).ok);
+}
