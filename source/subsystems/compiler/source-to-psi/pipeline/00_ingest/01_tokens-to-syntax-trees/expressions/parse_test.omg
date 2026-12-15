@@ -1,6 +1,7 @@
 use parse.omg;
 use outcome_proof_selectors.omg as selectors;
 use match_arms.omg as arms;
+use match_fields.omg as named_fields;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use calls.omg;
 use static_calls.omg;
@@ -242,6 +243,58 @@ machine test_evidence_projection_fits_a_full_path_page()
     check(result in |static_calls|::Result::Call);
     check((table.path_count as u64) == table.path_members.length && table.static_count == 1);
     check(table.static_arguments[0] in |values|::StaticMachineArgument::EvidenceProjection);
+}
+
+machine test_named_match_fields_publish_only_a_complete_span()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "header payload";
+    let header: |identifiers|::Identifier = |identifiers|::ident_source_backed(
+        7u32,
+        |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 6 } }
+    );
+    let payload: |identifiers|::Identifier = |identifiers|::ident_source_backed(
+        7u32,
+        |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 7, end: 14 } }
+    );
+    mutable table: |values|::ExpressionTable;
+    mutable bindings: |arms|::Pending;
+    mutable frame: |arms|::Frame;
+    mutable pending: |named_fields|::Pending;
+    table.count = 2;
+    frame.subjects = |arms|::capture(@mutable table, value(1u32));
+    frame.decomposition.head = value(2u32);
+    // Leave one unfinished field in the enclosing match.
+    pending.used = 1;
+    check(|named_fields|::append(@mutable pending, header, |values|::MatchFieldAction::Bind { binding: header }));
+    check(|named_fields|::append(@mutable pending, payload, |values|::MatchFieldAction::Bind { binding: payload }));
+    let capacity: u32 = table.match_fields.length as u32;
+    table.match_field_count = capacity - 1u32;
+    check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
+    check(table.match_field_count == capacity - 1u32 && table.count == 2 && pending.used == 3);
+    check(frame.decomposition.fields.start.arena_index == 0 && bindings.bound == 0);
+
+    // A refusal on the second binding must leave the first slot reusable.
+    table.match_field_count = capacity - 2u32;
+    bindings.bound = bindings.bindings.length - 1;
+    frame.binding_base = bindings.bound;
+    check(!|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
+    check(table.match_field_count == capacity - 2u32 && table.count == 2 && pending.used == 3);
+    check(frame.decomposition.fields.start.arena_index == 0 && bindings.bound == frame.binding_base);
+
+    bindings.bound = 0;
+    frame.binding_base = 0;
+    check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
+    let span: |rel|::PageHandleSpan = frame.decomposition.fields;
+    check(span.start.arena_index == capacity - 1u32 && span.start.generation == 7 && span.count == 2);
+    check(table.match_field_count == capacity && table.count == 3 && bindings.bound == 2 && pending.used == 1);
+    check(bindings.bindings[bindings.bindings.length - 2].member_id == capacity);
+    check(bindings.bindings[bindings.bindings.length - 1].member_id == capacity - 1u32);
+    check(|named_fields|::publish(source, @mutable table, @mutable bindings, @mutable frame, @mutable pending, 1));
+    let empty: |rel|::PageHandleSpan = frame.decomposition.fields;
+    check(empty.start.arena_index == 0 && empty.start.generation == 0 && empty.count == 0);
+    check(table.match_field_count == capacity && pending.used == 1 && bindings.bound == 2);
 }
 
 machine test_refused_proof_selector_suffix_preserves_the_next_slot()

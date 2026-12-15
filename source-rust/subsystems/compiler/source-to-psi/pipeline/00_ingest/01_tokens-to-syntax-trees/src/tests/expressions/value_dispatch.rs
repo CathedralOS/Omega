@@ -285,6 +285,35 @@ fn retired_field_test_points_to_the_member_after_its_operand() {
 }
 
 #[test]
+fn named_match_fields_publish_only_a_complete_span() {
+    use crate::patterns::fields::parse_destructure_fields;
+
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let mut parse = |source: &str| {
+        let tokens = Lexer::new(source).tokenize().expect("pattern tokens");
+        let input = Input::new(source_id, &tokens, &mut trees);
+        parse_destructure_fields(&mut trees, input).map(|(pattern, _)| pattern.fields)
+    };
+    let previous = parse("{ prefix }").expect("previous pattern");
+    assert!(parse("{ header, payload as }").is_err());
+    assert!(parse("{ header, payload; selected: }").is_err());
+    let fields = parse("{ header, payload }").expect("complete pattern");
+    let empty = parse("{ .. }").expect("rest only");
+    assert!(!empty.start().is_valid());
+    assert!(trees.expressions.match_fields(empty).is_empty());
+    assert_eq!(
+        fields.start().arena_index(),
+        previous.start().arena_index() + 1
+    );
+    let [header, payload] = trees.expressions.match_fields(fields) else {
+        panic!("expected two fields after the refused patterns");
+    };
+    assert_eq!(header.member.as_str(&trees), "header");
+    assert_eq!(payload.member.as_str(&trees), "payload");
+}
+
+#[test]
 fn refused_proof_selector_suffix_leaves_the_next_span_contiguous() {
     use crate::patterns::fields::parse_destructure_fields;
 
