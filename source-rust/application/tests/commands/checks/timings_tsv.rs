@@ -239,6 +239,54 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
 }
 
 #[test]
+fn spill_trials_have_separate_timings_and_one_published_image() {
+    let scratch = scratch_dir("spill-trials");
+    let fixture = support::repository_root().join(concat!(
+        "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/",
+        "03_selected-instructions-to-bound-framed-machine/tests/fixtures/",
+        "allocation_recovery/positive/masked_cut_9/build.omg"
+    ));
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "build",
+            "--timings-tsv",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+        ])
+        .arg(scratch.join("build"))
+        .arg(fixture)
+        .env_remove("OMEGA_ALLOCATION_DIR")
+        .env("OMEGA_CACHE_DIR", scratch.join("cache"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("run spill trial build");
+    let _ = std::fs::remove_dir_all(&scratch);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let rows = parse_tsv_rows(&stderr);
+    let scope = "Product (linux_x86_64)";
+    let ordinary = find_row(
+        &rows,
+        scope,
+        "Native spill ordinary: BoundProgram -> TrialImage",
+    );
+    assert_nonzero_counts(ordinary, "attempts", "images");
+    assert_eq!(ordinary.measurements, 1);
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.stage.starts_with("Native spill candidate"))
+    );
+    assert!(stderr.contains("prefer_ordinary=false"));
+    assert!(stderr.contains("recovery selected="));
+    assert_eq!(
+        find_row(&rows, scope, "Native 15: Objects -> ExecutableImage").measurements,
+        1
+    );
+}
+
+#[test]
 fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
     let scratch = scratch_dir("build");
     let cache = scratch.join("cache");
@@ -287,6 +335,11 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         "omega build --timings-tsv failed:\n{tsv_stderr}"
     );
     let rows = parse_tsv_rows(&tsv_stderr);
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.stage.starts_with("Native spill "))
+    );
 
     let lex = find_row(&rows, "Build", "Psi 00: SourceFiles -> TokenStreams");
     let parse = find_row(&rows, "Build", "Psi 01: TokenStreams -> SyntaxTrees");

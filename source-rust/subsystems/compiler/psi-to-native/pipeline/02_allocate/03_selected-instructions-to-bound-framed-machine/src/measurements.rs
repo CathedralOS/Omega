@@ -15,7 +15,13 @@ pub(crate) fn record(file: &str, header: &str, row: &str) {
         return;
     };
     let _guard = LOCK.lock().expect("allocation measurement writer");
-    let path = std::path::Path::new(&directory).join(file);
+    let directory = std::path::Path::new(&directory);
+    let probe = worker_budget::experiment::<optimization_core::emission::Comparison>()
+        .and_then(|comparison| comparison.probe_name());
+    let path = match probe {
+        Some(name) => directory.join(format!("{name}-{file}")),
+        None => directory.join(file),
+    };
     let mut output = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
