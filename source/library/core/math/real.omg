@@ -1,3 +1,4 @@
+use math/int.omg;
 use math/real_addition.omg as sums;
 use math/real_multiplication.omg as products;
 use proof/foundation.omg as proof;
@@ -298,3 +299,114 @@ boundary machine real_multiply_commutative(
     b: Real
 )
     ensures |proof|::Identity::<Real>(multiply(a, b), multiply(b, a));
+
+// Negation exchanges the two signed coordinates. It leaves the denominator
+// and the sampling index unchanged, so it preserves every distance bound.
+machine negative(
+    value: |rat|::Rat
+) -> |rat|::Rat {
+    |rat|::Rat {
+        num: |int|::IntPair { pos: value.num.neg, neg: value.num.pos },
+        den: value.den
+    }
+}
+
+let opposite(value: Regular, index: |nat|::Nat): |rat|::Rat = negative(|cauchy|::sample(value.samples, index));
+
+machine negative_within(
+    left: |rat|::Rat,
+    right: |rat|::Rat,
+    bound: |nat|::Nat,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(left, right, bound, precision), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rat|::rat_within(negative(left), negative(right), bound, precision), |nat|::Nat::Zero)
+{
+    let forward: |nat|::Nat = |nat|::add(|nat|::mul(left.num.pos, right.den), |nat|::mul(right.num.neg, left.den));
+    let backward: |nat|::Nat = |nat|::add(|nat|::mul(left.num.neg, right.den), |nat|::mul(right.num.pos, left.den));
+    |nat|::add_comm(|nat|::saturating_sub(forward, backward), |nat|::saturating_sub(backward, forward));
+}
+
+machine opposite_positive(
+    value: Regular,
+    index: |nat|::Nat
+)
+    requires Positive(value.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::one(), denominator(|cauchy|::sample(|sums|::source(opposite(value)), index))), |nat|::Nat::Zero)
+{
+    positive_at(value.samples, index);
+}
+
+machine opposite_regular(
+    value: Regular,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires Regularity(value.samples)
+    ensures |proof|::Identity::<|nat|::Nat>(regular_bound(|sums|::source(opposite(value)), positive_index(first), positive_index(second)), |nat|::Nat::Zero)
+{
+    regular_at(value.samples, first, second);
+    let start: |nat|::Nat = positive_index(first);
+    let end_index: |nat|::Nat = positive_index(second);
+    negative_within(
+        |cauchy|::sample(value.samples, start),
+        |cauchy|::sample(value.samples, end_index),
+        |nat|::add(start, end_index),
+        |nat|::mul(start, end_index)
+    );
+}
+
+machine negative_positive(
+    value: Regular,
+    index: |nat|::Nat
+)
+    ensures |proof|::Squash::<Positive(|sums|::source(opposite(value)))>
+{
+    opposite_positive(value, index);
+}
+
+machine negative_regular(
+    value: Regular,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    ensures |proof|::Squash::<Regularity(|sums|::source(opposite(value)))>
+{
+    opposite_regular(value, first, second);
+}
+
+machine negate_representative(
+    value: Regular
+) -> Regular {
+    negative_positive(value, |nat|::zero());
+    negative_regular(value, |nat|::zero(), |nat|::zero());
+    transition {
+        _ -> (Regular { samples: |sums|::source(opposite(value)) })
+    }
+}
+
+machine negate_respects(
+    left: Regular,
+    right: Regular,
+    index: |nat|::Nat
+)
+    requires Pointwise(left, right)
+    ensures |proof|::Identity::<|nat|::Nat>(distance(negate_representative(left), negate_representative(right), positive_index(index)), |nat|::Nat::Zero)
+{
+    related_at(left, right, index);
+    let position: |nat|::Nat = positive_index(index);
+    negative_within(|cauchy|::sample(left.samples, position), |cauchy|::sample(right.samples, position), |nat|::four(), position);
+}
+
+public machine negate(
+    value: Real
+) -> Real {
+    Quotient::define::<negate_representative, negate_respects>(value)
+}
+
+public machine subtract(
+    left: Real,
+    right: Real
+) -> Real {
+    add(left, negate(right))
+}

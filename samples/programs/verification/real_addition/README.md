@@ -56,3 +56,19 @@ timeout 180 omega --check --verify samples/programs/verification/real_addition/p
 For a negative check, change only the last call to
 `|sums|::packed_sum(pair, pair.left)`. The proof for `output` cannot
 justify projecting the left operand.
+
+## Subtraction
+
+[The difference example](difference.omg) calls `|real|::subtract(left, right)`.
+Negation swaps the positive and negative coordinates of each numerator.
+This exchanges the two directed differences in the rational distance
+and leaves their sum unchanged. It also keeps each denominator, so
+`|real|::negate` can sample at the original index. Subtraction adds this
+negated value using the same precision rule as addition.
+
+```sh
+timeout 200 omega --check --verify samples/programs/verification/real_addition/difference.omg </dev/null
+```
+
+In a copy of the library, change only `pos: value.num.neg` in `negative`
+to `pos: |nat|::add(value.num.neg, value.num.neg)`. The proof of `negative_within` must fail.
