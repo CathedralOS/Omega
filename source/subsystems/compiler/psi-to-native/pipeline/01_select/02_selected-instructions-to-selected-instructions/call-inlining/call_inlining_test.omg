@@ -676,14 +676,14 @@ public machine test_eligibility_incoming_slots_and_byte_literal_budget()
         byte_size: 16
     };
     // Exact match inside slot 0: abi_offset=20, byte_offset=4 -> rel=4, resolved=8.
-    let m_ok: |elig|::IncomingSlotMatchResult = |elig|::match_incoming_slot(@slots, 2, 20, 4);
+    let m_ok: |elig|::IncomingSlotMatchResult = |elig|::match_incoming_slot(@slots[..], 2, 20, 4);
     require_true(m_ok.matched && m_ok.slot_index == 0 && m_ok.resolved_offset == 8);
     // Out-of-bounds offset refused.
-    require_true(!|elig|::match_incoming_slot(@slots, 2, 20, 16).matched);
+    require_true(!|elig|::match_incoming_slot(@slots[..], 2, 20, 16).matched);
     // Overlapping Argument slot -> ambiguous -> refused.
     mutable dup_slots: [|elig|::OutgoingArgumentSlotRow; 16] = slots;
     dup_slots[1].role = |elig|::OUTGOING_ROLE_ARGUMENT;
-    require_true(!|elig|::match_incoming_slot(@dup_slots, 2, 20, 4).matched);
+    require_true(!|elig|::match_incoming_slot(@dup_slots[..], 2, 20, 4).matched);
 
     // 2. Byte-literal growth budgets (SIMD vs scalar).
     require_true(|elig|::evaluate_byte_literal_growth_budget(0, 128, 8, 16, true));
@@ -783,22 +783,22 @@ public machine test_eligibility_joins_demotion_and_safety()
     mutable empty_out: [|elig|::OutgoingArgumentSlotRow; 16];
     mutable inst_in: |elig|::InlineSafetyInstructionInput;
     inst_in.image_ref_kind = |elig|::IMAGE_REF_BYTE_LITERAL;
-    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
     inst_in.image_ref_kind = |elig|::IMAGE_REF_INLINED_BYTE_LITERAL;
-    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    require_true(|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
     inst_in.image_ref_kind = |elig|::IMAGE_REF_FUNCTION_SCOPED;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
     inst_in.image_ref_kind = 99;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
     // Dedicated local and unknown frame_slot_kind fail closed even with a mapped slot.
     inst_in.image_ref_kind = |elig|::IMAGE_REF_NONE;
     inst_in.frame_slot_kind = |elig|::FRAME_SLOT_LOCAL;
     inst_in.slot_present_in_map = true;
     inst_in.is_dedicated_local = true;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
     inst_in.is_dedicated_local = false;
     inst_in.frame_slot_kind = 99;
-    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out, 0));
+    require_true(!|elig|::check_instruction_inline_safety(@inst_in, @empty_out[..], 0));
 
     mutable caps: |elig|::CopyEnvCaps;
     caps.gp_copy_class = 1;
@@ -863,4 +863,124 @@ public machine test_callee_cycles_csr_and_sparse_block_params()
         |elig|::SparseBlockParamEntry { block_index: 1u64, register_index: 4u64 }
     ];
     require_true(|elig|::count_sparse_block_params(@unsorted_params[..], 1u64) == 18446744073709551615u64);
+}
+
+public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Incoming stack-argument slot matching beyond the old 16-slot fixed array.
+    mutable wide_slots: [|elig|::OutgoingArgumentSlotRow; 20];
+    init_wide_slots(@mutable wide_slots[..], 0u64);
+    let m20: |elig|::IncomingSlotMatchResult = |elig|::match_incoming_slot(@wide_slots[..], 20u64, 308u64, 4u64);
+    require_true(m20.matched && m20.slot_index == 19u64 && m20.resolved_offset == 8u64);
+
+    // 2. Callee cycle analysis above the old 16-block cap with dirty scratch slices.
+    // B0 -> B1 -> ... -> B17 -> B18 -> B19 -> B17 (3-block cycle {17, 18, 19}).
+    mutable blocks: [|ip|::CfgBlock; 20];
+    init_chain_with_cycle(@mutable blocks[..], 0u64);
+    mutable preds: [u64; 20];
+    mutable in_cycle: [bool; 20];
+    mutable visited: [bool; 20];
+    mutable queue: [u64; 20];
+    poison_buffers(@mutable preds[..], @mutable in_cycle[..], @mutable visited[..], @mutable queue[..], 0u64);
+    let ok20: bool = |ip|::analyze_callee_cycles_with_scratch(
+        @blocks[..],
+        20u64,
+        @mutable preds[..],
+        @mutable in_cycle[..],
+        @mutable visited[..],
+        @mutable queue[..]
+    );
+    require_true(ok20);
+    require_true(preds[0u64] == 0u64 && preds[1u64] == 1u64 && preds[16u64] == 1u64 && preds[17u64] == 2u64 && preds[18u64] == 1u64 && preds[19u64] == 1u64);
+    require_true(!in_cycle[0u64] && !in_cycle[16u64] && in_cycle[17u64] && in_cycle[18u64] && in_cycle[19u64]);
+
+    // 3. Undersized scratch slices fail closed without mutating outputs.
+    preds[0u64] = 77u64;
+    in_cycle[0u64] = true;
+    mutable short_visited: [bool; 19];
+    mutable short_queue: [u64; 19];
+    require_true(!|ip|::analyze_callee_cycles_with_scratch(
+        @blocks[..],
+        20u64,
+        @mutable preds[..],
+        @mutable in_cycle[..],
+        @mutable short_visited[..],
+        @mutable queue[..]
+    ));
+    require_true(preds[0u64] == 77u64 && in_cycle[0u64]);
+    require_true(!|ip|::analyze_callee_cycles_with_scratch(
+        @blocks[..],
+        20u64,
+        @mutable preds[..],
+        @mutable in_cycle[..],
+        @mutable visited[..],
+        @mutable short_queue[..]
+    ));
+    require_true(preds[0u64] == 77u64 && in_cycle[0u64]);
+
+    machine init_wide_slots(
+        slots: @mutable [|elig|::OutgoingArgumentSlotRow],
+        i: u64
+    )
+        requires slots.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                slots[i] = |elig|::OutgoingArgumentSlotRow {
+                    invocation_site_id: 1u64,
+                    argument_index: i,
+                    role: |elig|::OUTGOING_ROLE_ARGUMENT,
+                    abi_stack_byte_offset: i * 16u64,
+                    byte_size: 16u64
+                };
+                init_wide_slots(slots, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_chain_with_cycle(
+        blocks: @mutable [|ip|::CfgBlock],
+        i: u64
+    )
+        requires blocks.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                let next: u64 = match i == 19u64 {
+                    true -> 17u64,
+                    _ -> i + 1u64
+                };
+                blocks[i] = |ip|::CfgBlock { succ_0: next, succ_1: 0u64, succ_count: 1u64 };
+                init_chain_with_cycle(blocks, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine poison_buffers(
+        preds: @mutable [u64],
+        in_cycle: @mutable [bool],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
+        i: u64
+    )
+        requires preds.length == 20u64 && in_cycle.length == 20u64 && visited.length == 20u64 && queue.length == 20u64 && i <= 20u64
+        terminates by 20u64 - i
+    {
+        transition i < 20u64 {
+            true -> {
+                preds[i] = 99u64;
+                in_cycle[i] = true;
+                visited[i] = true;
+                queue[i] = 19u64;
+                poison_buffers(preds, in_cycle, visited, queue, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }

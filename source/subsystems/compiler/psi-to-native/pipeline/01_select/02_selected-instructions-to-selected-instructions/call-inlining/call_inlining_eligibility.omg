@@ -171,7 +171,7 @@ machine is_valid_outgoing_role(
 }
 
 machine match_incoming_slot_loop(
-    outgoing_slots: @[OutgoingArgumentSlotRow; 16],
+    outgoing_slots: @[OutgoingArgumentSlotRow],
     slot_count: u64,
     abi_stack_byte_offset: u64,
     byte_offset: u64,
@@ -180,7 +180,7 @@ machine match_incoming_slot_loop(
     matched_slot_index: u64,
     matched_offset: u64
 ) -> IncomingSlotMatchResult
-    requires slot_index <= slot_count && slot_count <= MAX_OUTGOING_SLOTS
+    requires slot_index <= slot_count && slot_count <= outgoing_slots.length
     requires match_count <= slot_index
     requires matched_slot_index <= slot_count
     terminates by slot_count - slot_index
@@ -245,12 +245,12 @@ machine match_incoming_slot_loop(
 }
 
 public machine match_incoming_slot(
-    outgoing_slots: @[OutgoingArgumentSlotRow; 16],
+    outgoing_slots: @[OutgoingArgumentSlotRow],
     slot_count: u64,
     abi_stack_byte_offset: u64,
     byte_offset: u64
 ) -> IncomingSlotMatchResult
-    requires slot_count <= MAX_OUTGOING_SLOTS
+    requires slot_count <= outgoing_slots.length
 {
     match_incoming_slot_loop(outgoing_slots, slot_count, abi_stack_byte_offset, byte_offset, 0, 0, slot_count, 0)
 }
@@ -290,13 +290,13 @@ public machine evaluate_byte_literal_growth_budget(
 // =========================================================================
 
 machine duplicate_callee_outgoing_key_loop(
-    slots: @[OutgoingArgumentSlotRow; 16],
+    slots: @[OutgoingArgumentSlotRow],
     slot_count: u64,
     target_arg_index: u64,
     target_role: u64,
     scan_index: u64
 ) -> bool
-    requires scan_index <= slot_count && slot_count <= MAX_OUTGOING_SLOTS
+    requires scan_index <= slot_count && slot_count <= slots.length
     terminates by slot_count - scan_index
 {
     transition scan_index < slot_count {
@@ -310,12 +310,12 @@ machine duplicate_callee_outgoing_key_loop(
 }
 
 machine check_callee_outgoing_single_site_loop(
-    slots: @[OutgoingArgumentSlotRow; 16],
+    slots: @[OutgoingArgumentSlotRow],
     slot_count: u64,
     first_site: u64,
     slot_index: u64
 ) -> bool
-    requires slot_index <= slot_count && slot_count <= MAX_OUTGOING_SLOTS
+    requires slot_index <= slot_count && slot_count <= slots.length
     terminates by slot_count - slot_index
 {
     transition slot_index < slot_count {
@@ -350,7 +350,7 @@ public machine check_caller_site_and_outgoing_aliasing(
                 true -> true,
                 _ ->
                     check_callee_outgoing_single_site_loop(
-                        @input.callee_outgoing_slots,
+                        @input.callee_outgoing_slots[..],
                         input.callee_outgoing_count,
                         input.callee_outgoing_slots[0].invocation_site_id,
                         0
@@ -364,11 +364,11 @@ public machine check_caller_site_and_outgoing_aliasing(
 // =========================================================================
 
 machine all_params_copyable_loop(
-    param_can_copy: @[bool; 8],
+    param_can_copy: @[bool],
     param_count: u64,
     param_index: u64
 ) -> bool
-    requires param_index <= param_count && param_count <= MAX_JOIN_PARAMS
+    requires param_index <= param_count && param_count <= param_can_copy.length
     terminates by param_count - param_index
 {
     transition param_index < param_count {
@@ -382,12 +382,12 @@ machine all_params_copyable_loop(
 }
 
 machine all_params_in_class_loop(
-    param_classes: @[u64; 8],
+    param_classes: @[u64],
     param_count: u64,
     expected_class: u64,
     param_index: u64
 ) -> bool
-    requires param_index <= param_count && param_count <= MAX_JOIN_PARAMS
+    requires param_index <= param_count && param_count <= param_classes.length
     terminates by param_count - param_index
 {
     transition param_index < param_count {
@@ -416,7 +416,7 @@ public machine check_multi_pred_join_strategy(
         _ ->
             match input.pred_count == 1 || !input.has_case_payload {
                 true ->
-                    match all_params_copyable_loop(@input.param_can_copy, input.param_count, 0) {
+                    match all_params_copyable_loop(@input.param_can_copy[..], input.param_count, 0) {
                         true ->
                             MultiPredJoinDecision {
                                 strategy: JOIN_STRATEGY_SHARED_REGISTER,
@@ -428,7 +428,7 @@ public machine check_multi_pred_join_strategy(
                 _ ->
                     // Structural-case payload join: never spill loop-header BlockParameter.
                     match input.block_in_cycle || !input.has_frame_load_store_rows || !all_params_in_class_loop(
-                            @input.param_classes,
+                            @input.param_classes[..],
                             input.param_count,
                             input.copy_class_id,
                             0
@@ -456,14 +456,14 @@ public machine check_multi_pred_join_strategy(
 // =========================================================================
 
 machine find_unique_constraint_match_loop(
-    matches: @[bool; 16],
-    keys: @[u64; 16],
+    matches: @[bool],
+    keys: @[u64],
     candidate_count: u64,
     scan_index: u64,
     match_count: u64,
     matched_key: u64
 ) -> DemotedTailCallResult
-    requires scan_index <= candidate_count && candidate_count <= MAX_CONSTRAINT_ROWS
+    requires scan_index <= candidate_count && candidate_count <= matches.length && candidate_count <= keys.length
     requires match_count <= scan_index
     terminates by candidate_count - scan_index
 {
@@ -495,16 +495,16 @@ public machine check_demoted_tail_call_match(
     match !input.tail_target_is_machine || input.tail_target_machine_id == input.callee_machine_id || !input.all_tail_operands_use_fixed_view
             || !caller_arity_ok {
         true -> rejected,
-        _ -> find_unique_constraint_match_loop(@input.candidate_constraint_matches, @input.candidate_constraint_keys, input.candidate_constraint_count, 0, 0, 0)
+        _ -> find_unique_constraint_match_loop(@input.candidate_constraint_matches[..], @input.candidate_constraint_keys[..], input.candidate_constraint_count, 0, 0, 0)
     }
 }
 
 public machine check_instruction_inline_safety(
     inst: @InlineSafetyInstructionInput,
-    outgoing_slots: @[OutgoingArgumentSlotRow; 16],
+    outgoing_slots: @[OutgoingArgumentSlotRow],
     outgoing_slot_count: u64
 ) -> bool
-    requires outgoing_slot_count <= MAX_OUTGOING_SLOTS
+    requires outgoing_slot_count <= outgoing_slots.length
 {
     let image_ok: bool = inst.image_ref_kind == IMAGE_REF_NONE || inst.image_ref_kind == IMAGE_REF_BYTE_LITERAL || inst.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL;
     transition inst.is_dedicated_local || inst.is_normalized_foreign_call || !image_ok {
