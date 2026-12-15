@@ -2510,15 +2510,9 @@ machine compile_unit(
     |acor|::emit_imm(st, |acor|::REG_WORD, 8);
     let entry_patch: u64 = |acor|::emit_call(st, 0);
     |acor|::emit_r1(st, |acor|::OP_HALT, 0);
-    match st.u_count == 0 {
-        true -> {
-            let s0: u64 = st.src_start;
-            let e0: u64 = st.src_end;
-            |acor|::add_src_unit(st, s0, e0);
-        },
-        _ -> {}
-    };
     compile_decls_units(st, 0);
+    let elen: u64 = ((st.entry_end as + |numeric_policy|::Wrapping) - st.entry_start) as - |numeric_policy|::Wrapping;
+    st.entry_idx = |acor|::find_machine_in_loop(st, |acor|::TOP_SCOPE, st.entry_start, elen, 0);
     compile_code_units(st, 0);
     match st.err == 0 {
         true -> {
@@ -2640,6 +2634,7 @@ machine compile_code_unit_one(
     requires ui < |acor|::MAX_SRC_UNITS
     terminates by 2 * (|acor|::MAX_SRC_UNITS - ui)
 {
+    st.in_entry_unit = ui + 1 == st.entry_slot;
     st.src_start = st.u_start[ui];
     st.src_end = st.u_end[ui];
     st.pos = st.src_start;
@@ -3039,6 +3034,19 @@ machine parse_machine_decl(
     st.tok_val = saved_val;
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
+    // A later unit can reuse this name. Keep the selected body separately.
+    match st.in_entry_unit && fn_idx == st.entry_idx {
+        true -> {
+            match st.entry_addr == 0 {
+                true -> {
+                    |acor|::check_arity(st, fn_idx, 0);
+                    st.entry_addr = maddr;
+                },
+                _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
+            };
+        },
+        _ -> {}
+    };
     st.cur_body_addr = maddr;
     st.last_expr_kind = |acor|::EXPR_UNIT;
     st.pending_nested = 0;
@@ -3191,7 +3199,15 @@ machine set_machine_defined_ok(
 {
     st.m_addr[idx] = addr;
     |acor|::check_arity(st, idx, nparams);
-    st.m_defined[idx] = 1;
+    // A call to an entry name shared across units has no unique fixup target.
+    match idx != st.entry_idx || st.m_defined[idx] == 0 {
+        true -> {
+            st.m_defined[idx] = 1;
+        },
+        _ -> {
+            st.m_defined[idx] = 2;
+        }
+    };
 }
 
 machine parse_params(
@@ -3332,32 +3348,15 @@ machine finish_unit(
         },
         _ -> {}
     };
-    let elen: u64 = ((st.entry_end as + |numeric_policy|::Wrapping) - st.entry_start) as - |numeric_policy|::Wrapping;
-    let entry_idx: u64 = |acor|::find_machine_in_loop(st, |acor|::TOP_SCOPE, st.entry_start, elen, 0);
-    transition entry_idx < |acor|::MAX_MACHINES && st.err == 0 {
-        true -> patch_entry_and_fixups(st, entry_patch, entry_idx),
-        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
-    }
-}
-
-machine patch_entry_and_fixups(
-    st: @mutable |acor|::CompilerState,
-    entry_patch: u64,
-    entry_idx: u64
-)
-    requires entry_idx < |acor|::MAX_MACHINES
-{
-    match st.m_defined[entry_idx] == 1 {
+    // The prologue precedes every body, so zero cannot be a machine address.
+    transition st.entry_addr != 0 && st.err == 0 {
         true -> {
-            |acor|::check_arity(st, entry_idx, 0);
-            let eaddr: u64 = st.m_addr[entry_idx];
-            |acor|::patch_entry(st, entry_patch, eaddr);
+            let addr: u64 = st.entry_addr;
+            |acor|::patch_entry(st, entry_patch, addr);
             apply_fixups(st, 0);
         },
-        _ -> {
-            |acor|::set_err(st, |acor|::ERR_RESOLUTION);
-        }
-    };
+        _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
+    }
 }
 
 machine apply_fixups(
@@ -3678,30 +3677,17 @@ machine parse_packet_layout(
     let total: u64 = ((buf_off as + |numeric_policy|::Wrapping) + buf_len) as - |numeric_policy|::Wrapping;
     match ok_hdr && total == st.pkt_len {
         true -> {
-            let euw: u64 = ((entry_unit as + |numeric_policy|::Wrapping) * 5) as - |numeric_policy|::Wrapping;
-            let unit_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((((pw as + |numeric_policy|::Wrapping) + ew) + euw)) * 4)) as - |numeric_policy|::Wrapping;
-            let src_s: u64 = |acor|::pkt_u32(st, ((unit_off as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping);
-            let src_e: u64 = |acor|::pkt_u32(st, ((unit_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
-            match src_s <= src_e && src_e <= buf_len {
+            st.entry_start = ((buf_off as + |numeric_policy|::Wrapping) + ename_s) as - |numeric_policy|::Wrapping;
+            st.entry_end = ((buf_off as + |numeric_policy|::Wrapping) + ename_e) as - |numeric_policy|::Wrapping;
+            let utable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((pw as + |numeric_policy|::Wrapping) + ew) * 4)) as - |numeric_policy|::Wrapping;
+            collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, entry_unit, 0, units);
+            match st.has_build == 1 {
                 true -> {
-                    st.src_start = ((buf_off as + |numeric_policy|::Wrapping) + src_s) as - |numeric_policy|::Wrapping;
-                    st.src_end = ((buf_off as + |numeric_policy|::Wrapping) + src_e) as - |numeric_policy|::Wrapping;
-                    st.entry_start = ((buf_off as + |numeric_policy|::Wrapping) + ename_s) as - |numeric_policy|::Wrapping;
-                    st.entry_end = ((buf_off as + |numeric_policy|::Wrapping) + ename_e) as - |numeric_policy|::Wrapping;
-                    let utable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((pw as + |numeric_policy|::Wrapping) + ew) * 4)) as - |numeric_policy|::Wrapping;
-                    collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, 0, units);
-                    match st.has_build == 1 {
-                        true -> {
-                            let bw: u64 = (((((pw as + |numeric_policy|::Wrapping) + ew) + uw) + ((pkgs as + |numeric_policy|::Wrapping) * 2))) as - |numeric_policy|::Wrapping;
-                            let btable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((bw as + |numeric_policy|::Wrapping) * 4)) as - |numeric_policy|::Wrapping;
-                            scan_all_build_files(st, btable_off, buf_off, buf_len, 0, build_units);
-                        },
-                        _ -> {}
-                    };
+                    let bw: u64 = (((((pw as + |numeric_policy|::Wrapping) + ew) + uw) + ((pkgs as + |numeric_policy|::Wrapping) * 2))) as - |numeric_policy|::Wrapping;
+                    let btable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((bw as + |numeric_policy|::Wrapping) * 4)) as - |numeric_policy|::Wrapping;
+                    scan_all_build_files(st, btable_off, buf_off, buf_len, 0, build_units);
                 },
-                _ -> {
-                    |acor|::set_err(st, |acor|::ERR_MALFORMED);
-                }
+                _ -> {}
             };
         },
         _ -> {
@@ -3717,6 +3703,7 @@ machine collect_pkt_units(
     utable_off: u64,
     buf_off: u64,
     buf_len: u64,
+    entry_unit: u64,
     idx: u64,
     count: u64
 )
@@ -3738,7 +3725,8 @@ machine collect_pkt_units(
                             |acor|::add_src_unit(
                                 st,
                                 ((buf_off as + |numeric_policy|::Wrapping) + us) as - |numeric_policy|::Wrapping,
-                                ((buf_off as + |numeric_policy|::Wrapping) + ue) as - |numeric_policy|::Wrapping
+                                ((buf_off as + |numeric_policy|::Wrapping) + ue) as - |numeric_policy|::Wrapping,
+                                idx == entry_unit
                             );
                         },
                         _ -> {}
@@ -3748,7 +3736,7 @@ machine collect_pkt_units(
                     |acor|::set_err(st, |acor|::ERR_MALFORMED);
                 }
             };
-            collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, idx + 1, count)
+            collect_pkt_units(st, hdr_bytes, pkgs, utable_off, buf_off, buf_len, entry_unit, idx + 1, count)
         },
         _ -> {}
     }

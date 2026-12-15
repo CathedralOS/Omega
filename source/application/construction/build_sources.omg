@@ -464,22 +464,6 @@ public machine check_closed_input(
     }
 }
 
-public machine entry_source_start(
-    input: @|input_packet|::ConstructionInput
-) -> u64
-    reaches |process_exit|::ProcessExit
-{
-    unit_word(input, input.entry_unit, 1) as u64
-}
-
-public machine entry_source_end(
-    input: @|input_packet|::ConstructionInput
-) -> u64
-    reaches |process_exit|::ProcessExit
-{
-    unit_word(input, input.entry_unit, 2) as u64
-}
-
 public machine unit_owner_role(
     input: @|input_packet|::ConstructionInput,
     unit: u32
