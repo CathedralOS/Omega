@@ -2020,6 +2020,111 @@ public machine test_application_publishes_scalar_domain_tests()
     }
 }
 
+public machine test_signed_complement_keeps_the_carrier()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let source: @[u8] = "const LOW: i8 = ~127i8; const HIGH: i8 = ~(-128i8); const ALL: u8 = ~0u8;";
+    require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let low: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "LOW");
+    let high: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "HIGH");
+    let all: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "ALL");
+    require_ok(low.i64_val == -128i64);
+    require_ok(high.kind == |envelope|::STAGE04_CONST_UINT && high.u64_val == 127);
+    require_ok(all.kind == |envelope|::STAGE04_CONST_UINT && all.u64_val == 255);
+    require_ok(|envelope|::parse_through_prepare_text("const BAD: i8 = ~128i8;", @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+}
+
+public machine test_integer_widening_preserves_checked_bounds()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let guarded: @[u8] = "machine plus(x: u8) -> u16 { transition x < 32u8 { true -> (x as u16) * 2048u16, false -> 0u16 } }";
+    require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.discharged_obligations == 1);
+    let boundary: @[u8] = "machine plus(x: u8) -> u16 { transition x <= 32u8 { true -> (x as u16) * 2048u16, false -> 0u16 } }";
+    require_ok(|envelope|::parse_through_check_text(boundary, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let overflow: @[u8] = "machine plus(x: u8) -> u16 { (x as u16) + 65281u16 }";
+    require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    // Sign extension must preserve -1. A zero extension would yield 256 here.
+    let negative: @[u8] = "machine plus() -> i64 { let x: i8 = ~0i8; (x as i64) + 1i64 }";
+    require_ok(|envelope|::parse_through_check_text(negative, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let count: u64 = workspace.lowered.inst_count as u64;
+    require_ok(count > 0 && count <= workspace.verdict.value_has_bounds.length && workspace.verdict.value_has_bounds[count - 1] && workspace.verdict.value_min[count - 1] == 0
+        && workspace.verdict.value_max[count - 1] == 0);
+}
+
+public machine test_application_publishes_lossless_integer_casts()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    check(
+        "machine plus(x: u8) -> u16 { (x as u16) + 1u16 } machine main() { let n: u16 = plus(255u8); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine plus(x: u8) -> i16 { (x as i16) + 1i16 } machine main() { let n: i16 = plus(255u8); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine widen(x: i8) -> i64 { x as i64 } machine main() { let n: i64 = widen(10i8); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine same(x: u32) -> u32 { x as u32 } machine main() { let n: u32 = same(10u32); }",
+        true,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine cast(x: i8) -> u16 { x as u16 } machine main() { let n: u16 = cast(10i8); }",
+        false,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(
+        "machine cast(x: u16) -> u8 { x as u8 } machine main() { let n: u8 = cast(10u16); }",
+        false,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+
+    machine check(
+        source: @[u8],
+        accepted: bool,
+        ws: @mutable |envelope|::Stage06Workspace,
+        output: @mutable |envelope|::ApplicationPublicationWorkspace,
+        buffer: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
+        let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, ws, output, buffer);
+        require_ok(result.ok == accepted && (result.written > 0) == accepted);
+        match accepted {
+            true -> require_ok(result.written <= buffer.length && |envelope|::verify_canonical_psiart_v4_bytes(@buffer[..result.written]) == 2),
+            false -> {}
+        };
+    }
+}
+
 public machine test_application_publishes_mixed_integer_comparisons()
     satisfies ResolvePipelineTests::run
     crashes? Trap

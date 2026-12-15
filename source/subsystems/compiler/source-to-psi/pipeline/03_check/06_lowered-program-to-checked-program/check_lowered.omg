@@ -247,6 +247,52 @@ machine store_value_kb(
     }
 }
 
+// Like IntegerCastBound, transport facts only across a value-preserving
+// conversion. A path can constrain the operand more tightly than its bits.
+machine widen_integer_facts(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    source: u32,
+    target_type: u32,
+    value: u32,
+    workspace: @mutable MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let id: u64 = source as u64;
+    transition id > 0 && id <= program.insts.length && id <= verdict.value_has_bounds.length {
+        false -> {},
+        true -> {
+            let slot: u64 = id - 1;
+            let original: u32 = program.insts[slot].type_id;
+            let from_width: u32 = |tside|::type_data_b(@typed.pool, original);
+            let to_width: u32 = |tside|::type_data_b(@typed.pool, target_type);
+            let signed: bool = int_type_is_signed(typed, original);
+            let target_signed: bool = int_type_is_signed(typed, target_type);
+            transition |tside|::type_kind(@typed.pool, original) == |tside|::TY_KIND_INT && |tside|::type_kind(@typed.pool, target_type) == |tside|::TY_KIND_INT
+                    && from_width > 0 && to_width <= 64 && (original == target_type || (from_width < to_width && (!signed || target_signed))) {
+                false -> {},
+                true -> {
+                    let bits: |s6_kb|::KnownBits = get_value_kb(workspace, source, from_width);
+                    let operand: |s6_kb|::KnownBits = match bits.width == from_width {
+                        true -> bits,
+                        false -> |s6_kb|::kb_unknown(from_width)
+                    };
+                    let widened: |s6_kb|::KnownBits = |s6_kb|::kb_widen(operand, signed, to_width);
+                    store_value_kb(workspace, verdict, value, widened, !signed);
+                    match verdict.value_has_bounds[slot] {
+                        true -> {
+                            let minimum: u64 = verdict.value_min[slot];
+                            let maximum: u64 = verdict.value_max[slot];
+                            |cverdict|::set_value_bounds(verdict, value, minimum, maximum);
+                        },
+                        false -> {}
+                    };
+                }
+            }
+        }
+    }
+}
+
 machine init_local_states(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1925,6 +1971,10 @@ machine check_instruction(
         },
         op == |lpir|::OP_LOG_NOT || op == |lpir|::OP_DEREF || op == |lpir|::OP_CAST -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+            match op == |lpir|::OP_CAST && |cverdict|::is_ok(verdict) {
+                true -> widen_integer_facts(program, typed, inst.arg_a, inst.type_id, inst_id, workspace, verdict),
+                false -> {}
+            };
         },
         op == |lpir|::OP_BORROW -> {
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
