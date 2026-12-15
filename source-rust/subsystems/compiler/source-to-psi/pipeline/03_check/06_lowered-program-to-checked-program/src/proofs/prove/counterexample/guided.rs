@@ -963,10 +963,14 @@ impl Prover<'_> {
         // 1. Apply explicit constant hints and synthesized bitfields (including
         //    on non-entry storage contents whose only definition is a disjunction
         //    axiom such as an array load).
-        for position in 0..self.values.count() {
-            let Some(id) = self.values.identity(position) else {
-                continue;
-            };
+        let mut hinted = hints.forced.matching_ids(Option::is_some);
+        let bitfields = hints.bitfields.matching_ids(Option::is_some);
+        if !bitfields.is_empty() {
+            hinted.extend(bitfields);
+            hinted.sort_unstable();
+            hinted.dedup();
+        }
+        for id in hinted {
             if self.has_computed_definition(id) {
                 continue;
             }
@@ -1121,10 +1125,7 @@ impl Prover<'_> {
             }
         }
         let mut stagger_offset = 0u128;
-        for position in 0..self.values.count() {
-            let Some(id) = self.values.identity(position) else {
-                continue;
-            };
+        for id in effective_intervals.matching_ids(Option::is_some) {
             if prep.is_defined.get(id) == Some(&true) {
                 continue;
             }
@@ -4035,6 +4036,24 @@ mod tests {
             IdTable::from_rows(pairs).unwrap(),
             PropositionContext::from_value_types(ctx_pairs).unwrap(),
         )
+    }
+
+    #[test]
+    fn equation_slots_only_cover_referenced_values() {
+        let scalar = ScalarType::Integer(u64_ty());
+        let rows: Vec<_> = (1..=1024).map(|id| (id, scalar)).collect();
+        let (values, context) = make_table(&rows);
+        let operand = |id| ScalarTerm::value(ValueId::new(id).unwrap(), scalar);
+        let premises = [
+            Proposition::Equal(operand(1024), operand(37)),
+            Proposition::Equal(operand(37), u64_lit(7)),
+        ];
+        let mut activity = ProofSearchActivity::default();
+        let prover = Prover::new(&context, &premises, &[], &values, &mut activity);
+        let prep = prover.prepare_assignment();
+        assert_eq!(prep.equation_graph.slot_count, 2);
+        assert!(prover.has_scalar_counterexample(&Proposition::Equal(operand(1024), u64_lit(8))));
+        assert!(!prover.has_scalar_counterexample(&Proposition::Equal(operand(1024), u64_lit(7))));
     }
 
     #[test]

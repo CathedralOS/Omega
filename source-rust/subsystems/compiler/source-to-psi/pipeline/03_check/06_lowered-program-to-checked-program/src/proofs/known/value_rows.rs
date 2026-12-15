@@ -316,6 +316,26 @@ impl<T: Clone> ValueRows<T> {
         self.rows.len() + self.overflow.len()
     }
 
+    /// Values satisfying a predicate that excludes the default row. Include
+    /// writes outside the fact family and preserve namespace order for
+    /// searches that assign different candidates to successive values.
+    pub(crate) fn matching_ids(&self, matches: impl Fn(&T) -> bool) -> Vec<ValueId> {
+        debug_assert!(!matches(&self.default));
+        let mut ids: Vec<_> = self
+            .members()
+            .filter_map(|(id, row)| matches(row).then_some(id))
+            .collect();
+        if !self.overflow.is_empty() {
+            ids.extend(
+                self.overflow
+                    .iter()
+                    .filter_map(|(id, row)| matches(row).then_some(*id)),
+            );
+            ids.sort_unstable();
+        }
+        ids
+    }
+
     /// Each family member and its row, in value order. Values outside the
     /// family are not listed.
     pub(crate) fn members(&self) -> impl Iterator<Item = (ValueId, &T)> {
@@ -353,6 +373,21 @@ mod tests {
             ),
             semantic_vocabulary::ScalarTerm::Boolean(true),
         )
+    }
+
+    #[test]
+    fn sparse_matches_follow_namespace_order_including_overflow() {
+        let family = ValueFamily::of(&Namespace(17..=100_000), &[named(37), named(42)]);
+        let mut rows = family.rows(None);
+        for raw in [91_000, 37, 27, 17, 64, 50, 99, 23, 66, 39, 100_000] {
+            *rows.get_mut(value(raw)).unwrap() = Some(raw);
+        }
+        *rows.get_mut(value(64)).unwrap() = None;
+        let expected: Vec<_> = (17..=100_000)
+            .map(value)
+            .filter(|&id| rows.get(id).unwrap().is_some())
+            .collect();
+        assert_eq!(rows.matching_ids(Option::is_some), expected);
     }
 
     #[test]

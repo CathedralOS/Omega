@@ -100,20 +100,20 @@ pub(super) struct EquationRuleGraph {
 impl EquationRuleGraph {
     fn build(prover: &Prover<'_>) -> Self {
         let mut slot_of = prover.definitions.like(usize::MAX);
-        let mut slot_count = 0usize;
-        for position in 0..prover.values.count() {
-            if let Some(id) = prover.values.identity(position)
-                && let Some(slot) = slot_of.get_mut(id)
-                && *slot == usize::MAX
-            {
-                *slot = slot_count;
-                slot_count += 1;
+        // Only equation subjects and inputs participate in propagation.
+        // Slot numbers index the queue and watcher lists, never rule order.
+        let mut last_seen_rule = Vec::new();
+        let mut slot_for = |id, seen: &mut Vec<usize>| {
+            let slot = slot_of.get_mut(id)?;
+            if *slot == usize::MAX {
+                *slot = seen.len();
+                seen.push(usize::MAX);
             }
-        }
+            Some(*slot)
+        };
         let eq_indices = prover.counterexample_equations();
         let mut rules: Vec<DirectedEquationRule> = Vec::with_capacity(eq_indices.len() * 2);
         let mut watch_edges: Vec<(usize, usize)> = Vec::new();
-        let mut last_seen_rule = vec![usize::MAX; slot_count];
 
         for &fact_index in eq_indices {
             let Some((left, right)) = prover.facts[fact_index].proposition().as_equal() else {
@@ -123,12 +123,9 @@ impl EquationRuleGraph {
                 let ScalarTerm::Value { id, .. } = subject else {
                     continue;
                 };
-                let Some(&subject_slot) = slot_of.get(*id) else {
+                let Some(subject_slot) = slot_for(*id, &mut last_seen_rule) else {
                     continue;
                 };
-                if subject_slot == usize::MAX {
-                    continue;
-                }
                 let rule_index = rules.len();
                 rules.push(DirectedEquationRule {
                     subject: *id,
@@ -137,8 +134,7 @@ impl EquationRuleGraph {
                     rhs_is_left,
                 });
                 term.visit_value_ids(|input| {
-                    if let Some(&input_slot) = slot_of.get(input)
-                        && input_slot != usize::MAX
+                    if let Some(input_slot) = slot_for(input, &mut last_seen_rule)
                         && last_seen_rule[input_slot] != rule_index
                     {
                         last_seen_rule[input_slot] = rule_index;
@@ -149,6 +145,7 @@ impl EquationRuleGraph {
             }
         }
 
+        let slot_count = last_seen_rule.len();
         let mut counts = vec![0usize; slot_count];
         for &(input_slot, _) in &watch_edges {
             counts[input_slot] += 1;
@@ -350,11 +347,8 @@ impl Prover<'_> {
         // alias defined by a prepared equation, takes priority and must not
         // fall back to an arbitrary extremal value before its equation runs.
         let mut is_defined = self.definitions.like(false);
-        for position in 0..self.values.count() {
-            if let Some(id) = self.values.identity(position)
-                && self.definitions.get(id).is_some_and(Option::is_some)
-                && let Some(slot) = is_defined.get_mut(id)
-            {
+        for id in self.definitions.matching_ids(Option::is_some) {
+            if let Some(slot) = is_defined.get_mut(id) {
                 *slot = true;
             }
         }
