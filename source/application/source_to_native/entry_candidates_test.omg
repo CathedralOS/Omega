@@ -1,3 +1,4 @@
+use entry_identity.omg as identity;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
@@ -22,6 +23,7 @@ public data Storage {
     workspace: |frontend|::Workspace;
     calling_page: |syntax|::ParsedText;
     storage_page: |storage_parent|::Page;
+    names: |identity|::Names;
 }
 
 public trait EntryCandidateTests {
@@ -75,9 +77,18 @@ public machine physical_and_cli_slots(
         @mutable storage.workspace,
         @mutable surface,
         @mutable storage.calling_page,
-        @mutable storage.storage_page
+        @mutable storage.storage_page,
+        @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
     require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
+    check_names(
+        @storage.names,
+        37,
+        6,
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64Application))",
+        "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64Application\\)\\)),arguments(),lifetimes())"
+    );
     check_storage(@storage.storage_page);
 
     let source: @[u8] = |embedded|::installed_source(|selection|::CONTRACT_LINUX_X86_64 as u64);
@@ -120,6 +131,25 @@ public machine physical_and_cli_slots(
     require_true(first == 7 && second == 8);
     mutable profile: |driver|::SourceTargetProfile;
     require_true(|seed|::project_installed_contract(@storage.sources, primary.owner, @mutable profile));
+    require_true(|installed|::project_installed_entry(
+        alternate,
+        @storage.sources,
+        @storage.bytes[..],
+        8,
+        @mutable storage.workspace,
+        @mutable surface,
+        @mutable storage.calling_page,
+        @mutable storage.storage_page,
+        @mutable storage.names
+    ) in |vocabulary|::Binding::Bound);
+    check_names(
+        @storage.names,
+        37,
+        8,
+        "nominal(toolchain-source-owner(32:11033ba135c26d12e295e1fe353bbe60357a2d9160aafd41f60987c3ce19d363),path(targets::linux_x86_64::LinuxX86_64CliApplication))",
+        "toolchain-contract::targets::linux_x86_64::LinuxX86_64CliApplication",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_x86_64::LinuxX86_64CliApplication\\)\\)),arguments(),lifetimes())"
+    );
     let wrong: |frontend|::Selection = |frontend|::select_owned_entry(
         profile,
         "targets::linux_arm64::LinuxX86_64Application",
@@ -203,7 +233,16 @@ public machine typed_parent_requirements(
         @mutable storage.workspace,
         @mutable surface,
         @mutable storage.calling_page,
-        @mutable storage.storage_page
+        @mutable storage.storage_page,
+        @mutable storage.names
+    );
+    check_names(
+        @storage.names,
+        81,
+        2,
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64Application))",
+        "toolchain-contract::targets::linux_arm64::LinuxArm64Application",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64Application\\)\\)),arguments(),lifetimes())"
     );
     let prior: |projection|::ImportedParent = check_binding(physical_binding, 2);
     require_true(surface.scope_count == 2 && surface.import_count == 0);
@@ -221,7 +260,16 @@ public machine typed_parent_requirements(
         @mutable storage.workspace,
         @mutable surface,
         @mutable storage.calling_page,
-        @mutable storage.storage_page
+        @mutable storage.storage_page,
+        @mutable storage.names
+    );
+    check_names(
+        @storage.names,
+        81,
+        3,
+        "nominal(toolchain-source-owner(32:9fc0f95dd4d5a2fc9ec9b4093a3c77389e6a5898298a44b5c6de67c4164a5e5c),path(targets::linux_arm64::LinuxArm64CliApplication))",
+        "toolchain-contract::targets::linux_arm64::LinuxArm64CliApplication",
+        "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(targets::linux_arm64::LinuxArm64CliApplication\\)\\)),arguments(),lifetimes())"
     );
     let current: |projection|::ImportedParent = check_binding(cli_binding, 3);
     require_true(surface.scope_count == 3 && surface.import_count == 0);
@@ -288,8 +336,10 @@ machine refused(
         @mutable storage.workspace,
         surface,
         @mutable storage.calling_page,
-        @mutable storage.storage_page
+        @mutable storage.storage_page,
+        @mutable storage.names
     ) in |vocabulary|::Binding::Refused);
+    require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
     require_true(surface.scope_count == 0 && surface.requirement_count == 0 && surface.import_count == 0 && surface.selection in |frontend|::Selection::InvalidSource)
@@ -392,6 +442,34 @@ machine check_storage(
         },
         false -> {
             crash Trap;
+        }
+    }
+}
+
+// Framed identity text extracted from Rust --emit-psi for the four
+// installed program and CLI applications, without numeric interner IDs.
+machine check_names(
+    names: @|identity|::Names,
+    source_id: u64,
+    generation: u32,
+    exact: @[u8],
+    declaration: @[u8],
+    application: @[u8]
+)
+    crashes? Trap
+{
+    require_true(names.source_id == source_id && names.generation == generation);
+    require_true(same(@names.exact, exact));
+    require_true(same(@names.declaration, declaration));
+    require_true(same(@names.application, application))
+
+    machine same(
+        name: @|identity|::Text,
+        expected: @[u8]
+    ) -> bool {
+        transition name.length <= name.bytes.length {
+            true -> |targets|::bytes_eq(@name.bytes[..name.length], expected),
+            false -> false
         }
     }
 }
