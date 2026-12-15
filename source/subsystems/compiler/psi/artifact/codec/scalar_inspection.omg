@@ -362,7 +362,7 @@ machine bodies(
                         heads
                     );
                     transition {
-                        !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
+                        !|scalar|::supports_scalar_output(@body) || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
                         // A declared effect alone does not create an obligation.
                         // Older scalar writers omitted owners for crash exits.
