@@ -980,8 +980,7 @@ machine supported_comparison(
                 lhs == |tside|::TYPE_UNTYPED_INT -> unsigned_scalar(rhs) || rhs == |tside|::TYPE_UNTYPED_INT,
                 rhs == |tside|::TYPE_UNTYPED_INT -> unsigned_scalar(lhs),
                 // Comparisons preserve each operand's width. Arithmetic requires one carrier.
-                signed_scalar(lhs) -> signed_scalar(rhs),
-                _ -> unsigned_scalar(lhs) && unsigned_scalar(rhs)
+                _ -> (signed_scalar(lhs) || unsigned_scalar(lhs)) && (signed_scalar(rhs) || unsigned_scalar(rhs))
             }
         }
     }

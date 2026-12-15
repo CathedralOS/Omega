@@ -2083,6 +2083,164 @@ machine encode_x86_saturating_op(
     }
 }
 
+// Compare normalized words as unsigned for a mixed pair. A negative
+// signed word wins only when it is on the left of < or <=. In every
+// other mixed case a negative word makes the result false.
+data WordComparison [copy] {
+    signed_order: bool;
+    mixed: bool;
+    signed_register: u8;
+    negative_result: bool;
+}
+
+machine word_comparison(
+    kind: u8,
+    left: RegisterLookup,
+    right: RegisterLookup
+) -> WordComparison {
+    let left_signed: bool = left.scalar_type.signed;
+    let right_signed: bool = right.scalar_type.signed;
+    WordComparison {
+        signed_order: left_signed && right_signed,
+        mixed: left_signed != right_signed,
+        signed_register: match left_signed {
+            true -> left.register_code,
+            false -> right.register_code
+        },
+        negative_result: left_signed && kind != |scalar_body|::INTEGER_EQUAL
+    }
+}
+
+// Save the sign before the destination can reuse either operand. The
+// allocator excludes r15. Preserve its incoming value across the sequence.
+machine x86_comparison_sign(
+    scratch: @mutable [u8; 64],
+    start: u64,
+    plan: WordComparison
+) -> |x86_selected|::AppendResult
+    ensures result.next_len <= 64u64
+{
+    let source: u8 = plan.signed_register;
+    transition {
+        start > 32u64 || source >= 15u8 -> |x86_selected|::AppendResult { ok: false, next_len: 0 },
+        !plan.mixed -> |x86_selected|::AppendResult { ok: true, next_len: start },
+        _ -> {
+            let saved: u64 = append_x86_push(scratch, start, 15u8);
+            let tested: u64 = append_x86_rr64_at(scratch, saved, 0x85u8, source, source);
+            let condition: u8 = match plan.negative_result {
+                true -> |x86_selected|::CC_I64_LT,
+                false -> |x86_selected|::CC_I64_GE
+            };
+            |x86_selected|::append_boolean(@mutable scratch[..], tested, 15u8, condition)
+        }
+    }
+}
+
+machine finish_x86_comparison(
+    scratch: @mutable [u8; 64],
+    encoded: |x86_selected|::AppendResult,
+    destination: u8,
+    plan: WordComparison
+) -> CodegenResult {
+    let length: u64 = encoded.next_len;
+    transition {
+        !encoded.ok || length > 64 -> CodegenResult { status: COMPILE_ERR_CODE_ENCODING_FAILED, .. },
+        !plan.mixed -> CodegenResult {
+                status: COMPILE_OK,
+                text_length: length,
+                lowered_operation_count: 1
+            },
+        length > 45 || destination >= 15 -> CodegenResult { status: COMPILE_ERR_CODE_ENCODING_FAILED, .. },
+        _ -> {
+            let combine: u8 = match plan.negative_result {
+                true -> 0x09u8,
+                false -> 0x21u8
+            };
+            let combined: u64 = append_x86_rr64_at(scratch, length, combine, 15u8, destination);
+            let restored: u64 = append_x86_pop(scratch, combined, 15u8);
+            CodegenResult {
+                status: COMPILE_OK,
+                text_length: restored,
+                lowered_operation_count: 1
+            }
+        }
+    }
+}
+
+// x17 is outside the allocated x0..x15 set. Extract bit 63 of the
+// normalized signed operand before writing the comparison destination.
+machine arm64_comparison_sign(
+    scratch: @mutable [u8; 64],
+    start: u64,
+    plan: WordComparison
+) -> |arm64_offset|::AppendBytesResult
+    ensures result.next_len <= 36u64
+{
+    transition {
+        start > 32 -> |arm64_offset|::AppendBytesResult { ok: false, next_len: 0 },
+        !plan.mixed -> |arm64_offset|::AppendBytesResult { ok: true, next_len: start },
+        _ -> {
+            let shift: u32 = ARM64_OPC_UBFM_X | (63u32 << 16u32) | (63u32 << 10u32);
+            let sign: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                |arm64_scalar|::SIMPLE_RR,
+                shift,
+                0,
+                0,
+                0,
+                plan.signed_register,
+                17,
+                0,
+                0,
+                @mutable scratch[start..]
+            );
+            |arm64_offset|::AppendBytesResult { ok: sign.ok && sign.next_len == 4, next_len: start + 4 }
+        }
+    }
+}
+
+machine finish_arm64_comparison(
+    scratch: @mutable [u8; 64],
+    length: u64,
+    destination: u8,
+    plan: WordComparison
+) -> CodegenResult {
+    transition {
+        length > 60 -> CodegenResult { status: COMPILE_ERR_CODE_ENCODING_FAILED, .. },
+        !plan.mixed -> CodegenResult {
+                status: COMPILE_OK,
+                text_length: length,
+                lowered_operation_count: 1
+            },
+        _ -> {
+            // ORR includes a negative left operand. BIC excludes a negative operand.
+            let combine: u32 = match plan.negative_result {
+                true -> ARM64_OPC_ORR_X,
+                false -> 0x8A200000u32
+            };
+            let result: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
+                |arm64_scalar|::SIMPLE_RRR,
+                combine,
+                0,
+                0,
+                0,
+                destination,
+                17,
+                destination,
+                0,
+                @mutable scratch[length..]
+            );
+            transition result.ok && result.next_len == 4 {
+                true -> CodegenResult {
+                        status: COMPILE_OK,
+                        text_length: length + 4,
+                        lowered_operation_count: 1
+                    },
+                false -> CodegenResult { status: COMPILE_ERR_CODE_ENCODING_FAILED, .. }
+            }
+        }
+    }
+}
+
 // A narrow wrapping result can still have high bits in its register.
 // Normalize in place before comparing words. The low bits are unchanged
 // for subsequent uses, and neither operand needs a temporary register.
@@ -2418,8 +2576,7 @@ machine lower_x86_64_operation(
                     let types_ok: bool = match kind == |scalar_body|::BOOLEAN_EQUAL {
                         true ->
                             |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
-                        false ->
-                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.signed == right_ty.signed && |scalar_body|::is_boolean(operation.result.scalar_type)
+                        false -> is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type)
                     };
                     transition types_ok {
                         false -> CodegenResult {
@@ -2435,7 +2592,9 @@ machine lower_x86_64_operation(
                                 right_ty,
                                 @mutable scratch[left_word.next_len..left_word.next_len + 16]
                             );
-                            let prefix: u64 = left_word.next_len + right_word.next_len;
+                            let plan: WordComparison = word_comparison(kind, left_lookup, right_lookup);
+                            let sign: |x86_selected|::AppendResult = x86_comparison_sign(scratch, left_word.next_len + right_word.next_len, plan);
+                            let prefix: u64 = sign.next_len;
                             let cmp_enc: |x86_selected|::AppendResult = |x86_selected|::append_rr64(
                                 @mutable scratch[..],
                                 prefix,
@@ -2443,7 +2602,7 @@ machine lower_x86_64_operation(
                                 right_lookup.register_code,
                                 left_lookup.register_code
                             );
-                            transition !left_word.ok || !right_word.ok || !cmp_enc.ok || cmp_enc.next_len > 64u64 {
+                            transition !left_word.ok || !right_word.ok || !sign.ok || !cmp_enc.ok || cmp_enc.next_len > 64u64 {
                                 true -> CodegenResult {
                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                         text_length: 0u64,
@@ -2454,12 +2613,12 @@ machine lower_x86_64_operation(
                                         |scalar_body|::BOOLEAN_EQUAL -> |x86_selected|::CC_ZERO,
                                         |scalar_body|::INTEGER_EQUAL -> |x86_selected|::CC_ZERO,
                                         |scalar_body|::INTEGER_LESS_THAN ->
-                                            match left_ty.signed {
+                                            match plan.signed_order {
                                                 true -> |x86_selected|::CC_I64_LT,
                                                 false -> |x86_selected|::CC_U64_LT
                                             },
                                         _ ->
-                                            match left_ty.signed {
+                                            match plan.signed_order {
                                                 true -> X86_CC_I64_LE,
                                                 false -> |x86_selected|::CC_U64_LE
                                             }
@@ -2470,18 +2629,7 @@ machine lower_x86_64_operation(
                                         destination_register,
                                         cc
                                     );
-                                    match set_enc.ok {
-                                        true -> CodegenResult {
-                                                status: COMPILE_OK,
-                                                text_length: set_enc.next_len,
-                                                lowered_operation_count: 1u64
-                                            },
-                                        false -> CodegenResult {
-                                                status: COMPILE_ERR_CODE_ENCODING_FAILED,
-                                                text_length: 0u64,
-                                                lowered_operation_count: 0u64
-                                            }
-                                    }
+                                    finish_x86_comparison(scratch, set_enc, destination_register, plan)
                                 }
                             }
                         }
@@ -4244,8 +4392,7 @@ machine lower_aarch64_operation(
                     let types_ok: bool = match kind == |scalar_body|::BOOLEAN_EQUAL {
                         true ->
                             |scalar_body|::is_boolean(left_ty) && |scalar_body|::is_boolean(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type),
-                        false ->
-                            is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && left_ty.signed == right_ty.signed && |scalar_body|::is_boolean(operation.result.scalar_type)
+                        false -> is_fixed_integer(left_ty) && is_fixed_integer(right_ty) && |scalar_body|::is_boolean(operation.result.scalar_type)
                     };
                     transition types_ok {
                         false -> CodegenResult {
@@ -4260,7 +4407,9 @@ machine lower_aarch64_operation(
                                 right_ty,
                                 @mutable scratch[left_word.next_len..left_word.next_len + 16]
                             );
-                            let prefix: u64 = left_word.next_len + right_word.next_len;
+                            let plan: WordComparison = word_comparison(kind, left_lookup, right_lookup);
+                            let sign: |arm64_offset|::AppendBytesResult = arm64_comparison_sign(scratch, left_word.next_len + right_word.next_len, plan);
+                            let prefix: u64 = sign.next_len;
                             let cmp_enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_simple_scalar_form(
                                 |arm64_scalar|::SIMPLE_CMP_REG,
                                 0u32,
@@ -4273,7 +4422,7 @@ machine lower_aarch64_operation(
                                 0u8,
                                 @mutable scratch[prefix..]
                             );
-                            transition !left_word.ok || !right_word.ok || !cmp_enc.ok || cmp_enc.next_len != 4u64 {
+                            transition !left_word.ok || !right_word.ok || !sign.ok || !cmp_enc.ok || cmp_enc.next_len != 4u64 {
                                 true -> CodegenResult {
                                         status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                         text_length: 0u64,
@@ -4284,12 +4433,12 @@ machine lower_aarch64_operation(
                                         |scalar_body|::BOOLEAN_EQUAL -> ARM64_COND_EQ,
                                         |scalar_body|::INTEGER_EQUAL -> ARM64_COND_EQ,
                                         |scalar_body|::INTEGER_LESS_THAN ->
-                                            match left_ty.signed {
+                                            match plan.signed_order {
                                                 true -> ARM64_COND_LT,
                                                 false -> ARM64_COND_LO
                                             },
                                         _ ->
-                                            match left_ty.signed {
+                                            match plan.signed_order {
                                                 true -> ARM64_COND_LE,
                                                 false -> ARM64_COND_LS
                                             }
@@ -4307,11 +4456,7 @@ machine lower_aarch64_operation(
                                         @mutable scratch[prefix + 4..64u64]
                                     );
                                     match cset_enc.ok && cset_enc.next_len == 4u64 {
-                                        true -> CodegenResult {
-                                                status: COMPILE_OK,
-                                                text_length: prefix + 8u64,
-                                                lowered_operation_count: 1u64
-                                            },
+                                        true -> finish_arm64_comparison(scratch, prefix + 8u64, destination_register, plan),
                                         false -> CodegenResult {
                                                 status: COMPILE_ERR_CODE_ENCODING_FAILED,
                                                 text_length: 0u64,
