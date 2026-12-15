@@ -318,8 +318,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         local_count: 2u32
     };
 
-    // Machine 2: `main() -> u64 { helper(10u32) }` (caller must also cover Trap crash mask if callee can crash —
-    // give `main` a trap branch or test a non-crashing callee + crashing entry! Wait: check scalar_inspection crash coverage!)
+    // The caller publishes Trap even when it only calls the helper.
     let main_entry: u32 = |lowered_ir|::append_block(@mutable program);
     let arg_const: u32 = |lowered_ir|::append_inst(@mutable program, main_entry, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_U32, 0u32, 0u32, 10u64);
     let main_flag: u32 = |lowered_ir|::append_inst(@mutable program, main_entry, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0u32, 0u32, 1u64);
@@ -347,6 +346,19 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         local_count: 0u32
     };
     program.machine_count = 2u32;
+    program.crash_route_count = 2;
+    program.crash_routes[0] = |lowered_ir|::LoweredCrashRoute {
+        machine_id: 1,
+        cause: |lowered_ir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
+    program.crash_routes[1] = |lowered_ir|::LoweredCrashRoute {
+        machine_id: 2,
+        cause: |lowered_ir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
 
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
@@ -389,6 +401,55 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         },
         _ -> require_ok(false)
     };
+
+    // Remove the caller's direct crash. Both arms now reach the call.
+    |lowered_ir|::set_block_terminator(@mutable program, main_trap_blk, |lowered_ir|::TERM_JUMP, 0, 0, main_call_blk, 0);
+    program.crash_route_count = 3;
+    program.crash_routes[2] = |lowered_ir|::LoweredCrashRoute {
+        machine_id: 2,
+        cause: |lowered_ir|::CRASH_ABORT,
+        unconditional: true,
+        guaranteed: false
+    };
+    let indirect: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(indirect.ok && indirect.written > 0 && indirect.written <= bufs.out_bytes.length);
+    match |scalar_inspection|::read(@bufs.out_bytes[..indirect.written], load_limits, @mutable bufs.decoded_params[..], @mutable bufs.decoded_ops[..]) {
+        |scalar_inspection|::Inspection::Program { summary } -> {
+            require_ok(summary.machines[0].body.crash_mask == |scalar_body|::CRASH_MASK_TRAP);
+            require_ok(summary.machines[1].body.crash_mask == (|scalar_body|::CRASH_MASK_TRAP | |scalar_body|::CRASH_MASK_ABORT));
+        },
+        _ -> require_ok(false)
+    };
+
+    // A predicate cannot be widened into an unconditional scalar promise.
+    program.crash_routes[2].unconditional = false;
+    let guarded: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!guarded.ok && guarded.written == 0 && guarded.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+    program.crash_route_count = 2;
+    program.crash_routes[0].cause = |lowered_ir|::CRASH_ABORT;
+    let wrong: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!wrong.ok && wrong.written == 0 && wrong.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_CFG);
 }
 
 public machine test_publish_canonical_psiart_custody_and_malformed_negative_twins(

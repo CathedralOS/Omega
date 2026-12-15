@@ -632,6 +632,35 @@ machine failed_custody_result(
     }
 }
 
+// A caller can publish a crash even when the only crash site is in its
+// callee. The scalar wire can represent unconditional possible causes only.
+const INVALID_CRASH_MASK: u8 = 255;
+
+machine declared_crash_mask(
+    program: @|lowered_ir|::LoweredProgram,
+    machine_id: u64,
+    index: u64,
+    mask: u8
+) -> u8
+    requires index <= |lowered_ir|::MAX_CRASH_ROUTES
+    terminates by |lowered_ir|::MAX_CRASH_ROUTES - index
+{
+    transition {
+        index == program.crash_route_count -> mask,
+        index >= |lowered_ir|::MAX_CRASH_ROUTES -> INVALID_CRASH_MASK,
+        _ -> {
+            let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[index];
+            transition {
+                route.machine_id == 0 || route.machine_id > program.machine_count || !route.unconditional || route.guaranteed -> INVALID_CRASH_MASK,
+                route.machine_id as u64 != machine_id -> declared_crash_mask(program, machine_id, index + 1, mask),
+                route.cause == |lowered_ir|::CRASH_TRAP -> declared_crash_mask(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_TRAP),
+                route.cause == |lowered_ir|::CRASH_ABORT -> declared_crash_mask(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_ABORT),
+                _ -> INVALID_CRASH_MASK
+            }
+        }
+    }
+}
+
 // Publishes an admitted `LoweredProgram` to canonical `PSIART` v4 (`PSITERM\0`)
 // wire bytes while enforcing explicit Stage 07 custody/production preconditions
 // and returning the sealed BLAKE3 fingerprint + `ClosedTerminalModuleMeta`.
@@ -780,11 +809,13 @@ public machine publish_for_entry(
             true -> {
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
                 let machine_id: u64 = machine_slot + 1u64;
+                let declared_mask: u8 = declared_crash_mask(program, machine_id, 0, 0);
                 let return_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, lowered_machine.return_type);
                 let return_is_unit: bool = is_unit_scalar(return_scalar_type);
                 let return_is_valid: bool = return_is_unit || is_value_scalar(return_scalar_type);
                 let selected: bool = matches_entry(entry_name, resolved, lowered_machine.sym_id);
                 transition {
+                    declared_mask == INVALID_CRASH_MASK -> CANONICAL_PUB_UNSUPPORTED_OP,
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
                     entry_name.length != 0 && selected && (workspace.input.entry in |semantic_prefix|::CallableEntry::Machine || lowered_machine.param_count != 0 || lowered_machine.return_type != |typed_table|::TYPE_UNIT) ->
                         CANONICAL_PUB_INVALID_ENTRY,
@@ -849,9 +880,10 @@ public machine publish_for_entry(
                                                             initial_state,
                                                             workspace
                                                         );
-                                                        transition final_state.error_code != CANONICAL_PUB_OK {
-                                                            true -> final_state.error_code,
-                                                            false -> {
+                                                        transition {
+                                                            final_state.error_code != CANONICAL_PUB_OK -> final_state.error_code,
+                                                            (final_state.crash_mask & declared_mask) != final_state.crash_mask -> CANONICAL_PUB_INVALID_CFG,
+                                                            _ -> {
                                                                 let declared_result_id: u64 = match return_is_unit {
                                                                     true -> 0u64,
                                                                     false ->
@@ -866,7 +898,7 @@ public machine publish_for_entry(
                                                                         termination: true,
                                                                         authored_reaches: false,
                                                                         authored_invokes: false,
-                                                                        crash_mask: final_state.crash_mask
+                                                                        crash_mask: declared_mask
                                                                     },
                                                                     id: machine_id,
                                                                     name_start: name_start,
@@ -1215,8 +1247,8 @@ public machine publish_for_entry(
                                     },
                                     term_kind == |lowered_ir|::TERM_CRASH -> {
                                         let crash_cause: u8 = match {
-                                            lowered_block.term_val_a == 0u32 || lowered_block.term_val_a == 1u32 -> CRASH_CAUSE_TRAP,
-                                            lowered_block.term_val_a == 2u32 -> CRASH_CAUSE_ABORT,
+                                            lowered_block.term_val_a == |lowered_ir|::CRASH_TRAP -> CRASH_CAUSE_TRAP,
+                                            lowered_block.term_val_a == |lowered_ir|::CRASH_ABORT -> CRASH_CAUSE_ABORT,
                                             _ -> 0u8
                                         };
                                         transition crash_cause == 0u8 {
