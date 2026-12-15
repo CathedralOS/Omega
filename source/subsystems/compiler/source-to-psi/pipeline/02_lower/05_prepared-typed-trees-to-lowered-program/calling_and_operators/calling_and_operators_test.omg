@@ -76,33 +76,78 @@ public machine test_calling_instances_and_entry_nominations()
     assert_true(|cl|::record_calling_instance(@mutable instances[..], r2.count, conflict).status == |cl|::CALL_FOREIGN);
 
     // Entry nomination admission: valid, duplicate target, and unadmitted schema.
-    let noms_ok: [|cl|::EntryNominationInput; 1] = [|cl|::EntryNominationInput { target_hash: 1u64, target_empty: false, declaration_hash: 10u64, application_hash: 100u64, digest_hash: 999u64, entry_machine: 3u64 }];
+    let digest: [u8; 32] = [
+        17,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        201
+    ];
+    let noms_ok: [|cl|::EntryNominationInput; 1] = [|cl|::EntryNominationInput { target_hash: 1u64, target_empty: false, declaration_hash: 10u64, application_hash: 100u64, physical_source_digest: digest, entry_machine: 3u64 }];
     mutable seen: [u64; 4];
     mutable entries: [|cl|::EntryContractRow; 4];
     let e_ok: |cl|::EntryAdmitResult = |cl|::admit_entry_nominations(@noms_ok[..], @instances[..], r2.count, @mutable seen[..], @mutable entries[..], 0u64);
     assert_true(e_ok.status == |cl|::CALL_OK && e_ok.entry_count == 1u64);
 
-    let noms_dup: [|cl|::EntryNominationInput; 2] = [
-        |cl|::EntryNominationInput {
-            target_hash: 2u64,
-            target_empty: false,
-            declaration_hash: 10u64,
-            application_hash: 100u64,
-            digest_hash: 999u64,
-            entry_machine: 3u64
-        },
-        |cl|::EntryNominationInput {
-            target_hash: 2u64,
-            target_empty: false,
-            declaration_hash: 10u64,
-            application_hash: 100u64,
-            digest_hash: 999u64,
-            entry_machine: 3u64
-        }
-    ];
+    assert_true(entries[0].physical_source_digest[0] == 17 && entries[0].physical_source_digest[31] == 201);
+
+    // Reusing an admitted target requires the same complete source digest.
+    let replay: |cl|::EntryAdmitResult = |cl|::admit_entry_nominations(
+        @noms_ok[..],
+        @instances[..],
+        r2.count,
+        @mutable seen[..],
+        @mutable entries[..],
+        e_ok.entry_count
+    );
+    assert_true(replay.status == |cl|::CALL_OK && replay.entry_count == 1);
+    mutable changed: [|cl|::EntryNominationInput; 1] = noms_ok;
+    changed[0].physical_source_digest[31] = 202;
+    let mismatch: |cl|::EntryAdmitResult = |cl|::admit_entry_nominations(
+        @changed[..],
+        @instances[..],
+        r2.count,
+        @mutable seen[..],
+        @mutable entries[..],
+        e_ok.entry_count
+    );
+    assert_true(mismatch.status == |cl|::CALL_FOREIGN && mismatch.entry_count == 1 && entries[0].physical_source_digest[31] == 201);
+
+    mutable next: |cl|::EntryNominationInput = noms_ok[0];
+    next.target_hash = 2;
+    let noms_dup: [|cl|::EntryNominationInput; 2] = [next, next];
     assert_true(|cl|::admit_entry_nominations(@noms_dup[..], @instances[..], r2.count, @mutable seen[..], @mutable entries[..], e_ok.entry_count).status == |cl|::CALL_FOREIGN);
 
-    let noms_unadmitted: [|cl|::EntryNominationInput; 1] = [|cl|::EntryNominationInput { target_hash: 3u64, target_empty: false, declaration_hash: 99u64, application_hash: 100u64, digest_hash: 999u64, entry_machine: 3u64 }];
+    next.target_hash = 3;
+    next.declaration_hash = 99;
+    let noms_unadmitted: [|cl|::EntryNominationInput; 1] = [next];
     assert_true(|cl|::admit_entry_nominations(@noms_unadmitted[..], @instances[..], r2.count, @mutable seen[..], @mutable entries[..], e_ok.entry_count).status == |cl|::CALL_FOREIGN);
 }
 

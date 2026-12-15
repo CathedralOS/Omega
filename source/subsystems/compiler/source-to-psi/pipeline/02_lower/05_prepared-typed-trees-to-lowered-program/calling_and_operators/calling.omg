@@ -28,7 +28,7 @@ public data EntryNominationInput [copy] {
     target_empty: bool;
     declaration_hash: u64;
     application_hash: u64;
-    digest_hash: u64;
+    physical_source_digest: [u8; 32];
     entry_machine: u64;
 }
 
@@ -36,7 +36,7 @@ public data EntryContractRow [copy] {
     target_hash: u64;
     declaration_hash: u64;
     application_hash: u64;
-    digest_hash: u64;
+    physical_source_digest: [u8; 32];
     entry_machine: u64;
 }
 
@@ -241,6 +241,21 @@ machine find_entry_target_loop(
     }
 }
 
+machine same_source_digest(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    index: u64
+) -> bool
+    requires index <= 32
+    terminates by 32 - index
+{
+    transition {
+        index == 32 -> true,
+        left[index] != right[index] -> false,
+        _ -> same_source_digest(left, right, index + 1)
+    }
+}
+
 machine admit_entries_loop(
     nominations: @[EntryNominationInput],
     idx: u64,
@@ -277,7 +292,7 @@ machine admit_entries_loop(
                                         true -> {
                                             let known: EntryContractRow = entries[known_pos];
                                             match known.declaration_hash != nom.declaration_hash || known.application_hash != nom.application_hash
-                                                    || known.digest_hash != nom.digest_hash || known.entry_machine != nom.entry_machine {
+                                                    || !same_source_digest(@known.physical_source_digest, @nom.physical_source_digest, 0) || known.entry_machine != nom.entry_machine {
                                                 true -> EntryAdmitResult { status: CALL_FOREIGN, entry_count: entry_count },
                                                 false ->
                                                     admit_entries_loop(
@@ -300,7 +315,7 @@ machine admit_entries_loop(
                                                         target_hash: nom.target_hash,
                                                         declaration_hash: nom.declaration_hash,
                                                         application_hash: nom.application_hash,
-                                                        digest_hash: nom.digest_hash,
+                                                        physical_source_digest: nom.physical_source_digest,
                                                         entry_machine: nom.entry_machine
                                                     };
                                                     admit_entries_loop(
