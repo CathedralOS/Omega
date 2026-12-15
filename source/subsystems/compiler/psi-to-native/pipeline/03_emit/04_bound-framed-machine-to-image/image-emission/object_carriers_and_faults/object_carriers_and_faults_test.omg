@@ -338,3 +338,82 @@ public machine test_text_relocation_span_index_and_machine_ordinal_lookup(
     let r_m9_absent: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(@machines[..], @ranges[..], @ordinals[..], 9u64, 1u64);
     require_true(r_m9_absent.start_index == 0u64 && r_m9_absent.end_index == 0u64);
 }
+
+public machine test_fail_closed_tags_tables_and_checked_relocations(
+    bufs: @mutable ObjectCarriersAndFaultsBufs
+)
+    satisfies ObjectCarriersAndFaultsTests::run
+    crashes? Trap
+{
+    // Unknown architecture rejected instead of defaulting to x86-64.
+    let body4: [u8; 4] = [144u8, 144u8, 144u8, 144u8];
+    require_true(|ocf|::verify_and_strip_alignment_padding(99u8, 4u64, @body4[..]).status == |ocf|::PADDING_ERR_UNSUPPORTED_ARCH);
+
+    // Unknown branch_effects_kind rejected even when encoded effects are present.
+    require_true(|ocf|::resolve_instruction_effects_source(true, 99u8).status == |ocf|::EFFECTS_ERR_INVALID_SOURCE);
+    require_true(|ocf|::resolve_instruction_effects_source(false, 99u8).status == |ocf|::EFFECTS_ERR_INVALID_SOURCE);
+
+    // Unknown fault_operation/trap_behavior and unsorted closure table fail closed.
+    let sorted_closure: [u64; 3] = [10u64, 20u64, 30u64];
+    let unsorted_closure: [u64; 3] = [20u64, 10u64, 30u64];
+    require_true(|ocf|::check_installed_fault_instruction(|ocf|::TRAP_NEVER_V1, 99u8, 0u64, false, @sorted_closure[..]) == |ocf|::FAULT_CHECK_ERR_UNDISCHARGED_FAULT);
+    require_true(|ocf|::check_installed_fault_instruction(99u8, |ocf|::FAULT_OP_OTHER, 0u64, false, @sorted_closure[..]) == |ocf|::FAULT_CHECK_ERR_RETAINED_TRAP);
+    require_true(|ocf|::check_installed_fault_instruction(|ocf|::TRAP_NEVER_V1, |ocf|::FAULT_OP_DIRECT_CALL, 20u64, false, @unsorted_closure[..]) == |ocf|::FAULT_CHECK_ERR_CALLEE_OUTSIDE_CLOSURE);
+
+    // Checked relocation span builder rejects unknown section tags, overflow, and short capacity atomically.
+    bufs.reloc_spans[0u64] = |ocf|::IndexedTextRelocationSpan { span_start: 777u64, prefix_max_end: 888u64 };
+    let bad_sec: [u8; 1] = [9u8];
+    let off_ok: [u64; 1] = [10u64];
+    let wid_ok: [u64; 1] = [4u64];
+    require_true(!|ocf|::try_build_text_relocation_spans(@bad_sec[..], @off_ok[..], @wid_ok[..], @mutable bufs.reloc_spans[..]).ok);
+    require_true(bufs.reloc_spans[0u64].span_start == 777u64);
+
+    let sec_ok: [u8; 1] = [|ocf|::SECTION_TEXT];
+    let off_max: [u64; 1] = [18446744073709551615u64];
+    require_true(!|ocf|::try_build_text_relocation_spans(@sec_ok[..], @off_max[..], @wid_ok[..], @mutable bufs.reloc_spans[..]).ok);
+    require_true(!|ocf|::try_build_text_relocation_spans(@sec_ok[..], @off_ok[..], @wid_ok[..], @mutable bufs.reloc_spans[0u64..0u64]).ok);
+    let good_build: |ocf|::RelocationSpanBuildResult = |ocf|::try_build_text_relocation_spans(
+        @sec_ok[..],
+        @off_ok[..],
+        @wid_ok[..],
+        @mutable bufs.reloc_spans[..]
+    );
+    require_true(good_build.ok && good_build.span_count == 1u64);
+
+    // has_text_relocation_in_range fails closed on span_count > length or unsorted spans, and returns false on inverted queries.
+    require_true(|ocf|::has_text_relocation_in_range(@bufs.reloc_spans[0u64..1u64], 2u64, 0u64, 5u64));
+    require_true(!|ocf|::has_text_relocation_in_range(@bufs.reloc_spans[0u64..1u64], 1u64, 13u64, 11u64));
+    let unsorted_spans: [|ocf|::IndexedTextRelocationSpan; 2] = [
+        |ocf|::IndexedTextRelocationSpan { span_start: 20u64, prefix_max_end: 24u64 },
+        |ocf|::IndexedTextRelocationSpan { span_start: 10u64, prefix_max_end: 24u64 }
+    ];
+    require_true(|ocf|::has_text_relocation_in_range(@unsorted_spans[..], 2u64, 0u64, 5u64));
+
+    // semantic_attribution_range_for_ordinal rejects mismatched lengths, duplicate machines, and unsorted ordinals.
+    let dup_machines: [u64; 2] = [1u64, 1u64];
+    let ok_machines: [u64; 2] = [1u64, 2u64];
+    let two_ranges: [|ocf|::MachineAttributionSpan; 2] = [
+        |ocf|::MachineAttributionSpan { start_index: 0u64, end_index: 2u64 },
+        |ocf|::MachineAttributionSpan { start_index: 2u64, end_index: 4u64 }
+    ];
+    let sorted_ords: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
+    let unsorted_ords: [u64; 4] = [2u64, 1u64, 3u64, 4u64];
+    let r_dup: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(@dup_machines[..], @two_ranges[..], @sorted_ords[..], 1u64, 1u64);
+    require_true(r_dup.start_index == 0u64 && r_dup.end_index == 0u64);
+    let r_mismatch: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(
+        @ok_machines[0u64..1u64],
+        @two_ranges[..],
+        @sorted_ords[..],
+        1u64,
+        1u64
+    );
+    require_true(r_mismatch.start_index == 0u64 && r_mismatch.end_index == 0u64);
+    let r_unsorted: |ocf|::MachineAttributionSpan = |ocf|::semantic_attribution_range_for_ordinal(
+        @ok_machines[..],
+        @two_ranges[..],
+        @unsorted_ords[..],
+        1u64,
+        1u64
+    );
+    require_true(r_unsorted.start_index == 0u64 && r_unsorted.end_index == 0u64);
+}
