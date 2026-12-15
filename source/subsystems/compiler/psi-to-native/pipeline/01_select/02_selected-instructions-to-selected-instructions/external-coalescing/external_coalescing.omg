@@ -204,12 +204,13 @@ public machine match_4x4_store_group(
         low_offset: 0u32
     };
     let info0: ExtStoreInfo = stores[start_pos];
-    let ok0: bool = packed_mem_offset_supported(is_arm64, low_off, 16u32) && info0.width == 4u32 && !info0.has_obligations && info0.offset >= low_off;
+    let ok0: bool = (barrier_mask & bit_u64(start_pos)) == 0u64 && packed_mem_offset_supported(is_arm64, low_off, 16u32) && info0.width == 4u32
+        && !info0.has_obligations && info0.offset >= low_off;
     match ok0 {
         false -> no_match,
         _ -> {
             let rel0: u32 = info0.offset - low_off;
-            match rel0 == 0u32 || rel0 == 4u32 || rel0 == 8u32 || rel0 == 12u32 {
+            match (rel0 == 0u32 || rel0 == 4u32 || rel0 == 8u32 || rel0 == 12u32) && source_matches(vec_src, info0, rel0) {
                 false -> no_match,
                 _ -> {
                     let lane0: u32 = match rel0 {
@@ -289,8 +290,9 @@ public machine match_4x4_store_group(
             true -> {
                 let mid: ExtStoreInfo = stores[pos];
                 let in_window: bool = mid.inst_idx >= start_inst_idx && (mid.inst_idx - start_inst_idx) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
-                match in_window {
-                    false -> none,
+                let blocked_here: bool = (barrier_mask & bit_u64(pos)) != 0u64;
+                match !in_window || blocked_here {
+                    true -> none,
                     _ -> {
                         let is_cand: bool = mid.width == 4u32 && mid.base_vreg == base_vreg && !mid.has_obligations && mid.offset >= low_off;
                         let matched_lane: bool = match is_cand {
@@ -367,13 +369,7 @@ public machine match_4x4_store_group(
                                     }
                                 }
                             },
-                            _ -> {
-                                let blocked: bool = (barrier_mask & bit_u64(pos)) != 0u64;
-                                match blocked {
-                                    true -> none,
-                                    _ -> scan(stores, count, pos + 1u64, start_inst_idx, base_vreg, low_off, vec_src, barrier_mask, filled_mask, s0, s1, s2, s3)
-                                }
-                            }
+                            _ -> scan(stores, count, pos + 1u64, start_inst_idx, base_vreg, low_off, vec_src, barrier_mask, filled_mask, s0, s1, s2, s3)
                         }
                     }
                 }
@@ -457,7 +453,17 @@ public machine match_16byte_copy_quad(
     local_slot_size: u32
 ) -> CopyQuadCheck {
     let no_match: CopyQuadCheck = CopyQuadCheck { matched: false, lo_is_a: false };
-    let window_ok: bool = hb.store_idx <= ha.load_idx || (hb.store_idx - ha.load_idx) <= MAX_EXTERNAL_COALESCE_WINDOW;
+    let indices_ok: bool = ha.load_idx < ha.store_idx && hb.load_idx < hb.store_idx && ha.load_idx != hb.load_idx && ha.load_idx != hb.store_idx
+        && ha.store_idx != hb.load_idx && ha.store_idx != hb.store_idx;
+    let min_ab_load: u64 = match ha.load_idx <= hb.load_idx {
+        true -> ha.load_idx,
+        _ -> hb.load_idx
+    };
+    let max_ab_store: u64 = match ha.store_idx >= hb.store_idx {
+        true -> ha.store_idx,
+        _ -> hb.store_idx
+    };
+    let window_ok: bool = indices_ok && max_ab_store >= min_ab_load && (max_ab_store - min_ab_load) <= MAX_EXTERNAL_COALESCE_WINDOW;
     match window_ok {
         false -> no_match,
         _ -> {
@@ -995,44 +1001,69 @@ public machine propagate_vector_ranges_csr_worklist(
     zero_u64_slice(slot_quad_offsets, slot_count + 1u64, 0u64);
     zero_bool_slice(in_worklist, slot_count, 0u64);
     zero_u32_slice(pop_counts, slot_count, 0u64);
-    match count_slot_quads(quads, slot_count, slot_quad_offsets, 0u64) {
+    match validate_initial_ranges(vector_ranges, initial_range_count, slot_count, 0u64) {
         false -> VectorRangeWorklistResult { ok: false, range_count: initial_range_count },
         true ->
-            match prefix_sum_offsets(slot_quad_offsets, slot_count, 0u64, 0u64, slot_quad_indices.length) {
+            match count_slot_quads(quads, slot_count, slot_quad_offsets, 0u64) {
                 false -> VectorRangeWorklistResult { ok: false, range_count: initial_range_count },
                 true ->
-                    match fill_slot_quad_csr(quads, slot_count, slot_quad_offsets, slot_quad_indices, 0u64) {
+                    match prefix_sum_offsets(slot_quad_offsets, slot_count, 0u64, 0u64, slot_quad_indices.length) {
                         false -> VectorRangeWorklistResult { ok: false, range_count: initial_range_count },
-                        true -> {
-                            restore_slot_offsets(slot_quad_offsets, slot_count);
-                            let initial_tail: u64 = seed_slots_from_ranges(
-                                slot_count,
-                                vector_ranges,
-                                initial_range_count,
-                                slot_quad_offsets,
-                                worklist,
-                                in_worklist,
-                                0u64,
-                                0u64
-                            );
-                            let step_budget: u64 = slot_count * 8u64 + 1u64;
-                            drain_slot_worklist(
-                                slot_count,
-                                quads,
-                                vector_ranges,
-                                initial_range_count,
-                                slot_quad_offsets,
-                                slot_quad_indices,
-                                worklist,
-                                in_worklist,
-                                pop_counts,
-                                0u64,
-                                initial_tail,
-                                step_budget
-                            )
-                        }
+                        true ->
+                            match fill_slot_quad_csr(quads, slot_count, slot_quad_offsets, slot_quad_indices, 0u64) {
+                                false -> VectorRangeWorklistResult { ok: false, range_count: initial_range_count },
+                                true -> {
+                                    restore_slot_offsets(slot_quad_offsets, slot_count);
+                                    let initial_tail: u64 = seed_slots_from_ranges(
+                                        slot_count,
+                                        vector_ranges,
+                                        initial_range_count,
+                                        slot_quad_offsets,
+                                        worklist,
+                                        in_worklist,
+                                        0u64,
+                                        0u64
+                                    );
+                                    let step_budget: u64 = slot_count * 8u64 + 1u64;
+                                    drain_slot_worklist(
+                                        slot_count,
+                                        quads,
+                                        vector_ranges,
+                                        initial_range_count,
+                                        slot_quad_offsets,
+                                        slot_quad_indices,
+                                        worklist,
+                                        in_worklist,
+                                        pop_counts,
+                                        0u64,
+                                        initial_tail,
+                                        step_budget
+                                    )
+                                }
+                            }
                     }
             }
+    }
+
+    machine validate_initial_ranges(
+        ranges: @[VectorSlotRangeEntry],
+        r_count: u64,
+        s_count: u64,
+        range_index: u64
+    ) -> bool
+        requires r_count <= ranges.length && range_index <= r_count
+        terminates by r_count - range_index
+    {
+        transition range_index < r_count {
+            false -> true,
+            true -> {
+                let entry: VectorSlotRangeEntry = ranges[range_index];
+                match (entry.slot_id as u64) < s_count && entry.range_start <= entry.range_end {
+                    false -> false,
+                    true -> validate_initial_ranges(ranges, r_count, s_count, range_index + 1u64)
+                }
+            }
+        }
     }
 
     machine zero_u64_slice(
@@ -1101,27 +1132,14 @@ public machine propagate_vector_ranges_csr_worklist(
                 let quad: VectorCopyQuad = copy_quads[quad_index];
                 let src_idx: u64 = quad.source_slot_id as u64;
                 let dst_idx: u64 = quad.dest_slot_id as u64;
-                let src_ok: bool = match quad.has_source_slot && src_idx < s_count {
-                    false -> true,
-                    true -> {
-                        let count_slot: u64 = src_idx + 1u64;
-                        match offsets[count_slot] < 1000000000u64 {
-                            false -> false,
-                            true -> {
-                                offsets[count_slot] = offsets[count_slot] + 1u64;
-                                true
-                            }
-                        }
-                    }
-                };
-                match src_ok {
+                let slots_in_bounds: bool = (!quad.has_source_slot || src_idx < s_count) && (!quad.has_dest_slot || dst_idx < s_count);
+                match slots_in_bounds {
                     false -> false,
                     true -> {
-                        let distinct_dest: bool = quad.has_dest_slot && dst_idx < s_count && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
-                        let dst_ok: bool = match distinct_dest {
+                        let src_ok: bool = match quad.has_source_slot {
                             false -> true,
                             true -> {
-                                let count_slot: u64 = dst_idx + 1u64;
+                                let count_slot: u64 = src_idx + 1u64;
                                 match offsets[count_slot] < 1000000000u64 {
                                     false -> false,
                                     true -> {
@@ -1131,9 +1149,28 @@ public machine propagate_vector_ranges_csr_worklist(
                                 }
                             }
                         };
-                        match dst_ok {
+                        match src_ok {
                             false -> false,
-                            true -> count_slot_quads(copy_quads, s_count, offsets, quad_index + 1u64)
+                            true -> {
+                                let distinct_dest: bool = quad.has_dest_slot && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
+                                let dst_ok: bool = match distinct_dest {
+                                    false -> true,
+                                    true -> {
+                                        let count_slot: u64 = dst_idx + 1u64;
+                                        match offsets[count_slot] < 1000000000u64 {
+                                            false -> false,
+                                            true -> {
+                                                offsets[count_slot] = offsets[count_slot] + 1u64;
+                                                true
+                                            }
+                                        }
+                                    }
+                                };
+                                match dst_ok {
+                                    false -> false,
+                                    true -> count_slot_quads(copy_quads, s_count, offsets, quad_index + 1u64)
+                                }
+                            }
                         }
                     }
                 }

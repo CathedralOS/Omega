@@ -120,6 +120,46 @@ machine check_oct_span_loop(
     }
 }
 
+machine ranges_disjoint_32(
+    o1: u32,
+    o2: u32
+) -> bool {
+    (o1 <= 4294967263u32 && (o1 + 32u32) <= o2) || (o2 <= 4294967263u32 && (o2 + 32u32) <= o1)
+}
+
+machine oct_addrs_disjoint_32(
+    src: |ec|::CopyAddr,
+    dst: |ec|::CopyAddr
+) -> bool {
+    match src.is_frame && dst.is_frame {
+        true -> (src.is_local_frame != dst.is_local_frame) || (src.slot_or_base != dst.slot_or_base) || ranges_disjoint_32(src.offset, dst.offset),
+        false -> !src.is_frame && !dst.is_frame && src.slot_or_base == dst.slot_or_base && ranges_disjoint_32(src.offset, dst.offset)
+    }
+}
+
+machine distinct_4_u64(
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64
+) -> bool {
+    a != b && a != c && a != d && b != c && b != d && c != d
+}
+
+machine distinct_8_u64(
+    a0: u64,
+    a1: u64,
+    a2: u64,
+    a3: u64,
+    b0: u64,
+    b1: u64,
+    b2: u64,
+    b3: u64
+) -> bool {
+    distinct_4_u64(a0, a1, a2, a3) && distinct_4_u64(b0, b1, b2, b3) && a0 != b0 && a0 != b1 && a0 != b2 && a0 != b3 && a1 != b0 && a1 != b1 && a1 != b2
+        && a1 != b3 && a2 != b0 && a2 != b1 && a2 != b2 && a2 != b3 && a3 != b0 && a3 != b1 && a3 != b2 && a3 != b3
+}
+
 public machine match_32byte_copy_oct(
     qa: CopyQuad,
     qb: CopyQuad,
@@ -151,13 +191,23 @@ public machine match_32byte_copy_oct(
             match !offsets_ok {
                 true -> no_match,
                 false -> {
-                    let load_min: u64 = min_u64(min_u64(q0.lo.load_idx, q0.hi.load_idx), min_u64(q1.lo.load_idx, q1.hi.load_idx));
-                    let load_max: u64 = max_u64(max_u64(q0.lo.load_idx, q0.hi.load_idx), max_u64(q1.lo.load_idx, q1.hi.load_idx));
-                    let store_min: u64 = min_u64(min_u64(q0.lo.store_idx, q0.hi.store_idx), min_u64(q1.lo.store_idx, q1.hi.store_idx));
-                    let store_max: u64 = max_u64(max_u64(q0.lo.store_idx, q0.hi.store_idx), max_u64(q1.lo.store_idx, q1.hi.store_idx));
+                    let l0: u64 = q0.lo.load_idx;
+                    let l1: u64 = q0.hi.load_idx;
+                    let l2: u64 = q1.lo.load_idx;
+                    let l3: u64 = q1.hi.load_idx;
+                    let s0: u64 = q0.lo.store_idx;
+                    let s1: u64 = q0.hi.store_idx;
+                    let s2: u64 = q1.lo.store_idx;
+                    let s3: u64 = q1.hi.store_idx;
+                    let indices_distinct_and_ordered: bool = distinct_8_u64(l0, l1, l2, l3, s0, s1, s2, s3) && l0 < s0 && l1 < s1 && l2 < s2 && l3 < s3;
+                    let load_min: u64 = min_u64(min_u64(l0, l1), min_u64(l2, l3));
+                    let load_max: u64 = max_u64(max_u64(l0, l1), max_u64(l2, l3));
+                    let store_min: u64 = min_u64(min_u64(s0, s1), min_u64(s2, s3));
+                    let store_max: u64 = max_u64(max_u64(s0, s1), max_u64(s2, s3));
                     let min_i: u64 = min_u64(load_min, store_min);
                     let max_i: u64 = max_u64(load_max, store_max);
-                    match max_i >= inst_count || max_i - min_i > |ec|::MAX_EXTERNAL_COALESCE_WINDOW * 2u64 {
+                    let overlap_safe: bool = load_max < store_min || oct_addrs_disjoint_32(q0.lo.src, q0.lo.dst);
+                    match !indices_distinct_and_ordered || !overlap_safe || max_i >= inst_count || max_i - min_i > |ec|::MAX_EXTERNAL_COALESCE_WINDOW * 2u64 {
                         true -> no_match,
                         false -> {
                             let span_ok: bool = check_oct_span_loop(insts, inst_count, min_i, max_i + 1u64, load_min, load_max, store_min, store_max, q0, q1);
@@ -285,15 +335,12 @@ data RewriteIdsState [copy] {
     next_instruction_id: u32;
     next_vreg_id: u32;
     removed_mask: u64;
+    touched_mask: u64;
 }
 
-machine sat_inc_u32(
-    value: u32
-) -> u32 {
-    match value < 4294967295u32 {
-        true -> value + 1u32,
-        _ -> value
-    }
+data ApplyOctsOutcome [copy] {
+    oct_count: u64;
+    state: RewriteIdsState;
 }
 
 machine apply_octs_loop(
@@ -302,8 +349,9 @@ machine apply_octs_loop(
     oct_index: u64,
     insts: @mutable [CopyBlockInst; 16],
     inst_count: u64,
+    applied_count: u64,
     state: RewriteIdsState
-) -> RewriteIdsState
+) -> ApplyOctsOutcome
     requires oct_count <= MAX_OCTS && oct_index <= oct_count && inst_count <= MAX_BLOCK_INSTS
     terminates by oct_count - oct_index
 {
@@ -320,68 +368,82 @@ machine apply_octs_loop(
             let s1: u64 = q0.hi.store_idx;
             let s2: u64 = q1.lo.store_idx;
             let s3: u64 = q1.hi.store_idx;
+            let store_keep: u64 = max_u64(max_u64(s0, s1), max_u64(s2, s3));
             let indices_ok: bool = l0 < inst_count && l1 < inst_count && l2 < inst_count && l3 < inst_count && s0 < inst_count && s1 < inst_count
-                && s2 < inst_count && s3 < inst_count;
-            match !indices_ok {
-                true -> apply_octs_loop(octs, oct_count, oct_index + 1u64, insts, inst_count, state),
+                && s2 < inst_count && s3 < inst_count && distinct_8_u64(l0, l1, l2, l3, s0, s1, s2, s3) && l0 < store_keep;
+            let ids_ok: bool = state.next_instruction_id <= 4294967293u32 && state.next_vreg_id < 4294967295u32;
+            match !indices_ok || !ids_ok {
+                true -> apply_octs_loop(octs, oct_count, oct_index + 1u64, insts, inst_count, applied_count, state),
                 false -> {
-                    let load_prov: u64 = insts[l0].provenance_mask | insts[l1].provenance_mask | insts[l2].provenance_mask | insts[l3].provenance_mask;
-                    let store_prov: u64 = insts[s0].provenance_mask | insts[s1].provenance_mask | insts[s2].provenance_mask | insts[s3].provenance_mask;
-                    let load_id: u32 = state.next_instruction_id;
-                    let store_id: u32 = sat_inc_u32(load_id);
-                    let next_id: u32 = sat_inc_u32(store_id);
-                    let tmp_vreg: u32 = state.next_vreg_id;
-                    let next_vr: u32 = sat_inc_u32(tmp_vreg);
-                    let store_keep: u64 = max_u64(max_u64(s0, s1), max_u64(s2, s3));
-                    let widened_load_bytes: u32 = match insts[l0].mem_access_bytes == 8u32 {
-                        true -> 32u32,
-                        _ -> insts[l0].mem_access_bytes
-                    };
-                    let widened_store_bytes: u32 = match insts[store_keep].mem_access_bytes == 8u32 {
-                        true -> 32u32,
-                        _ -> insts[store_keep].mem_access_bytes
-                    };
-                    insts[l0] = CopyBlockInst {
-                        instruction_id: load_id,
-                        kind_tag: INST_PACKED_LOAD256,
-                        byte_offset: q0.lo.load_off,
-                        ptr_vreg: q0.load_ptr,
-                        val_vreg: tmp_vreg,
-                        has_def: true,
-                        def_vreg: tmp_vreg,
-                        provenance_mask: load_prov,
-                        mem_access_bytes: widened_load_bytes
-                    };
-                    insts[store_keep] = CopyBlockInst {
-                        instruction_id: store_id,
-                        kind_tag: INST_PACKED_STORE256,
-                        byte_offset: q0.lo.store_off,
-                        ptr_vreg: q0.store_ptr,
-                        val_vreg: tmp_vreg,
-                        has_def: false,
-                        def_vreg: 0u32,
-                        provenance_mask: store_prov,
-                        mem_access_bytes: widened_store_bytes
-                    };
-                    let load_drops: u64 = |ec|::bit_u64(l1) | |ec|::bit_u64(l2) | |ec|::bit_u64(l3);
+                    let all_loads: u64 = |ec|::bit_u64(l0) | |ec|::bit_u64(l1) | |ec|::bit_u64(l2) | |ec|::bit_u64(l3);
                     let all_stores: u64 = |ec|::bit_u64(s0) | |ec|::bit_u64(s1) | |ec|::bit_u64(s2) | |ec|::bit_u64(s3);
-                    let store_drops: u64 = all_stores & (|ec|::bit_u64(store_keep) ^ 18446744073709551615u64);
-                    apply_octs_loop(
-                        octs,
-                        oct_count,
-                        oct_index + 1u64,
-                        insts,
-                        inst_count,
-                        RewriteIdsState {
-                            next_instruction_id: next_id,
-                            next_vreg_id: next_vr,
-                            removed_mask: state.removed_mask | load_drops | store_drops
+                    let oct_mask: u64 = all_loads | all_stores;
+                    match (state.touched_mask & oct_mask) != 0u64 {
+                        true -> apply_octs_loop(octs, oct_count, oct_index + 1u64, insts, inst_count, applied_count, state),
+                        false -> {
+                            let load_prov: u64 = insts[l0].provenance_mask | insts[l1].provenance_mask | insts[l2].provenance_mask | insts[l3].provenance_mask;
+                            let store_prov: u64 = insts[s0].provenance_mask | insts[s1].provenance_mask | insts[s2].provenance_mask | insts[s3].provenance_mask;
+                            let load_id: u32 = state.next_instruction_id;
+                            let store_id: u32 = load_id + 1u32;
+                            let next_id: u32 = store_id + 1u32;
+                            let tmp_vreg: u32 = state.next_vreg_id;
+                            let next_vr: u32 = tmp_vreg + 1u32;
+                            let widened_load_bytes: u32 = match insts[l0].mem_access_bytes == 8u32 {
+                                true -> 32u32,
+                                _ -> insts[l0].mem_access_bytes
+                            };
+                            let widened_store_bytes: u32 = match insts[store_keep].mem_access_bytes == 8u32 {
+                                true -> 32u32,
+                                _ -> insts[store_keep].mem_access_bytes
+                            };
+                            insts[l0] = CopyBlockInst {
+                                instruction_id: load_id,
+                                kind_tag: INST_PACKED_LOAD256,
+                                byte_offset: q0.lo.load_off,
+                                ptr_vreg: q0.load_ptr,
+                                val_vreg: tmp_vreg,
+                                has_def: true,
+                                def_vreg: tmp_vreg,
+                                provenance_mask: load_prov,
+                                mem_access_bytes: widened_load_bytes
+                            };
+                            insts[store_keep] = CopyBlockInst {
+                                instruction_id: store_id,
+                                kind_tag: INST_PACKED_STORE256,
+                                byte_offset: q0.lo.store_off,
+                                ptr_vreg: q0.store_ptr,
+                                val_vreg: tmp_vreg,
+                                has_def: false,
+                                def_vreg: 0u32,
+                                provenance_mask: store_prov,
+                                mem_access_bytes: widened_store_bytes
+                            };
+                            let load_drops: u64 = |ec|::bit_u64(l1) | |ec|::bit_u64(l2) | |ec|::bit_u64(l3);
+                            let store_drops: u64 = all_stores & (|ec|::bit_u64(store_keep) ^ 18446744073709551615u64);
+                            let next_applied: u64 = match applied_count < 18446744073709551615u64 {
+                                true -> applied_count + 1u64,
+                                _ -> applied_count
+                            };
+                            apply_octs_loop(
+                                octs,
+                                oct_count,
+                                oct_index + 1u64,
+                                insts,
+                                inst_count,
+                                next_applied,
+                                RewriteIdsState {
+                                    next_instruction_id: next_id,
+                                    next_vreg_id: next_vr,
+                                    removed_mask: state.removed_mask | load_drops | store_drops,
+                                    touched_mask: state.touched_mask | oct_mask
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
         },
-        _ -> state
+        _ -> ApplyOctsOutcome { oct_count: applied_count, state: state }
     }
 }
 
@@ -412,65 +474,75 @@ machine apply_quads128_loop(
                     let l1: u64 = q.hi.load_idx;
                     let s0: u64 = q.lo.store_idx;
                     let s1: u64 = q.hi.store_idx;
-                    match l0 < inst_count && l1 < inst_count && s0 < inst_count && s1 < inst_count {
-                        false -> apply_quads128_loop(quads, quad_count, quad_index + 1u64, insts, inst_count, applied_count, state),
-                        true -> {
-                            let load_prov: u64 = insts[l0].provenance_mask | insts[l1].provenance_mask;
-                            let store_prov: u64 = insts[s0].provenance_mask | insts[s1].provenance_mask;
-                            let load_id: u32 = state.next_instruction_id;
-                            let store_id: u32 = sat_inc_u32(load_id);
-                            let next_id: u32 = sat_inc_u32(store_id);
-                            let tmp_vreg: u32 = state.next_vreg_id;
-                            let next_vr: u32 = sat_inc_u32(tmp_vreg);
-                            let store_keep: u64 = max_u64(s0, s1);
-                            let store_drop: u64 = min_u64(s0, s1);
-                            let widened_load_bytes: u32 = match insts[l0].mem_access_bytes == 8u32 {
-                                true -> 16u32,
-                                _ -> insts[l0].mem_access_bytes
-                            };
-                            let widened_store_bytes: u32 = match insts[store_keep].mem_access_bytes == 8u32 {
-                                true -> 16u32,
-                                _ -> insts[store_keep].mem_access_bytes
-                            };
-                            insts[l0] = CopyBlockInst {
-                                instruction_id: load_id,
-                                kind_tag: INST_PACKED_LOAD128,
-                                byte_offset: q.lo.load_off,
-                                ptr_vreg: q.load_ptr,
-                                val_vreg: tmp_vreg,
-                                has_def: true,
-                                def_vreg: tmp_vreg,
-                                provenance_mask: load_prov,
-                                mem_access_bytes: widened_load_bytes
-                            };
-                            insts[store_keep] = CopyBlockInst {
-                                instruction_id: store_id,
-                                kind_tag: INST_PACKED_STORE128,
-                                byte_offset: q.lo.store_off,
-                                ptr_vreg: q.store_ptr,
-                                val_vreg: tmp_vreg,
-                                has_def: false,
-                                def_vreg: 0u32,
-                                provenance_mask: store_prov,
-                                mem_access_bytes: widened_store_bytes
-                            };
-                            let next_applied: u64 = match applied_count < 18446744073709551615u64 {
-                                true -> applied_count + 1u64,
-                                _ -> applied_count
-                            };
-                            apply_quads128_loop(
-                                quads,
-                                quad_count,
-                                quad_index + 1u64,
-                                insts,
-                                inst_count,
-                                next_applied,
-                                RewriteIdsState {
-                                    next_instruction_id: next_id,
-                                    next_vreg_id: next_vr,
-                                    removed_mask: state.removed_mask | |ec|::bit_u64(l1) | |ec|::bit_u64(store_drop)
+                    let store_keep: u64 = max_u64(s0, s1);
+                    let store_drop: u64 = min_u64(s0, s1);
+                    let indices_ok: bool = l0 < inst_count && l1 < inst_count && s0 < inst_count && s1 < inst_count && distinct_4_u64(l0, l1, s0, s1)
+                        && l0 < store_keep;
+                    let ids_ok: bool = state.next_instruction_id <= 4294967293u32 && state.next_vreg_id < 4294967295u32;
+                    match !indices_ok || !ids_ok {
+                        true -> apply_quads128_loop(quads, quad_count, quad_index + 1u64, insts, inst_count, applied_count, state),
+                        false -> {
+                            let quad_mask: u64 = |ec|::bit_u64(l0) | |ec|::bit_u64(l1) | |ec|::bit_u64(s0) | |ec|::bit_u64(s1);
+                            match (state.touched_mask & quad_mask) != 0u64 {
+                                true -> apply_quads128_loop(quads, quad_count, quad_index + 1u64, insts, inst_count, applied_count, state),
+                                false -> {
+                                    let load_prov: u64 = insts[l0].provenance_mask | insts[l1].provenance_mask;
+                                    let store_prov: u64 = insts[s0].provenance_mask | insts[s1].provenance_mask;
+                                    let load_id: u32 = state.next_instruction_id;
+                                    let store_id: u32 = load_id + 1u32;
+                                    let next_id: u32 = store_id + 1u32;
+                                    let tmp_vreg: u32 = state.next_vreg_id;
+                                    let next_vr: u32 = tmp_vreg + 1u32;
+                                    let widened_load_bytes: u32 = match insts[l0].mem_access_bytes == 8u32 {
+                                        true -> 16u32,
+                                        _ -> insts[l0].mem_access_bytes
+                                    };
+                                    let widened_store_bytes: u32 = match insts[store_keep].mem_access_bytes == 8u32 {
+                                        true -> 16u32,
+                                        _ -> insts[store_keep].mem_access_bytes
+                                    };
+                                    insts[l0] = CopyBlockInst {
+                                        instruction_id: load_id,
+                                        kind_tag: INST_PACKED_LOAD128,
+                                        byte_offset: q.lo.load_off,
+                                        ptr_vreg: q.load_ptr,
+                                        val_vreg: tmp_vreg,
+                                        has_def: true,
+                                        def_vreg: tmp_vreg,
+                                        provenance_mask: load_prov,
+                                        mem_access_bytes: widened_load_bytes
+                                    };
+                                    insts[store_keep] = CopyBlockInst {
+                                        instruction_id: store_id,
+                                        kind_tag: INST_PACKED_STORE128,
+                                        byte_offset: q.lo.store_off,
+                                        ptr_vreg: q.store_ptr,
+                                        val_vreg: tmp_vreg,
+                                        has_def: false,
+                                        def_vreg: 0u32,
+                                        provenance_mask: store_prov,
+                                        mem_access_bytes: widened_store_bytes
+                                    };
+                                    let next_applied: u64 = match applied_count < 18446744073709551615u64 {
+                                        true -> applied_count + 1u64,
+                                        _ -> applied_count
+                                    };
+                                    apply_quads128_loop(
+                                        quads,
+                                        quad_count,
+                                        quad_index + 1u64,
+                                        insts,
+                                        inst_count,
+                                        next_applied,
+                                        RewriteIdsState {
+                                            next_instruction_id: next_id,
+                                            next_vreg_id: next_vr,
+                                            removed_mask: state.removed_mask | |ec|::bit_u64(l1) | |ec|::bit_u64(store_drop),
+                                            touched_mask: state.touched_mask | quad_mask
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -520,8 +592,7 @@ machine copy_block_insts_loop(
             dst_insts[inst_index] = src_insts[inst_index];
             copy_block_insts_loop(src_insts, inst_count, inst_index + 1u64, dst_insts)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -540,24 +611,26 @@ public machine plan_and_rewrite_copy_block(
     copy_block_insts_loop(input_insts, inst_count, 0u64, @mutable working);
     mutable octs: [CopyOct; 4];
     let oct_count: u64 = pair_vec256_octs_loop(quads, quad_count, 0u64, 0u64, input_insts, inst_count, is_arm64, @mutable octs, 0u64);
-    let after_octs: RewriteIdsState = apply_octs_loop(
+    let after_octs: ApplyOctsOutcome = apply_octs_loop(
         @octs,
         oct_count,
         0u64,
         @mutable working,
         inst_count,
+        0u64,
         RewriteIdsState {
             next_instruction_id: next_instruction_id,
             next_vreg_id: next_vreg_id,
-            removed_mask: 0u64
+            removed_mask: 0u64,
+            touched_mask: 0u64
         }
     );
-    let after_128: ApplyQuads128Outcome = apply_quads128_loop(quads, quad_count, 0u64, @mutable working, inst_count, 0u64, after_octs);
+    let after_128: ApplyQuads128Outcome = apply_quads128_loop(quads, quad_count, 0u64, @mutable working, inst_count, 0u64, after_octs.state);
     mutable compacted: [CopyBlockInst; 16];
     let out_len: u64 = compact_copy_insts_loop(@working, inst_count, 0u64, after_128.state.removed_mask, @mutable compacted, 0u64);
     CopyBlockRewriteResult {
-        changed: oct_count > 0u64 || after_128.quad128_count > 0u64,
-        oct_count: oct_count,
+        changed: after_octs.oct_count > 0u64 || after_128.quad128_count > 0u64,
+        oct_count: after_octs.oct_count,
         quad128_count: after_128.quad128_count,
         instruction_count: out_len,
         instructions: compacted,

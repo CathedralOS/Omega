@@ -675,4 +675,162 @@ public machine test_vector_range_csr_worklist_propagation()
         @mutable pop_counts[..]
     );
     assert_eq_bool(work_ov.ok, false);
+
+    // Negative twin: out-of-range slot_id in quads fails closed instead of silently skipping propagation.
+    let oob_quads: [|ec|::VectorCopyQuad; 1] = [|ec|::VectorCopyQuad { has_source_slot: true, source_slot_id: 0u32, source_offset: 0u32, has_dest_slot: true, dest_slot_id: 9u32, dest_offset: 0u32 }];
+    let work_oob: |ec|::VectorRangeWorklistResult = |ec|::propagate_vector_ranges_csr_worklist(
+        5u64,
+        @oob_quads[..],
+        @mutable vector_ranges[..],
+        seeded.range_count,
+        @mutable slot_quad_offsets[..],
+        @mutable slot_quad_indices[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..],
+        @mutable pop_counts[..]
+    );
+    assert_eq_bool(work_oob.ok, false);
+}
+
+public machine test_fail_closed_source_window_overlap_and_id_overflow()
+    satisfies ExternalCoalescingTests::run
+    crashes? Trap
+{
+    // 1. match_4x4_store_group rejects mismatched info0 source kind / vreg.
+    let bad_s0: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 10u64,
+        base_vreg: 5u32,
+        offset: 40u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_ZERO,
+        source_vreg: 0u32,
+        vec_off_or_lane_bytes: 0u32,
+        has_obligations: false
+    };
+    let s1: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 11u64,
+        base_vreg: 5u32,
+        offset: 32u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 9u32,
+        vec_off_or_lane_bytes: 0u32,
+        has_obligations: false
+    };
+    let s2: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 12u64,
+        base_vreg: 5u32,
+        offset: 44u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 9u32,
+        vec_off_or_lane_bytes: 12u32,
+        has_obligations: false
+    };
+    let s3: |ec|::ExtStoreInfo = |ec|::ExtStoreInfo {
+        inst_idx: 13u64,
+        base_vreg: 5u32,
+        offset: 36u32,
+        width: 4u32,
+        source_kind: |ec|::EXT_SRC_VEC_SLICE,
+        source_vreg: 9u32,
+        vec_off_or_lane_bytes: 4u32,
+        has_obligations: false
+    };
+    let bad_stores: [|ec|::ExtStoreInfo; 4] = [bad_s0, s1, s2, s3];
+    let vec_src: |ec|::CoalescedVecSource = |ec|::CoalescedVecSource { kind: |ec|::COALESCED_EXISTING, vreg: 9u32, lane_bytes: 0u32 };
+    assert_eq_bool(|ec|::match_4x4_store_group(@bad_stores[..], 4u64, 0u64, 32u32, vec_src, 0u64, true).matched, false);
+
+    // 2. match_16byte_copy_quad rejects reversed wide window (ha at 30..31, hb at 0..1).
+    let ha_far: |ec|::CopyHalf = |ec|::CopyHalf {
+        load_idx: 30u64,
+        store_idx: 31u64,
+        src: make_copy_addr(1u32, 0u32),
+        dst: make_copy_addr(2u32, 0u32),
+        load_off: 0u32,
+        store_off: 0u32
+    };
+    let hb_near: |ec|::CopyHalf = |ec|::CopyHalf {
+        load_idx: 0u64,
+        store_idx: 1u64,
+        src: make_copy_addr(1u32, 8u32),
+        dst: make_copy_addr(2u32, 8u32),
+        load_off: 8u32,
+        store_off: 8u32
+    };
+    assert_eq_bool(|ec|::match_16byte_copy_quad(ha_far, hb_near, false, true, 32u32).matched, false);
+
+    // 3. match_32byte_copy_oct rejects interleaved overlapping memmove ([0..32] -> [16..48]) in same slot.
+    mutable insts: [|co|::CopyBlockInst; 16];
+    let q0_overlap: |co|::CopyQuad = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 0u64,
+            store_idx: 2u64,
+            src: make_copy_addr(1u32, 0u32),
+            dst: make_copy_addr(1u32, 16u32),
+            load_off: 0u32,
+            store_off: 16u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 1u64,
+            store_idx: 3u64,
+            src: make_copy_addr(1u32, 8u32),
+            dst: make_copy_addr(1u32, 24u32),
+            load_off: 8u32,
+            store_off: 24u32
+        },
+        load_ptr: 10u32,
+        store_ptr: 10u32,
+        is_vec256: true
+    };
+    let q1_overlap: |co|::CopyQuad = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 4u64,
+            store_idx: 6u64,
+            src: make_copy_addr(1u32, 16u32),
+            dst: make_copy_addr(1u32, 32u32),
+            load_off: 16u32,
+            store_off: 32u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 5u64,
+            store_idx: 7u64,
+            src: make_copy_addr(1u32, 24u32),
+            dst: make_copy_addr(1u32, 40u32),
+            load_off: 24u32,
+            store_off: 40u32
+        },
+        load_ptr: 10u32,
+        store_ptr: 10u32,
+        is_vec256: true
+    };
+    assert_eq_bool(|co|::match_32byte_copy_oct(q0_overlap, q1_overlap, @insts, 8u64, false).matched, false);
+
+    // 4. plan_and_rewrite_copy_block skips rewrite cleanly when instruction_id would overflow u32.
+    mutable quads: [|co|::CopyQuad; 8];
+    quads[0u64] = |co|::CopyQuad {
+        lo: |ec|::CopyHalf {
+            load_idx: 0u64,
+            store_idx: 2u64,
+            src: make_copy_addr(1u32, 0u32),
+            dst: make_copy_addr(2u32, 0u32),
+            load_off: 0u32,
+            store_off: 0u32
+        },
+        hi: |ec|::CopyHalf {
+            load_idx: 1u64,
+            store_idx: 3u64,
+            src: make_copy_addr(1u32, 8u32),
+            dst: make_copy_addr(2u32, 8u32),
+            load_off: 8u32,
+            store_off: 8u32
+        },
+        load_ptr: 10u32,
+        store_ptr: 11u32,
+        is_vec256: false
+    };
+    let ov_res: |co|::CopyBlockRewriteResult = |co|::plan_and_rewrite_copy_block(@insts, 4u64, @quads, 1u64, false, 4294967294u32, 50u32);
+    assert_eq_bool(ov_res.changed, false);
+    assert_eq_u64(ov_res.quad128_count, 0u64);
+    assert_eq_u64(ov_res.instruction_count, 4u64);
 }
