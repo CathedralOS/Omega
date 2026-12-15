@@ -804,7 +804,11 @@ fn duplicate_live_out_exact_adds_preserve_both_proof_tokens() {
         vec![literal, first_add, second_add, dead_extra, barrier],
         VirtualRegisterId(2),
     );
+    #[cfg(feature = "dag-bytes")]
+    let stage = byte_sites::function_snapshot(target.architecture, &function, None);
     optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+    #[cfg(feature = "dag-bytes")]
+    byte_sites::function_snapshot(target.architecture, &function, Some(stage));
     selected_instructions::verify_selected_function_invariants(&function).unwrap();
 
     let retained_obligations: Vec<_> = function.blocks[0]

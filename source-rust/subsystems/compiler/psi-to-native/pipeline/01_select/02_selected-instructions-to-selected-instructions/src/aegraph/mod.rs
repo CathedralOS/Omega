@@ -1630,7 +1630,7 @@ fn optimize_pure_region(
     new_scratch_vregs: &mut Vec<VirtualRegister>,
     scratch: &mut RegionScratch,
     #[cfg(feature = "dag-profile")] profile: Option<&mut dag_profile::Block>,
-    #[cfg(feature = "dag-bytes")] capture: Option<&mut byte_capture::Capture>,
+    #[cfg(feature = "dag-bytes")] mut capture: Option<&mut byte_capture::Capture>,
 ) -> Option<(Vec<SelectedInstruction>, i64)> {
     scratch.reset_touched();
 
@@ -2237,6 +2237,12 @@ fn optimize_pure_region(
 
     let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);
     rewrites::saturate(&mut eg, caps, MAX_SATURATION_ITERS);
+    #[cfg(feature = "dag-bytes")]
+    if let Some(capture) = capture.as_deref_mut() {
+        capture
+            .exact_positions
+            .extend(checked_arithmetic.iter().map(|entry| entry.1));
+    }
     for (result, ..) in &mut checked_arithmetic {
         *result = eg.find_const(*result);
     }
@@ -2298,7 +2304,7 @@ fn optimize_pure_region(
         }
     }
     #[cfg(feature = "dag-bytes")]
-    if let Some(capture) = capture {
+    if let Some(capture) = capture.as_deref_mut() {
         capture.record(
             &eg,
             &scratch.root_classes,
@@ -2610,39 +2616,37 @@ fn optimize_pure_region(
         if !checked_arithmetic.is_empty() {
             let start = checked_arithmetic.partition_point(|(result, ..)| result.0 < root.0);
             let primary_pos = primary_root_for_class[root.0 as usize].map(|(_, pos)| pos);
-            let mut matched_kind = None;
-            if let Some(target_pos) = primary_pos {
-                for &(result, entry_pos, checked, obligation, accepted_fact) in
-                    &checked_arithmetic[start..]
+            // Reserve each deferred output's proof for its own emission.
+            // A scratch computation must never spend that occurrence twice.
+            let mut preferred = None;
+            for &(result, position, checked, obligation, accepted_fact) in
+                &checked_arithmetic[start..]
+            {
+                if result != root {
+                    break;
+                }
+                let destination = region[position].operands.last()?.virtual_register.0 as usize;
+                if primary_pos != Some(position)
+                    && (preferred.is_some()
+                        || total_uses[destination] > scratch.internal_uses[destination])
                 {
-                    if result != root {
-                        break;
-                    }
-                    if entry_pos == target_pos
-                        && let Some(kind) =
-                            checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
-                    {
-                        matched_kind = Some(kind);
+                    continue;
+                }
+                if let Some(kind) =
+                    checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
+                {
+                    preferred = Some((position, kind));
+                    if primary_pos == Some(position) {
                         break;
                     }
                 }
             }
-            if matched_kind.is_none() {
-                for &(result, _, checked, obligation, accepted_fact) in &checked_arithmetic[start..]
-                {
-                    if result != root {
-                        break;
-                    }
-                    if let Some(kind) =
-                        checked_arithmetic_kind(&eg, checked, node, obligation, accepted_fact)
-                    {
-                        matched_kind = Some(kind);
-                        break;
-                    }
-                }
-            }
-            if let Some(kind) = matched_kind {
+            if let Some((_position, kind)) = preferred {
                 inst.kind = kind;
+                #[cfg(feature = "dag-bytes")]
+                if let Some(capture) = capture.as_deref_mut() {
+                    capture.transport(_position);
+                }
             }
         }
         class_vreg[root.0 as usize] = Some(dst_vreg);
@@ -2752,6 +2756,10 @@ fn optimize_pure_region(
                         |child| class_vreg[eg.find_const(child).0 as usize],
                     ) {
                         exact_inst.kind = kind;
+                        #[cfg(feature = "dag-bytes")]
+                        if let Some(capture) = capture.as_deref_mut() {
+                            capture.transport(position);
+                        }
                         emitted.push(exact_inst);
                         emitted_exact = true;
                         break;

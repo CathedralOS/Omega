@@ -119,3 +119,39 @@ pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[us
     let discharged = incoming.iter().filter(|fact| fact.unconditional()).count();
     Ok([count, count - incoming.len(), commuted, discharged])
 }
+
+// A producer-supplied index selects one occurrence, never a set of
+// interchangeable facts. Verify the complete subject before consuming it.
+pub(super) fn compare_indexed(
+    incoming: Vec<Fact>,
+    retained: Vec<Fact>,
+    origins: &[usize],
+) -> Check<[usize; 4]> {
+    if origins.len() != retained.len() {
+        return Err(Invalid("wrong proof origin count"));
+    }
+    let count = incoming.len();
+    let mut slots: Vec<_> = incoming.into_iter().map(Some).collect();
+    let mut commuted = 0;
+    for (&origin, mut observed) in origins.iter().zip(retained) {
+        let expected = slots
+            .get_mut(origin)
+            .and_then(Option::take)
+            .ok_or(Invalid("unknown or reused proof origin"))?;
+        if observed != expected {
+            if matches!(observed.operation, "Add(_,_)" | "Mul(_,_)") {
+                observed.arguments.reverse();
+            }
+            if observed != expected {
+                return Err(Invalid("proof origin or subjects differ"));
+            }
+            commuted += 1;
+        }
+    }
+    let discharged = slots
+        .iter()
+        .flatten()
+        .filter(|fact| fact.unconditional())
+        .count();
+    Ok([count, origins.len(), commuted, discharged])
+}

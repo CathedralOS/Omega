@@ -447,6 +447,8 @@ pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> 
 
 #[derive(Default)]
 pub(crate) struct Premises {
+    pub(crate) exact_origins: Option<Vec<usize>>,
+    pub(crate) exact_inputs: usize,
     // Original input, literal bits, unique defining register before copies.
     pub(crate) literals: Vec<(u32, u64, usize)>,
     pub(crate) carriers: Vec<(u32, i128, i128)>,
@@ -810,7 +812,10 @@ fn verify_with_transfers(
                 after,
                 &mut retained_facts,
             )?;
-            counts = facts::compare(incoming_facts, retained_facts)?;
+            counts = match &premises.exact_origins {
+                Some(origins) => facts::compare_indexed(incoming_facts, retained_facts, origins)?,
+                None => facts::compare(incoming_facts, retained_facts)?,
+            };
             state
         }
         _ => return Err(Invalid("missing retained rows")),

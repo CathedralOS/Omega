@@ -64,6 +64,9 @@ pub(super) struct Coverage {
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
     pub(super) proof_tokens: [usize; 4],
+    pub(super) legacy_regions: usize,
+    pub(super) indexed_transports: usize,
+    pub(super) exact_inputs: usize,
     pub(super) conditional: usize,
     pub(super) transfers: usize,
     pub(super) packed: usize,
@@ -365,7 +368,8 @@ impl Coverage {
             }
             return None;
         }
-        if let Some(row) = line.strip_prefix("DAGBYTES4 ") {
+        let indexed = line.strip_prefix("DAGBYTES5 ");
+        if let Some(row) = indexed.or_else(|| line.strip_prefix("DAGBYTES4 ")) {
             use super::byte_replay::correspondence::{Failure, Premises, transfers, verify};
             let mut fields = row.splitn(6, ' ');
             let arch = fields.next().unwrap();
@@ -377,6 +381,26 @@ impl Coverage {
                 width: fields.next().unwrap().parse().unwrap(),
             };
             let observation = fields.next().unwrap();
+            let (origins, observation) = if indexed.is_some() {
+                let (encoded, observation) =
+                    observation.split_once(' ').expect("missing origin roster");
+                let origins = if encoded == "-" {
+                    Vec::new()
+                } else {
+                    encoded
+                        .split(',')
+                        .map(|field| {
+                            let index = field.parse::<usize>().expect("invalid proof origin");
+                            assert_eq!(field, index.to_string(), "noncanonical proof origin");
+                            index
+                        })
+                        .collect()
+                };
+                (Some(origins), observation)
+            } else {
+                self.legacy_regions += 1;
+                (None, observation)
+            };
             let (witness, region) = observation.split_once(' ').expect("missing witness");
             let index = self
                 .pending
@@ -384,6 +408,7 @@ impl Coverage {
                 .position(|input| input.serial == span.visit)
                 .expect("missing input inventory");
             let mut premises = Premises {
+                exact_origins: origins,
                 flags: match arch {
                     "X86_64" => Some("RegisterUnitId(96)"),
                     "Aarch64" => Some("RegisterUnitId(97)"),
@@ -392,6 +417,7 @@ impl Coverage {
                 ..Default::default()
             };
             let finished = self.pending[index].consume(&span, witness, &mut premises);
+            self.exact_inputs += premises.exact_inputs;
             if arch == "X86_64"
                 && let Some(catalog) = &mut self.shift_catalog
             {
@@ -423,6 +449,23 @@ impl Coverage {
                 }
                 Err(Failure::Invalid(reason)) => Err(format!("{span:?} {reason}: {observation}")),
             };
+            if let Some(origins) = &premises.exact_origins {
+                let expected = match &verdict {
+                    Ok(Evidence::Scalar(counts) | Evidence::Packed(counts))
+                        if region.starts_with("rewrite ") =>
+                    {
+                        counts[1]
+                    }
+                    _ => 0,
+                };
+                if matches!(
+                    verdict,
+                    Ok(Evidence::Scalar(_) | Evidence::Packed(_) | Evidence::Transfer)
+                ) {
+                    assert_eq!(origins.len(), expected, "unexpected proof origin count");
+                    self.indexed_transports += expected;
+                }
+            }
             if let Ok(evidence) = &verdict {
                 evidence.record(self);
             }
@@ -773,6 +816,36 @@ mod tests {
         assert_eq!(coverage.packed, 1);
         assert_eq!(coverage.transfers, 1);
         assert_eq!(coverage.conditional, 1);
+    }
+
+    #[test]
+    fn indexed_trace_binds_the_original_occurrence_before_credit() {
+        let digest = [7u8; 32].map(|byte| byte.to_string()).join(",");
+        let kind = format!(
+            "ExactAddI64Immediate{{immediate:Unsigned(1),obligation:ObligationId(5),accepted_fact:AcceptedObligationFactIdentity([{digest}])}}"
+        );
+        let inspect = |origins: &str| {
+            let mut coverage = Coverage::default();
+            coverage.read(&format!("DAGPASS2 1 Aarch64 7 p0,t1, 0~0~u64~Scratch~None~None~;1~0~u64~Scratch~None~None~;!{kind}~0,~1,~;~~~;!u1,"));
+            let row = |uses| format!("0~{kind}~0.0.Use,1.0.Def,~{uses}~4~[]~[]~[]~;");
+            let line = format!(
+                "DAGBYTES5 Aarch64 1 0 0 1 {origins} 0![]!!{}!0,!{} rewrite 4 4 1,0,-/,0 0 Add(_,_)~1@4,1,2;AddImm(_,1)~1@4,1|input~0@0|Const(1)~1@4",
+                row(1),
+                row(0)
+            );
+            let (_, _, verdict) = coverage.audit(&line).unwrap();
+            assert_eq!(coverage.exact_inputs, 1);
+            assert_eq!(coverage.proof_tokens[0], usize::from(verdict.is_ok()));
+            (
+                verdict.is_ok(),
+                coverage.indexed_transports,
+                coverage.legacy_regions,
+            )
+        };
+        assert_eq!(inspect("0"), (true, 1, 0));
+        for origins in ["-", "1", "0,0"] {
+            assert_eq!(inspect(origins), (false, 0, 0));
+        }
     }
 
     #[test]

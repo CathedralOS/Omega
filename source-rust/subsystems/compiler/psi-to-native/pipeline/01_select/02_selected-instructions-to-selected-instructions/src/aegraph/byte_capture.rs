@@ -7,6 +7,8 @@ use std::fmt::Write;
 #[derive(Default)]
 pub(super) struct Capture {
     graph: Option<String>,
+    pub(super) exact_positions: Vec<usize>,
+    exact_origins: Vec<usize>,
     incoming: String,
     leaves: String,
     pub(super) joined: bool,
@@ -73,6 +75,27 @@ fn intern(class: EClassId, pending: &mut Vec<EClassId>, ids: &mut [Option<usize>
 }
 
 impl Capture {
+    // Normalize the original row position to its ordinal in the ordered
+    // exact-operation roster, before any commutation or class merging.
+    pub(super) fn transport(&mut self, position: usize) {
+        self.exact_origins.push(
+            self.exact_positions
+                .binary_search(&position)
+                .expect("original exact operation"),
+        );
+    }
+
+    fn lineage(&self, rewritten: bool) -> String {
+        if self.joined || !rewritten || self.exact_origins.is_empty() {
+            return "-".into();
+        }
+        self.exact_origins
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
     pub(super) fn begin(
         &mut self,
         arch: Architecture,
@@ -238,7 +261,25 @@ impl Capture {
         let width = original.len();
         let retained = rewrite.map_or_else(|| "=".into(), |rows| instructions(arch, rows, &[]));
         let witness = format!("{}!{}!{retained}", self.incoming, self.leaves);
+        let lineage = self.lineage(rewrite.is_some());
         let row = self.row(arch, original, rewrite);
-        eprintln!("DAGBYTES4 {arch:?} {visit} {block} {start} {width} {witness} {row}");
+        eprintln!("DAGBYTES5 {arch:?} {visit} {block} {start} {width} {lineage} {witness} {row}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Capture;
+
+    #[test]
+    fn only_committed_local_rewrites_report_exact_origins() {
+        let mut capture = Capture::default();
+        capture.exact_positions.extend([2, 4, 7]);
+        capture.transport(7);
+        capture.transport(2);
+        assert_eq!(capture.lineage(true), "2,0");
+        assert_eq!(capture.lineage(false), "-");
+        capture.joined = true;
+        assert_eq!(capture.lineage(true), "-");
     }
 }
