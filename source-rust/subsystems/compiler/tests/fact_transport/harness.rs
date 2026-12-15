@@ -620,7 +620,7 @@ pub fn emit_retained_native_body_for_audit(
         .expect("select instructions");
     let optimized = selected_rewrites::optimize_selected_instructions(selected)
         .expect("optimize selected instructions");
-    let allocation = register_allocation::stage_register_allocation(optimized)
+    let allocation = register_allocation::stage_register_allocation(optimized.program)
         .expect("stage register allocation");
 
     // 5. Stage 08-12 entry planning -> encoding -> layout -> object publication.
@@ -655,6 +655,7 @@ pub fn emit_retained_native_body_for_audit(
     // 6. Build REAL non-empty RetainedStageInputs.
     let retained = Box::new(published_object_verification::RetainedPhysicalInputs {
         target_operations: retained_target,
+        selection: optimized.replay.expect("retained selection"),
         allocation: allocation.replay.expect("retained allocation"),
         machine: allocation.machine_replay.expect("retained machine"),
         encoding: retained_encoding,

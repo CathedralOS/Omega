@@ -18,6 +18,7 @@ use register_allocation::{RetainedAllocation, RetainedPostAllocationMachine};
 #[derive(Debug)]
 pub struct RetainedPhysicalInputs {
     pub target_operations: RetainedTargetOperations,
+    pub selection: Box<selected_instructions::RetainedSelection>,
     pub allocation: RetainedAllocation,
     pub machine: RetainedPostAllocationMachine,
     pub encoding: machine_code::EncodedMachineProgram,
@@ -482,8 +483,8 @@ pub fn verify_component_fact_transport_accounting(
 /// accounting for one emitted object against its bound retained stage originals:
 /// - Native 00/02 (`AbstractOperationPlan`) -> Native 04 working (`TargetOperationPlan`)
 /// - Native 04 working (`TargetOperationPlan`) -> Native 04/05 (`LegalizedOperationPlan`)
-/// - Native 04/05 (`LegalizedOperationPlan`) -> distinct live intermediate selected plans
-///   (if present) -> Native 05/06/07 allocated selected plan (`SelectedInstructionPlan`)
+/// - Native 04/05 -> selected, normalized and structurally rewritten plans
+/// - Native 06 optimized output -> Native 07 allocated selected plan
 /// - Native 07 allocated selected plan -> distinct current or register-homed selected plans
 pub fn verify_object_fact_transport_accounting(
     artifact: &ObjectArtifact,
@@ -511,22 +512,15 @@ pub fn verify_object_fact_transport_accounting(
     let allocated_selected_plan = &originals.allocation.program().selected;
     let homed_selected_plan = &originals.allocation.program().homes.selected;
 
-    let history = current_allocation.history();
-    let lowering_output = history
-        .selected_lowering_output
-        .as_ref()
-        .and_then(|handle| handle.upgrade())
-        .filter(|plan| !std::sync::Arc::ptr_eq(plan, allocated_selected_plan));
-    let pre_allocation_output = history
-        .pre_allocation_output
-        .as_ref()
-        .and_then(|handle| handle.upgrade())
-        .filter(|plan| {
-            !std::sync::Arc::ptr_eq(plan, allocated_selected_plan)
-                && lowering_output
-                    .as_ref()
-                    .is_none_or(|lowered| !std::sync::Arc::ptr_eq(plan, lowered))
-        });
+    let selection = &originals.selection;
+    let selected_stages = [
+        &selection.selected,
+        &selection.after_simd,
+        &selection.after_addressing,
+        &selection.after_structural,
+        &selection.optimized,
+    ]
+    .map(|plan| plan.contracts.proved_value_ranges());
 
     let current_selected_plan = current_allocation.selected_plan();
     let current_selected = (!std::ptr::eq(current_selected_plan, allocated_selected_plan.as_ref()))
@@ -538,12 +532,7 @@ pub fn verify_object_fact_transport_accounting(
         abstract_operations,
         target_working,
         execution_plan,
-        selected_lowering: lowering_output
-            .as_ref()
-            .map(|plan| plan.contracts.proved_value_ranges()),
-        pre_allocation: pre_allocation_output
-            .as_ref()
-            .map(|plan| plan.contracts.proved_value_ranges()),
+        selected_stages,
         allocated_selected: allocated_selected_plan.contracts.proved_value_ranges(),
         current_selected,
         homed_selected,
@@ -554,8 +543,7 @@ struct CrossStageProvedValueRanges<'plans> {
     abstract_operations: &'plans operation_evidence::value_ranges::ProvedValueRanges,
     target_working: &'plans operation_evidence::value_ranges::ProvedValueRanges,
     execution_plan: &'plans operation_evidence::value_ranges::ProvedValueRanges,
-    selected_lowering: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
-    pre_allocation: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
+    selected_stages: [&'plans operation_evidence::value_ranges::ProvedValueRanges; 5],
     allocated_selected: &'plans operation_evidence::value_ranges::ProvedValueRanges,
     current_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
     homed_selected: Option<&'plans operation_evidence::value_ranges::ProvedValueRanges>,
@@ -583,79 +571,26 @@ fn verify_cross_stage_proved_value_ranges(
         ),
     )?;
 
-    match (ranges.selected_lowering, ranges.pre_allocation) {
-        (Some(lowering_ranges), Some(pre_allocation_ranges)) => {
+    // History handles are weak and can expire before publication. Compare each
+    // original, including the selector output before the first normalization.
+    let [selected, simd, addressing, structural, optimized] = ranges.selected_stages;
+    let mut previous = (FactOriginStage::NativeSelect05, ranges.execution_plan);
+    for (stage, output) in [
+        (FactOriginStage::NativeSelect05, selected),
+        (FactOriginStage::NativeOptimize06, simd),
+        (FactOriginStage::NativeOptimize06, addressing),
+        (FactOriginStage::NativeOptimize06, structural),
+        (FactOriginStage::NativeOptimize06, optimized),
+        (FactOriginStage::NativeAllocate07, ranges.allocated_selected),
+    ] {
+        if !std::ptr::eq(previous.1, output) {
             verify_range_transport_boundary(
-                ranges.execution_plan,
-                lowering_ranges,
-                StageBoundary::new(
-                    FactOriginStage::NativeSelect05,
-                    FactOriginStage::NativeSelect05,
-                ),
-            )?;
-            verify_range_transport_boundary(
-                lowering_ranges,
-                pre_allocation_ranges,
-                StageBoundary::new(
-                    FactOriginStage::NativeSelect05,
-                    FactOriginStage::NativeOptimize06,
-                ),
-            )?;
-            verify_range_transport_boundary(
-                pre_allocation_ranges,
-                ranges.allocated_selected,
-                StageBoundary::new(
-                    FactOriginStage::NativeOptimize06,
-                    FactOriginStage::NativeAllocate07,
-                ),
+                previous.1,
+                output,
+                StageBoundary::new(previous.0, stage),
             )?;
         }
-        (Some(lowering_ranges), None) => {
-            verify_range_transport_boundary(
-                ranges.execution_plan,
-                lowering_ranges,
-                StageBoundary::new(
-                    FactOriginStage::NativeSelect05,
-                    FactOriginStage::NativeSelect05,
-                ),
-            )?;
-            verify_range_transport_boundary(
-                lowering_ranges,
-                ranges.allocated_selected,
-                StageBoundary::new(
-                    FactOriginStage::NativeSelect05,
-                    FactOriginStage::NativeAllocate07,
-                ),
-            )?;
-        }
-        (None, Some(pre_allocation_ranges)) => {
-            verify_range_transport_boundary(
-                ranges.execution_plan,
-                pre_allocation_ranges,
-                StageBoundary::new(
-                    FactOriginStage::NativeSelect05,
-                    FactOriginStage::NativeOptimize06,
-                ),
-            )?;
-            verify_range_transport_boundary(
-                pre_allocation_ranges,
-                ranges.allocated_selected,
-                StageBoundary::new(
-                    FactOriginStage::NativeOptimize06,
-                    FactOriginStage::NativeAllocate07,
-                ),
-            )?;
-        }
-        (None, None) => {
-            verify_range_transport_boundary(
-                ranges.execution_plan,
-                ranges.allocated_selected,
-                StageBoundary::new(
-                    FactOriginStage::NativeSelect05,
-                    FactOriginStage::NativeAllocate07,
-                ),
-            )?;
-        }
+        previous = (stage, output);
     }
 
     if let Some(current_selected_ranges) = ranges.current_selected {
@@ -1035,25 +970,42 @@ mod fact_transport_accounting_tests {
             abstract_operations: &preserved,
             target_working: &preserved,
             execution_plan: &preserved,
-            selected_lowering: Some(&preserved),
-            pre_allocation: Some(&preserved),
+            selected_stages: [&preserved; 5],
             allocated_selected: &preserved,
             current_selected: Some(&preserved),
             homed_selected: Some(&preserved),
         })
         .expect("preserved cross-stage ranges must pass");
+    }
 
-        verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
-            abstract_operations: &preserved,
-            target_working: &preserved,
-            execution_plan: &preserved,
-            selected_lowering: None,
-            pre_allocation: None,
-            allocated_selected: &preserved,
-            current_selected: None,
-            homed_selected: None,
-        })
-        .expect("preserved cross-stage ranges without intermediate history handles must pass");
+    #[test]
+    fn cross_stage_accounting_rejects_transient_losses_even_when_allocation_restores_the_fact() {
+        let upstream = sample_proved_ranges(32);
+        let empty = ProvedValueRanges::empty();
+        let changed = sample_proved_ranges(64);
+        for index in 0..5 {
+            for (replacement, reason) in [
+                (&empty, "UnexplainedFactLoss"),
+                (&changed, "SilentEvidenceSubstitution"),
+            ] {
+                let mut selected_stages = [&upstream; 5];
+                selected_stages[index] = replacement;
+                let error = verify_cross_stage_proved_value_ranges(CrossStageProvedValueRanges {
+                    abstract_operations: &upstream,
+                    target_working: &upstream,
+                    execution_plan: &upstream,
+                    selected_stages,
+                    allocated_selected: &upstream,
+                    current_selected: None,
+                    homed_selected: None,
+                })
+                .expect_err("a later stage must not conceal a transient change");
+                assert!(
+                    error.to_string().contains(reason),
+                    "snapshot {index}: {error}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1067,8 +1019,7 @@ mod fact_transport_accounting_tests {
                 abstract_operations: &upstream,
                 target_working: &empty,
                 execution_plan: &empty,
-                selected_lowering: None,
-                pre_allocation: None,
+                selected_stages: [&upstream; 5],
                 allocated_selected: &empty,
                 current_selected: None,
                 homed_selected: None,
@@ -1093,8 +1044,7 @@ mod fact_transport_accounting_tests {
                 abstract_operations: &upstream,
                 target_working: &upstream,
                 execution_plan: &empty,
-                selected_lowering: None,
-                pre_allocation: None,
+                selected_stages: [&upstream; 5],
                 allocated_selected: &empty,
                 current_selected: None,
                 homed_selected: None,
@@ -1122,8 +1072,7 @@ mod fact_transport_accounting_tests {
                 abstract_operations: &upstream,
                 target_working: &upstream,
                 execution_plan: &upstream,
-                selected_lowering: None,
-                pre_allocation: None,
+                selected_stages: [&upstream; 5],
                 allocated_selected: &empty,
                 current_selected: Some(&empty),
                 homed_selected: Some(&empty),
@@ -1132,7 +1081,7 @@ mod fact_transport_accounting_tests {
         assert!(
             drop_at_allocated_selected
                 .to_string()
-                .contains("native_select_05 -> native_allocate_07"),
+                .contains("native_optimize_06 -> native_allocate_07"),
             "unexpected diagnostic: {drop_at_allocated_selected}"
         );
         assert!(
@@ -1148,8 +1097,7 @@ mod fact_transport_accounting_tests {
                 abstract_operations: &upstream,
                 target_working: &upstream,
                 execution_plan: &upstream,
-                selected_lowering: Some(&upstream),
-                pre_allocation: Some(&empty),
+                selected_stages: [&upstream, &empty, &empty, &empty, &empty],
                 allocated_selected: &empty,
                 current_selected: None,
                 homed_selected: None,
@@ -1166,8 +1114,7 @@ mod fact_transport_accounting_tests {
             abstract_operations: &upstream,
             target_working: &upstream,
             execution_plan: &upstream,
-            selected_lowering: None,
-            pre_allocation: None,
+            selected_stages: [&upstream; 5],
             allocated_selected: &upstream,
             current_selected: None,
             homed_selected: Some(&empty),
@@ -1190,8 +1137,7 @@ mod fact_transport_accounting_tests {
             abstract_operations: &upstream,
             target_working: &upstream,
             execution_plan: &upstream,
-            selected_lowering: None,
-            pre_allocation: None,
+            selected_stages: [&upstream; 5],
             allocated_selected: &widened,
             current_selected: None,
             homed_selected: None,
