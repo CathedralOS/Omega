@@ -38,6 +38,7 @@ use {source_analysis}/layout/constraints.omg;
 use {source_analysis}/layout/layout.omg;
 use {source_analysis}/layout/ordering.omg;
 use {source_analysis}/model.omg;
+use {source_analysis}/wire/decode.omg as wire_dec;
 use {source_analysis}/wire/encode.omg as wire_enc;
 use {source_analysis}/wire/wire.omg as sa_wire;
 use {system}/arguments.omg as argv;
@@ -6111,31 +6112,31 @@ machine run_analysis_on_module(
                                 duplicates: duplicates,
                                 finding_count: after_cnt as u32
                             };
-                            // 6. Optional --wire <new-file>
-                            let wire_ok: bool = match req.has_wire {
-                                false -> true,
-                                true -> blocks? emit_wire_report(req.wire_arg_index, header, scratch)
-                            };
-                            transition !wire_ok {
-                                true -> 1i32,
+                            // 6. Render report in memory before optional --wire verification & write
+                            let r_out: |render|::RenderOutcome = |render|::render_report(
+                                @mutable scratch.render_buf[..],
+                                header,
+                                @scratch.text_pool[..],
+                                @scratch.findings[..],
+                                @scratch.padding_fields[..],
+                                @scratch.padding_orders[..],
+                                @scratch.sparse_fields[..],
+                                req.view_kind,
+                                req.finding_number
+                            );
+                            transition !r_out.ok || r_out.bytes_written > scratch.render_buf.length {
+                                true -> {
+                                    |err|::ErrorConsole::write_line("cannot analyze program: rendered report exceeds buffer capacity");
+                                    1i32
+                                },
                                 false -> {
-                                    // 7. Render report to stdout
-                                    let r_out: |render|::RenderOutcome = |render|::render_report(
-                                        @mutable scratch.render_buf[..],
-                                        header,
-                                        @scratch.text_pool[..],
-                                        @scratch.findings[..],
-                                        @scratch.padding_fields[..],
-                                        @scratch.padding_orders[..],
-                                        @scratch.sparse_fields[..],
-                                        req.view_kind,
-                                        req.finding_number
-                                    );
-                                    transition !r_out.ok || r_out.bytes_written > scratch.render_buf.length {
-                                        true -> {
-                                            |err|::ErrorConsole::write_line("cannot analyze program: rendered report exceeds buffer capacity");
-                                            1i32
-                                        },
+                                    // 7. Optional --wire <new-file> (round-trip verified before printing stdout)
+                                    let wire_ok: bool = match req.has_wire {
+                                        false -> true,
+                                        true -> blocks? emit_wire_report(req.wire_arg_index, header, scratch)
+                                    };
+                                    transition !wire_ok {
+                                        true -> 1i32,
                                         false -> {
                                             write_stdout_chunked(@scratch.render_buf[0..r_out.bytes_written], 0u64);
                                             0i32
@@ -6225,26 +6226,45 @@ machine emit_wire_report(
                     |err|::ErrorConsole::write_line("cannot analyze program: failed to encode binary report");
                     false
                 },
-                false ->
-                    match blocks? create_new_file(@scratch.wire_path_buf[0..wlen], @scratch.wire_buf[0..enc.bytes_written]) {
-                        FileCreateOutcome::Ok -> true,
-                        FileCreateOutcome::InvalidPath -> {
-                            |err|::ErrorConsole::write_line("cannot analyze program: invalid --wire path");
+                false -> {
+                    let verified: |wire_dec|::DecodeOutcome = |wire_dec|::decode_report(
+                        @scratch.wire_buf[..],
+                        enc.bytes_written,
+                        @mutable scratch.wire_strings[..],
+                        @mutable scratch.wire_identities[..],
+                        @mutable scratch.text_pool[..],
+                        @mutable scratch.findings[..],
+                        @mutable scratch.padding_fields[..],
+                        @mutable scratch.padding_orders[..],
+                        @mutable scratch.sparse_fields[..]
+                    );
+                    transition verified.status != |sa_wire|::WIRE_OK || verified.report.finding_count != header.finding_count {
+                        true -> {
+                            |err|::ErrorConsole::write_line("cannot analyze program: binary report verification failed");
                             false
                         },
-                        FileCreateOutcome::AlreadyExists -> {
-                            |err|::ErrorConsole::write("cannot analyze program: cannot save ");
-                            |err|::ErrorConsole::write(@scratch.wire_path_buf[0..wlen]);
-                            |err|::ErrorConsole::write_line(": AlreadyExists");
-                            false
-                        },
-                        _ -> {
-                            |err|::ErrorConsole::write("cannot analyze program: cannot save ");
-                            |err|::ErrorConsole::write(@scratch.wire_path_buf[0..wlen]);
-                            |err|::ErrorConsole::write_line(": write failed");
-                            false
-                        }
+                        false ->
+                            match blocks? create_new_file(@scratch.wire_path_buf[0..wlen], @scratch.wire_buf[0..enc.bytes_written]) {
+                                FileCreateOutcome::Ok -> true,
+                                FileCreateOutcome::InvalidPath -> {
+                                    |err|::ErrorConsole::write_line("cannot analyze program: invalid --wire path");
+                                    false
+                                },
+                                FileCreateOutcome::AlreadyExists -> {
+                                    |err|::ErrorConsole::write("cannot analyze program: cannot save ");
+                                    |err|::ErrorConsole::write(@scratch.wire_path_buf[0..wlen]);
+                                    |err|::ErrorConsole::write_line(": AlreadyExists");
+                                    false
+                                },
+                                _ -> {
+                                    |err|::ErrorConsole::write("cannot analyze program: cannot save ");
+                                    |err|::ErrorConsole::write(@scratch.wire_path_buf[0..wlen]);
+                                    |err|::ErrorConsole::write_line(": write failed");
+                                    false
+                                }
+                            }
                     }
+                }
             }
         }
     }

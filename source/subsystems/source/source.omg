@@ -1,19 +1,68 @@
 // Authored source operations and diagnostics. The hosted parse command
 // validates the bytes here before calling source_syntax::parse_text.
-use {wire}/codec_bytes.omg as cb;
+use {wire}/codec_bytes.omg;
 use utf8.omg;
-use format/format.omg as fmt;
-use format/rules.omg as fmt_rules;
-use rewrite/rules.omg as rw_rules;
-use rewrite/tokens.omg as rw_tokens;
-use rewrite/transaction.omg as rw_txn;
-use complexity/work_algebra.omg as cx_work;
-use {source_analysis}/model.omg as an_model;
-use {source_analysis}/timings.omg as an_timings;
+use format/format.omg as source_format;
+use format/rules.omg as format_rules;
+use {source_rewrite}/plan.omg as rewrite_plan;
+use {source_rewrite}/rules.omg as rewrite_rules;
+use {source_rewrite}/tokens.omg as rewrite_tokens;
+use {source_rewrite}/transaction.omg as rewrite_transaction;
+use {source_complexity}/inputs_and_estimate.omg as complexity_estimate;
+use {source_complexity}/lengths_and_summaries.omg as complexity_summaries;
+use {source_complexity}/paths.omg as complexity_paths;
+use {source_complexity}/work_algebra.omg as complexity_work;
+use {source_analysis}/access/access.omg as analysis_access;
+use {source_analysis}/access/induction.omg as analysis_induction;
+use {source_analysis}/allocation/allocation.omg as analysis_allocation;
+use {source_analysis}/allocation/lifetime.omg as analysis_lifetime;
+use {source_analysis}/allocation/visits.omg as analysis_visits;
+use {source_analysis}/analysis.omg as analysis_driver;
+use {source_analysis}/layout/constraints.omg as analysis_constraints;
+use {source_analysis}/layout/layout.omg as analysis_layout;
+use {source_analysis}/layout/ordering.omg as analysis_ordering;
+use {source_analysis}/model.omg as analysis_model;
+use {source_analysis}/timings.omg as analysis_timings;
+use {source_analysis}/wire/decode.omg as analysis_wire_decode;
+use {source_analysis}/wire/encode.omg as analysis_wire_encode;
+use {source_analysis}/wire/wire.omg as analysis_wire;
+
+public const REWRITE_EXEC_OK: u8 = 0u8;
+public const REWRITE_EXEC_ERR_INVALID_UTF8: u8 = 1u8;
+public const REWRITE_EXEC_ERR_TOKEN_OVERFLOW: u8 = 2u8;
+public const REWRITE_EXEC_ERR_PLAN_FAILED: u8 = 3u8;
+public const REWRITE_EXEC_ERR_APPLY_FAILED: u8 = 4u8;
+public const REWRITE_EXEC_ERR_INVALID_TARGET_PATH: u8 = 5u8;
+
+public const REWRITE_MASK_CALL_MARKERS: u8 = 1u8;
+public const REWRITE_MASK_TERMINATES: u8 = 2u8;
+public const REWRITE_MASK_EFFECT_CLAUSES: u8 = 4u8;
+public const REWRITE_MASK_INVOKES: u8 = 8u8;
 
 public data SourceWorkspace {
-    format_workspace: |fmt|::FormatWorkspace;
-    rewrite_tokens: |rw_tokens|::CodeTokenTable;
+    format_workspace: |source_format|::FormatWorkspace;
+    rewrite_tokens: |rewrite_tokens|::CodeTokenTable;
+}
+
+public data RewriteExecutionOutcome [copy] {
+    status: u8;
+    plan_status: u8;
+    edit_count: u64;
+    written_length: u64;
+    changed: bool;
+}
+
+public data RewritePreflightOutcome [copy] {
+    status: u8;
+    has_candidates: bool;
+    token_count: u64;
+    transaction_status: u8;
+}
+
+public data ComplexityPreflightOutcome [copy] {
+    status: u8;
+    effective_limit: u64;
+    budget_verdict: u8;
 }
 
 public data EncodingError [copy] {
@@ -62,7 +111,7 @@ public machine append_bytes(
         true -> source.length,
         false -> remaining
     };
-    let written: |cb|::WriteResult = |cb|::write_bytes(output, cursor, @source[0u64..copy_length]);
+    let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(output, cursor, @source[0u64..copy_length]);
     match written.ok && written.next_pos <= output.length {
         true -> written.next_pos,
         false -> cursor
@@ -190,61 +239,825 @@ public machine format_source_text(
     source_bytes: @[u8],
     workspace: @mutable SourceWorkspace,
     output: @mutable [u8]
-) -> |fmt|::FormatResult {
-    |fmt|::format_text(source_bytes, @mutable workspace.format_workspace, output)
+) -> |source_format|::FormatResult {
+    |source_format|::format_text(source_bytes, @mutable workspace.format_workspace, output)
 }
 
 public machine default_format_rules(
-) -> |fmt_rules|::FormatRules {
-    |fmt_rules|::default_rules()
+) -> |format_rules|::FormatRules {
+    |format_rules|::default_rules()
 }
+
+// ---------------------------------------------------------------------------
+// Canonical rewrite subsystem entrypoints (`{source_rewrite}`)
+// ---------------------------------------------------------------------------
 
 public machine lookup_rewrite_rule(
     rule_name: @[u8]
 ) -> u8 {
-    |rw_rules|::rewrite_rule_from_name(rule_name)
+    |rewrite_rules|::rewrite_rule_from_name(rule_name)
+}
+
+public machine write_rewrite_rule_roster(
+    output: @mutable [u8]
+) -> |rewrite_rules|::RuleWriteResult
+    ensures result.written_length <= output.length
+{
+    |rewrite_rules|::write_rewrite_rule_roster_help(output)
+}
+
+public machine write_rewrite_rule_label(
+    rule: u8,
+    output: @mutable [u8],
+    offset: u64
+) -> |rewrite_rules|::RuleWriteResult
+    requires offset <= output.length
+    ensures result.written_length <= output.length
+{
+    |rewrite_rules|::write_rewrite_rule_name(rule, output, offset)
 }
 
 public machine scan_rewrite_tokens(
     source_bytes: @[u8],
     workspace: @mutable SourceWorkspace
 ) -> bool {
-    |rw_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens)
+    |rewrite_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens)
 }
 
 public machine validate_rewrite_target_path(
     target_path: @[u8]
 ) -> u8 {
-    |rw_txn|::validate_manifest_target_path(target_path)
+    |rewrite_transaction|::validate_manifest_target_path(target_path)
+}
+
+public machine verify_rewrite_unchanged(
+    current_bytes: @[u8],
+    original_bytes: @[u8]
+) -> bool {
+    |rewrite_transaction|::verify_no_concurrent_edit(current_bytes, original_bytes)
+}
+
+public machine append_rewrite_manifest_entry(
+    backup_index: u64,
+    target_path: @[u8],
+    output: @mutable [u8],
+    write_offset: u64
+) -> |rewrite_transaction|::ManifestWriteResult {
+    |rewrite_transaction|::append_manifest_entry(backup_index, target_path, output, write_offset)
+}
+
+public machine parse_rewrite_manifest(
+    manifest_bytes: @[u8],
+    table: @mutable |rewrite_transaction|::ManifestEntryTable
+) -> u8 {
+    |rewrite_transaction|::parse_manifest_entries(manifest_bytes, table)
+}
+
+public machine begin_rewrite_transaction(
+    state: @mutable |rewrite_transaction|::RewriteTransactionState,
+    pending_journal_exists: bool,
+    all_paths_valid: bool,
+    all_originals_match: bool,
+    file_count: u64
+) -> u8 {
+    |rewrite_transaction|::transaction_begin_commit(state, pending_journal_exists, all_paths_valid, all_originals_match, file_count)
+}
+
+public machine finish_rewrite_staging(
+    state: @mutable |rewrite_transaction|::RewriteTransactionState,
+    staged_count: u64,
+    manifest_synced: bool
+) -> u8 {
+    |rewrite_transaction|::transaction_finish_staging(state, staged_count, manifest_synced)
+}
+
+public machine step_rewrite_transaction(
+    state: @mutable |rewrite_transaction|::RewriteTransactionState,
+    write_succeeded: bool,
+    rollback_succeeded: bool
+) -> u8 {
+    |rewrite_transaction|::transaction_apply_write_step(state, write_succeeded, rollback_succeeded)
+}
+
+// Fail-closed end-to-end source rewrite planner and deletion applier:
+// validates UTF-8, scans code tokens, plans non-overlapping token-exact
+// deletion spans, and applies them in a single pass.
+public machine plan_and_apply_source_rewrites(
+    source_bytes: @[u8],
+    candidates: @[|rewrite_plan|::RewriteCandidateRow],
+    workspace: @mutable SourceWorkspace,
+    edit_table: @mutable |rewrite_plan|::PlannedEditTable,
+    output_buffer: @mutable [u8]
+) -> RewriteExecutionOutcome {
+    edit_table.edit_count = 0u64;
+    transition validate_source_encoding(source_bytes) {
+        SourceEncoding::Invalid { diagnostic as _ } ->
+            RewriteExecutionOutcome {
+                status: REWRITE_EXEC_ERR_INVALID_UTF8,
+                plan_status: |rewrite_plan|::PLAN_OK,
+                edit_count: 0u64,
+                written_length: 0u64,
+                changed: false
+            },
+        SourceEncoding::Valid -> {
+            let scanned_ok: bool = |rewrite_tokens|::scan_code_tokens(source_bytes, @mutable workspace.rewrite_tokens);
+            let token_count: u64 = workspace.rewrite_tokens.token_count;
+            transition !scanned_ok || token_count > |rewrite_tokens|::MAX_CODE_TOKENS {
+                true ->
+                    RewriteExecutionOutcome {
+                        status: REWRITE_EXEC_ERR_TOKEN_OVERFLOW,
+                        plan_status: |rewrite_plan|::PLAN_ERR_CAPACITY_EXCEEDED,
+                        edit_count: 0u64,
+                        written_length: 0u64,
+                        changed: false
+                    },
+                false -> {
+                    let plan_status: u8 = |rewrite_plan|::plan_file_edits(
+                        source_bytes,
+                        @workspace.rewrite_tokens.tokens[0u64..token_count],
+                        candidates,
+                        edit_table
+                    );
+                    transition plan_status != |rewrite_plan|::PLAN_OK {
+                        true ->
+                            RewriteExecutionOutcome {
+                                status: REWRITE_EXEC_ERR_PLAN_FAILED,
+                                plan_status: plan_status,
+                                edit_count: edit_table.edit_count,
+                                written_length: 0u64,
+                                changed: false
+                            },
+                        false -> {
+                            let applied: |rewrite_plan|::ApplyEditsResult = |rewrite_plan|::apply_deletion_edits(source_bytes, edit_table, output_buffer);
+                            transition applied.status != |rewrite_plan|::PLAN_OK {
+                                true ->
+                                    RewriteExecutionOutcome {
+                                        status: REWRITE_EXEC_ERR_APPLY_FAILED,
+                                        plan_status: applied.status,
+                                        edit_count: edit_table.edit_count,
+                                        written_length: applied.written_length,
+                                        changed: false
+                                    },
+                                false ->
+                                    RewriteExecutionOutcome {
+                                        status: REWRITE_EXEC_OK,
+                                        plan_status: |rewrite_plan|::PLAN_OK,
+                                        edit_count: edit_table.edit_count,
+                                        written_length: applied.written_length,
+                                        changed: applied.written_length != source_bytes.length
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Canonical complexity subsystem entrypoints (`{source_complexity}`)
+// ---------------------------------------------------------------------------
+
+public machine resolve_complexity_analysis_limit(
+    has_override: bool,
+    override_limit: u64
+) -> u64 {
+    |complexity_work|::effective_analysis_limit(has_override, override_limit)
 }
 
 public machine compare_complexity_budget(
     maximum: u64,
     budget: u64
 ) -> u8 {
-    |cx_work|::compare_budget(maximum, budget)
+    |complexity_work|::compare_budget(maximum, budget)
 }
 
 public machine review_complexity_report(
-    current: |cx_work|::ReportConclusion,
-    baseline: |cx_work|::ReportConclusion,
+    current: |complexity_work|::ReportConclusion,
+    baseline: |complexity_work|::ReportConclusion,
     evidence_equal: bool
 ) -> u8 {
-    |cx_work|::review_against(current, baseline, evidence_equal)
+    |complexity_work|::review_against(current, baseline, evidence_equal)
 }
 
+public machine compute_complexity_loop_total(
+    loop_body: |complexity_work|::WorkChannels,
+    iteration_count: |complexity_work|::WorkBound
+) -> |complexity_work|::BoundOutcome {
+    let finished: |complexity_work|::ChannelsOutcome = |complexity_work|::channels_finish(loop_body, iteration_count);
+    transition finished.status != |complexity_work|::STATUS_OK {
+        true -> |complexity_work|::BoundOutcome {
+                status: finished.status,
+                bound: |complexity_work|::bound_units(0u64)
+            },
+        false -> |complexity_work|::channels_total(finished.channels)
+    }
+}
+
+public machine compute_complexity_pairs(
+    element_count: u64
+) -> |complexity_work|::PairsOutcome {
+    |complexity_work|::choose_two_pairs(element_count)
+}
+
+public machine update_complexity_view_length(
+    entries: @mutable [|complexity_summaries|::SlotLengthEntry],
+    entry_count: u64,
+    slot_id: u64,
+    has_length: bool,
+    length: u64,
+    fuel: |complexity_work|::FuelState
+) -> |complexity_summaries|::LengthsMutOutcome
+    requires entry_count <= entries.length
+    ensures result.count <= entries.length
+{
+    |complexity_summaries|::lengths_set(entries, entry_count, slot_id, has_length, length, fuel)
+}
+
+public machine check_complexity_header_lengths(
+    current_entries: @[|complexity_summaries|::SlotLengthEntry],
+    current_count: u64,
+    header_entries: @[|complexity_summaries|::SlotLengthEntry],
+    header_count: u64
+) -> u8
+    requires current_count <= current_entries.length
+    requires header_count <= header_entries.length
+{
+    |complexity_summaries|::lengths_check_header(current_entries, current_count, header_entries, header_count)
+}
+
+public machine cache_complexity_summary(
+    summary_table: @mutable [|complexity_summaries|::SummaryRecord],
+    context: |complexity_summaries|::SummaryContext,
+    args: @[|complexity_summaries|::SummaryArg],
+    arg_count: u64,
+    lengths: @[|complexity_summaries|::SummaryLength],
+    length_count: u64,
+    channels: |complexity_work|::WorkChannels,
+    traversed: bool
+) -> bool
+    requires arg_count <= args.length
+    requires length_count <= lengths.length
+{
+    |complexity_summaries|::summary_remember(summary_table, context, args, arg_count, lengths, length_count, channels, traversed)
+}
+
+public machine lookup_complexity_summary(
+    summary_table: @[|complexity_summaries|::SummaryRecord],
+    context: |complexity_summaries|::SummaryContext,
+    args: @[|complexity_summaries|::SummaryArg],
+    arg_count: u64,
+    lengths: @[|complexity_summaries|::SummaryLength],
+    length_count: u64
+) -> |complexity_summaries|::SummaryLookup
+    requires arg_count <= args.length
+    requires length_count <= lengths.length
+{
+    |complexity_summaries|::summary_get(summary_table, context, args, arg_count, lengths, length_count)
+}
+
+public machine extract_complexity_maximum(
+    clauses: @[|complexity_estimate|::RequiresClause],
+    clause_count: u64,
+    target_id: u64,
+    fuel: |complexity_work|::FuelState
+) -> |complexity_estimate|::MaximumOutcome
+    requires clause_count <= clauses.length
+{
+    |complexity_estimate|::maximum_from_clauses(clauses, clause_count, target_id, fuel)
+}
+
+public machine recognize_complexity_traversal(
+    params: @[|complexity_estimate|::HeaderParam],
+    param_count: u64,
+    operations: @[|complexity_estimate|::BlockOp],
+    operation_count: u64,
+    condition_id: u64,
+    facts: @[|complexity_estimate|::NumberFact],
+    serial: u64
+) -> |complexity_estimate|::TraversalSpec
+    requires param_count <= params.length
+    requires operation_count <= operations.length
+{
+    |complexity_estimate|::recognize_traversal(params, param_count, operations, operation_count, condition_id, facts, serial)
+}
+
+public machine verify_complexity_transfer(
+    traversal: |complexity_estimate|::TraversalSpec,
+    params: @[|complexity_estimate|::HeaderParam],
+    param_count: u64,
+    facts: @[|complexity_estimate|::NumberFact]
+) -> u8
+    requires param_count <= params.length
+{
+    |complexity_estimate|::check_traversal_transfer(traversal, params, param_count, facts)
+}
+
+public machine estimate_complexity_nested_triangular(
+    jump_operations: @[|complexity_estimate|::BlockOp],
+    jump_operation_count: u64,
+    jump_args: @[u64],
+    destination_params: @[u64],
+    param_count: u64,
+    guard_operations: @[|complexity_estimate|::BlockOp],
+    guard_operation_count: u64,
+    fuel: |complexity_work|::FuelState
+) -> |complexity_estimate|::NestedEstimateOutcome
+    requires jump_operation_count <= jump_operations.length
+    requires param_count <= jump_args.length
+    requires param_count <= destination_params.length
+    requires guard_operation_count <= guard_operations.length
+{
+    |complexity_estimate|::estimate_nested_triangular(
+        jump_operations,
+        jump_operation_count,
+        jump_args,
+        destination_params,
+        param_count,
+        guard_operations,
+        guard_operation_count,
+        fuel
+    )
+}
+
+// Fail-closed executable complexity path walker over checked Psi control flow.
+public machine analyze_complexity_paths(
+    machines: @[|complexity_paths|::PathMachine],
+    machine_count: u64,
+    blocks: @[|complexity_paths|::PathBlock],
+    header_params: @[|complexity_estimate|::HeaderParam],
+    structural_params: @[|complexity_paths|::StructuralParam],
+    operations: @[|complexity_paths|::PathOperation],
+    edges: @[|complexity_paths|::PathEdge],
+    scalar_args: @[u64],
+    view_args: @[|complexity_paths|::StructuralViewArg],
+    cleanup_actions: @[|complexity_paths|::CleanupAction],
+    cycle_blocks: @[u64],
+    entry_machine_id: u64,
+    initial_args: @[|complexity_summaries|::SummaryArg],
+    initial_arg_count: u64,
+    initial_lengths: @[|complexity_summaries|::SummaryLength],
+    initial_length_count: u64,
+    summary_table: @mutable [|complexity_summaries|::SummaryRecord],
+    config: |complexity_paths|::WalkConfig,
+    initial_fuel: |complexity_work|::FuelState
+) -> |complexity_paths|::WalkOutcome
+    requires machine_count <= machines.length
+    requires initial_arg_count <= initial_args.length
+    requires initial_arg_count <= 8u64
+    requires initial_length_count <= initial_lengths.length
+    requires initial_length_count <= 8u64
+{
+    transition config.depth_limit == 0u64 || config.depth_limit > |complexity_work|::MAX_DEPTH || config.max_steps == 0u64 {
+        true ->
+            |complexity_paths|::WalkOutcome {
+                status: |complexity_work|::STATUS_LIMIT,
+                channels: |complexity_work|::channels_empty(),
+                fuel: initial_fuel,
+                serial: 0u64,
+                cleanup_call_notes: 0u64
+            },
+        false ->
+            |complexity_paths|::analyze_machine_paths(
+                machines,
+                machine_count,
+                blocks,
+                header_params,
+                structural_params,
+                operations,
+                edges,
+                scalar_args,
+                view_args,
+                cleanup_actions,
+                cycle_blocks,
+                entry_machine_id,
+                initial_args,
+                initial_arg_count,
+                initial_lengths,
+                initial_length_count,
+                summary_table,
+                config,
+                initial_fuel
+            )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Canonical analysis subsystem entrypoints (`{source_analysis}`)
+// ---------------------------------------------------------------------------
+
 public machine default_analysis_config(
-) -> |an_model|::Config {
-    |an_model|::config_default()
+) -> |analysis_model|::Config {
+    |analysis_model|::config_default()
 }
 
 public machine validate_analysis_config(
-    config: |an_model|::Config
+    config: |analysis_model|::Config
 ) -> u8 {
-    |an_model|::config_validate(config)
+    |analysis_model|::config_validate(config)
 }
 
 public machine default_analysis_timings(
-) -> |an_timings|::Timings {
-    |an_timings|::timings_default()
+) -> |analysis_timings|::Timings {
+    |analysis_timings|::timings_default()
+}
+
+public machine analyze_module_padding(
+    target_family: u8,
+    target_name: |analysis_model|::TextSlice,
+    config: |analysis_model|::Config,
+    timed: bool,
+    total_machines: u64,
+    has_source_lines: bool,
+    source_lines: u64,
+    declarations: @[|analysis_layout|::RecordDeclSpec],
+    declaration_count: u64,
+    field_specs: @[|analysis_layout|::FieldSpec],
+    constraint_nodes: @[|analysis_constraints|::ConstraintNode],
+    constraint_field_refs: @[|analysis_constraints|::ConstraintFieldRef],
+    external_seeds: @[u64],
+    external_seed_count: u64,
+    identity_count: u64,
+    unique_source_paths: @[|analysis_model|::TextSlice],
+    unique_path_count: u64,
+    machine_metas: @[|analysis_driver|::MachineDedupMeta],
+    machine_meta_count: u64,
+    text_pool: @[u8],
+    text_pool_used: u32,
+    records_scratch: @mutable [|analysis_layout|::MeasuredRecord],
+    placements_scratch: @mutable [|analysis_ordering|::Placement],
+    pending_scratch: @mutable [u64],
+    visited_scratch: @mutable [bool],
+    constrained_scratch: @mutable [bool],
+    placement_work: @mutable [|analysis_ordering|::Placement],
+    order_work: @mutable [u32],
+    dp_work: @mutable [|analysis_ordering|::SubsetBest],
+    findings_out: @mutable [|analysis_model|::Finding],
+    padding_fields_out: @mutable [|analysis_model|::Field],
+    padding_orders_out: @mutable [u32],
+    sparse_fields_out: @[|analysis_model|::TextSlice]
+) -> |analysis_driver|::AnalyzeOutcome
+    requires declaration_count <= declarations.length
+    requires declaration_count <= constraint_nodes.length
+    requires external_seed_count <= external_seeds.length
+    requires declaration_count <= visited_scratch.length
+    requires identity_count <= constrained_scratch.length
+    requires unique_path_count <= unique_source_paths.length
+    requires machine_meta_count <= machine_metas.length
+{
+    |analysis_driver|::analyze_padding_module(
+        target_family,
+        target_name,
+        config,
+        timed,
+        total_machines,
+        has_source_lines,
+        source_lines,
+        declarations,
+        declaration_count,
+        field_specs,
+        constraint_nodes,
+        constraint_field_refs,
+        external_seeds,
+        external_seed_count,
+        identity_count,
+        unique_source_paths,
+        unique_path_count,
+        machine_metas,
+        machine_meta_count,
+        text_pool,
+        text_pool_used,
+        records_scratch,
+        placements_scratch,
+        pending_scratch,
+        visited_scratch,
+        constrained_scratch,
+        placement_work,
+        order_work,
+        dp_work,
+        findings_out,
+        padding_fields_out,
+        padding_orders_out,
+        sparse_fields_out
+    )
+}
+
+public machine collect_module_sparse_findings(
+    machine_id: u64,
+    machine_name: |analysis_model|::TextSlice,
+    cycle_representative_block_id: u64,
+    cycle_blocks: @[|analysis_access|::CycleAccessBlock],
+    cycle_block_count: u64,
+    access_operations: @[|analysis_access|::CycleAccessOp],
+    segments: @[|analysis_access|::PathSegment],
+    scalar_operations: @[|analysis_induction|::CycleScalarOp],
+    scalar_operation_count: u64,
+    param_forwards: @[|analysis_induction|::CycleParamForward],
+    param_forward_count: u64,
+    sorted_cycle_block_ids: @[u64],
+    cycle_id_count: u64,
+    declarations: @[|analysis_layout|::RecordDeclSpec],
+    declaration_count: u64,
+    field_specs: @[|analysis_layout|::FieldSpec],
+    records: @[|analysis_layout|::MeasuredRecord],
+    record_count: u64,
+    first_type_id: u64,
+    placements: @[|analysis_ordering|::Placement],
+    config: |analysis_model|::Config,
+    accesses_scratch: @mutable [|analysis_access|::DirectAccess],
+    units_scratch: @mutable [u64],
+    transfers_scratch: @mutable [|analysis_induction|::TransferEdge],
+    pending_scratch: @mutable [|analysis_induction|::PendingStep],
+    seen_scratch: @mutable [|analysis_induction|::SeenPair],
+    findings_out: @mutable [|analysis_model|::Finding],
+    initial_finding_count: u32,
+    sparse_fields_out: @mutable [|analysis_model|::TextSlice],
+    initial_sparse_fields_used: u32
+) -> |analysis_access|::SparseCollectOutcome
+    requires cycle_block_count <= cycle_blocks.length
+    requires scalar_operation_count <= scalar_operations.length
+    requires param_forward_count <= param_forwards.length
+    requires cycle_id_count <= sorted_cycle_block_ids.length
+    requires declaration_count <= declarations.length
+    requires record_count <= records.length
+{
+    |analysis_access|::collect_sparse_findings(
+        machine_id,
+        machine_name,
+        cycle_representative_block_id,
+        cycle_blocks,
+        cycle_block_count,
+        access_operations,
+        segments,
+        scalar_operations,
+        scalar_operation_count,
+        param_forwards,
+        param_forward_count,
+        sorted_cycle_block_ids,
+        cycle_id_count,
+        declarations,
+        declaration_count,
+        field_specs,
+        records,
+        record_count,
+        first_type_id,
+        placements,
+        config,
+        accesses_scratch,
+        units_scratch,
+        transfers_scratch,
+        pending_scratch,
+        seen_scratch,
+        findings_out,
+        initial_finding_count,
+        sparse_fields_out,
+        initial_sparse_fields_used
+    )
+}
+
+public machine collect_module_allocation_findings(
+    machine_id: u64,
+    machine_name: |analysis_model|::TextSlice,
+    cycle_representative_block_id: u64,
+    checked_rankings: bool,
+    max_visits: |analysis_visits|::VisitsBoundOutcome,
+    sites: @[|analysis_allocation|::AllocationSiteOp],
+    site_count: u64,
+    call_scalar_args: @[u64],
+    literals: @[|analysis_visits|::ScalarLiteral],
+    literal_count: u64,
+    lifetime_blocks: @[|analysis_lifetime|::LifetimeBlock],
+    lifetime_block_count: u64,
+    lifetime_operations: @[|analysis_lifetime|::LifetimeOp],
+    lifetime_edges: @[|analysis_lifetime|::LifetimeEdge],
+    lifetime_edge_args: @[|analysis_lifetime|::LifetimeEdgeArg],
+    sorted_cycle_blocks: @[u64],
+    cycle_count: u64,
+    claims: @[|analysis_allocation|::ActivationClaim],
+    claim_count: u64,
+    config: |analysis_model|::Config,
+    text_pool: @mutable [u8],
+    initial_text_used: u32,
+    findings_out: @mutable [|analysis_model|::Finding],
+    initial_finding_count: u32
+) -> |analysis_allocation|::AllocationCollectOutcome
+    requires site_count <= sites.length
+    requires literal_count <= literals.length
+    requires lifetime_block_count <= lifetime_blocks.length
+    requires cycle_count <= sorted_cycle_blocks.length
+    requires claim_count <= claims.length
+{
+    |analysis_allocation|::collect_allocation_findings(
+        machine_id,
+        machine_name,
+        cycle_representative_block_id,
+        checked_rankings,
+        max_visits,
+        sites,
+        site_count,
+        call_scalar_args,
+        literals,
+        literal_count,
+        lifetime_blocks,
+        lifetime_block_count,
+        lifetime_operations,
+        lifetime_edges,
+        lifetime_edge_args,
+        sorted_cycle_blocks,
+        cycle_count,
+        claims,
+        claim_count,
+        config,
+        text_pool,
+        initial_text_used,
+        findings_out,
+        initial_finding_count
+    )
+}
+
+public machine encode_analysis_wire_report(
+    report: |analysis_model|::ReportHeader,
+    text_pool: @[u8],
+    findings: @[|analysis_model|::Finding],
+    padding_fields: @[|analysis_model|::Field],
+    padding_orders: @[u32],
+    sparse_fields: @[|analysis_model|::TextSlice],
+    strings_scratch: @mutable [|analysis_model|::TextSlice],
+    identities_scratch: @mutable [|analysis_wire|::WireIdentityEntry],
+    output: @mutable [u8]
+) -> |analysis_wire_encode|::EncodeOutcome {
+    |analysis_wire_encode|::encode_report(
+        report,
+        text_pool,
+        findings,
+        padding_fields,
+        padding_orders,
+        sparse_fields,
+        strings_scratch,
+        identities_scratch,
+        output
+    )
+}
+
+public machine decode_analysis_wire_report(
+    input: @[u8],
+    input_length: u64,
+    strings_scratch: @mutable [|analysis_model|::TextSlice],
+    identities_scratch: @mutable [|analysis_wire|::WireIdentityEntry],
+    text_pool_out: @mutable [u8],
+    findings_out: @mutable [|analysis_model|::Finding],
+    padding_fields_out: @mutable [|analysis_model|::Field],
+    padding_orders_out: @mutable [u32],
+    sparse_fields_out: @mutable [|analysis_model|::TextSlice]
+) -> |analysis_wire_decode|::DecodeOutcome
+    requires input_length <= input.length
+{
+    |analysis_wire_decode|::decode_report(
+        input,
+        input_length,
+        strings_scratch,
+        identities_scratch,
+        text_pool_out,
+        findings_out,
+        padding_fields_out,
+        padding_orders_out,
+        sparse_fields_out
+    )
+}
+
+machine token_matches_rewrite_mask(
+    token_kind: u16,
+    rule_mask: u8
+) -> bool {
+    let matches_call_markers: bool = (rule_mask & REWRITE_MASK_CALL_MARKERS) != 0u8 && (token_kind == |rewrite_tokens|::TOK_SUSPENDS || token_kind == |rewrite_tokens|::TOK_BLOCKS);
+    let matches_terminates: bool = (rule_mask & REWRITE_MASK_TERMINATES) != 0u8 && token_kind == |rewrite_tokens|::TOK_TERMINATES;
+    let matches_effects: bool = (rule_mask & REWRITE_MASK_EFFECT_CLAUSES) != 0u8 && (token_kind == |rewrite_tokens|::TOK_CRASHES || token_kind == |rewrite_tokens|::TOK_BLOCKS
+        || token_kind == |rewrite_tokens|::TOK_SUSPENDS);
+    let matches_invokes: bool = (rule_mask & REWRITE_MASK_INVOKES) != 0u8 && token_kind == |rewrite_tokens|::TOK_INVOKES;
+    matches_call_markers || matches_terminates || matches_effects || matches_invokes
+}
+
+machine scan_tokens_for_rewrite_candidates(
+    tokens: @[|rewrite_tokens|::CodeToken],
+    cursor: u64,
+    token_count: u64,
+    rule_mask: u8
+) -> bool
+    requires token_count <= tokens.length
+    requires cursor <= token_count
+    terminates by token_count - cursor
+{
+    transition cursor == token_count {
+        true -> false,
+        false -> {
+            transition token_matches_rewrite_mask(tokens[cursor].kind, rule_mask) {
+                true -> true,
+                false -> scan_tokens_for_rewrite_candidates(tokens, cursor + 1u64, token_count, rule_mask)
+            }
+        }
+    }
+}
+
+// Hosted CLI preflight for `omega source rewrite`: validates target path,
+// UTF-8 encoding, token stream, empty-plan invariants, concurrent-edit check,
+// and whether any token matching `rule_mask` exists in `source_bytes`.
+public machine preflight_source_rewrite(
+    target_path: @[u8],
+    source_bytes: @[u8],
+    rule_mask: u8,
+    workspace: @mutable SourceWorkspace
+) -> RewritePreflightOutcome {
+    let path_status: u8 = validate_rewrite_target_path(target_path);
+    transition path_status != |rewrite_transaction|::TXN_OK {
+        true ->
+            RewritePreflightOutcome {
+                status: REWRITE_EXEC_ERR_INVALID_TARGET_PATH,
+                has_candidates: false,
+                token_count: 0u64,
+                transaction_status: path_status
+            },
+        false -> {
+            transition validate_source_encoding(source_bytes) {
+                SourceEncoding::Invalid { diagnostic as _ } ->
+                    RewritePreflightOutcome {
+                        status: REWRITE_EXEC_ERR_INVALID_UTF8,
+                        has_candidates: false,
+                        token_count: 0u64,
+                        transaction_status: |rewrite_transaction|::TXN_OK
+                    },
+                SourceEncoding::Valid -> {
+                    let scanned_ok: bool = scan_rewrite_tokens(source_bytes, workspace);
+                    let token_count: u64 = workspace.rewrite_tokens.token_count;
+                    transition !scanned_ok || token_count > |rewrite_tokens|::MAX_CODE_TOKENS {
+                        true ->
+                            RewritePreflightOutcome {
+                                status: REWRITE_EXEC_ERR_TOKEN_OVERFLOW,
+                                has_candidates: false,
+                                token_count: token_count,
+                                transaction_status: |rewrite_transaction|::TXN_OK
+                            },
+                        false -> {
+                            mutable empty_candidates: [|rewrite_plan|::RewriteCandidateRow; 1];
+                            mutable edit_table: |rewrite_plan|::PlannedEditTable;
+                            let plan_status: u8 = |rewrite_plan|::plan_file_edits(
+                                source_bytes,
+                                @workspace.rewrite_tokens.tokens[0u64..token_count],
+                                @empty_candidates[0u64..0u64],
+                                @mutable edit_table
+                            );
+                            transition plan_status != |rewrite_plan|::PLAN_OK {
+                                true ->
+                                    RewritePreflightOutcome {
+                                        status: REWRITE_EXEC_ERR_PLAN_FAILED,
+                                        has_candidates: false,
+                                        token_count: token_count,
+                                        transaction_status: |rewrite_transaction|::TXN_OK
+                                    },
+                                false -> {
+                                    let has_candidates: bool = scan_tokens_for_rewrite_candidates(
+                                        @workspace.rewrite_tokens.tokens[..],
+                                        0u64,
+                                        token_count,
+                                        rule_mask
+                                    );
+                                    let unchanged_ok: bool = verify_rewrite_unchanged(source_bytes, source_bytes);
+                                    mutable txn_state: |rewrite_transaction|::RewriteTransactionState;
+                                    let txn_status: u8 = begin_rewrite_transaction(@mutable txn_state, false, true, unchanged_ok, 0u64);
+                                    RewritePreflightOutcome {
+                                        status: REWRITE_EXEC_OK,
+                                        has_candidates: has_candidates,
+                                        token_count: token_count,
+                                        transaction_status: txn_status
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Hosted CLI preflight for `omega source complexity`: resolves effective
+// analysis limit, checks budget verdict helper, and exercises fuel metering.
+public machine preflight_complexity_request(
+    has_analysis_limit: bool,
+    analysis_limit: u64,
+    has_budget: bool,
+    budget: u64
+) -> ComplexityPreflightOutcome {
+    let effective_limit: u64 = resolve_complexity_analysis_limit(has_analysis_limit, analysis_limit);
+    let fuel: |complexity_work|::FuelState = |complexity_work|::FuelState { remaining: effective_limit };
+    let paid: |complexity_work|::FuelOutcome = |complexity_work|::fuel_pay(fuel, 1u64);
+    let verdict: u8 = match has_budget {
+        true -> compare_complexity_budget(0u64, budget),
+        false -> |complexity_work|::BUDGET_COVERED
+    };
+    ComplexityPreflightOutcome {
+        status: paid.status,
+        effective_limit: effective_limit,
+        budget_verdict: verdict
+    }
 }

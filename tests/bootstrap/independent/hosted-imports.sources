@@ -1,6 +1,0 @@
-source/subsystems/source analysis/model.omg
-source/subsystems/source analysis/timings.omg
-source/subsystems/source complexity/work_algebra.omg
-source/subsystems/source rewrite/rules.omg
-source/subsystems/source rewrite/tokens.omg
-source/subsystems/source rewrite/transaction.omg

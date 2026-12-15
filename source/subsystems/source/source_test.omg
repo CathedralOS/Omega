@@ -1,17 +1,61 @@
-// Source encoding, diagnostics and source tools. Parser tests live in compiler_source_to_psi.
+// Source encoding, diagnostics, and full canonical integration tests for
+// `omega_source` (`format`, `rewrite`, `complexity`, and `analysis`).
 use source.omg as src;
 use utf8.omg;
 use format/format.omg as fmt;
-use rewrite/rules.omg as rw_rules;
-use rewrite/transaction.omg as rw_txn;
-use complexity/work_algebra.omg as cx_work;
+use {source_rewrite}/plan.omg as rw_plan;
+use {source_rewrite}/rules.omg as rw_rules;
+use {source_rewrite}/transaction.omg as rw_txn;
+use {source_complexity}/inputs_and_estimate.omg as cx_est;
+use {source_complexity}/lengths_and_summaries.omg as cx_len;
+use {source_complexity}/paths.omg as cx_paths;
+use {source_complexity}/work_algebra.omg as cx_work;
+use {source_analysis}/access/access.omg as an_access;
+use {source_analysis}/access/induction.omg as an_ind;
+use {source_analysis}/allocation/allocation.omg as an_alloc;
+use {source_analysis}/allocation/lifetime.omg as an_life;
+use {source_analysis}/allocation/visits.omg as an_visits;
+use {source_analysis}/analysis.omg as an_driver;
+use {source_analysis}/layout/constraints.omg as an_constraints;
+use {source_analysis}/layout/layout.omg as an_layout;
+use {source_analysis}/layout/ordering.omg as an_order;
 use {source_analysis}/model.omg as an_model;
 use {source_analysis}/timings.omg as an_timings;
+use {source_analysis}/wire/decode.omg as an_wire_decode;
+use {source_analysis}/wire/encode.omg as an_wire_encode;
+use {source_analysis}/wire/wire.omg as an_wire;
 
 public data SourceTestWorkspace {
     source_workspace: |src|::SourceWorkspace;
     diagnostic_buffer: [u8; 256];
     format_output: [u8; 512];
+    rewrite_edits: |rw_plan|::PlannedEditTable;
+    rewrite_output: [u8; 512];
+    manifest_buffer: [u8; 512];
+    manifest_table: |rw_txn|::ManifestEntryTable;
+    roster_buffer: [u8; 512];
+    summary_table: [|cx_len|::SummaryRecord; 8];
+    text_pool: [u8; 512];
+    decoded_text_pool: [u8; 512];
+    wire_buffer: [u8; 2048];
+    wire_strings: [|an_model|::TextSlice; 32];
+    wire_identities: [|an_wire|::WireIdentityEntry; 16];
+    findings: [|an_model|::Finding; 8];
+    decoded_findings: [|an_model|::Finding; 8];
+    padding_fields: [|an_model|::Field; 16];
+    decoded_padding_fields: [|an_model|::Field; 16];
+    padding_orders: [u32; 16];
+    decoded_padding_orders: [u32; 16];
+    sparse_fields: [|an_model|::TextSlice; 16];
+    decoded_sparse_fields: [|an_model|::TextSlice; 16];
+    records_scratch: [|an_layout|::MeasuredRecord; 4];
+    placements_scratch: [|an_order|::Placement; 16];
+    pending_scratch: [u64; 8];
+    visited_scratch: [bool; 4];
+    constrained_scratch: [bool; 8];
+    placement_work: [|an_order|::Placement; 8];
+    order_work: [u32; 8];
+    dp_work: [|an_order|::SubsetBest; 64];
 }
 
 public trait SourceFacadeTests {
@@ -75,6 +119,19 @@ machine bytes_equal(
             false -> true
         }
     }
+}
+
+machine push_pool_text(
+    pool: @mutable [u8],
+    used: @mutable u32,
+    text: @[u8]
+) -> |an_model|::TextSlice
+    crashes? Trap
+{
+    let outcome: |an_model|::AppendTextOutcome = |an_model|::append_text_bytes(pool, $used, text);
+    require_true(outcome.ok);
+    $used = outcome.next_used;
+    outcome.slice
 }
 
 // Positive and negative UTF-8 validation, line/column spans, and diagnostic formatting.
@@ -143,43 +200,752 @@ public machine test_utf8_validation_and_diagnostic_formatting(
     require_true(pos.line == 2 && pos.column == 3);
 }
 
-// Facade integration across format, rewrite, complexity, and analysis inside `omega_source`.
-public machine test_source_subsystem_facade_integration(
+// Positive and negative-twin canonical analysis (`layout`, `access`, `allocation`, `wire`, `timings`) via `omega_source`.
+public machine test_canonical_analysis_wire_and_rules_twins(
     workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
     crashes? Trap
 {
-    // 1. Format facade.
+    mutable pool_used: u32 = 0u32;
+    let target_name: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "linux_x86_64");
+    let record_name: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "PaddedPacket");
+    let field_flag_a: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "flag_a");
+    let field_wide_a: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "wide_a");
+    let field_flag_b: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "flag_b");
+    let field_wide_b: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "wide_b");
+    let field_flag_c: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "flag_c");
+    let field_wide_c: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "wide_c");
+    let machine_name: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "scan_loop");
+    let source_path: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "packet.omg");
+
+    // 6-field padded record: [u8, u64, u8, u64, u8, u64] = 48 bytes -> reorders to 32 bytes (16 bytes saved, 33.33%).
+    mutable field_specs: [|an_layout|::FieldSpec; 6];
+    field_specs[0u64] = |an_layout|::FieldSpec {
+        field_id: 1u64,
+        ordinal: 0u32,
+        name: field_flag_a,
+        is_erased: false,
+        has_explicit_storage: false,
+        byte_size: 1u32,
+        alignment: 1u32
+    };
+    field_specs[1u64] = |an_layout|::FieldSpec {
+        field_id: 2u64,
+        ordinal: 1u32,
+        name: field_wide_a,
+        is_erased: false,
+        has_explicit_storage: false,
+        byte_size: 8u32,
+        alignment: 8u32
+    };
+    field_specs[2u64] = |an_layout|::FieldSpec {
+        field_id: 3u64,
+        ordinal: 2u32,
+        name: field_flag_b,
+        is_erased: false,
+        has_explicit_storage: false,
+        byte_size: 1u32,
+        alignment: 1u32
+    };
+    field_specs[3u64] = |an_layout|::FieldSpec {
+        field_id: 4u64,
+        ordinal: 3u32,
+        name: field_wide_b,
+        is_erased: false,
+        has_explicit_storage: false,
+        byte_size: 8u32,
+        alignment: 8u32
+    };
+    field_specs[4u64] = |an_layout|::FieldSpec {
+        field_id: 5u64,
+        ordinal: 4u32,
+        name: field_flag_c,
+        is_erased: false,
+        has_explicit_storage: false,
+        byte_size: 1u32,
+        alignment: 1u32
+    };
+    field_specs[5u64] = |an_layout|::FieldSpec {
+        field_id: 6u64,
+        ordinal: 5u32,
+        name: field_wide_c,
+        is_erased: false,
+        has_explicit_storage: false,
+        byte_size: 8u32,
+        alignment: 8u32
+    };
+    mutable declarations: [|an_layout|::RecordDeclSpec; 1];
+    declarations[0u64] = |an_layout|::RecordDeclSpec {
+        type_id: 10u64,
+        name: record_name,
+        has_declaration_identity: true,
+        declaration_identity: 1u32,
+        has_location: true,
+        location: |an_model|::Location { path: source_path, line: 10u32, column: 1u32 },
+        shape_kind: |an_constraints|::SHAPE_PACKED_RECORD,
+        fields_start: 0u64,
+        fields_count: 6u64
+    };
+    mutable constraint_nodes: [|an_constraints|::ConstraintNode; 1];
+    constraint_nodes[0u64] = |an_constraints|::ConstraintNode {
+        type_id: 10u64,
+        has_declaration_identity: true,
+        declaration_identity: 1u32,
+        is_toolchain_contract: false,
+        shape_kind: |an_constraints|::SHAPE_PACKED_RECORD,
+        child_type_id: 0u64,
+        fields_start: 0u64,
+        fields_count: 0u64
+    };
+    mutable empty_refs: [|an_constraints|::ConstraintFieldRef; 1];
+    empty_refs[0u64] = |an_constraints|::ConstraintFieldRef { has_structural_type: false, structural_type_id: 0u64 };
+    let empty_seeds: [u64; 1] = [0u64];
+    mutable unique_paths: [|an_model|::TextSlice; 1];
+    unique_paths[0u64] = source_path;
+    mutable machine_metas: [|an_driver|::MachineDedupMeta; 1];
+    machine_metas[0u64] = |an_driver|::MachineDedupMeta {
+        machine_id: 1u64,
+        has_entry_jump_body: false,
+        entry_jump_target: 0u64,
+        tail_body_hash: 0u64
+    };
+
+    let default_config: |an_model|::Config = |src|::default_analysis_config();
+    require_true(|src|::validate_analysis_config(default_config) == |an_model|::CONFIG_OK);
+    let default_timings: |an_timings|::Timings = |src|::default_analysis_timings();
+    require_true(default_timings.layout.calls == 0u64);
+
+    // Positive twin: padding analysis detects the 48 -> 32 byte saving and populates timings.
+    let analysis_out: |an_driver|::AnalyzeOutcome = |src|::analyze_module_padding(
+        |an_layout|::TARGET_LINUX,
+        target_name,
+        default_config,
+        true,
+        1u64,
+        true,
+        40u64,
+        @declarations[..],
+        1u64,
+        @field_specs[..],
+        @constraint_nodes[..],
+        @empty_refs[..],
+        @empty_seeds[..],
+        0u64,
+        4u64,
+        @unique_paths[..],
+        1u64,
+        @machine_metas[..],
+        1u64,
+        @workspace.text_pool[..],
+        pool_used,
+        @mutable workspace.records_scratch[..],
+        @mutable workspace.placements_scratch[..],
+        @mutable workspace.pending_scratch[..],
+        @mutable workspace.visited_scratch[..],
+        @mutable workspace.constrained_scratch[..],
+        @mutable workspace.placement_work[..],
+        @mutable workspace.order_work[..],
+        @mutable workspace.dp_work[..],
+        @mutable workspace.findings[..],
+        @mutable workspace.padding_fields[..],
+        @mutable workspace.padding_orders[..],
+        @workspace.sparse_fields[..]
+    );
+    require_true(analysis_out.status == |an_driver|::ANALYZE_OK);
+    require_true(analysis_out.report.finding_count == 1u32);
+    require_true(analysis_out.timings.layout.calls == 1u64 && analysis_out.timings.padding.calls == 1u64 && analysis_out.timings.report.calls == 1u64);
+    require_true(workspace.findings[0u64].padding.size == 48u32 && workspace.findings[0u64].padding.alternative == 32u32);
+
+    // Positive twin: encode to `OMANALY\0` binary wire and round-trip decode via `omega_source`.
+    let encoded: |an_wire_encode|::EncodeOutcome = |src|::encode_analysis_wire_report(
+        analysis_out.report,
+        @workspace.text_pool[..],
+        @workspace.findings[..],
+        @workspace.padding_fields[..],
+        @workspace.padding_orders[..],
+        @workspace.sparse_fields[..],
+        @mutable workspace.wire_strings[..],
+        @mutable workspace.wire_identities[..],
+        @mutable workspace.wire_buffer[..]
+    );
+    require_true(encoded.status == |an_wire|::WIRE_OK && encoded.bytes_written > 16u64);
+    match encoded.bytes_written <= workspace.wire_buffer.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let decoded: |an_wire_decode|::DecodeOutcome = |src|::decode_analysis_wire_report(
+                @workspace.wire_buffer[..],
+                encoded.bytes_written,
+                @mutable workspace.wire_strings[..],
+                @mutable workspace.wire_identities[..],
+                @mutable workspace.decoded_text_pool[..],
+                @mutable workspace.decoded_findings[..],
+                @mutable workspace.decoded_padding_fields[..],
+                @mutable workspace.decoded_padding_orders[..],
+                @mutable workspace.decoded_sparse_fields[..]
+            );
+            require_true(decoded.status == |an_wire|::WIRE_OK);
+            require_true(decoded.report.finding_count == 1u32 && decoded.report.types == 1u64 && decoded.report.machines == 1u64);
+            require_true(workspace.decoded_findings[0u64].padding.size == 48u32 && workspace.decoded_findings[0u64].padding.alternative == 32u32);
+
+            // Negative twin 1: truncated wire buffer fails closed.
+            let truncated_wire: |an_wire_decode|::DecodeOutcome = |src|::decode_analysis_wire_report(
+                @workspace.wire_buffer[..],
+                10u64,
+                @mutable workspace.wire_strings[..],
+                @mutable workspace.wire_identities[..],
+                @mutable workspace.decoded_text_pool[..],
+                @mutable workspace.decoded_findings[..],
+                @mutable workspace.decoded_padding_fields[..],
+                @mutable workspace.decoded_padding_orders[..],
+                @mutable workspace.decoded_sparse_fields[..]
+            );
+            require_true(truncated_wire.status == |an_wire|::WIRE_ERR_TRUNCATED);
+
+            // Negative twin 2: corrupted magic bytes fail closed with WIRE_ERR_WRONG_MAGIC.
+            workspace.wire_buffer[0u64] = 88u8;
+            let corrupt_magic: |an_wire_decode|::DecodeOutcome = |src|::decode_analysis_wire_report(
+                @workspace.wire_buffer[..],
+                encoded.bytes_written,
+                @mutable workspace.wire_strings[..],
+                @mutable workspace.wire_identities[..],
+                @mutable workspace.decoded_text_pool[..],
+                @mutable workspace.decoded_findings[..],
+                @mutable workspace.decoded_padding_fields[..],
+                @mutable workspace.decoded_padding_orders[..],
+                @mutable workspace.decoded_sparse_fields[..]
+            );
+            require_true(corrupt_magic.status == |an_wire|::WIRE_ERR_WRONG_MAGIC);
+        }
+    };
+
+    // Negative twin 3: invalid analysis config (>100%) and unsupported target family fail closed.
+    mutable invalid_config: |an_model|::Config = default_config;
+    invalid_config.min_padding_percent = 101u32;
+    require_true(|src|::validate_analysis_config(invalid_config) != |an_model|::CONFIG_OK);
+    let bad_config_out: |an_driver|::AnalyzeOutcome = |src|::analyze_module_padding(
+        |an_layout|::TARGET_LINUX,
+        target_name,
+        invalid_config,
+        false,
+        1u64,
+        false,
+        0u64,
+        @declarations[..],
+        1u64,
+        @field_specs[..],
+        @constraint_nodes[..],
+        @empty_refs[..],
+        @empty_seeds[..],
+        0u64,
+        4u64,
+        @unique_paths[..],
+        1u64,
+        @machine_metas[..],
+        1u64,
+        @workspace.text_pool[..],
+        pool_used,
+        @mutable workspace.records_scratch[..],
+        @mutable workspace.placements_scratch[..],
+        @mutable workspace.pending_scratch[..],
+        @mutable workspace.visited_scratch[..],
+        @mutable workspace.constrained_scratch[..],
+        @mutable workspace.placement_work[..],
+        @mutable workspace.order_work[..],
+        @mutable workspace.dp_work[..],
+        @mutable workspace.findings[..],
+        @mutable workspace.padding_fields[..],
+        @mutable workspace.padding_orders[..],
+        @workspace.sparse_fields[..]
+    );
+    require_true(bad_config_out.status == |an_driver|::ANALYZE_ERR_CONFIG);
+
+    let bad_target_out: |an_driver|::AnalyzeOutcome = |src|::analyze_module_padding(
+        99u8,
+        target_name,
+        default_config,
+        false,
+        1u64,
+        false,
+        0u64,
+        @declarations[..],
+        1u64,
+        @field_specs[..],
+        @constraint_nodes[..],
+        @empty_refs[..],
+        @empty_seeds[..],
+        0u64,
+        4u64,
+        @unique_paths[..],
+        1u64,
+        @machine_metas[..],
+        1u64,
+        @workspace.text_pool[..],
+        pool_used,
+        @mutable workspace.records_scratch[..],
+        @mutable workspace.placements_scratch[..],
+        @mutable workspace.pending_scratch[..],
+        @mutable workspace.visited_scratch[..],
+        @mutable workspace.constrained_scratch[..],
+        @mutable workspace.placement_work[..],
+        @mutable workspace.order_work[..],
+        @mutable workspace.dp_work[..],
+        @mutable workspace.findings[..],
+        @mutable workspace.padding_fields[..],
+        @mutable workspace.padding_orders[..],
+        @workspace.sparse_fields[..]
+    );
+    require_true(bad_target_out.status == |an_driver|::ANALYZE_ERR_TARGET);
+
+    // Exercise canonical sparse-access and allocation entrypoints via `omega_source`.
+    mutable empty_blocks: [|an_access|::CycleAccessBlock; 1];
+    empty_blocks[0u64] = |an_access|::CycleAccessBlock {
+        block_id: 0u64,
+        terminator_kind: |an_access|::ACCESS_TERM_JUMP,
+        has_nonempty_storage_transfer_path: false,
+        ops_start: 0u64,
+        ops_count: 0u64,
+        has_location: false,
+        location: |an_model|::empty_location()
+    };
+    mutable empty_acc_ops: [|an_access|::CycleAccessOp; 1];
+    mutable empty_segs: [|an_access|::PathSegment; 1];
+    mutable empty_scalar_ops: [|an_ind|::CycleScalarOp; 1];
+    mutable empty_forwards: [|an_ind|::CycleParamForward; 1];
+    let cycle_ids: [u64; 1] = [0u64];
+    mutable direct_scratch: [|an_access|::DirectAccess; 2];
+    mutable units_scratch: [u64; 2];
+    mutable transfers_scratch: [|an_ind|::TransferEdge; 2];
+    mutable ind_pending: [|an_ind|::PendingStep; 2];
+    mutable ind_seen: [|an_ind|::SeenPair; 2];
+    let sparse_out: |an_access|::SparseCollectOutcome = |src|::collect_module_sparse_findings(
+        1u64,
+        machine_name,
+        0u64,
+        @empty_blocks[..],
+        1u64,
+        @empty_acc_ops[..],
+        @empty_segs[..],
+        @empty_scalar_ops[..],
+        0u64,
+        @empty_forwards[..],
+        0u64,
+        @cycle_ids[..],
+        1u64,
+        @declarations[..],
+        1u64,
+        @field_specs[..],
+        @workspace.records_scratch[..],
+        1u64,
+        10u64,
+        @workspace.placements_scratch[..],
+        default_config,
+        @mutable direct_scratch[..],
+        @mutable units_scratch[..],
+        @mutable transfers_scratch[..],
+        @mutable ind_pending[..],
+        @mutable ind_seen[..],
+        @mutable workspace.findings[..],
+        0u32,
+        @mutable workspace.sparse_fields[..],
+        0u32
+    );
+    require_true(sparse_out.finding_count == 0u32);
+
+    let vm_alloc_path: |an_model|::TextSlice = push_pool_text(
+        @mutable workspace.text_pool[..],
+        @mutable pool_used,
+        "virtual_memory.omg::VirtualMemoryHost::allocate"
+    );
+    mutable alloc_sites: [|an_alloc|::AllocationSiteOp; 1];
+    alloc_sites[0u64] = |an_alloc|::AllocationSiteOp {
+        block_id: 2u64,
+        block_index: 0u64,
+        operation_id: 5u64,
+        site_kind: |an_alloc|::ALLOC_SITE_DECLARED_CALL,
+        claim_bound: 0u64,
+        committed_value_id: 0u64,
+        established_case_id: 0u64,
+        has_structural_result: true,
+        callee_machine_id: 0u64,
+        declared_path: vm_alloc_path,
+        scalar_args_start: 0u64,
+        scalar_args_count: 1u64,
+        structural_args_count: 0u64,
+        lifetime_op: |an_life|::LifetimeOp {
+            operation_id: 5u64,
+            kind: |an_life|::LIFE_OP_OTHER,
+            has_result_place: false,
+            result_place_id: 0u64,
+            source_place_id: 0u64,
+            source_path_empty: false,
+            source_is_owned: false,
+            destination_place_id: 0u64
+        },
+        has_location: true,
+        location: |an_model|::Location { path: source_path, line: 20u32, column: 5u32 }
+    };
+    let alloc_scalar_args: [u64; 1] = [100u64];
+    mutable alloc_literals: [|an_visits|::ScalarLiteral; 1];
+    alloc_literals[0u64] = |an_visits|::ScalarLiteral { value_id: 100u64, unsigned_value: 4096u64 };
+    mutable empty_lt_blocks: [|an_life|::LifetimeBlock; 1];
+    mutable empty_lt_ops: [|an_life|::LifetimeOp; 1];
+    mutable empty_lt_edges: [|an_life|::LifetimeEdge; 1];
+    mutable empty_lt_args: [|an_life|::LifetimeEdgeArg; 1];
+    mutable empty_claims: [|an_alloc|::ActivationClaim; 1];
+    let alloc_cycle_ids: [u64; 1] = [2u64];
+    let alloc_out: |an_alloc|::AllocationCollectOutcome = |src|::collect_module_allocation_findings(
+        1u64,
+        machine_name,
+        2u64,
+        true,
+        |an_visits|::VisitsBoundOutcome { found: true, max_visits: 10u64 },
+        @alloc_sites[..],
+        1u64,
+        @alloc_scalar_args[..],
+        @alloc_literals[..],
+        1u64,
+        @empty_lt_blocks[..],
+        0u64,
+        @empty_lt_ops[..],
+        @empty_lt_edges[..],
+        @empty_lt_args[..],
+        @alloc_cycle_ids[..],
+        1u64,
+        @empty_claims[..],
+        0u64,
+        default_config,
+        @mutable workspace.text_pool[..],
+        pool_used,
+        @mutable workspace.findings[..],
+        0u32
+    );
+    require_true(alloc_out.finding_count == 1u32);
+    require_true(workspace.findings[0u64].rule == |an_model|::RULE_ALLOCATION);
+    require_true(workspace.findings[0u64].allocation.kind == |an_model|::ALLOCATION_VIRTUAL_MEMORY);
+    require_true(workspace.findings[0u64].allocation.has_requested && workspace.findings[0u64].allocation.requested == 4096u64);
+}
+
+// Positive and negative-twin canonical complexity (`work_algebra`, `lengths_and_summaries`, `inputs_and_estimate`, `paths`) via `omega_source`.
+public machine test_canonical_complexity_pipeline_twins(
+    workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    // 1. Work algebra & report review twins.
+    require_true(|src|::resolve_complexity_analysis_limit(false, 0u64) == |cx_work|::DEFAULT_ANALYSIS_LIMIT);
+    require_true(|src|::resolve_complexity_analysis_limit(true, 999999999u64) == |cx_work|::MAX_ANALYSIS_LIMIT);
+    require_true(|src|::compare_complexity_budget(10u64, 20u64) == |cx_work|::BUDGET_COVERED);
+    require_true(|src|::compare_complexity_budget(25u64, 20u64) == |cx_work|::BUDGET_ABOVE_NOT_ESTABLISHED);
+
+    let loop_body: |cx_work|::WorkChannels = |cx_work|::WorkChannels {
+        normal: |cx_work|::opt_some(|cx_work|::bound_units(4u64)),
+        stopped: |cx_work|::opt_none(),
+        back: |cx_work|::opt_some(|cx_work|::bound_units(3u64))
+    };
+    let loop_total: |cx_work|::BoundOutcome = |src|::compute_complexity_loop_total(loop_body, |cx_work|::bound_units(5u64));
+    require_true(loop_total.status == |cx_work|::STATUS_OK && loop_total.bound.has_maximum && loop_total.bound.maximum == 19u64);
+
+    // Negative twin: overflowing loop iteration product fails closed with STATUS_OVERFLOW.
+    let overflow_loop: |cx_work|::BoundOutcome = |src|::compute_complexity_loop_total(loop_body, |cx_work|::bound_units(18446744073709551615u64));
+    require_true(overflow_loop.status == |cx_work|::STATUS_OVERFLOW);
+
+    let pairs_ok: |cx_work|::PairsOutcome = |src|::compute_complexity_pairs(10u64);
+    require_true(pairs_ok.status == |cx_work|::STATUS_OK && pairs_ok.pairs == 45u64);
+    let pairs_overflow: |cx_work|::PairsOutcome = |src|::compute_complexity_pairs(18446744073709551615u64);
+    require_true(pairs_overflow.status == |cx_work|::STATUS_OVERFLOW);
+
+    let baseline_conclusion: |cx_work|::ReportConclusion = |cx_work|::ReportConclusion { kind: |cx_work|::CONCLUSION_NUMERIC, maximum: 10u64 };
+    let higher_conclusion: |cx_work|::ReportConclusion = |cx_work|::ReportConclusion { kind: |cx_work|::CONCLUSION_NUMERIC, maximum: 14u64 };
+    require_true(|src|::review_complexity_report(higher_conclusion, baseline_conclusion, true) == |cx_work|::REVIEW_CEILING_INCREASED);
+    require_true(|src|::review_complexity_report(baseline_conclusion, baseline_conclusion, true) == |cx_work|::REVIEW_UNCHANGED);
+
+    // 2. View lengths & call summary caching twins.
+    mutable length_entries: [|cx_len|::SlotLengthEntry; 4];
+    let fuel_start: |cx_work|::FuelState = |cx_work|::FuelState { remaining: 100u64 };
+    let len_res: |cx_len|::LengthsMutOutcome = |src|::update_complexity_view_length(@mutable length_entries[..], 0u64, 7u64, true, 64u64, fuel_start);
+    require_true(len_res.status == |cx_work|::STATUS_OK && len_res.count == 1u64);
+    let header_match: [|cx_len|::SlotLengthEntry; 1] = [|cx_len|::SlotLengthEntry { slot_id: 7u64, length: 64u64 }];
+    let header_mismatch: [|cx_len|::SlotLengthEntry; 1] = [|cx_len|::SlotLengthEntry { slot_id: 7u64, length: 32u64 }];
+    require_true(|src|::check_complexity_header_lengths(@length_entries[..], len_res.count, @header_match[..], 1u64) == |cx_work|::STATUS_OK);
+    require_true(|src|::check_complexity_header_lengths(@length_entries[..], len_res.count, @header_mismatch[..], 1u64) == |cx_work|::STATUS_UNSUPPORTED);
+
+    let summary_ctx: |cx_len|::SummaryContext = |cx_len|::SummaryContext {
+        machine_id: 3u64,
+        depth: 0u64,
+        has_enclosing: false,
+        enclosing_serial: 0u64
+    };
+    mutable summary_args: [|cx_len|::SummaryArg; 1];
+    mutable summary_lens: [|cx_len|::SummaryLength; 1];
+    require_true(|src|::cache_complexity_summary(
+        @mutable workspace.summary_table[..],
+        summary_ctx,
+        @summary_args[..],
+        0u64,
+        @summary_lens[..],
+        0u64,
+        |cx_work|::channels_charge(11u64),
+        false
+    ));
+    let summary_hit: |cx_len|::SummaryLookup = |src|::lookup_complexity_summary(
+        @workspace.summary_table[..],
+        summary_ctx,
+        @summary_args[..],
+        0u64,
+        @summary_lens[..],
+        0u64
+    );
+    require_true(summary_hit.hit && summary_hit.channels.normal.present && summary_hit.channels.normal.bound.maximum == 11u64);
+
+    // 3. Requires maximum extraction & traversal recognition twins.
+    let clauses: [|cx_est|::RequiresClause; 2] = [
+        |cx_est|::RequiresClause {
+            subject_id: 5u64,
+            upper_literal: 12u64,
+            kind: |cx_est|::CLAUSE_LE,
+            has_literal: true
+        },
+        |cx_est|::RequiresClause {
+            subject_id: 5u64,
+            upper_literal: 10u64,
+            kind: |cx_est|::CLAUSE_LT,
+            has_literal: true
+        }
+    ];
+    let max_out: |cx_est|::MaximumOutcome = |src|::extract_complexity_maximum(@clauses[..], 2u64, 5u64, fuel_start);
+    require_true(max_out.status == |cx_work|::STATUS_OK && max_out.has_maximum && max_out.maximum == 9u64);
+
+    // 4. Executable path walker positive & negative twins via `analyze_complexity_paths`.
+    let path_machines: [|cx_paths|::PathMachine; 1] = [|cx_paths|::PathMachine { machine_id: 1u64, entry_block_id: 0u64, blocks_start: 0u64, blocks_count: 1u64, cycle_start: 0u64, cycle_count: 0u64 }];
+    let path_blocks: [|cx_paths|::PathBlock; 1] = [|cx_paths|::PathBlock { block_id: 0u64, params_start: 0u64, params_count: 0u64, structural_params_start: 0u64, structural_params_count: 0u64, ops_start: 0u64, ops_count: 1u64, terminator_kind: |cx_paths|::TERM_RETURN, terminator_work_units: 2u64, condition_value_id: 0u64, invoke_callee_id: 0u64, invoke_args_start: 0u64, invoke_args_count: 0u64, invoke_views_start: 0u64, invoke_views_count: 0u64, edges_start: 0u64, edges_count: 0u64, return_cleanup_start: 0u64, return_cleanup_count: 0u64 }];
+    let path_ops: [|cx_paths|::PathOperation; 1] = [|cx_paths|::PathOperation { block_op: |cx_est|::BlockOp { op_id: 1u64, result_id: 1u64, left_id: 0u64, right_id: 0u64, const_value: 42u64, seq_slot_id: 0u64, seq_capacity: 0u64, kind: |cx_est|::OP_INT_CONST, has_unsigned_result: true, seq_path_empty: false, seq_access: 0u8, seq_shape: 0u8 }, work_units: 5u64, has_scalar_result: true, call_kind: |cx_paths|::CALL_NONE, callee_machine_id: 0u64, call_args_start: 0u64, call_args_count: 0u64, call_views_start: 0u64, call_views_count: 0u64, sets_length: false, length_slot_id: 0u64, length_has_value: false, length_value: 0u64 }];
+    mutable empty_hdr_params: [|cx_est|::HeaderParam; 1];
+    mutable empty_struct_params: [|cx_paths|::StructuralParam; 1];
+    mutable empty_edges: [|cx_paths|::PathEdge; 1];
+    mutable empty_scalar_args: [u64; 1];
+    mutable empty_view_args: [|cx_paths|::StructuralViewArg; 1];
+    mutable empty_cleanups: [|cx_paths|::CleanupAction; 1];
+    mutable empty_cycles: [u64; 1];
+    let walk_ok: |cx_paths|::WalkOutcome = |src|::analyze_complexity_paths(
+        @path_machines[..],
+        1u64,
+        @path_blocks[..],
+        @empty_hdr_params[..],
+        @empty_struct_params[..],
+        @path_ops[..],
+        @empty_edges[..],
+        @empty_scalar_args[..],
+        @empty_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @summary_args[..],
+        0u64,
+        @summary_lens[..],
+        0u64,
+        @mutable workspace.summary_table[..],
+        |cx_paths|::WalkConfig { depth_limit: 8u64, max_steps: 64u64 },
+        fuel_start
+    );
+    require_true(walk_ok.status == |cx_work|::STATUS_OK);
+    let walked_total: |cx_work|::BoundOutcome = |cx_work|::channels_total(walk_ok.channels);
+    require_true(walked_total.status == |cx_work|::STATUS_OK && walked_total.bound.has_maximum && walked_total.bound.maximum == 7u64);
+
+    // Negative twin: zero depth_limit or exceeding MAX_DEPTH fails closed with STATUS_LIMIT.
+    let walk_bad_depth: |cx_paths|::WalkOutcome = |src|::analyze_complexity_paths(
+        @path_machines[..],
+        1u64,
+        @path_blocks[..],
+        @empty_hdr_params[..],
+        @empty_struct_params[..],
+        @path_ops[..],
+        @empty_edges[..],
+        @empty_scalar_args[..],
+        @empty_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @summary_args[..],
+        0u64,
+        @summary_lens[..],
+        0u64,
+        @mutable workspace.summary_table[..],
+        |cx_paths|::WalkConfig { depth_limit: 0u64, max_steps: 64u64 },
+        fuel_start
+    );
+    require_true(walk_bad_depth.status == |cx_work|::STATUS_LIMIT);
+
+    // Negative twin: zero fuel fails closed with STATUS_LIMIT.
+    let walk_no_fuel: |cx_paths|::WalkOutcome = |src|::analyze_complexity_paths(
+        @path_machines[..],
+        1u64,
+        @path_blocks[..],
+        @empty_hdr_params[..],
+        @empty_struct_params[..],
+        @path_ops[..],
+        @empty_edges[..],
+        @empty_scalar_args[..],
+        @empty_view_args[..],
+        @empty_cleanups[..],
+        @empty_cycles[..],
+        1u64,
+        @summary_args[..],
+        0u64,
+        @summary_lens[..],
+        0u64,
+        @mutable workspace.summary_table[..],
+        |cx_paths|::WalkConfig { depth_limit: 8u64, max_steps: 64u64 },
+        |cx_work|::FuelState { remaining: 0u64 }
+    );
+    require_true(walk_no_fuel.status == |cx_work|::STATUS_LIMIT);
+}
+
+// Positive and negative-twin canonical rewrite (`rules`, `tokens`, `plan`, `transaction`, preflight) via `omega_source`.
+public machine test_canonical_rewrite_plan_and_transaction_twins(
+    workspace: @mutable SourceTestWorkspace
+)
+    satisfies SourceFacadeTests::run
+    crashes? Trap
+{
+    // 1. Format & rule roster facade twins.
     let unformatted: [u8; 28] = "machine ok(  ) -> u64 { 1 }\n";
     let format_res: |fmt|::FormatResult = |src|::format_source_text(@unformatted[..], @mutable workspace.source_workspace, @mutable workspace.format_output[..]);
     require_true(format_res.ok && format_res.out_len > 0u64);
     require_true(|src|::default_format_rules().indent_width == 4u64);
 
-    // 2. Rewrite rules, token scanning, and transaction path validation facade.
-    let rule_name: [u8; 22] = "redundant-call-markers";
-    require_true(|src|::lookup_rewrite_rule(@rule_name[..]) == |rw_rules|::RULE_REDUNDANT_CALL_MARKERS);
-    let unknown_rule: [u8; 7] = "unknown";
-    require_true(|src|::lookup_rewrite_rule(@unknown_rule[..]) == |rw_rules|::RULE_UNKNOWN);
-    require_true(|src|::scan_rewrite_tokens(@unformatted[..], @mutable workspace.source_workspace));
-    require_true(workspace.source_workspace.rewrite_tokens.token_count > 0u64);
+    require_true(|src|::lookup_rewrite_rule("redundant-call-markers") == |rw_rules|::RULE_REDUNDANT_CALL_MARKERS);
+    require_true(|src|::lookup_rewrite_rule("redundant-terminates") == |rw_rules|::RULE_REDUNDANT_TERMINATES);
+    require_true(|src|::lookup_rewrite_rule("unknown") == |rw_rules|::RULE_UNKNOWN);
+    let roster_ok: |rw_rules|::RuleWriteResult = |src|::write_rewrite_rule_roster(@mutable workspace.roster_buffer[..]);
+    require_true(roster_ok.ok && roster_ok.written_length > 100u64);
+    let roster_small: |rw_rules|::RuleWriteResult = |src|::write_rewrite_rule_roster(@mutable workspace.roster_buffer[0u64..16u64]);
+    require_true(!roster_small.ok);
 
-    let good_target: [u8; 12] = "src/main.omg";
-    require_true(|src|::validate_rewrite_target_path(@good_target[..]) == |rw_txn|::TXN_OK);
-    let bad_target: [u8; 3] = "a\nb";
-    require_true(|src|::validate_rewrite_target_path(@bad_target[..]) != |rw_txn|::TXN_OK);
+    // 2. Positive twin: end-to-end plan + apply removes redundant `terminates?`.
+    let rewrite_source: [u8; 38] = "machine helper() terminates? {\n    1\n}";
+    let expected_rewritten: [u8; 26] = "machine helper() {\n    1\n}";
+    let candidates: [|rw_plan|::RewriteCandidateRow; 1] = [|rw_plan|::RewriteCandidateRow { anchor: |rw_plan|::ByteSpan { start: 0u64, end: 16u64 }, rule: |rw_rules|::RULE_REDUNDANT_TERMINATES, target_kind: |rw_plan|::TARGET_MACHINE_TERMINATES, strip_suspend: false, strip_block: false }];
+    let exec_ok: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
+        @rewrite_source[..],
+        @candidates[..],
+        @mutable workspace.source_workspace,
+        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_output[..]
+    );
+    require_true(exec_ok.status == |src|::REWRITE_EXEC_OK && exec_ok.changed && exec_ok.edit_count == 1u64);
+    match exec_ok.written_length <= workspace.rewrite_output.length {
+        true -> require_true(bytes_equal(@workspace.rewrite_output[0u64..exec_ok.written_length], @expected_rewritten[..])),
+        false -> {
+            crash Trap;
+        }
+    };
 
-    // 3. Complexity budget & review facade.
-    require_true(|src|::compare_complexity_budget(10u64, 20u64) == |cx_work|::BUDGET_COVERED);
-    require_true(|src|::compare_complexity_budget(25u64, 20u64) == |cx_work|::BUDGET_ABOVE_NOT_ESTABLISHED);
-    let baseline: |cx_work|::ReportConclusion = |cx_work|::ReportConclusion { kind: |cx_work|::CONCLUSION_NUMERIC, maximum: 10u64 };
-    let higher: |cx_work|::ReportConclusion = |cx_work|::ReportConclusion { kind: |cx_work|::CONCLUSION_NUMERIC, maximum: 14u64 };
-    require_true(|src|::review_complexity_report(higher, baseline, true) == |cx_work|::REVIEW_CEILING_INCREASED);
-    require_true(|src|::review_complexity_report(baseline, baseline, true) == |cx_work|::REVIEW_UNCHANGED);
+    // 3. Negative twin: invalid UTF-8 input fails closed before tokenizing or planning.
+    let bad_utf8_source: [u8; 4] = [109u8, 255u8, 40u8, 41u8];
+    let exec_bad_utf8: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
+        @bad_utf8_source[..],
+        @candidates[..],
+        @mutable workspace.source_workspace,
+        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_output[..]
+    );
+    require_true(exec_bad_utf8.status == |src|::REWRITE_EXEC_ERR_INVALID_UTF8 && !exec_bad_utf8.changed);
 
-    // 4. Analysis model & timings facade.
-    let default_cfg: |an_model|::Config = |src|::default_analysis_config();
-    require_true(|src|::validate_analysis_config(default_cfg) == |an_model|::CONFIG_OK);
-    let timings: |an_timings|::Timings = |src|::default_analysis_timings();
-    require_true(timings.layout.calls == 0u64 && timings.report.elapsed_nanos == 0u64);
+    // 4. Negative twin: guaranteed `blocks` (without `?`) fails closed during planning.
+    let guaranteed_source: [u8; 30] = "machine worker() blocks {\n 1\n}";
+    let bad_clause_candidates: [|rw_plan|::RewriteCandidateRow; 1] = [|rw_plan|::RewriteCandidateRow { anchor: |rw_plan|::ByteSpan { start: 17u64, end: 23u64 }, rule: |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |rw_plan|::TARGET_MACHINE_BLOCKS, strip_suspend: false, strip_block: false }];
+    let exec_bad_clause: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
+        @guaranteed_source[..],
+        @bad_clause_candidates[..],
+        @mutable workspace.source_workspace,
+        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_output[..]
+    );
+    require_true(exec_bad_clause.status == |src|::REWRITE_EXEC_ERR_PLAN_FAILED && exec_bad_clause.plan_status == |rw_plan|::PLAN_ERR_GUARANTEED_CLAUSE);
+
+    // 5. Negative twin: undersized output buffer fails closed during edit application.
+    let exec_small_buf: |src|::RewriteExecutionOutcome = |src|::plan_and_apply_source_rewrites(
+        @rewrite_source[..],
+        @candidates[..],
+        @mutable workspace.source_workspace,
+        @mutable workspace.rewrite_edits,
+        @mutable workspace.rewrite_output[0u64..8u64]
+    );
+    require_true(exec_small_buf.status == |src|::REWRITE_EXEC_ERR_APPLY_FAILED && exec_small_buf.plan_status == |rw_plan|::PLAN_ERR_CAPACITY_EXCEEDED);
+
+    // 6. Transaction manifest framing + atomic commit and rollback negative twins.
+    let target_path: [u8; 12] = "src/main.omg";
+    require_true(|src|::validate_rewrite_target_path(@target_path[..]) == |rw_txn|::TXN_OK);
+    require_true(|src|::validate_rewrite_target_path("a\nb") != |rw_txn|::TXN_OK);
+    require_true(|src|::verify_rewrite_unchanged(@rewrite_source[..], @rewrite_source[..]));
+    require_true(!|src|::verify_rewrite_unchanged(@rewrite_source[..], @expected_rewritten[..]));
+
+    let manifest_w: |rw_txn|::ManifestWriteResult = |src|::append_rewrite_manifest_entry(0u64, @target_path[..], @mutable workspace.manifest_buffer[..], 0u64);
+    match manifest_w.status == |rw_txn|::TXN_OK && manifest_w.next_offset <= workspace.manifest_buffer.length {
+        true ->
+            require_true(|src|::parse_rewrite_manifest(@workspace.manifest_buffer[0u64..manifest_w.next_offset], @mutable workspace.manifest_table) == |rw_txn|::TXN_OK),
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(workspace.manifest_table.entry_count == 1u64);
+
+    // Atomic commit happy path.
+    mutable txn_ok: |rw_txn|::RewriteTransactionState;
+    require_true(|src|::begin_rewrite_transaction(@mutable txn_ok, false, true, true, 1u64) == |rw_txn|::TXN_OK);
+    require_true(|src|::finish_rewrite_staging(@mutable txn_ok, 1u64, true) == |rw_txn|::TXN_OK);
+    require_true(|src|::step_rewrite_transaction(@mutable txn_ok, true, true) == |rw_txn|::TXN_OK);
+    require_true(txn_ok.phase == |rw_txn|::PHASE_COMMITTED && !txn_ok.journal_exists);
+
+    // Atomic write failure -> clean rollback.
+    mutable txn_rb: |rw_txn|::RewriteTransactionState;
+    require_true(|src|::begin_rewrite_transaction(@mutable txn_rb, false, true, true, 1u64) == |rw_txn|::TXN_OK);
+    require_true(|src|::finish_rewrite_staging(@mutable txn_rb, 1u64, true) == |rw_txn|::TXN_OK);
+    require_true(|src|::step_rewrite_transaction(@mutable txn_rb, false, true) == |rw_txn|::TXN_ERR_WRITE_FAILED);
+    require_true(txn_rb.phase == |rw_txn|::PHASE_ROLLED_BACK && txn_rb.restored_files == 1u64);
+
+    // Atomic write failure + rollback failure -> recovery journal retained.
+    mutable txn_retain: |rw_txn|::RewriteTransactionState;
+    require_true(|src|::begin_rewrite_transaction(@mutable txn_retain, false, true, true, 1u64) == |rw_txn|::TXN_OK);
+    require_true(|src|::finish_rewrite_staging(@mutable txn_retain, 1u64, true) == |rw_txn|::TXN_OK);
+    require_true(|src|::step_rewrite_transaction(@mutable txn_retain, false, false) == |rw_txn|::TXN_ERR_ROLLBACK_FAILED);
+    require_true(txn_retain.phase == |rw_txn|::PHASE_RECOVERY_RETAINED && txn_retain.journal_exists);
+
+    // Pending recovery journal refuses new commit.
+    mutable txn_pending: |rw_txn|::RewriteTransactionState;
+    require_true(|src|::begin_rewrite_transaction(@mutable txn_pending, true, true, true, 1u64) == |rw_txn|::TXN_ERR_PENDING_JOURNAL);
+
+    // 7. Hosted CLI preflight helpers positive & negative twins.
+    let preflight_clean: |src|::RewritePreflightOutcome = |src|::preflight_source_rewrite(
+        @target_path[..],
+        @unformatted[..],
+        |src|::REWRITE_MASK_TERMINATES,
+        @mutable workspace.source_workspace
+    );
+    require_true(preflight_clean.status == |src|::REWRITE_EXEC_OK && !preflight_clean.has_candidates && preflight_clean.transaction_status == |rw_txn|::TXN_OK);
+
+    let preflight_candidate: |src|::RewritePreflightOutcome = |src|::preflight_source_rewrite(
+        @target_path[..],
+        @rewrite_source[..],
+        |src|::REWRITE_MASK_TERMINATES,
+        @mutable workspace.source_workspace
+    );
+    require_true(preflight_candidate.status == |src|::REWRITE_EXEC_OK && preflight_candidate.has_candidates);
+
+    let preflight_bad_path: |src|::RewritePreflightOutcome = |src|::preflight_source_rewrite(
+        "bad\npath.omg",
+        @unformatted[..],
+        |src|::REWRITE_MASK_TERMINATES,
+        @mutable workspace.source_workspace
+    );
+    require_true(preflight_bad_path.status == |src|::REWRITE_EXEC_ERR_INVALID_TARGET_PATH);
+
+    let cx_preflight_ok: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(true, 1000u64, true, 500u64);
+    require_true(cx_preflight_ok.status == |cx_work|::STATUS_OK && cx_preflight_ok.effective_limit == 1000u64 && cx_preflight_ok.budget_verdict == |cx_work|::BUDGET_COVERED);
+    let cx_preflight_zero: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(true, 0u64, false, 0u64);
+    require_true(cx_preflight_zero.status == |cx_work|::STATUS_LIMIT);
 }

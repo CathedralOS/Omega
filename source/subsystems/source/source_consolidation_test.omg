@@ -7,9 +7,9 @@ use source.omg as src;
 use format/format.omg as fmt;
 use format/stream.omg as strm;
 use format/printer_emit.omg as emit;
-use rewrite/rules.omg as rw_rules;
-use rewrite/tokens.omg as rw_tokens;
-use rewrite/transaction.omg as rw_txn;
+use {source_rewrite}/rules.omg as rw_rules;
+use {source_rewrite}/tokens.omg as rw_tokens;
+use {source_rewrite}/transaction.omg as rw_txn;
 use {source_analysis}/model.omg as an_model;
 
 public data SourceConsolidationWorkspace {

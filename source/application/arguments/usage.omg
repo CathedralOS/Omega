@@ -48,6 +48,24 @@ public machine analyze(
     write_usage(text, error)
 }
 
+public machine complexity(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega source complexity [--compare <baseline.omg> [--measurements <file.tsv> [--baseline-binary <file> --candidate-binary <file>]]] [--helper <qualified>] [--machine <qualified>] [--target <name>] [--budget <units>] [--analysis-limit <steps>] <root.omg>";
+    write_usage(text, error)
+}
+
+public machine rewrite(
+    error: bool
+)
+    reaches |process|::StandardOutput + |process|::StandardError
+{
+    let text: @[u8] = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\nRegistered rules:\n  redundant-call-markers - remove redundant suspends/blocks call-site acknowledgements\n  redundant-terminates - remove unnecessary terminates? clauses on private terminating machines\n  redundant-effect-clauses - remove unnecessary crashes?/blocks?/suspends? clauses on private machines\n  redundant-invokes - remove unnecessary invokes clauses on private machines";
+    write_usage(text, error)
+}
+
 public machine psi_inspect(
     error: bool
 )
