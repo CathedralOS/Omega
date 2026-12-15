@@ -1,0 +1,217 @@
+//! Decode the producers of non-byte array indices. A masked index can
+//! survive a diamond, whereas a signed index may be spilled and reloaded.
+use super::consumers::stack_slot;
+use iced_x86::{
+    Code, FlowControl, Instruction, InstructionInfoFactory, OpAccess, OpKind, Register,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::aegraph::byte_site_replay) enum Calculation {
+    Bias(i64),
+    Mask { bits: u8, offset: u64 },
+}
+
+pub(super) struct Flow<'rows> {
+    rows: &'rows [Instruction],
+    branches: Vec<(u64, usize)>,
+}
+
+impl<'rows> Flow<'rows> {
+    pub(super) fn new(rows: &'rows [Instruction]) -> Self {
+        let mut branches: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                matches!(
+                    row.flow_control(),
+                    FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
+                )
+            })
+            .map(|(position, row)| (row.near_branch_target(), position))
+            .collect();
+        branches.sort_unstable();
+        Self { rows, branches }
+    }
+
+    // The incoming fallthrough must be the only edge for adjacent pairs.
+    fn prior(&self, position: usize) -> Instruction {
+        assert!(
+            self.branches
+                .binary_search_by_key(&self.rows[position].ip(), |edge| edge.0)
+                .is_err(),
+            "branch into index calculation"
+        );
+        let preceding = self.rows[position - 1];
+        assert_eq!(preceding.flow_control(), FlowControl::Next);
+        assert!(!preceding.has_segment_prefix());
+        preceding
+    }
+
+    fn bias(&self, position: usize, mut index: Register, expected: i64) {
+        let mut cursor = position;
+        let mut extend = self.prior(cursor);
+        if extend.code() == Code::Mov_r64_rm64 {
+            // The only instruction between the spill and reload is the literal LEA.
+            assert_eq!(extend.op0_register(), index);
+            let slot = stack_slot(extend, Code::Mov_r64_rm64);
+            let pointer = self.prior(cursor - 1);
+            assert!(pointer.is_ip_rel_memory_operand() && pointer.code() == Code::Lea_r64_m);
+            let spill = self.prior(cursor - 2);
+            assert_eq!(
+                stack_slot(spill, Code::Mov_rm64_r64),
+                slot,
+                "index spill slot"
+            );
+            index = spill.op1_register();
+            cursor -= 3;
+            extend = self.prior(cursor);
+        } else if extend.is_ip_rel_memory_operand() {
+            assert_eq!(extend.code(), Code::Lea_r64_m);
+            cursor -= 1;
+            extend = self.prior(cursor);
+        }
+        assert_eq!(extend.code(), Code::Movsxd_r64_rm32);
+        assert_eq!(extend.op0_register(), index, "wrong sign-extended index");
+        assert!(extend.op1_register().is_gpr32());
+        let add = self.prior(cursor - 1);
+        assert_eq!(add.code(), Code::Lea_r64_m);
+        assert_eq!(add.op0_register(), extend.op1_register().full_register());
+        assert_ne!(index, Register::RSP);
+        assert_ne!(add.op0_register(), Register::RSP);
+        assert!(add.memory_base().is_gpr64() && add.memory_index() == Register::None);
+        assert_eq!(add.memory_displacement64() as i64, expected, "index bias");
+    }
+
+    // Walk every predecessor until the first write to any alias. Require
+    // a single reaching definition and refuse unmodeled call boundaries.
+    fn mask(&self, position: usize, index: Register, bits: u8, offset: u64) {
+        let mut pending = vec![position];
+        let mut visited = vec![false; self.rows.len()];
+        let mut factory = InstructionInfoFactory::new();
+        let mut writer = None;
+        while let Some(cursor) = pending.pop() {
+            if std::mem::replace(&mut visited[cursor], true) {
+                continue;
+            }
+            let destination = self.rows[cursor].ip();
+            let start = self.branches.partition_point(|edge| edge.0 < destination);
+            let limit = self.branches.partition_point(|edge| edge.0 <= destination);
+            if cursor > 0 {
+                assert!(
+                    !matches!(
+                        self.rows[cursor - 1].flow_control(),
+                        FlowControl::Call | FlowControl::IndirectCall
+                    ),
+                    "call before masked index"
+                );
+            }
+            let previous = cursor.checked_sub(1).filter(|&before| {
+                matches!(
+                    self.rows[before].flow_control(),
+                    FlowControl::Next | FlowControl::ConditionalBranch
+                )
+            });
+            assert!(
+                previous.is_some() || limit > start,
+                "missing mask definition"
+            );
+            for before in previous
+                .into_iter()
+                .chain(self.branches[start..limit].iter().map(|edge| edge.1))
+            {
+                let row = self.rows[before];
+                let writes = factory.info(&row).used_registers().iter().any(|usage| {
+                    usage.register().full_register() == index
+                        && !matches!(usage.access(), OpAccess::Read | OpAccess::CondRead)
+                });
+                if !writes {
+                    pending.push(before);
+                    continue;
+                }
+                assert_eq!(*writer.get_or_insert(before), before, "ambiguous mask");
+                assert_eq!(row.code(), Code::And_rm32_imm8);
+                assert_eq!(row.op0_kind(), OpKind::Register);
+                assert_eq!(row.op0_register().full_register(), index);
+                assert_eq!(
+                    row.immediate8to32() as u32,
+                    (1u32 << bits) - 1,
+                    "index mask"
+                );
+                let read = self.prior(before);
+                assert_eq!(read.code(), Code::Mov_r64_rm64);
+                assert_eq!(read.op0_register(), index);
+                assert!(read.memory_base().is_gpr64() && read.memory_index().is_gpr64());
+                assert_eq!(read.memory_index_scale(), 8);
+                assert_eq!(read.memory_displacement64(), offset);
+            }
+        }
+        assert!(writer.is_some(), "no reaching index mask");
+    }
+
+    pub(super) fn check(&self, end: u64, calculation: Calculation) {
+        let position = self
+            .rows
+            .binary_search_by_key(&end, Instruction::next_ip)
+            .unwrap();
+        self.prior(position);
+        let index = self.rows[position].memory_index();
+        match calculation {
+            Calculation::Bias(expected) => self.bias(position, index, expected),
+            Calculation::Mask { bits, offset } => self.mask(position, index, bits, offset),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced_x86::{Decoder, DecoderOptions};
+
+    fn verify(bytes: &[u8], calculation: Calculation, changes: &[(usize, u8)]) {
+        let check = |code: &[u8]| {
+            let rows: Vec<_> = Decoder::new(64, code, DecoderOptions::NONE)
+                .into_iter()
+                .collect();
+            Flow::new(&rows).check(code.len() as u64, calculation);
+        };
+        check(bytes);
+        for &(position, replacement) in changes {
+            let mut changed = bytes.to_vec();
+            changed[position] = replacement;
+            assert!(
+                std::panic::catch_unwind(|| check(&changed)).is_err(),
+                "accepted mutation at {position}"
+            );
+        }
+    }
+
+    #[test]
+    fn byte_index_matches_signed_bias_across_spill() {
+        verify(
+            &[
+                0x48, 0x8d, 0x40, 3, // lea rax,[rax+3]
+                0x48, 0x63, 0xc0, // movsxd rax,eax
+                0x48, 0x89, 0x44, 0x24, 8, // spill
+                0x48, 0x8d, 5, 0, 0, 0, 0, // literal
+                0x48, 0x8b, 0x4c, 0x24, 8, // reload into rcx
+                0x8b, 4, 0x88,
+            ],
+            Calculation::Bias(3),
+            &[(3, 4), (6, 0xc2), (9, 0x54), (23, 16), (26, 0x90)],
+        );
+    }
+
+    #[test]
+    fn byte_masked_index_requires_one_writer_across_both_paths() {
+        verify(
+            &[
+                0x48, 0x8b, 0x44, 0xfa, 8, // mov rax,[rdx+rdi*8+8]
+                0x83, 0xe0, 31, // and eax,31
+                0x74, 2, // skip xor on one path
+                0x31, 0xc9, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48, 0x8b, 4, 0xc1,
+            ],
+            Calculation::Mask { bits: 5, offset: 8 },
+            &[(3, 0xba), (4, 16), (7, 63), (11, 0xc0), (22, 0xd1)],
+        );
+    }
+}

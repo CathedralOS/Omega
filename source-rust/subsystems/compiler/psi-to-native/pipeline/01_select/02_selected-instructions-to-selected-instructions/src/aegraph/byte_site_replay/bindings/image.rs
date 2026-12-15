@@ -1,17 +1,139 @@
 //! Recover quoted bytes from the actual typed array elements in Psi.
 //! Accept byte sequences and fixed-width unsigned scalar arrays.
-use super::super::image::{Consumer, Literal};
+use super::super::image::{Calculation, Consumer, Literal};
+use super::super::retained::{definition, equivalent};
 use super::Input;
-use semantic_vocabulary::{IntegerSign, IntegerValue, MachineId, OperationId, ScalarType};
-use terminal_psi::{OperationKind, StructuralTypeShape, TerminalModule};
+use semantic_vocabulary::{IntegerSign, IntegerValue, MachineId, OperationId, ScalarType, ValueId};
+use terminal_psi::{OperationKind, StructuralTypeShape, TerminalMachine, TerminalModule};
 
 pub(in crate::aegraph::byte_site_replay) struct Quote {
+    index: Option<Index>,
     consumer: Consumer,
     follows: bool,
     machine: MachineId,
     operation: OperationId,
     place: u64,
 }
+struct Index {
+    values: [ValueId; 3],
+    mask: Option<(u8, u64)>,
+}
+
+impl Input {
+    fn index(&self, register: usize, width: usize) -> Index {
+        let producer = |number: usize| {
+            let value = &self.registers[number];
+            assert_eq!(value.definitions, 1);
+            let row = &self.rows[value.producer.unwrap()];
+            assert_eq!(row.writes, [number]);
+            assert_eq!(row.reads.len(), 1);
+            row
+        };
+        let row = producer(register);
+        let (arithmetic, mask) = if width == 4 {
+            assert_eq!(row.kind, "SignExtendI32");
+            (producer(row.reads[0]), None)
+        } else {
+            assert_eq!(width, 8);
+            let bits = row
+                .kind
+                .strip_prefix("BitwiseAndI64Mask{width:")
+                .unwrap()
+                .strip_suffix('}')
+                .unwrap()
+                .parse::<u8>()
+                .unwrap();
+            assert!((1..=7).contains(&bits));
+            let source = &self.registers[row.reads[0]];
+            assert_eq!(source.definitions, 1);
+            let load = &self.rows[source.producer.unwrap()];
+            assert_eq!(load.reads.len(), 2);
+            assert_eq!(load.writes, row.reads);
+            let offset = load
+                .kind
+                .strip_prefix("LoadIndexed{byte_offset:")
+                .unwrap()
+                .strip_suffix(",byte_size:8,scale:8,signed:false}")
+                .unwrap()
+                .parse()
+                .unwrap();
+            (row, Some((bits, offset)))
+        };
+        let mut references = arithmetic
+            .operations
+            .split_terminator(',')
+            .skip_while(|field| field.bytes().all(|byte| byte.is_ascii_digit()));
+        let values: [ValueId; 3] = std::array::from_fn(|_| {
+            ValueId::new(
+                references
+                    .next()
+                    .unwrap()
+                    .strip_prefix('v')
+                    .unwrap()
+                    .parse()
+                    .unwrap(),
+            )
+            .unwrap()
+        });
+        assert!(references.next().is_none());
+        let input = &self.registers[arithmetic.reads[0]];
+        assert_eq!(input.definitions, 1);
+        let source = &self.rows[input.producer.unwrap()];
+        let tag = format!("v{}", values[0].get());
+        assert!(
+            source
+                .operations
+                .split_terminator(',')
+                .any(|field| field == tag),
+            "unbound array index input"
+        );
+        Index { values, mask }
+    }
+}
+
+impl Index {
+    fn calculation(&self, machine: &TerminalMachine) -> Calculation {
+        let [source, constant, result] = self.values;
+        let operation = definition(machine, result).unwrap();
+        let (left, right) = if self.mask.is_some() {
+            let OperationKind::IntegerBitwiseAnd { left, right } = *operation else {
+                panic!("expected index mask")
+            };
+            (left, right)
+        } else {
+            let (OperationKind::ExactIntegerAdd { left, right, .. }
+            | OperationKind::WrappingIntegerAdd { left, right }) = *operation
+            else {
+                panic!("expected index bias")
+            };
+            (left, right)
+        };
+        assert_eq!(right, constant);
+        let ty = machine
+            .scalar_values()
+            .find(|value| value.id == result)
+            .unwrap()
+            .scalar_type;
+        assert!(
+            equivalent(machine, left, source, &format!("{ty:?}").replace(' ', "")),
+            "unrelated array index {left:?} {source:?} {result:?}"
+        );
+        let Some(OperationKind::IntegerConstant { value }) = definition(machine, constant) else {
+            panic!("nonconstant index operand")
+        };
+        let immediate = match *value {
+            IntegerValue::Signed(number) => i64::try_from(number).unwrap(),
+            IntegerValue::Unsigned(number) => i64::try_from(number).unwrap(),
+        };
+        if let Some((bits, offset)) = self.mask {
+            assert_eq!(immediate, (1i64 << bits) - 1);
+            Calculation::Mask { bits, offset }
+        } else {
+            Calculation::Bias(immediate)
+        }
+    }
+}
+
 impl Input {
     fn grouped_consumer(&self, mut pointer: usize) -> Consumer {
         let mut previous = self.registers[pointer].producer.unwrap();
@@ -180,7 +302,13 @@ impl Input {
                     })
                 }
             };
+            let index = if let Consumer::Indexed(width @ (4 | 8)) = consumer {
+                Some(self.index(user.reads[1], width))
+            } else {
+                None
+            };
             quotes.push(Quote {
+                index,
                 consumer,
                 follows,
                 machine: MachineId::new(machine).unwrap(),
@@ -231,6 +359,7 @@ impl Quote {
             );
             assert_eq!(self.consumer, Consumer::Descriptor(bytes.len()));
             return Literal {
+                calculation: None,
                 consumer: self.consumer,
                 follows: self.follows,
                 bytes: bytes.clone(),
@@ -297,6 +426,7 @@ impl Quote {
             assert_eq!(self.consumer, Consumer::Indexed(width));
         }
         Literal {
+            calculation: self.index.as_ref().map(|index| index.calculation(machine)),
             consumer: self.consumer,
             follows: self.follows,
             bytes,

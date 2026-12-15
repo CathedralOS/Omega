@@ -139,7 +139,7 @@ fn indexed(decoder: &mut Decoder<'_>, address: &Reference, literal: &Literal) ->
     true
 }
 
-pub(super) fn check(code: &[u8], address: &Reference, literal: &Literal) -> bool {
+pub(super) fn check(code: &[u8], address: &Reference, literal: &Literal) -> Option<u64> {
     let mut decoder = Decoder::with_ip(
         64,
         &code[address.end..],
@@ -147,14 +147,15 @@ pub(super) fn check(code: &[u8], address: &Reference, literal: &Literal) -> bool
         DecoderOptions::NONE,
     );
     assert_ne!(address.register, Register::RSP);
-    match literal.consumer {
+    let live = match literal.consumer {
         Consumer::Descriptor(_) => {
             descriptor(&mut decoder, address.register, literal.bytes.len());
             true
         }
         Consumer::Indexed(_) => indexed(&mut decoder, address, literal),
         Consumer::Loop { .. } | Consumer::Views { .. } => unreachable!(),
-    }
+    };
+    live.then_some(decoder.ip())
 }
 
 #[cfg(test)]
@@ -174,6 +175,7 @@ mod tests {
             end: 0,
         };
         let literal = Literal {
+            calculation: None,
             consumer,
             follows: false,
             alignment: if let Consumer::Indexed(width) = consumer {
@@ -183,7 +185,7 @@ mod tests {
             },
             bytes: vec![0; 24],
         };
-        assert!(check(instructions, &address, &literal));
+        assert!(check(instructions, &address, &literal).is_some());
         for &(offset, replacement) in changes {
             let mut changed = instructions.to_vec();
             changed[offset] = replacement;
