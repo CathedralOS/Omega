@@ -742,7 +742,7 @@ fn compare_production_traces() {
     let mut x86 = Corpus::default();
     let mut arm = Corpus::default();
     let mut correspondence = [0usize; 3];
-    let mut proof_tokens = [0usize; 3];
+    let mut proof_tokens = [0usize; 4];
     let mut conditional = 0usize;
     let mut transfers = 0usize;
     let mut packed = 0usize;
@@ -778,7 +778,19 @@ fn compare_production_traces() {
             if report_evidence {
                 let line_number = offset + 1;
                 match &verdict {
-                    Ok(evidence) => eprintln!("DAGEVIDENCE1 {file_index} {line_number} {evidence}"),
+                    Ok(evidence) => {
+                        use super::byte_site_replay::Evidence::{Packed, Scalar};
+                        eprintln!("DAGEVIDENCE1 {file_index} {line_number} {evidence}");
+                        if let Scalar([input, retained, _, discharged])
+                        | Packed([input, retained, _, discharged]) = evidence
+                            && input != retained
+                        {
+                            eprintln!(
+                                "DAGDISCHARGE1 {file_index} {line_number} {discharged} {}",
+                                input - retained - discharged
+                            );
+                        }
+                    }
                     Err(_) => eprintln!("DAGEVIDENCE1 {file_index} {line_number} rejected - - -"),
                 }
             }
@@ -802,9 +814,9 @@ fn compare_production_traces() {
         conditional += coverage.conditional;
         transfers += coverage.transfers;
         packed += coverage.packed;
-        proof_tokens[0] += coverage.proof_tokens[0];
-        proof_tokens[1] += coverage.proof_tokens[1];
-        proof_tokens[2] += coverage.proof_tokens[2];
+        for (total, count) in proof_tokens.iter_mut().zip(coverage.proof_tokens) {
+            *total += count;
+        }
         correspondence[0] += checked;
         correspondence[1] += unsupported;
         rejected += failures;
@@ -815,7 +827,9 @@ fn compare_production_traces() {
         assert!(count > 0, "no observations in {}", path.display());
     }
     let [checked, unsupported, missing] = correspondence;
-    let [input, retained, commuted] = proof_tokens;
+    let [input, retained, commuted, discharged] = proof_tokens;
+    let unresolved = input - retained - discharged;
+    eprintln!("DAG exact_disposition discharged={discharged} unresolved={unresolved}");
     eprintln!(
         "DAG checked_exact_facts input={input} retained={retained} commuted={commuted} absent={}",
         input - retained
@@ -850,7 +864,12 @@ fn compare_production_traces() {
     assert_eq!(rejected, 0, "invalid instruction correspondence");
     assert_eq!(missing_literals, 0, "missing final scalar constant");
     assert_eq!(changed_origins, 0, "changed final scalar origins");
-    if std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
+    let require_exact =
+        std::env::var_os("OMEGA_DAG_REQUIRE_EXACT").is_some_and(|value| value == "1");
+    if require_exact {
+        assert_eq!(unresolved, 0, "unresolved exact arithmetic obligations");
+    }
+    if require_exact || std::env::var_os("OMEGA_DAG_REQUIRE_IDENTITY").is_some() {
         assert!(
             checked != 0 && unsupported == 0 && missing == 0,
             "incomplete instruction correspondence"

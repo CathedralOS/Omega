@@ -241,7 +241,7 @@ pub(super) fn verify(
     witness: &str,
     width: usize,
     observation: &str,
-) -> Check<[usize; 3]> {
+) -> Check<[usize; 4]> {
     let fields = witness.split('!').collect::<Vec<_>>();
     let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Err(Invalid("missing packed span"));
@@ -375,7 +375,7 @@ pub(super) fn verify(
         }
         _ => return Err(Invalid("packed decision")),
     }
-    Ok([0; 3])
+    Ok([0; 4])
 }
 
 #[cfg(test)]

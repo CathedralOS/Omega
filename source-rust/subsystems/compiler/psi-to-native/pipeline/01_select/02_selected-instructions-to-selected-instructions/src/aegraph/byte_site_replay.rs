@@ -12,8 +12,8 @@ type Audit<'line> = (&'line str, &'line str, Result<Evidence, String>);
 /// Only a direct check yields exact-operation counts.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Evidence {
-    Scalar([usize; 3]),
-    Packed([usize; 3]),
+    Scalar([usize; 4]),
+    Packed([usize; 4]),
     Transfer,
     Conditional,
     Unsupported,
@@ -43,7 +43,7 @@ impl Evidence {
 
 impl std::fmt::Display for Evidence {
     fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (kind, [input, retained, commuted]) = match self {
+        let (kind, [input, retained, commuted, _]) = match self {
             Self::Scalar(counts) => ("scalar", counts),
             Self::Packed(counts) => ("packed", counts),
             Self::Transfer => return output.write_str("transfer - - -"),
@@ -63,7 +63,7 @@ pub(super) struct Coverage {
     pub(super) shift_catalog: Option<ShiftCatalog>,
     pending: Vec<bindings::Input>,
     pub(super) correspondence: [usize; 2],
-    pub(super) proof_tokens: [usize; 3],
+    pub(super) proof_tokens: [usize; 4],
     pub(super) conditional: usize,
     pub(super) transfers: usize,
     pub(super) packed: usize,
@@ -759,8 +759,8 @@ mod tests {
         use super::Evidence::*;
         let mut coverage = Coverage::default();
         for (verdict, row) in [
-            (Scalar([4, 3, 1]), "scalar 4 3 1"),
-            (Packed([0; 3]), "packed 0 0 0"),
+            (Scalar([4, 3, 1, 1]), "scalar 4 3 1"),
+            (Packed([0; 4]), "packed 0 0 0"),
             (Transfer, "transfer - - -"),
             (Conditional, "conditional - - -"),
             (Unsupported, "unsupported - - -"),
@@ -769,7 +769,7 @@ mod tests {
             verdict.record(&mut coverage);
         }
         assert_eq!(coverage.correspondence, [3, 2]);
-        assert_eq!(coverage.proof_tokens, [4, 3, 1]);
+        assert_eq!(coverage.proof_tokens, [4, 3, 1, 1]);
         assert_eq!(coverage.packed, 1);
         assert_eq!(coverage.transfers, 1);
         assert_eq!(coverage.conditional, 1);
@@ -786,7 +786,7 @@ mod tests {
                 "DAGBYTES4 X86_64 1 0 0 1 0![]!!0~ZeroExtendU32~0.0.Use,1.0.Def,~1~2~[]~[]~[]~;!0,!= keep 2 2 {proposal}",
             )).unwrap();
             assert_eq!(coverage.correspondence[0], 0);
-            assert_eq!(coverage.proof_tokens, [0; 3]);
+            assert_eq!(coverage.proof_tokens, [0; 4]);
             (verdict, coverage.conditional)
         };
         let (limited, count) = inspect("1:0:255", "0/,0 0 input~0@0");
@@ -814,7 +814,7 @@ mod tests {
             let (_, _, verdict) = coverage.audit(&format!(
                 "DAGBYTES4 X86_64 1 0 2 1 0![RegisterUnitId(96)]!0=1,1=1,!2~SelectI64{{condition:NotEqual}}~0.0.Use,1.0.Use,2.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!0,1,!2~CopyI64~{source}.0.Use,2.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0"
             )).unwrap();
-            assert_eq!(coverage.proof_tokens, [0; 3]);
+            assert_eq!(coverage.proof_tokens, [0; 4]);
             (verdict, coverage.correspondence, coverage.transfers)
         };
         let (permitted, checked, transfers) = inspect(0);

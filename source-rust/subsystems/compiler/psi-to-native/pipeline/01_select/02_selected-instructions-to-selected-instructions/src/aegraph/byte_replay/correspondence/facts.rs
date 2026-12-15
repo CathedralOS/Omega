@@ -72,12 +72,29 @@ pub(super) fn decode(name: &str, mut arguments: Vec<Value>) -> Check<Fact> {
 }
 
 impl Fact {
+    // The witness does not identify the source carrier. These identities
+    // cannot overflow for either interpretation at any integer width.
+    // Equality here is equality of both inputs, never just the result.
+    fn unconditional(&self) -> bool {
+        let [left, right] = self.arguments.as_slice() else {
+            return false;
+        };
+        match self.operation {
+            "Add(_,_)" => left.constant() == Some(0) || right.constant() == Some(0),
+            "Sub(_,_)" => right.constant() == Some(0) || left == right,
+            "Mul(_,_)" => {
+                matches!(left.constant(), Some(0 | 1)) || matches!(right.constant(), Some(0 | 1))
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn evaluate(&self, algebra: &mut super::Algebra) -> Check<Value> {
         algebra.apply(self.operation, &self.arguments)
     }
 }
 
-pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[usize; 3]> {
+pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[usize; 4]> {
     let count = incoming.len();
     let mut commuted = 0;
     for mut observed in retained {
@@ -99,5 +116,6 @@ pub(super) fn compare(mut incoming: Vec<Fact>, retained: Vec<Fact>) -> Check<[us
         };
         incoming.swap_remove(index);
     }
-    Ok([count, count - incoming.len(), commuted])
+    let discharged = incoming.iter().filter(|fact| fact.unconditional()).count();
+    Ok([count, count - incoming.len(), commuted, discharged])
 }

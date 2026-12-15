@@ -33,7 +33,7 @@ fn zero_shift_preserves_the_exact_subject_only_under_a_sufficient_bound() {
             use_bound,
         )
     };
-    assert_eq!(check(0, 4095, true, &after, graph), Ok([1, 1, 0]));
+    assert_eq!(check(0, 4095, true, &after, graph), Ok([1, 1, 0, 0]));
     for (low, high, use_bound) in [(0, 4095, false), (0, 4096, true), (-1, 4095, true)] {
         assert_eq!(
             check(low, high, use_bound, &after, graph),
@@ -161,7 +161,7 @@ fn removing_a_select_extension_preserves_flags_condition_and_arm_order() {
     );
     let graph = "rewrite 8 4 0,1,1/,0,0 0 Select{transform:None,cond:NotEqual,true_val:_,false_val:_}~1@4,1,2|Const(0)~1@4;input~0@0|Const(1)~1@4;input~0@0";
     let replay = |text: &str, proposal: &str| verify(text, 2, proposal, &premises, false);
-    assert_eq!(replay(witness, graph), Ok([0; 3]));
+    assert_eq!(replay(witness, graph), Ok([0; 4]));
     for changed in [
         witness.replace(
             "1~SelectI64{condition:NotEqual}",

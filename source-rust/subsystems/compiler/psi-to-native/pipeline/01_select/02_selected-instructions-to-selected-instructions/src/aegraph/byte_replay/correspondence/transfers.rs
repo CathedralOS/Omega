@@ -387,7 +387,7 @@ pub(crate) fn verify(
             premises,
             false,
             Some((0, &sources)),
-        )? != [0; 3]
+        )? != [0; 4]
         {
             return Err(Invalid("unproved exact transfer"));
         }

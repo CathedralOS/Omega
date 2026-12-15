@@ -23,7 +23,7 @@ fn tied_extension_source_has_one_permitted_realization() {
         ..Default::default()
     };
     let check = |text: &str, plan: &str| verify(text, 4, plan, &premises, false);
-    assert_eq!(check(SELECT, SELECT_PLAN), Ok([0; 3]));
+    assert_eq!(check(SELECT, SELECT_PLAN), Ok([0; 4]));
     for mutation in [
         SELECT.replace("!1,3,2,!", "!3,1,2,!"),
         SELECT.replace("~3.0.Use,2.0.Use", "~1.0.Use,2.0.Use"),
@@ -73,7 +73,7 @@ fn copy_roots_require_the_last_live_input_and_first_output() {
         ..Default::default()
     };
     let check = |text: &str, plan: &str| verify(text, 3, plan, &premises, false);
-    assert_eq!(check(witness, plan), Ok([0; 3]));
+    assert_eq!(check(witness, plan), Ok([0; 4]));
     assert!(
         check(
             &witness.replace("!1,2,!", "!2,1,!"),
@@ -112,7 +112,7 @@ fn kept_exact_result_preserves_token_counts_and_every_action() {
         ..Default::default()
     };
     let check = |text: &str, plan: &str| verify(text, 3, plan, &premises, false);
-    assert_eq!(check(witness, plan), Ok([1, 1, 0]));
+    assert_eq!(check(witness, plan), Ok([1, 1, 0, 0]));
     assert!(
         check(
             witness,
@@ -153,7 +153,7 @@ fn masked_select_checks_every_zero_leaf_and_output() {
         ..Default::default()
     };
     let check = |text: &str, plan: &str| verify(text, 4, plan, &premises, false);
-    assert_eq!(check(witness, plan), Ok([0; 3]));
+    assert_eq!(check(witness, plan), Ok([0; 4]));
     assert!(
         check(
             &witness.replace("!1,3,2,!", "!1,2,3,!"),
@@ -213,7 +213,7 @@ fn sign_extended_literal_requires_seven_bytes_in_both_prices() {
         ..Default::default()
     };
     let check = |text: &str, plan: &str| verify(text, 3, plan, &premises, false);
-    assert_eq!(check(witness, plan), Ok([0; 3]));
+    assert_eq!(check(witness, plan), Ok([0; 4]));
     assert!(check(witness, &plan.replace("@7", "@10")).is_err());
     assert!(
         check(
@@ -245,7 +245,7 @@ fn unselected_register_add_requires_the_distinct_low_register_lea_price() {
     };
     // LEA RDX,[RAX+RCX] encodes as 48 8D 14 08 (REX.W, opcode, ModRM, SIB).
     let check = |plan: &str| verify(witness, 3, plan, &premises, false);
-    assert_eq!(check(plan), Ok([1, 1, 0]));
+    assert_eq!(check(plan), Ok([1, 1, 0, 0]));
     assert!(check(&plan.replace("Add(_,_)~1@4", "Add(_,_)~1@3")).is_err());
     assert!(
         check(
