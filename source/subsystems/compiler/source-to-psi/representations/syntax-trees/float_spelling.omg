@@ -2,6 +2,7 @@
 // ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/expressions/float_spelling.rs`.
 
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use owner.omg as own;
 use relocation.omg as spans;
 
@@ -120,6 +121,44 @@ public machine source_range(
             && end <= slab_len - base {
         true -> |spans|::SyntaxSpan { start: base + start, end: base + end },
         false -> |spans|::SyntaxSpan { start: 0, end: 0 }
+    }
+}
+
+// Authored literals keep their optional suffix in the text. Only a
+// materialized spelling has a meaningful format, with syntax-local tags.
+public data FloatLanding [copy] {
+    case Anonymous;
+    case F32;
+    case F64;
+    case Invalid;
+}
+
+public machine landing(
+    spelling: @FloatSpelling,
+    owner: @|own|::SyntaxTextOwner,
+    source: @[u8]
+) -> FloatLanding {
+    transition {
+        spelling.kind == FLOAT_KIND_SOURCE_BACKED -> {
+            let span: |spans|::SyntaxSpan = source_range(spelling, owner, source.length);
+            text_landing(@source[span.start..span.end])
+        },
+        spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length -> text_landing(@spelling.owned_bytes[..spelling.owned_len]),
+        spelling.kind == FLOAT_KIND_MATERIALIZED && spelling.format == FLOAT_FMT_F32 -> FloatLanding::F32,
+        spelling.kind == FLOAT_KIND_MATERIALIZED && spelling.format == FLOAT_FMT_F64 -> FloatLanding::F64,
+        _ -> FloatLanding::Invalid
+    }
+
+    machine text_landing(
+        text: @[u8]
+    ) -> FloatLanding {
+        let split: |numbers|::FloatSuffixSplit = |numbers|::float_strip_suffix(text);
+        match {
+            split.body_len == 0 -> FloatLanding::Invalid,
+            split.landing == |numbers|::FLOAT_FMT_F32 -> FloatLanding::F32,
+            split.landing == |numbers|::FLOAT_FMT_F64 -> FloatLanding::F64,
+            _ -> FloatLanding::Anonymous
+        }
     }
 }
 
