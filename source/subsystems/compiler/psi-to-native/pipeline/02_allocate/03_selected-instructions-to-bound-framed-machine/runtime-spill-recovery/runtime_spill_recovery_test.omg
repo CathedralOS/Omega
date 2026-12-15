@@ -816,6 +816,23 @@ public machine test_fail_closed_spill_recovery_capacity_origins_dominance_and_fr
     let fail_33: |cb|::OptU64 = |u|::collect_established_stores(@overflow_rows[..], 33u64, 10u32, @mutable overflow_stores[..]);
     require_true(!fail_33.some);
 
+    // 1b. Scratch-backed `collect_established_stores_with_scratch` lifts the 32-pair cap and fails closed on short scratch.
+    mutable big_rows: [|u|::MemoryAccessRow; 37];
+    fill_establishing_rows_loop(@mutable big_rows[0u64..36u64], 0u64);
+    big_rows[36u64] = |u|::MemoryAccessRow {
+        instruction_id: 77u32,
+        has_operation_origin: true,
+        operation_id: 35u32,
+        place_id: 35u32,
+        role: |u|::ROLE_WRITE_PLACE
+    };
+    mutable big_est: [|u|::OpPlace; 36];
+    let ok_36: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@big_rows[..], 37u64, 10u32, @mutable overflow_stores[..], @mutable big_est[..]);
+    require_true(ok_36.some && ok_36.value == 1u64 && overflow_stores[0u64] == 77u32);
+    mutable short_est: [|u|::OpPlace; 35];
+    let fail_short: |cb|::OptU64 = |u|::collect_established_stores_with_scratch(@big_rows[..], 37u64, 10u32, @mutable overflow_stores[..], @mutable short_est[..]);
+    require_true(!fail_short.some);
+
     // 2. Unknown candidate origin is rejected even when is_entry_register is true; valid entry parameter still passes.
     require_true(|cand|::is_recovery_candidate(|cand|::ORIGIN_ENTRY_PARAMETER, |cand|::SCALAR_INTEGER, 64u16, false, false, false, true));
     require_true(!|cand|::is_recovery_candidate(99u8, |cand|::SCALAR_INTEGER, 64u16, false, false, false, true));
