@@ -259,8 +259,7 @@ machine invalidate_overlapping_splat_runs(
     terminates by runs.length - run_index
 {
     transition (run_index < runs.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let run: SlotSplatRun = runs[run_index];
             let end_offset: u32 = saturating_add_u32(start_offset, length_bytes);
@@ -269,8 +268,7 @@ machine invalidate_overlapping_splat_runs(
                 true -> {
                     runs[run_index] = empty_splat_run();
                 },
-                false -> {
-                }
+                false -> {}
             };
             invalidate_overlapping_splat_runs(runs, slot_id, start_offset, length_bytes, vector_bytes, run_index + 1u64)
         }
@@ -320,11 +318,12 @@ public machine record_splat_store(
     constant_value: u64
 ) -> SplatStoreOutcome {
     let lane_bytes_u32: u32 = lane_bytes as u32;
+    let valid_lane: bool = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || lane_bytes == 8u8;
     let vector_bytes: u32 = match use_zmm {
         true -> 64u32,
         false -> 32u32
     };
-    match use_zmm || lane_bytes_u32 == 0u32 {
+    match use_zmm || !valid_lane {
         true -> {
             invalidate_overlapping_splat_runs(runs, slot_id, total_offset, lane_bytes_u32, vector_bytes, 0u64);
             SplatStoreOutcome {
@@ -367,17 +366,39 @@ public machine record_splat_store(
                         true -> {
                             runs[matched_index] = empty_splat_run();
                             invalidate_overlapping_splat_runs(runs, slot_id, base_offset, 32u32, 32u32, 0u64);
-                            let emit_action: u8 = match is_zero && materialize_zero_available {
-                                true -> SPLAT_ACTION_EMIT_ZERO_256,
-                                false -> SPLAT_ACTION_EMIT_BROADCAST_GPR_256
-                            };
-                            SplatStoreOutcome {
-                                action: emit_action,
-                                base_offset: base_offset,
-                                lane_bytes: lane_bytes,
-                                broadcast_register: value_register,
-                                invalidated_offset: base_offset,
-                                invalidated_bytes: 32u32
+                            let can_emit_zero: bool = is_zero && materialize_zero_available;
+                            let can_emit_broadcast: bool = !can_emit_zero && !is_multi_def_value && value_register != |base|::NO_VREG;
+                            match can_emit_zero {
+                                true ->
+                                    SplatStoreOutcome {
+                                        action: SPLAT_ACTION_EMIT_ZERO_256,
+                                        base_offset: base_offset,
+                                        lane_bytes: lane_bytes,
+                                        broadcast_register: value_register,
+                                        invalidated_offset: base_offset,
+                                        invalidated_bytes: 32u32
+                                    },
+                                false ->
+                                    match can_emit_broadcast {
+                                        true ->
+                                            SplatStoreOutcome {
+                                                action: SPLAT_ACTION_EMIT_BROADCAST_GPR_256,
+                                                base_offset: base_offset,
+                                                lane_bytes: lane_bytes,
+                                                broadcast_register: value_register,
+                                                invalidated_offset: base_offset,
+                                                invalidated_bytes: 32u32
+                                            },
+                                        false ->
+                                            SplatStoreOutcome {
+                                                action: SPLAT_ACTION_INVALIDATE_ONLY,
+                                                base_offset: total_offset,
+                                                lane_bytes: lane_bytes,
+                                                broadcast_register: |base|::NO_VREG,
+                                                invalidated_offset: base_offset,
+                                                invalidated_bytes: 32u32
+                                            }
+                                    }
                             }
                         },
                         false -> {
@@ -427,12 +448,10 @@ public machine record_splat_store(
                                         written_mask: 1u32
                                     };
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                     SplatStoreOutcome {
                         action: SPLAT_ACTION_INVALIDATE_ONLY,
@@ -479,8 +498,7 @@ machine init_u32_array(
     terminates by values.length - element_index
 {
     transition (element_index < values.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             values[element_index] = fill_value;
             init_u32_array(values, element_index + 1u64, fill_value)
@@ -499,8 +517,7 @@ machine fill_predecessor_inheritance(
     terminates by edges.length - edge_index
 {
     transition (edge_index < edges.length) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let edge: IncomingEdgeSpec = edges[edge_index];
             let pred_u64: u64 = edge.predecessor_block as u64;
@@ -515,12 +532,10 @@ machine fill_predecessor_inheritance(
                         true -> {
                             inherits_from_predecessor[succ_u64] = edge.predecessor_block;
                         },
-                        false -> {
-                        }
+                        false -> {}
                     };
                 },
-                false -> {
-                }
+                false -> {}
             };
             fill_predecessor_inheritance(blocks, edges, entry_block, inherits_from_predecessor, edge_index + 1u64)
         }
@@ -606,7 +621,7 @@ machine append_block_parameters_for_chunks(
     transition (chunk_index < chunk_count) {
         false -> out_cursor,
         true -> {
-            match added_for_block >= MAX_WIDE_PARAMETERS_PER_BLOCK || out_cursor >= planned_out.length {
+            match added_for_block >= MAX_WIDE_PARAMETERS_PER_BLOCK || out_cursor >= planned_out.length || next_parameter_index == 4294967295u32 {
                 true -> out_cursor,
                 false -> {
                     let chunk_bit: u64 = bit_u64_chunk(chunk_index);
@@ -625,7 +640,7 @@ machine append_block_parameters_for_chunks(
                                 chunk_count,
                                 chunk_index + 1u32,
                                 saturating_add_u32(added_for_block, 1u32),
-                                saturating_add_u32(next_parameter_index, 1u32),
+                                next_parameter_index + 1u32,
                                 planned_out,
                                 out_cursor + 1u64
                             )
@@ -758,19 +773,17 @@ machine successor_needs_chunk_flush(
             let needs_here: bool = match inherits_from_current {
                 true -> false,
                 false -> {
-                    match has_chunk_index {
+                    match has_chunk_index && chunk_bit != 0u64 {
                         false -> true,
-                        true -> {
-                            let succ_live_in: u64 = match succ_u64 < chunk_live_in_masks.length {
-                                true -> chunk_live_in_masks[succ_u64],
-                                false -> 0u64
-                            };
-                            let succ_params: u64 = match succ_u64 < successor_param_chunk_masks.length {
-                                true -> successor_param_chunk_masks[succ_u64],
-                                false -> 0u64
-                            };
-                            (succ_live_in & chunk_bit) != 0u64 && (succ_params & chunk_bit) == 0u64
-                        }
+                        true ->
+                            match succ_u64 < chunk_live_in_masks.length && succ_u64 < successor_param_chunk_masks.length {
+                                false -> true,
+                                true -> {
+                                    let succ_live_in: u64 = chunk_live_in_masks[succ_u64];
+                                    let succ_params: u64 = successor_param_chunk_masks[succ_u64];
+                                    (succ_live_in & chunk_bit) != 0u64 && (succ_params & chunk_bit) == 0u64
+                                }
+                            }
                     }
                 }
             };
@@ -904,7 +917,7 @@ public machine can_skip_wide_chunk_liveness(
                 };
                 let incoming_count: u32 = match block_index < incoming_edge_counts.length {
                     true -> incoming_edge_counts[block_index],
-                    false -> 0u32
+                    false -> 1u32
                 };
                 let is_candidate: bool = info.is_reachable && block_index != (entry_block as u64) && !inherits && incoming_count > 0u32 && !info.in_call_cycle
                     && info.is_source_origin;
