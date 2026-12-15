@@ -890,12 +890,26 @@ public machine test_overflow_dir_edge_csr_and_small_distances_spill()
     relax_reverse_subjects_loop(@mutable table, @mutable slots[..], 16u64);
     assert_true(!table.spilled && table.inline_count == 16u64 && table.occupied_count == 16u64);
 
+    // Undersized overflow table (8 slots for 16 inline entries) must fail closed without flipping `spilled`.
+    mutable tiny_slots: [|po|::DistanceSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    let spill_oob: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable tiny_slots[..], 99u64, 20i64);
+    assert_true(spill_oob.overflow && !table.spilled && table.occupied_count == 16u64);
+
     let spill_new: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 99u64, 20i64);
-    assert_true(spill_new.was_new && spill_new.improved && table.spilled && table.occupied_count == 17u64);
+    assert_true(!spill_new.overflow && spill_new.was_new && spill_new.improved && table.spilled && table.occupied_count == 17u64);
 
     // Earlier inline subject 5 keeps its improved distance (15) after spill.
     let eq_after: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 15i64);
-    assert_true(!eq_after.was_new && !eq_after.improved);
+    assert_true(!eq_after.overflow && !eq_after.was_new && !eq_after.improved);
     let better_after: |po|::DistanceRelaxOutcome = |po|::small_distance_relax(@mutable table, @mutable slots[..], 5u64, 16i64);
-    assert_true(!better_after.was_new && better_after.improved);
+    assert_true(!better_after.overflow && !better_after.was_new && better_after.improved);
 }

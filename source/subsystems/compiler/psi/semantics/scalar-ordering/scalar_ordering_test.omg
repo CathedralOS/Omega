@@ -237,7 +237,7 @@ machine insert_visited_term_range(
                 true -> |so|::term_value(current_value),
                 false -> |so|::term_unsigned(current_value)
             };
-            match |so|::visited_term_set_insert(term_set, open_slots, term) {
+            match |so|::visited_term_set_insert(term_set, open_slots, term) == |so|::VISITED_TERM_ADDED {
                 false -> false,
                 true -> insert_visited_term_range(term_set, open_slots, current_value + 1u64, end_value)
             }
@@ -255,18 +255,23 @@ public machine test_visited_term_set_inline_promotion_and_clear()
     // First 16 terms stay inline without spilling to open_slots.
     require_true(insert_visited_term_range(@mutable term_set, @mutable open_slots[..], 1u64, 17u64));
     require_true(!term_set.using_open_slots && term_set.inline_count == 16u64);
-    require_true(!|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(8u64)));
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(8u64)) == |so|::VISITED_TERM_DUPLICATE);
+
+    // Undersized open_slots (8 slots for 16 inline terms) must fail closed without flipping `using_open_slots`.
+    mutable tiny_slots: [|so|::VisitedTermSlot; 8];
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable tiny_slots[..], |so|::term_unsigned(8u64)) == |so|::VISITED_TERM_FULL);
+    require_true(!term_set.using_open_slots && term_set.inline_count == 16u64);
 
     // Distinguishes Term::Value(8) vs Term::Unsigned(8) and promotes to open_slots on 17th entry.
-    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)));
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)) == |so|::VISITED_TERM_ADDED);
     require_true(term_set.using_open_slots);
     require_true(insert_visited_term_range(@mutable term_set, @mutable open_slots[..], 17u64, 33u64));
-    require_true(!|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)));
-    require_true(!|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(32u64)));
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)) == |so|::VISITED_TERM_DUPLICATE);
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(32u64)) == |so|::VISITED_TERM_DUPLICATE);
 
     // Clear resets for reverse-BFS reuse and allows re-inserting prior terms.
     |so|::visited_term_set_clear(@mutable term_set, @mutable open_slots[..]);
     require_true(!term_set.using_open_slots && term_set.inline_count == 0u64);
-    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)));
-    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(32u64)));
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_unsigned(8u64)) == |so|::VISITED_TERM_ADDED);
+    require_true(|so|::visited_term_set_insert(@mutable term_set, @mutable open_slots[..], |so|::term_value(32u64)) == |so|::VISITED_TERM_ADDED);
 }
