@@ -11,7 +11,8 @@ public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 224;
 public const MAX_DATAS: u64 = 16;
 public const MAX_FIELDS: u64 = 256;
-public const MAX_MACHINES: u64 = 512;
+public const MAX_MACHINES: u64 = 1024;
+const MACHINE_BUCKETS: u64 = 256;
 public const MAX_FIXUPS: u64 = 5120;
 public const TOP_SCOPE: u64 = 999999;
 public const MAX_SRC_UNITS: u64 = 64;
@@ -265,35 +266,38 @@ public data CompilerState {
     f_owner: [u64; 256];
     f_count: u64;
     data_size: u64;
-    m_start: [u64; 512];
-    m_len: [u64; 512];
-    m_addr: [u64; 512];
-    m_nparams: [u8; 512];
-    m_defined: [u8; 512];
-    m_public: [u8; 512];
-    m_result: [u8; 512];
-    // 512 machines * 48 parameters. The low two bits store the access
+    m_head: [u64; 256];
+    m_start: [u64; 1024];
+    // Pack the previous link above the name length so the compiler
+    // state still fits the record limit of the preceding compiler.
+    m_name: [u64; 1024];
+    m_addr: [u64; 1024];
+    m_nparams: [u8; 1024];
+    m_defined: [u8; 1024];
+    m_public: [u8; 1024];
+    m_result: [u8; 1024];
+    // 1024 machines * 48 parameters. The low two bits store the access
     // constraint. The remaining bits store a one-based parameter tag.
-    m_param: [u8; 24576];
-    m_parent: [u64; 512];
+    m_param: [u8; 49152];
+    m_parent: [u64; 1024];
     m_count: u64;
     // Each call links to the previous call of the same target. The low
     // part of the word is still the tape offset to patch.
     fx_pos: [u64; 5120];
-    incoming: [u64; 512];
+    incoming: [u64; 1024];
     // Reuse the blocking queue for the subsequent depth-first walk.
-    worklist: [u64; 512];
+    worklist: [u64; 1024];
     walk_depth: u64;
-    active: [u64; 512];
+    active: [u64; 1024];
     active_count: u64;
-    discovery: [u64; 512];
-    low: [u64; 512];
-    self_call: [u8; 512];
+    discovery: [u64; 1024];
+    low: [u64; 1024];
+    self_call: [u8; 1024];
     // 0 requires termination, 1 opts out, 2 has a possible rank.
-    termination: [u8; 512];
+    termination: [u8; 1024];
     block_count: u64;
-    may_block: [u8; 512];
-    must_not_block: [u8; 512];
+    may_block: [u8; 1024];
+    must_not_block: [u8; 1024];
     acknowledged: bool;
     // Target machine plus an optional one-based destination parameter.
     fx_fn: [u64; 5120];
@@ -2133,7 +2137,7 @@ public machine intern_machine_in(
     s: u64,
     l: u64
 ) -> u64 {
-    let found: u64 = find_machine_in_loop(st, parent, s, l, 0);
+    let found: u64 = find_machine_in(st, parent, s, l);
     transition found < MAX_MACHINES {
         true -> found,
         _ -> add_machine(st, parent, s, l)
@@ -2383,7 +2387,7 @@ machine imported_target(
 ) -> u64
     requires unit < MAX_SRC_UNITS
 {
-    let found: u64 = find_machine_in_loop(st, TOP_SCOPE + unit + 1, s, l, 0);
+    let found: u64 = find_machine_in(st, TOP_SCOPE + unit + 1, s, l);
     transition found < MAX_MACHINES && (st.u_owner[unit] == st.file_owner || st.m_public[found] == 1) {
         true -> found,
         _ -> {
@@ -2416,7 +2420,7 @@ machine resolve_scoped_target(
     s: u64,
     l: u64
 ) -> u64 {
-    let found: u64 = find_machine_in_loop(st, sc, s, l, 0);
+    let found: u64 = find_machine_in(st, sc, s, l);
     transition found < MAX_MACHINES {
         true -> found,
         _ -> {
@@ -2426,15 +2430,18 @@ machine resolve_scoped_target(
     }
 }
 
-public machine find_machine_in_loop(
+// Index file and nested declarations together, retaining the complete
+// scope and spelling check for collisions. A link is the row plus one.
+// New rows point only to earlier ones, so each walk strictly decreases.
+public machine find_machine_in(
     st: @CompilerState,
     parent: u64,
     s: u64,
-    l: u64,
-    i: u64
+    l: u64
 ) -> u64 {
-    transition i <= MAX_MACHINES {
-        true -> walk(st, parent, s, l, i),
+    let bucket: u64 = machine_bucket(st, s, l, parent % MACHINE_BUCKETS);
+    transition bucket < MACHINE_BUCKETS {
+        true -> walk(st, parent, s, l, st.m_head[bucket], MAX_MACHINES),
         _ -> MAX_MACHINES
     }
 
@@ -2443,31 +2450,44 @@ public machine find_machine_in_loop(
         parent: u64,
         s: u64,
         l: u64,
-        i: u64
+        link: u64,
+        remaining: u64
     ) -> u64
-        requires i <= MAX_MACHINES
-        terminates by 2 * (MAX_MACHINES - i) + 1
+        terminates by remaining
     {
-        transition i < st.m_count && i < MAX_MACHINES {
-            true -> step(st, parent, s, l, i),
+        transition remaining > 0 && link > 0 && link <= MAX_MACHINES {
+            true -> {
+                let i: u64 = link - 1;
+                let name: u64 = st.m_name[i];
+                let prior: u64 = name / PKT_CAP;
+                transition {
+                    st.m_parent[i] == parent && span_eq(st, st.m_start[i], name % PKT_CAP, s, l) -> i,
+                    prior < link -> walk(st, parent, s, l, prior, remaining - 1),
+                    _ -> MAX_MACHINES
+                }
+            },
             _ -> MAX_MACHINES
         }
     }
+}
 
-    machine step(
-        st: @CompilerState,
-        parent: u64,
-        s: u64,
-        l: u64,
-        i: u64
-    ) -> u64
-        requires i < MAX_MACHINES
-        terminates by 2 * (MAX_MACHINES - i)
-    {
-        transition st.m_parent[i] == parent && span_eq(st, st.m_start[i], st.m_len[i], s, l) {
-            true -> i,
-            _ -> walk(st, parent, s, l, i + 1)
-        }
+machine machine_bucket(
+    st: @CompilerState,
+    start: u64,
+    remaining: u64,
+    hash: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0 && start < PKT_CAP && hash < MACHINE_BUCKETS {
+        true -> {
+            let byte: u64 = pkt_at(st, start) as u64;
+            let next: u64 = (hash * 31 + byte) % MACHINE_BUCKETS;
+            transition {
+                _ -> machine_bucket(st, start + 1, remaining - 1, next)
+            }
+        },
+        _ -> hash
     }
 }
 
@@ -2493,8 +2513,21 @@ machine add_machine_ok(
 ) -> u64
     requires idx < MAX_MACHINES
 {
+    let bucket: u64 = machine_bucket(st, s, l, parent % MACHINE_BUCKETS);
+    match bucket < MACHINE_BUCKETS {
+        true -> {
+            let prior: u64 = st.m_head[bucket];
+            match prior <= idx && l < PKT_CAP {
+                true -> {
+                    st.m_name[idx] = prior * PKT_CAP + l;
+                    st.m_head[bucket] = idx + 1;
+                },
+                _ -> set_err(st, ERR_CAPACITY)
+            };
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    };
     st.m_start[idx] = s;
-    st.m_len[idx] = l;
     st.m_addr[idx] = 0;
     // No declaration or call has established the arity yet. Zero is valid.
     st.m_nparams[idx] = (MAX_VARS + 1) as u8;

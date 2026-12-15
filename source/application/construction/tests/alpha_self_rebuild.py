@@ -1407,6 +1407,20 @@ def verify_machine_limits(native: Path, rebuilt: Path) -> None:
         source = ("\n".join(lines) + "\n").encode()
         return encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
 
+    # Aa and BB collide in the base-31 index. Reach the oldest and
+    # newest declaration and miss in the same chain.
+    def collision(name: str) -> bytes:
+        source = f"""
+machine AaAa() -> u8 {{ 42 }}
+machine AaBB() -> u8 {{ 1 }}
+machine BBAa() -> u8 {{ AaAa() }}
+machine main() -> u8 {{ {name}() }}
+"""
+        return encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+
+    check_resolution(native, rebuilt, collision("BBAa"), 0, 42, "colliding machine names")
+    check_resolution(native, rebuilt, collision("BBBB"), 248, None, "missing colliding name")
+
     # A second, exclusive argument imposes no restriction. It must leave
     # the earlier shared argument's constraint in force at the declaration.
     mixed_calls = b"""
@@ -1422,12 +1436,12 @@ machine read(value: @mutable Cell) -> u8 { value.x }
     mixed = encode_packet([("app", 0)], [], [(0, "main.omg", mixed_calls)], 0, "main")
     for data, status in (
         (mixed, 247),
-        (packet(512, "@value", "@Cell"), 0),
-        (packet(512, "@mutable value", "@mutable Cell"), 0),
-        (packet(512, "@mutable value", "@Cell"), 0),
-        (packet(512, "@value", "@mutable Cell"), 247),
-        (packet(512, "@value", "@Other"), 249),
-        (packet(513, "@value", "@Cell"), 252),
+        (packet(1024, "@value", "@Cell"), 0),
+        (packet(1024, "@mutable value", "@mutable Cell"), 0),
+        (packet(1024, "@mutable value", "@Cell"), 0),
+        (packet(1024, "@value", "@mutable Cell"), 247),
+        (packet(1024, "@value", "@Other"), 249),
+        (packet(1025, "@value", "@Cell"), 252),
         (packet(2, "@value", "@Cell", arity=47), 249),
         (packet(2, "@value", "@Cell", arity=49), 252),
     ):

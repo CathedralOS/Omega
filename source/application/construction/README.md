@@ -73,7 +73,7 @@ and one selection per requester before any output or compilation effects:
 The current limits are 64 packages, 256 direct dependencies, 512 Product units
 (including up to 64 ordinary source units),
 512 Build files, 224 scalar constants, 256 fields across all records,
-512 machines (including nested machines), 48 parameters per machine,
+1,024 machines (including nested machines), 48 parameters per machine,
 a 384 KiB Alpha tape buffer, and 256 bytes per package name or alias.
 The packet reader decodes its four-byte words directly so the
 compiler can rebuild from its complete ordinary package within the retained
