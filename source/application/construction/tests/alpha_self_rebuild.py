@@ -619,6 +619,25 @@ machine main()->u8 {{42}}
             packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
             check_resolution(binary, gen2, packet, status, 42 if not status else None, source)
     cases.extend((247, row) for row in fixture_rows(directory / "blocking_calls"))
+    for name in ("crashes", "suspends"):
+        # Effect words can also name a value in a predicate.
+        source = f"""
+machine main() -> u8 {{ 42 }}
+machine read({name}: u8) -> u8 requires {name} < 255 ensures result <= {name} {{ {name} }}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(binary, gen2, packet, 0, 42, name)
+    # Direct crash statements need lowering. For now check declarations
+    # and the caller/callee relation, including nested terminal transfers.
+    crash_refusals = {
+        "must-may-return": 246, "must-wrong-cause": 246,
+        "retired-empty": 250, "unknown-cause": 250,
+    }
+    cases.extend((crash_refusals.get(row[0], 247), row)
+                 for row in fixture_rows(directory / "crash_routes")
+                 if row[0] not in {"private-direct", "nested-direct", "unused-must-crash"})
+    cases.extend((246, row) for row in fixture_rows(directory / "static_machine_parameters")
+                 if row[0] in {"may-suspend", "must-suspend", "nested-suspension"})
     # The uninhabited result uses a data predicate outside this parser.
     cases.extend((250 if row[0] == "uninhabited-result-cycle" else 247, row)
                  for row in fixture_rows(directory / "invocation_cycles"))

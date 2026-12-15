@@ -3175,7 +3175,7 @@ machine parse_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = fn_idx;
     let nparams: u64 = parse_signature(st, fn_idx);
-    skip_machine_clauses(st, EXPR_FUEL);
+    skip_machine_clauses(st, true, EXPR_FUEL);
     |acor|::expect(st, |acor|::TK_LBRACE);
     let saved_pos: u64 = st.pos;
     let saved_kind: u64 = st.tok_kind;
@@ -3322,7 +3322,7 @@ machine parse_nested_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = parent_fn;
     let nparams: u64 = parse_signature(st, fn_idx);
-    skip_machine_clauses(st, EXPR_FUEL);
+    skip_machine_clauses(st, true, EXPR_FUEL);
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
@@ -3418,8 +3418,26 @@ machine parse_param_one(
     }
 }
 
+// Effect keywords are contextual. A parameter or field named
+// crashes or suspends can appear wherever a predicate needs an operand.
+machine clause_can_follow(
+    st: @|acor|::CompilerState,
+    boundary: bool
+) -> bool {
+    let kind: u64 = st.tok_kind;
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    transition {
+        kind == |acor|::TK_IDENT ->
+            !(boundary && (|acor|::span_is(st, s, l, "requires") || |acor|::span_is(st, s, l, "ensures") || |acor|::span_is(st, s, l, "reaches")
+                || |acor|::span_is(st, s, l, "invokes") || |acor|::span_is(st, s, l, "satisfies"))),
+        _ -> kind == |acor|::TK_INT || kind == |acor|::TK_RPAREN || kind == |acor|::TK_RBRACK || kind == |acor|::TK_QUEST || kind == |acor|::TK_STR
+    }
+}
+
 machine skip_machine_clauses(
     st: @mutable |acor|::CompilerState,
+    boundary: bool,
     fuel: u64
 )
     requires fuel <= EXPR_FUEL
@@ -3428,12 +3446,13 @@ machine skip_machine_clauses(
     transition {
         st.tok_kind == |acor|::TK_LBRACE || st.tok_kind == |acor|::TK_EOF || st.err != 0 -> {},
         fuel == 0 -> |acor|::set_err(st, |acor|::ERR_CAPACITY),
-        _ -> skip_clause_tok(st, fuel)
+        _ -> skip_clause_tok(st, boundary, fuel)
     }
 }
 
 machine skip_clause_tok(
     st: @mutable |acor|::CompilerState,
+    boundary: bool,
     fuel: u64
 )
     requires fuel > 0, fuel <= EXPR_FUEL
@@ -3465,7 +3484,17 @@ machine skip_clause_tok(
     };
     let terminating: bool = |acor|::tok_is10(st, 116, 101, 114, 109, 105, 110, 97, 116, 101, 115);
     let blocking: bool = |acor|::tok_is6(st, 98, 108, 111, 99, 107, 115);
+    let following: bool = clause_can_follow(st, boundary);
+    let crashing: bool = boundary && |acor|::tok_is7(st, 99, 114, 97, 115, 104, 101, 115);
+    match boundary && st.tok_kind == |acor|::TK_IDENT && |acor|::span_is(st, st.tok_start, st.tok_len, "suspends") {
+        true -> |acor|::set_err(st, |acor|::ERR_UNSUPPORTED),
+        _ -> {}
+    };
     |acor|::next_tok(st);
+    match crashing {
+        true -> |acor|::crash_clause(st),
+        _ -> {}
+    };
     match terminating {
         true -> |acor|::termination_clause(st),
         _ -> {}
@@ -3481,7 +3510,7 @@ machine skip_clause_tok(
         _ -> {}
     };
     transition {
-        _ -> skip_machine_clauses(st, fuel - 1)
+        _ -> skip_machine_clauses(st, following, fuel - 1)
     }
 }
 
@@ -3612,6 +3641,13 @@ machine apply_fixup_next(
     requires i < |acor|::MAX_FIXUPS, fn_idx < |acor|::MAX_MACHINES
     terminates by 4 * (|acor|::MAX_FIXUPS - i)
 {
+    // Every machine declares its own ceiling. Enforcing it on each
+    // edge also checks chains and cycles, including tail transfers.
+    let caller: u64 = st.fx_pos[i] / |acor|::OUT_CAP % |acor|::MAX_MACHINES;
+    match (st.may_trap[fn_idx] != 0 && st.may_trap[caller] == 0) || (st.may_abort[fn_idx] != 0 && st.may_abort[caller] == 0) {
+        true -> |acor|::set_err(st, |acor|::ERR_CHECKING),
+        _ -> {}
+    };
     let taddr: u64 = st.m_addr[fn_idx];
     |acor|::patch_u64(st, ppos, taddr);
     transition {

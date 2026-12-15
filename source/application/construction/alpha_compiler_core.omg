@@ -314,6 +314,8 @@ public data CompilerState {
     termination: [u8; 1024];
     block_count: u64;
     may_block: [u8; 1024];
+    may_trap: [u8; 1024];
+    may_abort: [u8; 1024];
     must_not_block: [u8; 1024];
     acknowledged: bool;
     // One-based destination parameter when a call supplies an argument.
@@ -3386,6 +3388,57 @@ machine add_fixup_ok(
     st.fx_dest_lo[idx] = 0;
     st.fx_dest_hi[idx] = 0;
     st.fx_count = idx + 1;
+}
+
+// Only possible, unguarded crash causes are supported. A mandatory
+// cause requires proof that the machine never returns normally.
+public machine crash_clause(
+    st: @mutable CompilerState
+) {
+    let index: u64 = st.cur_fn;
+    let optional: bool = st.tok_kind == TK_QUEST;
+    match optional {
+        true -> next_tok(st),
+        _ -> {}
+    };
+    let trap: bool = tok_is4(st, 84, 114, 97, 112);
+    let abort: bool = tok_is5(st, 65, 98, 111, 114, 116);
+    transition {
+        !trap && !abort -> set_err(st, ERR_PARSING),
+        !optional -> set_err(st, ERR_UNSUPPORTED),
+        index < MAX_MACHINES -> {
+            match trap {
+                true -> {
+                    st.may_trap[index] = 1;
+                },
+                _ -> {
+                    st.may_abort[index] = 1;
+                }
+            };
+            next_tok(st);
+            match crash_boundary(st) {
+                true -> {},
+                _ -> set_err(st, ERR_UNSUPPORTED)
+            };
+        },
+        _ -> set_err(st, ERR_CAPACITY)
+    }
+}
+
+// A predicate immediately after the cause is a guarded route.
+// Do not silently grant an unconditional crash allowance for it.
+machine crash_boundary(
+    st: @CompilerState
+) -> bool {
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    st.tok_kind == TK_LBRACE || (st.tok_kind == TK_IDENT && (span_is(st, s, l, "crashes") || span_is(st, s, l, "blocks") || span_is(st, s, l, "terminates")
+        || span_is(st, s, l, "requires") || span_is(st, s, l, "ensures") || span_is(st, s, l, "reaches") || span_is(st, s, l, "suspends") || span_is(
+        st,
+        s,
+        l,
+        "satisfies"
+    ) || span_is(st, s, l, "invokes")))
 }
 
 // An omitted call marker and a "blocks false" clause both require the
