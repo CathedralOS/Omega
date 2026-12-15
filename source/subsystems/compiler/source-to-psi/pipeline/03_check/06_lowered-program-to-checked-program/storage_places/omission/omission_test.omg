@@ -373,4 +373,8 @@ public machine test_consumes_hole_expiration_and_overlap()
         releases: true
     };
     assert_true(|om|::consumes_hole(@holes[..], 2u64, @debt_segs[..], t_release_edge, @empty_used[..], @used_segs[..]));
+
+    // Malformed UsedPlace segment range on the same root fails closed (true) instead of reporting disjointness.
+    let bad_used_r20: [|om|::UsedPlace; 1] = [|om|::UsedPlace { root: 20u64, seg_start: 0u64, seg_end: 9u64 }];
+    assert_true(|om|::consumes_hole(@holes[..], 2u64, @debt_segs[..], t_other_op, @bad_used_r20[..], @used_segs[..]));
 }

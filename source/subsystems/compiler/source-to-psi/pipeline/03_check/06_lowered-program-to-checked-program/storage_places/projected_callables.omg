@@ -218,7 +218,15 @@ public machine propagate_origin_graph_worklist(
     }
 }
 
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
 public data BackwardLiveProgress [copy] {
+    stack_length: u64;
+    live_count: u64;
+}
+
+data BackwardStepProgress [copy] {
+    ok: bool;
     stack_length: u64;
     live_count: u64;
 }
@@ -237,8 +245,8 @@ machine seed_backward_uses_step(
     live_positions: @mutable [u32],
     stack_blocks: @mutable [u32],
     stack_positions: @mutable [u32],
-    progress: BackwardLiveProgress
-) -> BackwardLiveProgress
+    progress: BackwardStepProgress
+) -> BackwardStepProgress
     requires use_count <= use_blocks.length
     requires use_count <= use_positions.length
     requires use_index <= use_count
@@ -248,6 +256,10 @@ machine seed_backward_uses_step(
     requires progress.stack_length <= stack_positions.length
     requires progress.live_count <= live_blocks.length
     requires progress.live_count <= live_positions.length
+    ensures result.stack_length <= stack_blocks.length
+    ensures result.stack_length <= stack_positions.length
+    ensures result.live_count <= live_blocks.length
+    ensures result.live_count <= live_positions.length
     terminates by use_count - use_index
 {
     transition use_index == use_count {
@@ -255,73 +267,78 @@ machine seed_backward_uses_step(
         false -> {
             let block_index: u64 = use_blocks[use_index] as u64;
             let op_pos: u64 = use_positions[use_index] as u64;
-            match block_index < block_count && block_index < block_term_pos.length && block_index < block_flat_offsets.length && op_pos <= (block_term_pos[block_index] as u64) {
-                false ->
-                    seed_backward_uses_step(
-                        use_index + 1u64,
-                        use_count,
-                        block_count,
-                        block_term_pos,
-                        block_flat_offsets,
-                        use_blocks,
-                        use_positions,
-                        visited_stamp,
-                        stamp,
-                        live_blocks,
-                        live_positions,
-                        stack_blocks,
-                        stack_positions,
-                        progress
-                    ),
+            match block_index < block_count && block_index < block_term_pos.length && block_index < block_flat_offsets.length && op_pos <= (block_term_pos[block_index] as u64)
+                    && block_index <= 4294967295u64 && op_pos <= 4294967295u64 {
+                false -> BackwardStepProgress {
+                        ok: false,
+                        stack_length: progress.stack_length,
+                        live_count: progress.live_count
+                    },
                 true -> {
                     let base_offset: u64 = block_flat_offsets[block_index] as u64;
                     let flat_index: u64 = base_offset + op_pos;
-                    match flat_index < visited_stamp.length && visited_stamp[flat_index] != stamp && progress.stack_length < stack_blocks.length
-                            && progress.stack_length < stack_positions.length && progress.live_count < live_blocks.length && progress.live_count < live_positions.length
-                            && block_index <= 4294967295u64 && op_pos <= 4294967295u64 {
-                        true -> {
-                            visited_stamp[flat_index] = stamp;
-                            live_blocks[progress.live_count] = block_index as u32;
-                            live_positions[progress.live_count] = op_pos as u32;
-                            stack_blocks[progress.stack_length] = block_index as u32;
-                            stack_positions[progress.stack_length] = op_pos as u32;
-                            seed_backward_uses_step(
-                                use_index + 1u64,
-                                use_count,
-                                block_count,
-                                block_term_pos,
-                                block_flat_offsets,
-                                use_blocks,
-                                use_positions,
-                                visited_stamp,
-                                stamp,
-                                live_blocks,
-                                live_positions,
-                                stack_blocks,
-                                stack_positions,
-                                BackwardLiveProgress {
-                                    stack_length: progress.stack_length + 1u64,
-                                    live_count: progress.live_count + 1u64
-                                }
-                            )
-                        },
-                        false ->
-                            seed_backward_uses_step(
-                                use_index + 1u64,
-                                use_count,
-                                block_count,
-                                block_term_pos,
-                                block_flat_offsets,
-                                use_blocks,
-                                use_positions,
-                                visited_stamp,
-                                stamp,
-                                live_blocks,
-                                live_positions,
-                                stack_blocks,
-                                stack_positions,
-                                progress
-                            )
+                    match flat_index < visited_stamp.length {
+                        false -> BackwardStepProgress {
+                                ok: false,
+                                stack_length: progress.stack_length,
+                                live_count: progress.live_count
+                            },
+                        true ->
+                            match visited_stamp[flat_index] == stamp {
+                                true ->
+                                    seed_backward_uses_step(
+                                        use_index + 1u64,
+                                        use_count,
+                                        block_count,
+                                        block_term_pos,
+                                        block_flat_offsets,
+                                        use_blocks,
+                                        use_positions,
+                                        visited_stamp,
+                                        stamp,
+                                        live_blocks,
+                                        live_positions,
+                                        stack_blocks,
+                                        stack_positions,
+                                        progress
+                                    ),
+                                false ->
+                                    match progress.stack_length < stack_blocks.length && progress.stack_length < stack_positions.length && progress.live_count < live_blocks.length
+                                            && progress.live_count < live_positions.length {
+                                        false -> BackwardStepProgress {
+                                                ok: false,
+                                                stack_length: progress.stack_length,
+                                                live_count: progress.live_count
+                                            },
+                                        true -> {
+                                            visited_stamp[flat_index] = stamp;
+                                            live_blocks[progress.live_count] = block_index as u32;
+                                            live_positions[progress.live_count] = op_pos as u32;
+                                            stack_blocks[progress.stack_length] = block_index as u32;
+                                            stack_positions[progress.stack_length] = op_pos as u32;
+                                            seed_backward_uses_step(
+                                                use_index + 1u64,
+                                                use_count,
+                                                block_count,
+                                                block_term_pos,
+                                                block_flat_offsets,
+                                                use_blocks,
+                                                use_positions,
+                                                visited_stamp,
+                                                stamp,
+                                                live_blocks,
+                                                live_positions,
+                                                stack_blocks,
+                                                stack_positions,
+                                                BackwardStepProgress {
+                                                    ok: true,
+                                                    stack_length: progress.stack_length + 1u64,
+                                                    live_count: progress.live_count + 1u64
+                                                }
+                                            )
+                                        }
+                                    }
+                            }
                     }
                 }
             }
@@ -342,8 +359,8 @@ machine push_backward_pred_terminators_step(
     live_positions: @mutable [u32],
     stack_blocks: @mutable [u32],
     stack_positions: @mutable [u32],
-    progress: BackwardLiveProgress
-) -> BackwardLiveProgress
+    progress: BackwardStepProgress
+) -> BackwardStepProgress
     requires pred_edge_end <= pred_blocks.length
     requires pred_edge_index <= pred_edge_end
     requires block_count <= block_term_pos.length
@@ -352,77 +369,86 @@ machine push_backward_pred_terminators_step(
     requires progress.stack_length <= stack_positions.length
     requires progress.live_count <= live_blocks.length
     requires progress.live_count <= live_positions.length
+    ensures result.stack_length <= stack_blocks.length
+    ensures result.stack_length <= stack_positions.length
+    ensures result.live_count <= live_blocks.length
+    ensures result.live_count <= live_positions.length
     terminates by pred_edge_end - pred_edge_index
 {
     transition pred_edge_index == pred_edge_end {
         true -> progress,
         false -> {
             let pred_block: u64 = pred_blocks[pred_edge_index] as u64;
-            match pred_block < block_count && pred_block < block_term_pos.length && pred_block < block_flat_offsets.length {
-                false ->
-                    push_backward_pred_terminators_step(
-                        pred_edge_index + 1u64,
-                        pred_edge_end,
-                        block_count,
-                        block_term_pos,
-                        block_flat_offsets,
-                        pred_blocks,
-                        visited_stamp,
-                        stamp,
-                        live_blocks,
-                        live_positions,
-                        stack_blocks,
-                        stack_positions,
-                        progress
-                    ),
+            match pred_block < block_count && pred_block < block_term_pos.length && pred_block < block_flat_offsets.length && pred_block <= 4294967295u64 {
+                false -> BackwardStepProgress {
+                        ok: false,
+                        stack_length: progress.stack_length,
+                        live_count: progress.live_count
+                    },
                 true -> {
                     let pred_term: u64 = block_term_pos[pred_block] as u64;
                     let base_offset: u64 = block_flat_offsets[pred_block] as u64;
                     let flat_index: u64 = base_offset + pred_term;
-                    match flat_index < visited_stamp.length && visited_stamp[flat_index] != stamp && progress.stack_length < stack_blocks.length
-                            && progress.stack_length < stack_positions.length && progress.live_count < live_blocks.length && progress.live_count < live_positions.length
-                            && pred_block <= 4294967295u64 && pred_term <= 4294967295u64 {
-                        true -> {
-                            visited_stamp[flat_index] = stamp;
-                            live_blocks[progress.live_count] = pred_block as u32;
-                            live_positions[progress.live_count] = pred_term as u32;
-                            stack_blocks[progress.stack_length] = pred_block as u32;
-                            stack_positions[progress.stack_length] = pred_term as u32;
-                            push_backward_pred_terminators_step(
-                                pred_edge_index + 1u64,
-                                pred_edge_end,
-                                block_count,
-                                block_term_pos,
-                                block_flat_offsets,
-                                pred_blocks,
-                                visited_stamp,
-                                stamp,
-                                live_blocks,
-                                live_positions,
-                                stack_blocks,
-                                stack_positions,
-                                BackwardLiveProgress {
-                                    stack_length: progress.stack_length + 1u64,
-                                    live_count: progress.live_count + 1u64
-                                }
-                            )
-                        },
-                        false ->
-                            push_backward_pred_terminators_step(
-                                pred_edge_index + 1u64,
-                                pred_edge_end,
-                                block_count,
-                                block_term_pos,
-                                block_flat_offsets,
-                                pred_blocks,
-                                visited_stamp,
-                                stamp,
-                                live_blocks,
-                                live_positions,
-                                stack_blocks,
-                                stack_positions,
-                                progress
-                            )
+                    match flat_index < visited_stamp.length && pred_term <= 4294967295u64 {
+                        false -> BackwardStepProgress {
+                                ok: false,
+                                stack_length: progress.stack_length,
+                                live_count: progress.live_count
+                            },
+                        true ->
+                            match visited_stamp[flat_index] == stamp {
+                                true ->
+                                    push_backward_pred_terminators_step(
+                                        pred_edge_index + 1u64,
+                                        pred_edge_end,
+                                        block_count,
+                                        block_term_pos,
+                                        block_flat_offsets,
+                                        pred_blocks,
+                                        visited_stamp,
+                                        stamp,
+                                        live_blocks,
+                                        live_positions,
+                                        stack_blocks,
+                                        stack_positions,
+                                        progress
+                                    ),
+                                false ->
+                                    match progress.stack_length < stack_blocks.length && progress.stack_length < stack_positions.length && progress.live_count < live_blocks.length
+                                            && progress.live_count < live_positions.length {
+                                        false -> BackwardStepProgress {
+                                                ok: false,
+                                                stack_length: progress.stack_length,
+                                                live_count: progress.live_count
+                                            },
+                                        true -> {
+                                            visited_stamp[flat_index] = stamp;
+                                            live_blocks[progress.live_count] = pred_block as u32;
+                                            live_positions[progress.live_count] = pred_term as u32;
+                                            stack_blocks[progress.stack_length] = pred_block as u32;
+                                            stack_positions[progress.stack_length] = pred_term as u32;
+                                            push_backward_pred_terminators_step(
+                                                pred_edge_index + 1u64,
+                                                pred_edge_end,
+                                                block_count,
+                                                block_term_pos,
+                                                block_flat_offsets,
+                                                pred_blocks,
+                                                visited_stamp,
+                                                stamp,
+                                                live_blocks,
+                                                live_positions,
+                                                stack_blocks,
+                                                stack_positions,
+                                                BackwardStepProgress {
+                                                    ok: true,
+                                                    stack_length: progress.stack_length + 1u64,
+                                                    live_count: progress.live_count + 1u64
+                                                }
+                                            )
+                                        }
+                                    }
+                            }
                     }
                 }
             }
@@ -443,7 +469,7 @@ machine backward_live_positions_loop(
     live_positions: @mutable [u32],
     stack_blocks: @mutable [u32],
     stack_positions: @mutable [u32],
-    progress: BackwardLiveProgress
+    progress: BackwardStepProgress
 ) -> u64
     requires block_count <= 1024u64
     requires block_count <= block_term_pos.length
@@ -455,157 +481,142 @@ machine backward_live_positions_loop(
     requires progress.live_count <= live_positions.length
     terminates by budget
 {
-    transition budget == 0u64 || progress.stack_length == 0u64 {
+    transition progress.stack_length == 0u64 {
         true -> progress.live_count,
-        false -> {
-            let next_stack_length: u64 = progress.stack_length - 1u64;
-            let block_index: u64 = stack_blocks[next_stack_length] as u64;
-            let op_pos: u64 = stack_positions[next_stack_length] as u64;
-            let popped: BackwardLiveProgress = BackwardLiveProgress {
-                stack_length: next_stack_length,
-                live_count: progress.live_count
-            };
-            match op_pos > 0u64 {
-                true -> {
-                    let prev_pos: u64 = op_pos - 1u64;
-                    match block_index < block_count {
-                        false ->
-                            backward_live_positions_loop(
-                                budget - 1u64,
-                                block_count,
-                                block_term_pos,
-                                block_flat_offsets,
-                                pred_offsets,
-                                pred_blocks,
-                                visited_stamp,
-                                stamp,
-                                live_blocks,
-                                live_positions,
-                                stack_blocks,
-                                stack_positions,
-                                popped
-                            ),
+        false ->
+            match budget == 0u64 {
+                true -> NOT_FOUND,
+                false -> {
+                    let next_stack_length: u64 = progress.stack_length - 1u64;
+                    let block_index: u64 = stack_blocks[next_stack_length] as u64;
+                    let op_pos: u64 = stack_positions[next_stack_length] as u64;
+                    let popped: BackwardStepProgress = BackwardStepProgress {
+                        ok: true,
+                        stack_length: next_stack_length,
+                        live_count: progress.live_count
+                    };
+                    match op_pos > 0u64 {
                         true -> {
-                            let base_offset: u64 = block_flat_offsets[block_index] as u64;
-                            let flat_index: u64 = base_offset + prev_pos;
-                            match flat_index < visited_stamp.length && visited_stamp[flat_index] != stamp && popped.stack_length < stack_blocks.length
-                                    && popped.stack_length < stack_positions.length && popped.live_count < live_blocks.length && popped.live_count < live_positions.length
-                                    && block_index <= 4294967295u64 && prev_pos <= 4294967295u64 {
+                            let prev_pos: u64 = op_pos - 1u64;
+                            match block_index < block_count && block_index <= 4294967295u64 && prev_pos <= 4294967295u64 {
+                                false -> NOT_FOUND,
                                 true -> {
-                                    visited_stamp[flat_index] = stamp;
-                                    live_blocks[popped.live_count] = block_index as u32;
-                                    live_positions[popped.live_count] = prev_pos as u32;
-                                    stack_blocks[popped.stack_length] = block_index as u32;
-                                    stack_positions[popped.stack_length] = prev_pos as u32;
-                                    backward_live_positions_loop(
-                                        budget - 1u64,
-                                        block_count,
-                                        block_term_pos,
-                                        block_flat_offsets,
-                                        pred_offsets,
-                                        pred_blocks,
-                                        visited_stamp,
-                                        stamp,
-                                        live_blocks,
-                                        live_positions,
-                                        stack_blocks,
-                                        stack_positions,
-                                        BackwardLiveProgress {
-                                            stack_length: popped.stack_length + 1u64,
-                                            live_count: popped.live_count + 1u64
-                                        }
-                                    )
-                                },
-                                false ->
-                                    backward_live_positions_loop(
-                                        budget - 1u64,
-                                        block_count,
-                                        block_term_pos,
-                                        block_flat_offsets,
-                                        pred_offsets,
-                                        pred_blocks,
-                                        visited_stamp,
-                                        stamp,
-                                        live_blocks,
-                                        live_positions,
-                                        stack_blocks,
-                                        stack_positions,
-                                        popped
-                                    )
+                                    let base_offset: u64 = block_flat_offsets[block_index] as u64;
+                                    let flat_index: u64 = base_offset + prev_pos;
+                                    match flat_index < visited_stamp.length {
+                                        false -> NOT_FOUND,
+                                        true ->
+                                            match visited_stamp[flat_index] == stamp {
+                                                true ->
+                                                    backward_live_positions_loop(
+                                                        budget - 1u64,
+                                                        block_count,
+                                                        block_term_pos,
+                                                        block_flat_offsets,
+                                                        pred_offsets,
+                                                        pred_blocks,
+                                                        visited_stamp,
+                                                        stamp,
+                                                        live_blocks,
+                                                        live_positions,
+                                                        stack_blocks,
+                                                        stack_positions,
+                                                        popped
+                                                    ),
+                                                false ->
+                                                    match popped.stack_length < stack_blocks.length && popped.stack_length < stack_positions.length
+                                                            && popped.live_count < live_blocks.length && popped.live_count < live_positions.length {
+                                                        false -> NOT_FOUND,
+                                                        true -> {
+                                                            visited_stamp[flat_index] = stamp;
+                                                            live_blocks[popped.live_count] = block_index as u32;
+                                                            live_positions[popped.live_count] = prev_pos as u32;
+                                                            stack_blocks[popped.stack_length] = block_index as u32;
+                                                            stack_positions[popped.stack_length] = prev_pos as u32;
+                                                            backward_live_positions_loop(
+                                                                budget - 1u64,
+                                                                block_count,
+                                                                block_term_pos,
+                                                                block_flat_offsets,
+                                                                pred_offsets,
+                                                                pred_blocks,
+                                                                visited_stamp,
+                                                                stamp,
+                                                                live_blocks,
+                                                                live_positions,
+                                                                stack_blocks,
+                                                                stack_positions,
+                                                                BackwardStepProgress {
+                                                                    ok: true,
+                                                                    stack_length: popped.stack_length + 1u64,
+                                                                    live_count: popped.live_count + 1u64
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
                             }
-                        }
-                    }
-                },
-                false ->
-                    match block_index < block_count && block_index + 1u64 < pred_offsets.length {
+                        },
                         false ->
-                            backward_live_positions_loop(
-                                budget - 1u64,
-                                block_count,
-                                block_term_pos,
-                                block_flat_offsets,
-                                pred_offsets,
-                                pred_blocks,
-                                visited_stamp,
-                                stamp,
-                                live_blocks,
-                                live_positions,
-                                stack_blocks,
-                                stack_positions,
-                                popped
-                            ),
-                        true -> {
-                            let pred_start: u64 = pred_offsets[block_index] as u64;
-                            let pred_end: u64 = pred_offsets[block_index + 1u64] as u64;
-                            let updated: BackwardLiveProgress = match pred_start <= pred_end && pred_end <= pred_blocks.length {
-                                true ->
-                                    push_backward_pred_terminators_step(
-                                        pred_start,
-                                        pred_end,
-                                        block_count,
-                                        block_term_pos,
-                                        block_flat_offsets,
-                                        pred_blocks,
-                                        visited_stamp,
-                                        stamp,
-                                        live_blocks,
-                                        live_positions,
-                                        stack_blocks,
-                                        stack_positions,
-                                        popped
-                                    ),
-                                false -> popped
-                            };
-                            match updated.stack_length <= stack_blocks.length && updated.stack_length <= stack_positions.length && updated.live_count <= live_blocks.length
-                                    && updated.live_count <= live_positions.length {
-                                true ->
-                                    backward_live_positions_loop(
-                                        budget - 1u64,
-                                        block_count,
-                                        block_term_pos,
-                                        block_flat_offsets,
-                                        pred_offsets,
-                                        pred_blocks,
-                                        visited_stamp,
-                                        stamp,
-                                        live_blocks,
-                                        live_positions,
-                                        stack_blocks,
-                                        stack_positions,
-                                        updated
-                                    ),
-                                false -> updated.live_count
+                            match block_index < block_count && block_index + 1u64 < pred_offsets.length {
+                                false -> NOT_FOUND,
+                                true -> {
+                                    let pred_start: u64 = pred_offsets[block_index] as u64;
+                                    let pred_end: u64 = pred_offsets[block_index + 1u64] as u64;
+                                    match pred_start <= pred_end && pred_end <= pred_blocks.length {
+                                        false -> NOT_FOUND,
+                                        true -> {
+                                            let updated: BackwardStepProgress = push_backward_pred_terminators_step(
+                                                pred_start,
+                                                pred_end,
+                                                block_count,
+                                                block_term_pos,
+                                                block_flat_offsets,
+                                                pred_blocks,
+                                                visited_stamp,
+                                                stamp,
+                                                live_blocks,
+                                                live_positions,
+                                                stack_blocks,
+                                                stack_positions,
+                                                popped
+                                            );
+                                            match updated.ok {
+                                                false -> NOT_FOUND,
+                                                true ->
+                                                    backward_live_positions_loop(
+                                                        budget - 1u64,
+                                                        block_count,
+                                                        block_term_pos,
+                                                        block_flat_offsets,
+                                                        pred_offsets,
+                                                        pred_blocks,
+                                                        visited_stamp,
+                                                        stamp,
+                                                        live_blocks,
+                                                        live_positions,
+                                                        stack_blocks,
+                                                        stack_positions,
+                                                        updated
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
 // Mirrors `projected_callables::backward_live_positions`: collects all CFG
 // positions strictly after `(origin_block, origin_pos)` reaching any use
 // position in O(P) using a flat-offset stamp table (no O(P^2) sorted Vec insert).
+// Returns `NOT_FOUND` on out-of-bounds inputs, malformed CSR offsets, buffer
+// overflow, or budget exhaustion.
 public machine collect_backward_live_positions_bfs(
     block_count: u64,
     total_positions: u64,
@@ -635,52 +646,51 @@ public machine collect_backward_live_positions_bfs(
 {
     match origin_block < block_count && origin_block < block_term_pos.length && origin_block < block_flat_offsets.length && origin_pos <= (block_term_pos[origin_block] as u64)
             && origin_pos <= 4294967295u64 {
+        false -> NOT_FOUND,
         true -> {
             let origin_flat: u64 = (block_flat_offsets[origin_block] as u64) + origin_pos;
             match origin_flat < visited_stamp.length {
+                false -> NOT_FOUND,
                 true -> {
                     visited_stamp[origin_flat] = stamp;
-                },
-                false -> {}
-            };
-        },
-        false -> {}
-    };
-    let seeded: BackwardLiveProgress = seed_backward_uses_step(
-        0u64,
-        use_count,
-        block_count,
-        block_term_pos,
-        block_flat_offsets,
-        use_blocks,
-        use_positions,
-        visited_stamp,
-        stamp,
-        live_blocks,
-        live_positions,
-        stack_blocks,
-        stack_positions,
-        BackwardLiveProgress { stack_length: 0u64, live_count: 0u64 }
-    );
-    match seeded.stack_length <= stack_blocks.length && seeded.stack_length <= stack_positions.length && seeded.live_count <= live_blocks.length
-            && seeded.live_count <= live_positions.length {
-        true ->
-            backward_live_positions_loop(
-                total_positions + 1u64,
-                block_count,
-                block_term_pos,
-                block_flat_offsets,
-                pred_offsets,
-                pred_blocks,
-                visited_stamp,
-                stamp,
-                live_blocks,
-                live_positions,
-                stack_blocks,
-                stack_positions,
-                seeded
-            ),
-        false -> seeded.live_count
+                    let seeded: BackwardStepProgress = seed_backward_uses_step(
+                        0u64,
+                        use_count,
+                        block_count,
+                        block_term_pos,
+                        block_flat_offsets,
+                        use_blocks,
+                        use_positions,
+                        visited_stamp,
+                        stamp,
+                        live_blocks,
+                        live_positions,
+                        stack_blocks,
+                        stack_positions,
+                        BackwardStepProgress { ok: true, stack_length: 0u64, live_count: 0u64 }
+                    );
+                    match seeded.ok {
+                        false -> NOT_FOUND,
+                        true ->
+                            backward_live_positions_loop(
+                                total_positions + 1u64,
+                                block_count,
+                                block_term_pos,
+                                block_flat_offsets,
+                                pred_offsets,
+                                pred_blocks,
+                                visited_stamp,
+                                stamp,
+                                live_blocks,
+                                live_positions,
+                                stack_blocks,
+                                stack_positions,
+                                seeded
+                            )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -772,7 +782,6 @@ machine copy_origin_slice_step(
     requires item_count <= source_items.length
     requires item_index <= item_count
     requires output_count <= output_items.length
-    ensures result <= output_items.length
     terminates by item_count - item_index
 {
     transition item_index == item_count {
@@ -783,7 +792,7 @@ machine copy_origin_slice_step(
                     output_items[output_count] = source_items[item_index];
                     copy_origin_slice_step(item_index + 1u64, item_count, source_items, output_items, output_count + 1u64)
                 },
-                false -> output_count
+                false -> NOT_FOUND
             }
     }
 }
@@ -805,7 +814,6 @@ machine merge_sorted_origin_tail_step(
     requires destination_index <= destination_count
     requires source_index <= source_count
     requires output_count <= output_items.length
-    ensures result <= output_items.length
     terminates by ((destination_count - destination_index) + (source_count - source_index))
 {
     transition destination_index == destination_count && source_index == source_count {
@@ -820,7 +828,7 @@ machine merge_sorted_origin_tail_step(
                             let destination_item: u32 = destination_items[destination_index];
                             let source_item: u32 = source_items[source_index];
                             match output_count < output_items.length {
-                                false -> output_count,
+                                false -> NOT_FOUND,
                                 true ->
                                     match destination_item < source_item {
                                         true -> {
@@ -876,6 +884,7 @@ machine merge_sorted_origin_tail_step(
 // Mirrors `projected_callables::SortedSet::union_from` / `insert_set`: merges two
 // sorted origin sets in O(N + M) with zero-write fast paths when `source_items` is
 // empty or already a subset of `destination_items`, and a disjoint tail-append fast path.
+// Returns `merged_count == NOT_FOUND` if `output_items` overflows.
 public machine merge_sorted_origin_sets(
     destination_count: u64,
     destination_items: @[u32],
@@ -900,8 +909,13 @@ public machine merge_sorted_origin_sets(
                     match destination_items[destination_count - 1u64] < source_items[0u64] {
                         true -> {
                             let after_dst: u64 = copy_origin_slice_step(0u64, destination_count, destination_items, output_items, 0u64);
-                            let total: u64 = copy_origin_slice_step(0u64, source_count, source_items, output_items, after_dst);
-                            SortedOriginMergeResult { changed: true, merged_count: total }
+                            match after_dst <= output_items.length {
+                                false -> SortedOriginMergeResult { changed: true, merged_count: NOT_FOUND },
+                                true -> {
+                                    let total: u64 = copy_origin_slice_step(0u64, source_count, source_items, output_items, after_dst);
+                                    SortedOriginMergeResult { changed: true, merged_count: total }
+                                }
+                            }
                         },
                         false -> {
                             let scan: SubsetScanResult = find_first_missing_source_position(
@@ -931,7 +945,7 @@ public machine merge_sorted_origin_sets(
                                             );
                                             SortedOriginMergeResult { changed: true, merged_count: total }
                                         },
-                                        false -> SortedOriginMergeResult { changed: true, merged_count: after_prefix }
+                                        false -> SortedOriginMergeResult { changed: true, merged_count: NOT_FOUND }
                                     }
                                 }
                             }

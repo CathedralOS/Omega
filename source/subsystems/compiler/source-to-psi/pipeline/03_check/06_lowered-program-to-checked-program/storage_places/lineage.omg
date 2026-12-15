@@ -244,7 +244,7 @@ public machine fields_intersects(
                             let start: u64 = field_offsets[a];
                             let end: u64 = field_offsets[a + 1u64];
                             match start <= end && end <= field_siblings.length {
-                                false -> false,
+                                false -> true,
                                 true -> search_u64_sorted(field_siblings, b, start, end, end)
                             }
                         }
@@ -410,12 +410,16 @@ machine resolve_lineage_step(
                             }
                         },
                         false ->
-                            match written < out.length {
-                                false -> LineageResult { status: STATUS_BUFFER_TOO_SMALL, root: 0u64, seg_len: 0u64 },
-                                true -> {
-                                    out[written] = row.segment;
-                                    resolve_lineage_step(places, row.root_or_parent, remaining - 1u64, out, written + 1u64)
-                                }
+                            match row.kind == PLACE_PROJECTION {
+                                false -> LineageResult { status: STATUS_FOREIGN_IDENTITY, root: 0u64, seg_len: 0u64 },
+                                true ->
+                                    match written < out.length {
+                                        false -> LineageResult { status: STATUS_BUFFER_TOO_SMALL, root: 0u64, seg_len: 0u64 },
+                                        true -> {
+                                            out[written] = row.segment;
+                                            resolve_lineage_step(places, row.root_or_parent, remaining - 1u64, out, written + 1u64)
+                                        }
+                                    }
                             }
                     }
                 }
@@ -675,7 +679,7 @@ machine check_overlapping_field_groups(
                     let s0: u64 = field_offsets[seg.a];
                     let s1: u64 = field_offsets[seg.a + 1u64];
                     match s0 <= s1 && s1 <= field_siblings.length {
-                        false -> false,
+                        false -> true,
                         true -> check_field_siblings_in_right(field_siblings, s0, s1, r_offsets, r_segs, r_start, r_end, depth)
                     }
                 }
@@ -1570,28 +1574,38 @@ machine boundaries_pass1(
                             }
                         },
                         false ->
-                            boundaries_pass1(
-                                origins,
-                                idx + 1u64,
-                                place_count,
-                                op_count,
-                                has_prev_content,
-                                prev_c_place,
-                                prev_c_has_after,
-                                prev_c_after,
-                                has_prev_case,
-                                prev_k_place,
-                                prev_k_has_after,
-                                prev_k_after,
-                                prev_k_case,
-                                entry_values,
-                                entry_cases,
-                                entry_case_count,
-                                call_content_counts,
-                                call_case_counts,
-                                total_call_contents,
-                                total_call_cases
-                            )
+                            match row.kind == ORIGIN_OTHER {
+                                false ->
+                                    StorageBoundariesResult {
+                                        status: STATUS_FOREIGN_IDENTITY,
+                                        entry_case_count: 0u64,
+                                        call_content_count: 0u64,
+                                        call_case_count: 0u64
+                                    },
+                                true ->
+                                    boundaries_pass1(
+                                        origins,
+                                        idx + 1u64,
+                                        place_count,
+                                        op_count,
+                                        has_prev_content,
+                                        prev_c_place,
+                                        prev_c_has_after,
+                                        prev_c_after,
+                                        has_prev_case,
+                                        prev_k_place,
+                                        prev_k_has_after,
+                                        prev_k_after,
+                                        prev_k_case,
+                                        entry_values,
+                                        entry_cases,
+                                        entry_case_count,
+                                        call_content_counts,
+                                        call_case_counts,
+                                        total_call_contents,
+                                        total_call_cases
+                                    )
+                            }
                     }
             }
         }
