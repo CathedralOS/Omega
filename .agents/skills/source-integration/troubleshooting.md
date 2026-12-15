@@ -232,6 +232,10 @@ without intervening writes and with the operands reversed. Pass each start
 to one checked append operation. Check the start and remaining space there,
 then form the slice and return its end. Confirm an unguarded twin still fails
 and test refused capacity with the original selection unchanged.
+For two spans that share a base, check and relocate each span in one helper.
+In installed entry publication, a combined guard proved the first addition
+but lost the second. Check for empty spans before committing either row.
+Keep a refused input in the test and confirm the name pool is unchanged.
 
 When trimming a temporary parser manifest, retain whole dependency
 statements. A nested `Build::dependency(builder, ...from_source(...))`

@@ -36,8 +36,9 @@ public machine prepare(
                 requirements[0] == requirements[1] -> Pair { .. },
                 _ -> {
                     let remaining: u64 = (decoded.value.receiver_count as u64) - 1;
-                    let first: Signature = resolve(surface, base, @names[..count], requirements[0], root.offset, remaining, 0);
-                    let second: Signature = resolve(surface, base, @names[..count], requirements[1], root.offset, remaining, 0);
+                    let owners: Owners = resolve(surface, requirements, root.offset, remaining, Owners { .. });
+                    let first: Signature = signature(surface, base, @names[..count], requirements[0] as u64, owners.first as u64);
+                    let second: Signature = signature(surface, base, @names[..count], requirements[1] as u64, owners.second as u64);
                     match {
                         first.id == 0 || second.id == 0 || first.id == second.id -> Pair { .. },
                         first.id < second.id -> Pair { first: first, second: second },
@@ -49,35 +50,61 @@ public machine prepare(
     }
 }
 
+data Owners [copy] {
+    first: u32;
+    second: u32;
+}
+
 machine resolve(
     surface: @[u8],
-    base: u64,
-    names: @[|wire|::ByteSpan],
-    requirement: u32,
+    requirements: [u32; 2],
     offset: u64,
     remaining: u64,
-    owner: u32
-) -> Signature
+    owners: Owners
+) -> Owners
     terminates by remaining
 {
-    transition {
-        remaining == 0 -> signature(surface, base, names, requirement as u64, owner as u64),
-        _ -> {
+    transition remaining == 0 {
+        true -> owners,
+        false -> {
             let row: |receiver|::Decoded = |receiver|::decode(surface, offset);
             transition {
-                row.code != |wire|::OK || row.requirements.count > 1 -> Signature { .. },
-                row.requirements.count == 0 -> resolve(surface, base, names, requirement, row.offset, remaining - 1, owner),
+                row.code != |wire|::OK || row.requirements.count > 1 -> Owners { .. },
+                row.requirements.count == 0 -> resolve(surface, requirements, row.offset, remaining - 1, owners),
+                row.value.application == 0 || row.arguments.count != 0 || row.lifetimes.count != 0 -> Owners { .. },
                 _ -> {
                     let inherited: |wire|::ReadU32 = |wire|::read_u32_le(surface, row.requirements.start);
                     transition {
-                        inherited.code != |wire|::OK -> Signature { .. },
-                        inherited.value != requirement -> resolve(surface, base, names, requirement, row.offset, remaining - 1, owner),
-                        owner != 0 || row.value.application == 0 || row.arguments.count != 0 || row.lifetimes.count != 0 -> Signature { .. },
-                        _ -> resolve(surface, base, names, requirement, row.offset, remaining - 1, row.value.application)
+                        inherited.code != |wire|::OK -> Owners { .. },
+                        inherited.value == requirements[0] && owners.first == 0 ->
+                            resolve(surface, requirements, row.offset, remaining - 1, Owners { first: row.value.application, second: owners.second }),
+                        inherited.value == requirements[1] && owners.second == 0 ->
+                            resolve(surface, requirements, row.offset, remaining - 1, Owners { first: owners.first, second: row.value.application }),
+                        _ -> Owners { .. }
                     }
                 }
             }
         }
+    }
+}
+
+machine text(
+    surface: @[u8],
+    span: |wire|::ByteSpan
+) -> @[u8] {
+    transition span.start <= surface.length && span.len <= surface.length - span.start {
+        true -> @surface[span.start..span.start + span.len],
+        false -> @surface[..0]
+    }
+}
+
+machine relocate(
+    base: u64,
+    span: |wire|::ByteSpan
+) -> |wire|::ByteSpan {
+    transition span.start <= 18446744073709551615u64 - base {
+        true -> |wire|::ByteSpan { start: base + span.start, len: span.len },
+        false -> |wire|::ByteSpan { .. }
     }
 }
 
@@ -93,22 +120,20 @@ machine signature(
         _ -> {
             let method: |wire|::ByteSpan = names[requirement - 1];
             let application: |wire|::ByteSpan = names[owner - 1];
+            let callable: @[u8] = text(surface, method);
+            let declaring: @[u8] = text(surface, application);
+            let requirement_span: |wire|::ByteSpan = relocate(base, method);
+            let application_span: |wire|::ByteSpan = relocate(base, application);
             transition {
-                method.len == 0 || method.start > surface.length || method.len > surface.length - method.start -> Signature { .. },
-                application.len == 0 || application.start > surface.length || application.len > surface.length - application.start -> Signature { .. },
-                base > 18446744073709551615u64 - surface.length -> Signature { .. },
+                callable.length == 0 || declaring.length == 0 -> Signature { .. },
+                requirement_span.len == 0 || application_span.len == 0 -> Signature { .. },
                 _ -> {
                     mutable operands: [|identity|::CallingStaticOperandView; 1];
-                    let id: u64 = |identity|::calling_signature_id_for_application(
-                        @surface[method.start..method.start + method.len],
-                        @surface[application.start..application.start + application.len],
-                        @operands[..0],
-                        surface
-                    );
+                    let id: u64 = |identity|::calling_signature_id_for_application(callable, declaring, @operands[..0], surface);
                     Signature {
                         id: id,
-                        requirement: |wire|::ByteSpan { start: base + method.start, len: method.len },
-                        application: |wire|::ByteSpan { start: base + application.start, len: application.len }
+                        requirement: requirement_span,
+                        application: application_span
                     }
                 }
             }

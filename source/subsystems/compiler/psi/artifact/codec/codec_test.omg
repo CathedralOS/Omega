@@ -1526,6 +1526,9 @@ public machine test_canonical_entry_contracts(
     crashes? Trap
 {
     unit_program(bufs);
+    let before_names: u64 = bufs.input.name_len;
+    require_ok(!|canon|::append_toolchain_entry(@mutable bufs.input, "linux_x86_64", sample_digest(7), "Entry", "App", "truncated"));
+    require_ok(bufs.input.name_len == before_names && bufs.input.interfaces.entry_count == 0 && bufs.input.interfaces.schema_count == 0);
     |entry_fixture|::add_contracts(@mutable bufs.input, sample_digest(7), sample_digest(9));
     let linux: |ssw|::ByteSpan = bufs.input.interfaces.entries[0].target;
     let windows: |ssw|::ByteSpan = bufs.input.interfaces.entries[1].target;

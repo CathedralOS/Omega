@@ -742,6 +742,16 @@ public machine push_name_bytes(
         _ -> CANONICAL_MAX_NAMES
     }
 }
+machine reserved_end(
+    start: u64,
+    length: u64
+) -> u64 {
+    transition start <= CANONICAL_MAX_NAMES && length <= CANONICAL_MAX_NAMES - start {
+        true -> start + length,
+        false -> CANONICAL_MAX_NAMES
+    }
+}
+
 // Installed selection owns both the service surface and its source digest.
 // Reserve the entire row before copying. The existing entry path checks
 // the machine, digest and target uniqueness before committing the target.
@@ -754,15 +764,13 @@ public machine append_toolchain_entry(
     surface: @[u8]
 ) -> bool {
     let index: u64 = input.interfaces.schema_count;
-    let start: u64 = input.name_len;
+    let owner_start: u64 = reserved_end(input.name_len, target.length);
+    let applied_start: u64 = reserved_end(owner_start, declaration.length);
+    let surface_start: u64 = reserved_end(applied_start, application.length);
     transition {
-        index >= input.interfaces.schemas.length || start > CANONICAL_MAX_NAMES -> false,
-        declaration.length == 0 || declaration.length > CANONICAL_MAX_NAMES - start -> false,
-        application.length == 0 || application.length > CANONICAL_MAX_NAMES - start - declaration.length -> false,
-        surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - start - declaration.length - application.length -> false,
-        target.length > CANONICAL_MAX_NAMES - start - declaration.length - application.length - surface.length -> false,
+        index >= input.interfaces.schemas.length || declaration.length == 0 || application.length == 0 -> false,
+        surface_start >= CANONICAL_MAX_NAMES || surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - surface_start -> false,
         _ -> {
-            let surface_start: u64 = start + declaration.length + application.length + target.length;
             let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start);
             // Reserve the index for the entry. No schema or name bytes are
             // written on refusal, including a duplicate target.
