@@ -1749,3 +1749,198 @@ public machine test_macho_shared_component_and_loader_mapping_fail_closed(
     bufs.arm64_out[12] = saved_ft;
     assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_OK);
 }
+
+public machine test_emit_macho_and_imports_fail_closed(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // 1. build_macho_symtab rejects embedded NUL bytes, OOB spans, and address overflow as INVALID_INPUT.
+    let pool_with_nul: [u8; 6] = [0x5fu8, 0x61u8, 0u8, 0x62u8, 0x5fu8, 0x63u8];
+    let bad_nul_sym: [|memit|::SymtabSymbolInput; 1] = [|memit|::SymtabSymbolInput { name: |mimp|::TextSpan { start: 0u64, len: 4u64 }, section: 1u8, offset: 0u64 }];
+    let r_nul: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @pool_with_nul[..],
+        @bad_nul_sym[..],
+        false,
+        0x100004000u64,
+        0u64,
+        0u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(r_nul.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    let bad_oob_sym: [|memit|::SymtabSymbolInput; 1] = [|memit|::SymtabSymbolInput { name: |mimp|::TextSpan { start: 4u64, len: 4u64 }, section: 1u8, offset: 0u64 }];
+    let r_oob: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @pool_with_nul[..],
+        @bad_oob_sym[..],
+        false,
+        0x100004000u64,
+        0u64,
+        0u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(r_oob.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    let bad_ovf_sym: [|memit|::SymtabSymbolInput; 1] = [|memit|::SymtabSymbolInput { name: |mimp|::TextSpan { start: 4u64, len: 2u64 }, section: 1u8, offset: 18446744073709551615u64 }];
+    let r_ovf: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @pool_with_nul[..],
+        @bad_ovf_sym[..],
+        false,
+        0x100004000u64,
+        0u64,
+        0u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(r_ovf.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // Positive twin: clean symbol "_c" succeeds.
+    let ok_sym: [|memit|::SymtabSymbolInput; 1] = [|memit|::SymtabSymbolInput { name: |mimp|::TextSpan { start: 4u64, len: 2u64 }, section: 1u8, offset: 0u64 }];
+    let r_ok_sym: |memit|::SymtabBuildResult = |memit|::build_macho_symtab(
+        @pool_with_nul[..],
+        @ok_sym[..],
+        false,
+        0x100004000u64,
+        0u64,
+        0u64,
+        @mutable bufs.nlist_buf[..],
+        @mutable bufs.strtab_buf[..]
+    );
+    assert_true(r_ok_sym.status == |memit|::EMIT_OK && r_ok_sym.nsyms == 1u64);
+
+    // 2. emit_macho_executable_image rejects invalid entry_symbol_offset, symtab/strtab mismatch,
+    //    bad dylib spans (empty, OOB, or embedded NUL), and NUL in code_sig_identifier as INVALID_INPUT.
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
+    bufs.thunk_text[0] = 0xc0u8;
+    bufs.thunk_text[1] = 0x03u8;
+    bufs.thunk_text[2] = 0x5fu8;
+    bufs.thunk_text[3] = 0xd6u8;
+    bufs.dylib_roster[0] = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+
+    // entry_symbol_offset >= text_bytes.length -> EMIT_ERR_INVALID_INPUT.
+    assert_true(|memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        4u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..0],
+        @bufs.strtab_buf[0..0],
+        0u64,
+        "omega-id",
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // nsyms == 0 with non-empty strtab_bytes -> EMIT_ERR_INVALID_INPUT.
+    assert_true(|memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        0u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..0],
+        @bufs.strtab_buf[0..8],
+        0u64,
+        "omega-id",
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // nsyms == 1 with empty strtab_bytes -> EMIT_ERR_INVALID_INPUT.
+    assert_true(|memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        0u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..16],
+        @bufs.strtab_buf[0..0],
+        1u64,
+        "omega-id",
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // Embedded NUL in code_sig_identifier -> EMIT_ERR_INVALID_INPUT.
+    let bad_ident: [u8; 4] = [0x6fu8, 0u8, 0x6du8, 0x67u8];
+    assert_true(|memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        0u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..0],
+        @bufs.strtab_buf[0..0],
+        0u64,
+        @bad_ident[..],
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // Empty dylib install name -> EMIT_ERR_INVALID_INPUT.
+    bufs.dylib_roster[0] = |mimp|::TextSpan { start: 0u64, len: 0u64 };
+    assert_true(|memit|::emit_macho_executable_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        0u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @bufs.nlist_buf[0..0],
+        @bufs.strtab_buf[0..0],
+        0u64,
+        "omega-id",
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    ).status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // 3. encode_macho_bind_info rejects empty, OOB, and NUL-containing bind_symbol as IMPORT_ERR_BAD_THUNK.
+    let bad_empty_thunk: [|mimp|::MachoImportThunkSpec; 1] = [|mimp|::MachoImportThunkSpec { symbol: |mimp|::TextSpan { start: 0u64, len: 0u64 }, bind_symbol: |mimp|::TextSpan { start: 0u64, len: 0u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u8 }];
+    assert_true(|mimp|::encode_macho_bind_info(@pool_with_nul[..], @bad_empty_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+
+    let bad_nul_thunk: [|mimp|::MachoImportThunkSpec; 1] = [|mimp|::MachoImportThunkSpec { symbol: |mimp|::TextSpan { start: 0u64, len: 4u64 }, bind_symbol: |mimp|::TextSpan { start: 0u64, len: 4u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u8 }];
+    assert_true(|mimp|::encode_macho_bind_info(@pool_with_nul[..], @bad_nul_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_ERR_BAD_THUNK);
+
+    // Positive twin: clean bind_symbol "_c" succeeds.
+    let ok_thunk: [|mimp|::MachoImportThunkSpec; 1] = [|mimp|::MachoImportThunkSpec { symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, bind_symbol: |mimp|::TextSpan { start: 4u64, len: 2u64 }, text_offset: 0u64, data_offset: 0u64, library: |mimp|::TextSpan { start: 0u64, len: 0u64 }, dylib_ordinal: 1u8 }];
+    assert_true(|mimp|::encode_macho_bind_info(@pool_with_nul[..], @ok_thunk[..], 2u8, @mutable bufs.bind_bytes[..]).status == |mimp|::IMPORT_OK);
+}
