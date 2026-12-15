@@ -306,7 +306,8 @@ public machine prepare_forwarding_call(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     provider: u32,
     helper: u32,
-    site: |rel|::PageHandle
+    site: |rel|::PageHandle,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool {
     let call: u64 = site.arena_index as u64;
     transition {
@@ -316,26 +317,28 @@ public machine prepare_forwarding_call(
         _ -> {
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
-            mutable prepared: |pside|::PreparedSyntaxSideTable;
             mutable output: [PreparedPage; 2];
-            |stage04_prepare|::init_prepared_side_table(@mutable prepared);
-            let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, @mutable prepared, @mutable output[0]);
+            |stage04_prepare|::init_prepared_side_table(prepared);
+            let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]);
             let declarations: ModuleResult = match first in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, @mutable prepared, @mutable output[1]),
+                true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
                 false -> first
             };
             let body: ModuleResult = match declarations in ModuleResult::Complete {
-                true -> visit(roots, entry, entry_types, Pass::Bodies, resolved, typed, @mutable prepared, @mutable output[0]),
+                true -> visit(roots, entry, entry_types, Pass::Bodies, resolved, typed, prepared, @mutable output[0]),
                 false -> declarations
             };
             let result: ModuleResult = match body in ModuleResult::Complete {
-                true -> visit(helpers, imported, helper_types, Pass::Bodies, resolved, typed, @mutable prepared, @mutable output[1]),
+                true -> visit(helpers, imported, helper_types, Pass::Bodies, resolved, typed, prepared, @mutable output[1]),
                 false -> body
             };
-            match finish(result, entry.source_id, entry, entry_types, resolved, typed, @mutable prepared) {
+            match finish(result, entry.source_id, entry, entry_types, resolved, typed, prepared) {
                 ModuleResult::Complete -> {
                     let owner: u32 = |pside|::find_monomorphic_spec(@prepared.specs, provider);
                     let target: u32 = |pside|::find_monomorphic_spec(@prepared.specs, helper);
+                    // finish clears page-local facts. Restore only the provider's
+                    // occurrences alongside its resolved and typed pages.
+                    load_page(@output[0], prepared);
                     owner != |pside|::SPEC_NONE && owner != target && target != |pside|::SPEC_NONE && |pside|::machine_spec(output[0].calls[call - 1]) == target
                 },
                 _ -> false
