@@ -424,10 +424,13 @@ The hosted Build at `35660575f7a` reached constant 8,193 at
 (source arena byte 31,566,129). Its imported files contain 10,135
 constant declarations.
 
-Build lookup retains up to 131,072 type references across its demanded Product
+Build lookup retains up to 262,144 type references across its demanded Product
 files and the authored Build. Each file can contribute at most 16,384. Type
 rows keep their original spans and indices, including references between
-nodes in a nested type. In the 570-file CLI selection at `cffe9d4be687`,
+nodes in a nested type. A parameter or a case payload field always owns
+at least one type row, so both backing tables cover the same extent.
+
+In the 570-file CLI selection at `cffe9d4be687`,
 the first 258 files contributed 65,361 type references. The first argument
 of `br_eq` in `source/foundation/bignum/bignum.omg` needed row 65,537.
 
