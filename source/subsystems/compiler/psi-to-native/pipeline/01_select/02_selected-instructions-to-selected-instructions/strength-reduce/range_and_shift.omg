@@ -253,7 +253,7 @@ machine walk_fallthrough_acyclic(
                                 false -> {
                                     transition cursor < fallthrough_next.length {
                                         true -> walk_fallthrough_acyclic(fallthrough_next[cursor], steps_left - 1u64, b1_idx, b2_idx, fallthrough_next),
-                                        false -> true
+                                        false -> false
                                     }
                                 }
                             }
@@ -299,7 +299,7 @@ public machine can_assign_folded_fallthrough(
     requires target_idx < dead_blocks.length
     requires target_idx < fallthrough_pred_counts.length
 {
-    transition target_idx == b1_idx || target_idx == b2_idx || target_idx == entry_idx || dead_blocks[target_idx] != 0u8 {
+    transition target_idx >= fallthrough_next.length || target_idx == b1_idx || target_idx == b2_idx || target_idx == entry_idx || dead_blocks[target_idx] != 0u8 {
         true -> false,
         false -> {
             let released: u64 = count_two_bools(fallthrough_next[b1_idx] == target_idx, fallthrough_next[b2_idx] == target_idx);
@@ -1043,9 +1043,10 @@ machine low_word_direction(
     requires sh.producer <= insts.length
     requires sh.producer <= deleted.length
 {
+    let valid_dir: bool = sh.direction == SH_LEFT || sh.direction == SH_RIGHT_U || sh.direction == SH_RIGHT_S;
     match {
-        sh.shift >= 32u8 -> SH_NONE,
-        sh.shift == 0u8 || sh.direction == SH_LEFT || sh.direction == SH_NONE -> sh.direction,
+        !valid_dir || sh.shift >= 32u8 -> SH_NONE,
+        sh.shift == 0u8 || sh.direction == SH_LEFT -> sh.direction,
         _ -> {
             let pos: u64 = find_definition(insts, deleted, sh.producer, sh.source);
             match pos < sh.producer {
@@ -1140,7 +1141,7 @@ machine word_alu_kind(
         row.kind == IK_AND -> ALU_AND,
         row.kind == IK_OR -> ALU_OR,
         row.kind == IK_XOR -> ALU_XOR,
-        row.kind == IK_SHIFTED_ALU -> row.alu_op,
+        row.kind == IK_SHIFTED_ALU && row.alu_op >= ALU_OR && row.alu_op <= ALU_ADD -> row.alu_op,
         _ -> ALU_NONE
     }
 }
@@ -1354,10 +1355,15 @@ machine try_test_fold(
                 true -> FLAGS_UNKNOWN | FLAGS_UNSIGNED | FLAGS_SIGNED,
                 false -> FLAGS_UNKNOWN | FLAGS_UNSIGNED
             };
+            let valid_dir: bool = and_row.shift_dir == SH_LEFT || and_row.shift_dir == SH_RIGHT_U || and_row.shift_dir == SH_RIGHT_S;
+            let shift_limit: u8 = match word {
+                true -> 32u8,
+                false -> 64u8
+            };
             let lhs_blocked: bool = is_intervening_blocked_loop(insts, deleted, producer + 1u64, end, and_row.op0, and_row.has_work_or_obl);
             let stable_rhs: bool = stable_operand(insts, deleted, end, producer, and_row.op1);
             match (and_row.kind == IK_SHIFTED_ALU || word) && and_row.alu_op == ALU_AND && and_row.op_count == 3u8 && !and_row.is_pinned_or_mem
-                    && (row.flag_observations & observed) == 0u8 && !lhs_blocked && stable_rhs && !settled_between(
+                    && valid_dir && and_row.shift < shift_limit && (row.flag_observations & observed) == 0u8 && !lhs_blocked && stable_rhs && !settled_between(
                     settlements,
                     settlement_count,
                     0u64,
