@@ -375,6 +375,30 @@ that every removed call could be inlined, identify each reaching scalar
 definition or establish bounds on incoming values. Keep the sealed summary
 check and instruction correspondence counts separate.
 
+### Check stack slots before inline cleanup
+
+The test inliner and a `dag-bytes` build with `OMEGA_DAG_CALLS=1` check
+each expansion before block cleanup. The verifier saves the caller's
+original outgoing slot accesses and private storage prefix. It matches
+incoming frame operations by parameter index and ABI byte range, checks
+that each access fits, and requires one store of the same width and offset
+for every incoming load. It compares the caller's rewritten operations with
+the original instructions. The cloned callee must use the corresponding
+new local slot with the same instruction kind, displacement within the
+argument, constraints, implicit effects and remapped register operands.
+Callee locals are checked again when the enclosing body is copied.
+The verifier checks the local slot declarations and counts accesses to
+detect extra uses of these private slots.
+
+A successful check with at least one access emits `DAGFRAME1` with
+caller machine, enclosing operation, callee machine, outgoing slot count,
+incoming access count, callee local count and total checked access count.
+The counts describe the in-memory comparison. They cannot establish the
+same facts offline. They grant no credit for later rewrites or missing
+incoming loads in the final operand audit.
+
+### Check complete visits
+
 For a full pass, replay checks opcode, ordered uses and definitions,
 declarations, and ordered operation, value and obligation references. The
 terminators determine block groups. The pass does not carry numeric selected
