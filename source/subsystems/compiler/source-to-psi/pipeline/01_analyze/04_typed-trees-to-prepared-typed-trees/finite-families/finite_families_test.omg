@@ -636,14 +636,20 @@ public machine test_identity_record_pool_dedup_by_index()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let identities: [u64; 5] = [100u64, 200u64, 100u64, 300u64, 200u64];
-    mutable scratch: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable out_indices: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    let identities: [u64; 6] = [0u64, 200u64, 0u64, 300u64, 200u64, 0u64];
+    mutable slots: [u32; 8];
+    mutable record_indices: [u32; 6];
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(!summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 3u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32);
+    assert_true(record_indices[3] == 2u32 && record_indices[4] == 1u32 && record_indices[5] == 0u32);
 
-    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable scratch[..], @mutable out_indices[..]);
-    assert_true(summary.unique_records == 3u64 && summary.reused_hits == 2u64);
-    assert_true(out_indices[0u64] == 0u32 && out_indices[1u64] == 1u32 && out_indices[2u64] == 0u32);
-    assert_true(out_indices[3u64] == 2u32 && out_indices[4u64] == 1u32);
+    // A fresh batch can reuse the scratch, even with a different first record.
+    let reordered: [u64; 3] = [300u64, 0u64, 300u64];
+    let reused: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@reordered[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(!reused.overflow && reused.unique_records == 2u64 && reused.reused_hits == 1u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32);
+    assert_true(record_indices[3] == 2u32);
 }
 
 public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
@@ -665,39 +671,36 @@ public machine test_dispatch_lifetime_merge_and_machine_value_eligibility()
     assert_true(!|dl|::can_rewrite_machine_value_entry(true, true, false));
 }
 
-public machine test_identity_record_pool_open_addressed_dedup()
+public machine test_identity_record_pool_wraps_and_preserves_the_completed_prefix()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let identities: [u64; 6] = [100u64, 200u64, 100u64, 300u64, 200u64, 100u64];
-    mutable occupied: [bool; 8] = [false, false, false, false, false, false, false, false];
-    mutable slot_keys: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable slot_records: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable out_indices: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    // Both keys start at the final slot. The second wraps to slot zero.
+    let identities: [u64; 5] = [1u64, 3u64, 1u64, 3u64, 0u64];
+    mutable slots: [u32; 2];
+    mutable record_indices: [u32; 5];
+    record_indices[4] = 91u32;
+    let full: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(full.overflow && full.unique_records == 2u64 && full.reused_hits == 2u64);
+    assert_true(record_indices[0] == 0u32 && record_indices[1] == 1u32 && record_indices[2] == 0u32 && record_indices[3] == 1u32);
+    assert_true(record_indices[4] == 91u32);
 
-    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool_open(
-        @identities[..],
-        @mutable occupied[..],
-        @mutable slot_keys[..],
-        @mutable slot_records[..],
-        8u64,
-        @mutable out_indices[..]
-    );
-    assert_true(!summary.overflow && summary.unique_records == 3u64 && summary.reused_hits == 3u64);
-    assert_true(out_indices[0u64] == 0u32 && out_indices[1u64] == 1u32 && out_indices[2u64] == 0u32);
-    assert_true(out_indices[3u64] == 2u32 && out_indices[4u64] == 1u32 && out_indices[5u64] == 0u32);
+    let empty: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..0], @mutable slots[..0], @mutable record_indices[..0]);
+    assert_true(!empty.overflow && empty.unique_records == 0u64 && empty.reused_hits == 0u64);
+    let no_slots: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..0], @mutable record_indices[..]);
+    assert_true(no_slots.overflow && no_slots.unique_records == 0u64 && no_slots.reused_hits == 0u64);
+}
 
-    // Undersized open-addressed table (2 slots for 3 distinct identities) must fail closed with overflow = true.
-    mutable small_occ: [bool; 2] = [false, false];
-    mutable small_keys: [u64; 2] = [0u64, 0u64];
-    mutable small_recs: [u32; 2] = [0u32, 0u32];
-    let full_summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool_open(
-        @identities[..],
-        @mutable small_occ[..],
-        @mutable small_keys[..],
-        @mutable small_recs[..],
-        2u64,
-        @mutable out_indices[..]
-    );
-    assert_true(full_summary.overflow);
+public machine test_identity_record_pool_accepts_many_repeated_contracts()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable identities: [u64; 4097];
+    identities[4095] = 33u64;
+    mutable slots: [u32; 2];
+    mutable record_indices: [u32; 4097];
+    record_indices[4096] = 91u32;
+    let summary: |dl|::IdentityPoolSummary = |dl|::dedup_identity_record_pool(@identities[..], @mutable slots[..], @mutable record_indices[..]);
+    assert_true(!summary.overflow && summary.unique_records == 2u64 && summary.reused_hits == 4095u64);
+    assert_true(record_indices[4095] == 1u32 && record_indices[4096] == 0u32);
 }

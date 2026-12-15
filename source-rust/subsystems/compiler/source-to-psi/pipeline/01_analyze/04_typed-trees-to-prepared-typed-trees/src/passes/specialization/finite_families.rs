@@ -241,65 +241,67 @@ fn identity_key_hash(bytes: &[u8]) -> u64 {
     hash ^ (hash >> 33) ^ (hash >> 16)
 }
 
-/// Open-addressed power-of-two linear-probing index mapping canonical
-/// finite-family identity strings to `LoweredRecord` indices in O(1) amortized
-/// time without heap allocation when no finite families are lowered.
+struct IdentityRecordEntry {
+    hash: u64,
+    key: String,
+    record_index: usize,
+}
+
+/// Each probe slot holds a one-based entry handle. Zero is vacant, while
+/// record zero is a valid result. Families without an identity skip the
+/// index, so the entry position and record index can differ.
 #[derive(Default)]
 struct IdentityRecordIndex {
-    entries: Vec<(u64, String, usize)>,
-    slots: Vec<Option<usize>>,
+    entries: Vec<IdentityRecordEntry>,
+    slots: Box<[u32]>,
 }
 
 impl IdentityRecordIndex {
     fn lookup(&self, key: &str) -> Result<usize, u64> {
-        let key_hash = identity_key_hash(key.as_bytes());
+        let hash = identity_key_hash(key.as_bytes());
         if self.slots.is_empty() {
-            return Err(key_hash);
+            return Err(hash);
         }
         let mask = self.slots.len() - 1;
-        let mut slot_index = (key_hash as usize) & mask;
+        let mut slot = (hash as usize) & mask;
         loop {
-            match self.slots[slot_index] {
-                None => return Err(key_hash),
-                Some(entry_index) => {
-                    let (existing_hash, existing_key, record_index) = &self.entries[entry_index];
-                    if *existing_hash == key_hash && existing_key == key {
-                        return Ok(*record_index);
-                    }
-                    slot_index = (slot_index + 1) & mask;
-                }
+            let handle = self.slots[slot];
+            if handle == 0 {
+                return Err(hash);
             }
+            let entry = &self.entries[(handle - 1) as usize];
+            if entry.hash == hash && entry.key == key {
+                return Ok(entry.record_index);
+            }
+            slot = (slot + 1) & mask;
         }
     }
 
-    fn insert_with_hash(&mut self, key_hash: u64, key: String, record_index: usize) {
-        let entry_index = self.entries.len();
-        self.entries.push((key_hash, key, record_index));
-        if self.slots.is_empty() {
-            self.rehash(8);
-        } else if self.entries.len() * 2 > self.slots.len() {
-            self.rehash(self.slots.len() * 2);
+    fn insert_with_hash(&mut self, hash: u64, key: String, record_index: usize) {
+        // Keep the probe table at most half full, including the new entry.
+        if self.entries.len() == self.slots.len() / 2 {
+            let slot_count = (self.slots.len() * 2).max(8);
+            self.slots = vec![0; slot_count].into_boxed_slice();
+            for (position, entry) in self.entries.iter().enumerate() {
+                Self::place_entry(&mut self.slots, entry.hash, position);
+            }
         }
-        let mask = self.slots.len() - 1;
-        let mut slot_index = (key_hash as usize) & mask;
-        while self.slots[slot_index].is_some() {
-            slot_index = (slot_index + 1) & mask;
-        }
-        self.slots[slot_index] = Some(entry_index);
+        Self::place_entry(&mut self.slots, hash, self.entries.len());
+        self.entries.push(IdentityRecordEntry {
+            hash,
+            key,
+            record_index,
+        });
     }
 
-    fn rehash(&mut self, new_slot_count: usize) {
-        let mut next_slots = vec![None; new_slot_count];
-        let mask = new_slot_count - 1;
-        for entry_index in self.slots.drain(..).flatten() {
-            let key_hash = self.entries[entry_index].0;
-            let mut slot_index = (key_hash as usize) & mask;
-            while next_slots[slot_index].is_some() {
-                slot_index = (slot_index + 1) & mask;
-            }
-            next_slots[slot_index] = Some(entry_index);
+    fn place_entry(slots: &mut [u32], hash: u64, position: usize) {
+        let mask = slots.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        while slots[slot] != 0 {
+            slot = (slot + 1) & mask;
         }
-        self.slots = next_slots;
+        // At most one identity entry per arena-backed callable contract.
+        slots[slot] = u32::try_from(position + 1).expect("finite family identity handle overflow");
     }
 }
 
@@ -1726,24 +1728,30 @@ mod tests {
     }
 
     #[test]
-    fn identity_record_index_deduplicates_and_rehashes_cleanly() {
+    fn identity_record_index_preserves_record_zero_and_gaps_across_growth() {
         let mut index = super::IdentityRecordIndex::default();
-        let hash_a = index.lookup("family_a").unwrap_err();
-        index.insert_with_hash(hash_a, "family_a".to_owned(), 0);
-        let hash_b = index.lookup("family_b").unwrap_err();
-        index.insert_with_hash(hash_b, "family_b".to_owned(), 1);
-        assert_eq!(index.lookup("family_a"), Ok(0));
-        assert_eq!(index.lookup("family_b"), Ok(1));
-
-        for i in 2..26usize {
-            let key = format!("family_{i}");
-            let h = index.lookup(&key).unwrap_err();
-            index.insert_with_hash(h, key.clone(), i);
-            assert_eq!(index.lookup(&key), Ok(i));
-        }
-        assert!(index.slots.len() >= 64);
-        assert_eq!(index.lookup("family_a"), Ok(0));
-        assert_eq!(index.lookup("family_b"), Ok(1));
         assert!(index.lookup("missing").is_err());
+        assert!(index.slots.is_empty());
+
+        for position in 0..65 {
+            let key = format!("family_{position}");
+            let hash = index.lookup(&key).unwrap_err();
+            index.insert_with_hash(hash, key, position * 2);
+        }
+        for position in 0..65 {
+            let key = format!("family_{position}");
+            assert_eq!(index.lookup(&key), Ok(position * 2));
+        }
+        assert!(index.lookup("missing").is_err());
+    }
+
+    #[test]
+    fn identity_record_index_checks_full_keys_when_hashes_collide() {
+        let mut index = super::IdentityRecordIndex::default();
+        let hash = index.lookup("second_family").unwrap_err();
+        index.insert_with_hash(hash, "first_family".to_owned(), 0);
+        assert_eq!(index.lookup("second_family"), Err(hash));
+        index.insert_with_hash(hash, "second_family".to_owned(), 3);
+        assert_eq!(index.lookup("second_family"), Ok(3));
     }
 }
