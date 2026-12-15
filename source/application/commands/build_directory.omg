@@ -1,0 +1,120 @@
+// The caller owns one output directory per resolved target. A failed
+// directory stays in its original slot for ordered batch reporting.
+use {backend_target}/target_profile.omg as profile;
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use {product_publication}/output_directory.omg as output;
+use {product_publication}/components_wasm.omg as names;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+
+public data Directory {
+    target: u8;
+    path: [u8; 4160];
+    length: u64;
+    created: bool;
+}
+
+public data Directories {
+    rows: [Directory; 15];
+    count: u64;
+    active: u64;
+    batch: bool;
+}
+
+public machine prepare(
+    targets: |compile|::RequestedTargets,
+    host_id: u8,
+    parent: @[u8],
+    requested: @[u8],
+    windows: bool,
+    dirs: @mutable Directories
+)
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+{
+    dirs.count = 0;
+    dirs.active = 0;
+    dirs.batch = targets in |compile|::RequestedTargets::Batch;
+    match targets {
+        |compile|::RequestedTargets::Host -> {
+            let single: [u8; 1] = [host_id];
+            blocks? prepare_all(@single[..], parent, requested, windows, dirs, 0);
+        },
+        |compile|::RequestedTargets::Single { profile as id } -> {
+            let single: [u8; 1] = [id];
+            blocks? prepare_all(@single[..], parent, requested, windows, dirs, 0);
+        },
+        |compile|::RequestedTargets::Batch { profiles, count } -> {
+            transition count <= profiles.length && count <= dirs.rows.length {
+                true -> blocks? prepare_all(@profiles[..count], parent, requested, windows, dirs, 0),
+                false -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine prepare_all(
+    profiles: @[u8],
+    parent: @[u8],
+    requested: @[u8],
+    windows: bool,
+    dirs: @mutable Directories,
+    index: u64
+)
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    requires index <= profiles.length
+    terminates by profiles.length - index
+{
+    transition index < profiles.length && index < dirs.rows.length {
+        false -> {},
+        true -> {
+            let id: u8 = profiles[index];
+            let component: @[u8] = match dirs.batch {
+                true -> |profile|::profile_target_name(id),
+                false -> ""
+            };
+            dirs.rows[index].target = id;
+            let written: |names|::WriteNameResult = |output|::build_directory_path(parent, requested, component, windows, @mutable dirs.rows[index].path[..]);
+            transition written.ok && written.len > 0 && written.len <= dirs.rows[index].path.length {
+                false -> {
+                    dirs.count = 0;
+                    dirs.active = 0;
+                },
+                true -> {
+                    dirs.rows[index].length = written.len;
+                    let path: @[u8] = @dirs.rows[index].path[..written.len];
+                    let created: bool = match |bytes|::no_nul(path) {
+                        true -> blocks? create(path),
+                        false -> false
+                    };
+                    dirs.rows[index].created = created;
+                    dirs.count = index + 1;
+                    match created && dirs.active <= index {
+                        true -> {
+                            dirs.active = dirs.active + 1;
+                        },
+                        false -> {}
+                    };
+                    blocks? prepare_all(profiles, parent, requested, windows, dirs, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine create(
+    path: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path) {
+        |fs|::UnitResult::Ok -> true,
+        _ -> false
+    }
+}

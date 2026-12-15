@@ -6,6 +6,8 @@ use {system}/stderr.omg as err;
 
 use host_target.omg as hosted;
 use commands/staged_entry.omg as staged;
+use commands/build_directory.omg as output;
+use {omega_package_manager}/driver/staged_entry.omg as project;
 use {system}/arguments.omg as argv;
 use {system}/console.omg as out;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -15,7 +17,7 @@ public machine run_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -167,25 +169,30 @@ machine open_project(
     request: |compile|::ProjectBuildRequest,
     targets: |compile|::RequestedTargets
 )
-    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     mutable argument: [u8; 4096];
-    mutable path: [u8; 8192];
     transition |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable argument[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= argument.length {
                 false -> unavailable(),
                 true -> {
                     let entry: @[u8] = @argument[..length];
-                    let host_id: u8 = |hosted|::HostTarget::profile();
-                    let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
-                    let result: |staged|::Preparation = blocks? |staged|::prepare(entry, windows, @mutable path[..]);
-                    match result {
-                        // No output lease or captured source inventory is available yet.
-                        |staged|::Preparation::Ready { root_end as _, name_start as _, end as _ } -> unavailable(),
-                        _ -> report_preparation(result, entry, @path[..], targets, request.verbose)
+                    mutable directory: [u8; 4096];
+                    let specified: |argv|::ArgumentRead = match request.directory_arg_index == 0 {
+                        true -> |argv|::ArgumentRead::Ok { length: 0 },
+                        false -> |argv|::ProcessArgumentReader::read_argument(request.directory_arg_index, @mutable directory[..])
+                    };
+                    transition specified {
+                        |argv|::ArgumentRead::Ok { length as used } -> {
+                            transition used <= directory.length && (used > 0 || request.directory_arg_index == 0) {
+                                true -> blocks? execute_targets(entry, @directory[..used], targets, request.verbose),
+                                false -> unavailable()
+                            }
+                        },
+                        _ -> unavailable()
                     }
                 }
             }
@@ -194,42 +201,44 @@ machine open_project(
     }
 }
 
-machine report_preparation(
-    result: |staged|::Preparation,
+machine execute_targets(
     entry: @[u8],
-    path: @[u8],
+    directory: @[u8],
     targets: |compile|::RequestedTargets,
     verbose: bool
 )
-    reaches |process|::StandardError + |process|::StandardOutput
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
 {
-    mutable message: [u8; 12288];
-    let length: u64 = preparation_message(result, entry, path, @mutable message[..]);
-    transition length > 0 && length <= message.length {
+    let host_id: u8 = |hosted|::HostTarget::profile();
+    let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
+    let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
+    mutable dirs: |output|::Directories = |output|::Directories { .. };
+    mutable path: [u8; 8192];
+    transition parts.parent_end <= entry.length {
         false -> unavailable(),
         true -> {
-            mutable rendered: [u8; 50176];
-            let size: u64 = |compile|::render_build_error(@message[..length], verbose, @mutable rendered[..]);
-            transition size > 0 && size <= rendered.length {
+            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], directory, windows, @mutable dirs);
+            transition dirs.count > 0 && dirs.count <= dirs.rows.length {
                 false -> unavailable(),
                 true -> {
-                    let text: @[u8] = @rendered[..size];
-                    transition targets {
-                        |compile|::RequestedTargets::Batch { count, profiles } ->
-                            match count > 0 && count <= profiles.length {
-                                true -> {
-                                    let batch: @[u8] = @profiles[..count];
-                                    report_failed_targets(batch, text, 0, false);
-                                    write_count(count);
-                                    |err|::ErrorConsole::write(" of ");
-                                    write_count(count);
-                                    |err|::ErrorConsole::write(" targets failed: ");
-                                    report_failed_targets(batch, text, 0, true);
-                                    |err|::ErrorConsole::write_line("");
-                                },
-                                false -> unavailable()
-                            },
-                        _ -> |err|::ErrorConsole::write_line(text)
+                    let result: |staged|::Preparation = match dirs.active > 0 {
+                        true -> blocks? |staged|::prepare(parts, entry, windows, @mutable path[..]),
+                        false -> |staged|::Preparation::Unavailable
+                    };
+                    let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
+                    report_targets(rows, dirs.batch, result, entry, @path[..], verbose, 0);
+                    match dirs.batch {
+                        false -> {},
+                        true -> {
+                            write_count(rows.length);
+                            |err|::ErrorConsole::write(" of ");
+                            write_count(rows.length);
+                            |err|::ErrorConsole::write(" targets failed: ");
+                            report_names(rows, 0);
+                            |err|::ErrorConsole::write_line("");
+                        }
                     }
                 }
             }
@@ -237,39 +246,104 @@ machine report_preparation(
     }
 }
 
-machine report_failed_targets(
-    profiles: @[u8],
-    text: @[u8],
-    index: u64,
-    summary: bool
+machine report_names(
+    rows: @[|output|::Directory],
+    index: u64
 )
-    reaches |process|::StandardError + |process|::StandardOutput
-    requires index <= profiles.length
-    terminates by profiles.length - index
+    reaches |process|::StandardError
+    requires index <= rows.length
+    terminates by rows.length - index
 {
-    transition index < profiles.length {
+    transition index < rows.length {
         false -> {},
         true -> {
-            let name: @[u8] = |profile|::profile_target_name(profiles[index]);
-            match summary {
+            match index > 0 {
+                true -> |err|::ErrorConsole::write(", "),
+                false -> {}
+            };
+            |err|::ErrorConsole::write(|profile|::profile_target_name(rows[index].target));
+            report_names(rows, index + 1)
+        }
+    }
+}
+
+// No output lease or captured source inventory is available yet. A target
+// with a directory failure reports its own diagnostic ahead of source errors.
+machine report_targets(
+    rows: @[|output|::Directory],
+    batch: bool,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    verbose: bool,
+    index: u64
+)
+    reaches |process|::StandardError + |process|::StandardOutput
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index < rows.length {
+        false -> {},
+        true -> {
+            let name: @[u8] = |profile|::profile_target_name(rows[index].target);
+            match batch {
                 true -> {
-                    match index > 0 {
-                        true -> |err|::ErrorConsole::write(", "),
-                        false -> {}
-                    };
-                    |err|::ErrorConsole::write(name);
-                },
-                false -> {
                     |out|::Console::write("target ");
                     |out|::Console::write(name);
                     |out|::Console::write_line(":");
-                    |err|::ErrorConsole::write_line(text);
+                },
+                false -> {}
+            };
+            report_preparation(@rows[index], result, entry, path, verbose);
+            match batch {
+                true -> {
                     |out|::Console::write("target ");
                     |out|::Console::write(name);
                     |out|::Console::write_line(" failed");
-                }
+                },
+                false -> {}
             };
-            report_failed_targets(profiles, text, index + 1, summary)
+            report_targets(rows, batch, result, entry, path, verbose, index + 1)
+        }
+    }
+}
+
+machine report_preparation(
+    row: @|output|::Directory,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 12288];
+    let length: u64 = match row.created {
+        true -> preparation_message(result, entry, path, @mutable message[..]),
+        false -> {
+            match row.length <= row.path.length {
+                true ->
+                    join_message(
+                        @mutable message[..],
+                        "another compilation is already using build directory `",
+                        @row.path[..row.length],
+                        "` (cannot create the occupancy record); if that compile is gone, remove `.omega-occupant`",
+                        "",
+                        ""
+                    ),
+                false -> 0u64
+            }
+        }
+    };
+    transition length > 0 && length <= message.length {
+        false -> unavailable(),
+        true -> {
+            mutable rendered: [u8; 50176];
+            let size: u64 = |compile|::render_build_error(@message[..length], verbose, @mutable rendered[..]);
+            transition size > 0 && size <= rendered.length {
+                true -> |err|::ErrorConsole::write_line(@rendered[..size]),
+                false -> unavailable()
+            }
         }
     }
 }

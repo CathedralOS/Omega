@@ -72,20 +72,6 @@ public machine test_wit_naming_owner_records_and_companions()
     let exp_det: [u8; 64] = "root /proj/app.omg, pid 4219, host devbox, unix_ms 1700000000000";
     require_true(det.ok && det.len == 64u64 && |cw|::bytes_eq(@detail_buf[0u64..64u64], @exp_det[..]));
 
-    let no_req: [u8; 0] = [];
-    let bd1: |cw|::WriteNameResult = |od|::default_build_dir_path(@root_a[..], @no_req[..], @mutable detail_buf[..]);
-    let exp_bd1: [u8; 11] = "/proj/build";
-    require_true(bd1.ok && bd1.len == 11u64 && |cw|::bytes_eq(@detail_buf[0u64..11u64], @exp_bd1[..]));
-
-    let bare_root: [u8; 9] = "saved.psi";
-    let bd2: |cw|::WriteNameResult = |od|::default_build_dir_path(@bare_root[..], @no_req[..], @mutable detail_buf[..]);
-    let exp_bd2: [u8; 5] = "build";
-    require_true(bd2.ok && bd2.len == 5u64 && |cw|::bytes_eq(@detail_buf[0u64..5u64], @exp_bd2[..]));
-
-    let req_dir: [u8; 8] = "/tmp/out";
-    let bd3: |cw|::WriteNameResult = |od|::default_build_dir_path(@root_a[..], @req_dir[..], @mutable detail_buf[..]);
-    require_true(bd3.ok && bd3.len == 8u64 && |cw|::bytes_eq(@detail_buf[0u64..8u64], @req_dir[..]));
-
     // 3. Component export index TSV formatting + deduplication + disagreement + TSV injection.
     // "Foo::bar" (8) + "comp.so" (7) + "sym_1" (5) + "bad\treq" (7) = 27 bytes.
     let pool: [u8; 27] = "Foo::barcomp.sosym_1bad\treq";
@@ -337,4 +323,37 @@ public machine test_shared_psi_admission_and_spilled_reload_identity()
     require_true(|out_mod|::verify_reloaded_psi_identity(11u64, true, 22u64, 77u64, 22u64) == |out_mod|::OUT_ERR_MANIFEST_MISMATCH);
     require_true(|out_mod|::verify_reloaded_psi_identity(11u64, true, 22u64, 11u64, 88u64) == |out_mod|::OUT_ERR_SEMANTIC_MISMATCH);
     require_true(|out_mod|::verify_reloaded_psi_identity(11u64, false, 22u64, 11u64, 88u64) == |out_mod|::OUT_OK);
+}
+
+public machine test_build_directory_uses_host_paths_and_batch_suffixes()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    check("/proj", "", "", false, "/proj/build");
+    check("", "", "", false, "build");
+    check("/", "", "linux_arm64", false, "/build/linux_arm64");
+    check("/proj", "/tmp/out", "", false, "/tmp/out");
+    check("/proj", "/tmp/out/", "linux_x86_64", false, "/tmp/out/linux_x86_64");
+    check("C:\\work", "", "macos_arm64", true, "C:\\work\\build\\macos_arm64");
+    check("a\\b", "", "", false, "a\\b/build");
+    mutable tiny: [u8; 5];
+    let failed: |cw|::WriteNameResult = |od|::build_directory_path("", "", "linux_x86_64", false, @mutable tiny[..]);
+    require_true(!failed.ok);
+
+    machine check(
+        parent: @[u8],
+        requested: @[u8],
+        target: @[u8],
+        windows: bool,
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        mutable buffer: [u8; 96];
+        let result: |cw|::WriteNameResult = |od|::build_directory_path(parent, requested, target, windows, @mutable buffer[..]);
+        transition result.ok && result.len <= buffer.length {
+            true -> require_true(|cw|::bytes_eq(@buffer[..result.len], expected)),
+            false -> require_true(false)
+        }
+    }
 }

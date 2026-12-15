@@ -327,54 +327,44 @@ public machine format_occupant_detail(
     }
 }
 
-// Mirrors `output_directory.rs::base(root, requested)`: uses `requested` when non-empty,
-// otherwise `<parent(root)>/build` (or `build` when `root` has no parent separator).
-public machine default_build_dir_path(
-    root: @[u8],
+// output_directory::base and execute_targets use the same host path rules.
+// The caller has already split off the input file name. An empty parent
+// denotes a bare file name, and only a batch supplies a target component.
+public machine build_directory_path(
+    parent: @[u8],
     requested: @[u8],
+    target: @[u8],
+    windows: bool,
     out: @mutable [u8]
 ) -> |cw|::WriteNameResult {
-    let build_seg: [u8; 5] = "build";
-    let slash_build: [u8; 6] = "/build";
-    match requested.length > 0u64 {
-        true -> append_literal(out, 0u64, requested),
-        _ -> {
-            let last_sep: u64 = find_last_sep(root, 0u64, root.length);
-            match last_sep >= root.length {
-                true -> append_literal(out, 0u64, @build_seg[..]),
-                _ ->
-                    match last_sep == 0u64 {
-                        true -> append_literal(out, 0u64, @slash_build[..]),
-                        _ -> {
-                            let w0: |cw|::WriteNameResult = append_literal(out, 0u64, @root[0u64..last_sep]);
-                            match !w0.ok {
-                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                                _ -> append_literal(out, w0.len, @slash_build[..])
-                            }
-                        }
-                    }
-            }
+    let base: |cw|::WriteNameResult = match requested.length > 0 {
+        true -> append_literal(out, 0, requested),
+        false -> {
+            let root: |cw|::WriteNameResult = append_literal(out, 0, parent);
+            append_component(out, root, "build", windows)
         }
-    }
+    };
+    append_component(out, base, target, windows)
+}
 
-    machine find_last_sep(
-        p: @[u8],
-        i: u64,
-        best: u64
-    ) -> u64
-        requires i <= p.length
-        requires best <= p.length
-        terminates by p.length - i
-    {
-        transition i < p.length {
-            true -> {
-                let next_best: u64 = match p[i] == 47u8 || p[i] == 92u8 {
-                    true -> i,
-                    _ -> best
-                };
-                find_last_sep(p, i + 1u64, next_best)
-            },
-            _ -> best
+machine append_component(
+    out: @mutable [u8],
+    base: |cw|::WriteNameResult,
+    component: @[u8],
+    windows: bool
+) -> |cw|::WriteNameResult {
+    let pos: u64 = base.len;
+    transition {
+        !base.ok || pos > out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
+        component.length == 0 -> base,
+        pos == 0 || out[pos - 1] == 47u8 || (windows && out[pos - 1] == 92u8) -> append_literal(out, pos, component),
+        pos == out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
+        _ -> {
+            out[pos] = match windows {
+                true -> 92u8,
+                false -> 47u8
+            };
+            append_literal(out, pos + 1, component)
         }
     }
 }

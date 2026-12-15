@@ -18,6 +18,7 @@ public data Preparation [copy] {
 }
 
 public machine prepare(
+    parts: |project|::StagedEntry,
     entry: @[u8],
     windows: bool,
     storage: @mutable [u8]
@@ -26,7 +27,6 @@ public machine prepare(
     blocks?
     terminates?
 {
-    let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
     transition parts.parent_end <= entry.length && parts.name_start <= parts.name_end && parts.name_end <= entry.length {
         false -> Preparation::Unavailable,
         true -> {
