@@ -362,6 +362,13 @@ public machine test_float_literal_width_is_checked_before_publication(
     let invalid: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(@mutable buffers.scalars_a, 3u8, 0u64);
     require_true(invalid.status == |scalar_terms|::SCALAR_ERR_INVALID_KIND);
     require_true(buffers.scalars_a.node_len == 0u64);
+    let unknown: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
+        @mutable buffers.scalars_a,
+        1u64,
+        |scalar_terms|::scalar_type_ieee_float(0u8)
+    );
+    require_true(unknown.status == |scalar_terms|::SCALAR_ERR_INVALID_KIND);
+    require_true(buffers.scalars_a.node_len == 0u64);
     let narrow: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
         @mutable buffers.scalars_a,
         |scalars|::IEEE_FMT_BINARY32,

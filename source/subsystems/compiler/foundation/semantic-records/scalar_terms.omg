@@ -926,6 +926,30 @@ machine integer_type_has_width(
     !|integer_types|::int_type_is_unbounded(integer_type)
 }
 
+// Rust's IeeeFloatValue encodes the width in Binary32(u32) or Binary64(u64).
+// A flat node must enforce the same range before its bits can identify a value.
+machine validate_float_representation(
+    node: @FullScalarNode,
+    format: u8
+) -> u8 {
+    transition {
+        format == |scalars|::IEEE_FMT_BINARY64 -> SCALAR_OK,
+        format != |scalars|::IEEE_FMT_BINARY32 -> SCALAR_ERR_INVALID_KIND,
+        node.kind == SCALAR_KIND_IEEE_FLOAT_LITERAL && node.float_bits > 0xffffffffu64 -> SCALAR_ERR_LITERAL_OUTSIDE_TYPE,
+        _ -> SCALAR_OK
+    }
+}
+
+public machine validate_float_bits_operand(
+    operand: @FullScalarNode,
+    format: u8
+) -> u8 {
+    match scalar_type_equals(full_scalar_node_type(operand), scalar_type_ieee_float(format)) {
+        true -> validate_float_representation(operand, format),
+        false -> SCALAR_ERR_MISMATCHED_SCALAR_TYPES
+    }
+}
+
 public machine validate_full_scalar_node(
     arena: @FullScalarArena,
     node_index: u64
@@ -933,9 +957,16 @@ public machine validate_full_scalar_node(
     requires node_index < MAX_FULL_SCALAR_NODES
 {
     let result_type: |scalars|::ScalarTypeDesc = full_scalar_node_type(@arena.nodes[node_index]);
-    match result_type.kind == |scalars|::SCALAR_TYPE_CALLABLE {
-        true -> SCALAR_ERR_OPAQUE_CALLABLE,
-        false -> dispatch_kind(arena, node_index)
+    transition {
+        result_type.kind == |scalars|::SCALAR_TYPE_CALLABLE -> SCALAR_ERR_OPAQUE_CALLABLE,
+        result_type.kind == |scalars|::SCALAR_TYPE_IEEE_FLOAT -> {
+            let status: u8 = validate_float_representation(@arena.nodes[node_index], result_type.float_format);
+            match status == SCALAR_OK {
+                true -> dispatch_kind(arena, node_index),
+                false -> status
+            }
+        },
+        _ -> dispatch_kind(arena, node_index)
     }
 
     machine dispatch_kind(
@@ -1400,11 +1431,7 @@ public machine validate_full_scalar_node(
     {
         match left_index < node_index {
             false -> SCALAR_ERR_OUT_OF_BOUNDS,
-            true ->
-                match scalar_type_equals(full_scalar_node_type(@arena.nodes[left_index]), scalar_type_ieee_float(arena.nodes[node_index].float_format)) {
-                    true -> SCALAR_OK,
-                    false -> SCALAR_ERR_MISMATCHED_SCALAR_TYPES
-                }
+            true -> validate_float_bits_operand(@arena.nodes[left_index], arena.nodes[node_index].float_format)
         }
     }
 }
@@ -1532,26 +1559,20 @@ public machine scalar_push_ieee_float_bits(
     ) -> ScalarBuildResult
         requires operand_index < MAX_FULL_SCALAR_NODES
     {
-        let expected: |scalars|::ScalarTypeDesc = scalar_type_ieee_float(format);
-        match scalar_type_equals(full_scalar_node_type(@arena.nodes[operand_index]), expected) {
-            false -> ScalarBuildResult { status: SCALAR_ERR_MISMATCHED_SCALAR_TYPES, node_index: 0u16 },
-            true ->
-                match arena.nodes[operand_index].kind == SCALAR_KIND_IEEE_FLOAT_LITERAL {
-                    true -> {
-                        let bits_value: u64 = match format == |scalars|::IEEE_FMT_BINARY32 {
-                            true -> arena.nodes[operand_index].float_bits & 4294967295u64,
-                            false -> arena.nodes[operand_index].float_bits
-                        };
-                        scalar_push_integer(arena, ieee_float_bits_type(format), |integer_types|::int_val_u(bits_value))
-                    },
-                    false -> {
-                        mutable node: FullScalarNode = zero_scalar_node();
-                        node.kind = SCALAR_KIND_IEEE_FLOAT_BITS;
-                        node.float_format = format;
-                        node.left_node = operand_node;
-                        scalar_arena_push_checked(arena, node)
-                    }
-                }
+        let status: u8 = validate_float_bits_operand(@arena.nodes[operand_index], format);
+        transition {
+            status != SCALAR_OK -> ScalarBuildResult { status: status, node_index: 0u16 },
+            arena.nodes[operand_index].kind == SCALAR_KIND_IEEE_FLOAT_LITERAL -> {
+                let bits: u64 = arena.nodes[operand_index].float_bits;
+                scalar_push_integer(arena, ieee_float_bits_type(format), |integer_types|::int_val_u(bits))
+            },
+            _ -> {
+                mutable node: FullScalarNode = zero_scalar_node();
+                node.kind = SCALAR_KIND_IEEE_FLOAT_BITS;
+                node.float_format = format;
+                node.left_node = operand_node;
+                scalar_arena_push_checked(arena, node)
+            }
         }
     }
 }
