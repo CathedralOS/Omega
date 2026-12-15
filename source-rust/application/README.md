@@ -130,14 +130,20 @@ from source into new directories. Every build must lower machines, verify
 proofs and publish the same ELF bytes as its first build.
 
 On a dedicated Linux VM under the repository heavy-job lock, run from the
-worker root with a new output path. Keep `MIMALLOC_PURGE_DELAY=-1` scoped
-to the measurement. This lets mimalloc retain freed pages for reuse and
-can keep resident memory near its high-water mark.
+worker root with a new output path. The test starts a dedicated process
+with mimalloc settings for repeated compilation. Explicit settings override
+the defaults below. The normal CLI keeps its allocator defaults.
+
+| Worker setting | Default |
+| --- | --- |
+| `MIMALLOC_PURGE_DELAY` | `-1` |
+| `MIMALLOC_ARENA_RESERVE` | `64MiB` |
+| `MIMALLOC_PAGE_FULL_RETAIN` | `0` |
+| `MIMALLOC_PAGE_MAX_CANDIDATES` | `16` |
 
 ```bash
 OMEGA_LIBRARY_ROOT="$PWD/source/library" \
 OMEGA_PAGE_TEST_DIR="$(mktemp -d)/outputs" \
-MIMALLOC_PURGE_DELAY=-1 \
 timeout 900 mbx test --release -p omega --bin omega --features compile-page-faults \
   -- complete_compilation_pages --nocapture --test-threads=1 </dev/null
 ```
@@ -150,9 +156,13 @@ include all process threads and waited-for children. Running other tests in
 the same process can affect the count. The test compares the emitted files
 after measurement and leaves them in the output directory for inspection.
 
-Fresh CLI processes pay startup and first-touch costs. The normal CLI
-keeps its allocator defaults. A different working set, parallelism or host
-memory pressure can change the result.
+The worker reports peak resident memory in KiB through the final build,
+including startup and warmup. Retaining pages can keep temporary memory
+from cache construction resident. To compare cold and warm caches, run
+twice with the same initially empty private `OMEGA_CACHE_DIR` and a fresh
+output directory each time. Compare fault counts and peak memory separately.
+Fresh processes, other inputs, parallelism and memory pressure can change
+the result.
 
 ## Command surface
 
