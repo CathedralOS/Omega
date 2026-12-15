@@ -2418,9 +2418,10 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
     transition target_arch == 255u8 {
         true -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_PROFILE, selected_profile as u64, selected_profile),
         false -> {
-            match |scalar_inspection|::read_with_arguments(
+            match |scalar_inspection|::read_program(
                     artifact_bytes,
                     load_limits,
+                    |target_profile_mod|::profile_target_name(selected_profile),
                     @mutable workspace.parameters[..],
                     @mutable workspace.operations[..],
                     @mutable workspace.arguments[..]

@@ -2,7 +2,8 @@
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
-use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as backend;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {psi_artifact_codec}/module_inspection.omg as inspection;
 use {backend_target}/target_profile.omg as targets;
@@ -26,7 +27,7 @@ public data Workspace {
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
     artifact: [u8; MAX_ARTIFACT_BYTES];
-    backend_workspace: |backend|::SavedPsiCompileWorkspace;
+    backend_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
 }
 
 public data Outcome [copy] {
@@ -174,10 +175,10 @@ machine emit_native(
     target: u8,
     entry: u64,
     fingerprint: [u8; 32],
-    workspace: @mutable |backend|::SavedPsiCompileWorkspace,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image: @mutable [u8]
 ) -> Outcome {
-    let emitted: |backend|::CompiledNativeImage = |backend|::compile_saved_psi_to_native_executable(
+    let emitted: |canonical_native|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline_with_limits(
         artifact,
         |closed|::default_load_limits(),
         target,
@@ -185,8 +186,10 @@ machine emit_native(
         image
     );
     transition {
-        emitted.status == |backend|::COMPILE_ERR_OUTPUT_BUFFER_TOO_SMALL -> Outcome::ImageBufferTooSmall,
-        emitted.status != |backend|::COMPILE_OK || emitted.image_byte_length == 0 || emitted.image_byte_length > image.length -> Outcome::EmissionFailed,
+        emitted.failed_stage == |canonical_native|::STAGE_EMIT && emitted.status_code == |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL ->
+            Outcome::ImageBufferTooSmall,
+        !emitted.admitted || emitted.failed_stage != |canonical_native|::STAGE_NONE || emitted.image_byte_length == 0
+                || emitted.image_byte_length > image.length -> Outcome::EmissionFailed,
         emitted.target_profile != target || emitted.entry_machine_id != entry || !|closed|::digest32_eq(@emitted.program_fingerprint, @fingerprint) ->
             Outcome::IdentityMismatch,
         _ -> Outcome::Ready { length: emitted.image_byte_length }
