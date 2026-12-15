@@ -1999,9 +1999,11 @@ machine build_arguments(
                 |compile|::BuildDecision::DiscoverRoot -> Invocation::Unavailable,
                 |compile|::BuildDecision::Build { request } -> {
                     let issue: |capture|::Issue = |capture|::finish(inputs);
-                    transition issue in |capture|::Issue::None {
-                        true -> Invocation::Build { request: request },
-                        false -> Invocation::InputUsage { issue: issue }
+                    transition {
+                        request.input.saved && (inputs.count > 0 || !(issue in |capture|::Issue::None)) ->
+                            Invocation::BuildUsage { reason: |compile|::BuildRefusal::SavedFlags },
+                        issue in |capture|::Issue::None -> Invocation::Build { request: request },
+                        _ -> Invocation::InputUsage { issue: issue }
                     }
                 }
             }
@@ -2047,34 +2049,45 @@ data BuildValue [copy] {
     case Psi;
     case Quota;
     case Input(optional: bool);
+    case InputLimit;
+    case Trust;
 }
 
 machine missing_build_value(
     kind: BuildValue,
     invalid: bool
 ) -> Invocation {
-    match kind {
+    transition kind {
         BuildValue::Input { optional } -> Invocation::InputUsage { issue: |capture|::Issue::Missing { optional: optional } },
-        BuildValue::Directory -> Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingDirectory },
-        BuildValue::Target ->
+        _ ->
             Invocation::BuildUsage {
-                reason: match invalid {
-                    true -> |compile|::BuildRefusal::InvalidTarget,
-                    false -> |compile|::BuildRefusal::MissingTarget
-                }
-            },
-        BuildValue::Psi ->
-            Invocation::BuildUsage {
-                reason: match invalid {
-                    true -> |compile|::BuildRefusal::InvalidPsi,
-                    false -> |compile|::BuildRefusal::MissingPsi
-                }
-            },
-        BuildValue::Quota ->
-            Invocation::BuildUsage {
-                reason: match invalid {
-                    true -> |compile|::BuildRefusal::InvalidQuota,
-                    false -> |compile|::BuildRefusal::MissingQuota
+                reason: match kind {
+                    BuildValue::Target ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidTarget,
+                            false -> |compile|::BuildRefusal::MissingTarget
+                        },
+                    BuildValue::Psi ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidPsi,
+                            false -> |compile|::BuildRefusal::MissingPsi
+                        },
+                    BuildValue::Trust ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidTrust,
+                            false -> |compile|::BuildRefusal::MissingTrust
+                        },
+                    BuildValue::InputLimit ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidInputLimit,
+                            false -> |compile|::BuildRefusal::MissingInputLimit
+                        },
+                    BuildValue::Quota ->
+                        match invalid {
+                            true -> |compile|::BuildRefusal::InvalidQuota,
+                            false -> |compile|::BuildRefusal::MissingQuota
+                        },
+                    _ -> |compile|::BuildRefusal::MissingDirectory
                 }
             }
     }
@@ -2099,18 +2112,43 @@ machine accept_build_value(
             BuildStep::Stop {
                 command: Invocation::BuildUsage { reason: |compile|::BuildRefusal::PsiExtension }
             },
-        kind in BuildValue::Quota -> {
+        kind in BuildValue::Trust -> {
+            transition |policies|::decode_trusted_artifact(value, @mutable options.input.identity) {
+                false -> BuildStep::Stop {
+                        command: Invocation::BuildUsage { reason: |compile|::BuildRefusal::MalformedDigest }
+                    },
+                true -> {
+                    options.input.trusted = true;
+                    BuildStep::Next
+                }
+            }
+        },
+        kind in BuildValue::Quota || kind in BuildValue::InputLimit -> {
             let number: |policies|::OptionalU64 = match value.length > 0 && value[0] == 43u8 {
                 true -> parse_u64_decimal(@value[1..]),
                 false -> parse_u64_decimal(value)
             };
             transition number.found {
-                false -> BuildStep::Stop {
-                        command: Invocation::BuildUsage { reason: |compile|::BuildRefusal::QuotaNumber }
+                false ->
+                    BuildStep::Stop {
+                        command: Invocation::BuildUsage {
+                            reason: match kind {
+                                BuildValue::InputLimit -> |compile|::BuildRefusal::InputLimitNumber,
+                                _ -> |compile|::BuildRefusal::QuotaNumber
+                            }
+                        }
                     },
                 true -> {
-                    options.psi.limited = true;
-                    options.psi.limit = number.value;
+                    match kind {
+                        BuildValue::InputLimit -> {
+                            options.input.limited = true;
+                            options.input.limit = number.value;
+                        },
+                        _ -> {
+                            options.psi.limited = true;
+                            options.psi.limit = number.value;
+                        }
+                    };
                     BuildStep::Next
                 }
             }
@@ -2188,6 +2226,8 @@ machine build_option(
         |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
         |tokens|::bytes_equal(token, "--build-dir") -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
         |tokens|::bytes_equal(token, "--emit-psi") -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
+        |tokens|::bytes_equal(token, "--trusted-artifact") -> build_value(BuildValue::Trust, options.input.trusted, token.length),
+        |tokens|::bytes_equal(token, "--max-psi-input-bytes") -> build_value(BuildValue::InputLimit, options.input.limited, token.length),
         |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
         token.length > 0 && token[0] == 45u8 -> BuildStep::Stop { command: Invocation::Unavailable },
         options.root_arg_index != 0 -> BuildStep::Stop {
@@ -2197,7 +2237,7 @@ machine build_option(
             },
         _ -> {
             options.root_arg_index = index;
-            options.saved = |tokens|::has_psi_extension(token);
+            options.input.saved = |tokens|::has_psi_extension(token);
             BuildStep::Next
         }
     }
@@ -2983,7 +3023,7 @@ public machine parse(
                     let token: @[u8] = @output[0..length];
                     transition {
                         |tokens|::bytes_equal(token, "build") -> parse_build(false, @mutable args, output, names, inputs),
-                        (|tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") || |tokens|::bytes_equal(token, "--check") || |tokens|::bytes_equal(token, "--target") || |tokens|::bytes_equal(token, "--build-dir") || |tokens|::bytes_equal(token, "--offline") || |tokens|::bytes_equal(token, "--floor-only") || |tokens|::bytes_equal(token, "--verify") || |tokens|::bytes_equal(token, "--emit-psi") || |tokens|::bytes_equal(token, "--max-psi-output-bytes")) && args.index > 0 -> {
+                        (|tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") || |tokens|::bytes_equal(token, "--check") || |tokens|::bytes_equal(token, "--target") || |tokens|::bytes_equal(token, "--build-dir") || |tokens|::bytes_equal(token, "--offline") || |tokens|::bytes_equal(token, "--floor-only") || |tokens|::bytes_equal(token, "--verify") || |tokens|::bytes_equal(token, "--emit-psi") || |tokens|::bytes_equal(token, "--max-psi-output-bytes") || |tokens|::bytes_equal(token, "--max-psi-input-bytes") || |tokens|::bytes_equal(token, "--trusted-artifact") || |tokens|::has_psi_extension(token)) && args.index > 0 -> {
                             args.index = args.index - 1;
                             parse_build(true, @mutable args, output, names, inputs)
                         },

@@ -187,7 +187,8 @@ machine release_one(
 // The final name becomes visible only after the complete file has closed.
 public machine publish(
     row: @Directory,
-    image: @[u8]
+    image: @[u8],
+    from_saved: bool
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
@@ -196,7 +197,7 @@ public machine publish(
     let installed: bool = match row.destination {
         Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
-                true -> blocks? install(@row.storage[..directory_end], row.target, image),
+                true -> blocks? install(@row.storage[..directory_end], row.target, image, from_saved),
                 false -> false
             },
         _ -> false
@@ -211,7 +212,8 @@ public machine publish(
 machine install(
     directory: @[u8],
     target: u8,
-    image: @[u8]
+    image: @[u8],
+    from_saved: bool
 ) -> bool
     reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
@@ -234,7 +236,10 @@ machine install(
             let installed: bool = blocks? validate_paths(@temporary[..staging.len], path, !windows, image);
             match installed {
                 true -> {
-                    |out|::Console::write("published native output to ");
+                    match from_saved {
+                        true -> |out|::Console::write("executable "),
+                        false -> |out|::Console::write("published native output to ")
+                    };
                     |out|::Console::write_line(path);
                 },
                 false -> {}

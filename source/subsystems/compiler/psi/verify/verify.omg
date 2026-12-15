@@ -127,7 +127,7 @@ machine to_closed_identity(
     }
 }
 
-machine build_manifest_from_summary(
+public machine build_manifest_from_summary(
     artifact_bytes: @[u8],
     summary: @|module_inspection|::ModuleSummary,
     digest: @mutable |digest_encoder|::DomainDigestEncoder

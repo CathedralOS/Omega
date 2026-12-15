@@ -4,6 +4,8 @@
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as backend;
 use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/module_inspection.omg as inspection;
+use {psi_artifact_codec}/envelope.omg;
 use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
@@ -198,5 +200,37 @@ public machine retain_portable(
             );
             true
         }
+    }
+}
+
+public data SavedInspection {
+    case Malformed(reason: |inspection|::ModuleInspection);
+    case ManifestMismatch;
+    case Matched;
+}
+
+// Reject unreadable or untrusted batches before acquiring any output leases.
+// The target verifier checks the same immutable bytes at native handoff.
+public machine inspect_saved_application(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    workspace: @mutable Workspace
+) -> SavedInspection {
+    transition |inspection|::read(
+            artifact,
+            |closed|::default_load_limits(),
+            @mutable workspace.verification.identity_slots[..],
+            @mutable workspace.verification.declaration_scratch[..],
+            @mutable workspace.verification.published_metadata,
+            @mutable workspace.verification.catalog_tables
+        ) {
+        |inspection|::ModuleInspection::Module { summary } -> {
+            let actual: |envelope|::TerminalArtifactManifest = |verify|::build_manifest_from_summary(artifact, @summary, @mutable workspace.verification.digest);
+            transition |closed|::digest32_eq(@actual.identity, @manifest) {
+                true -> SavedInspection::Matched,
+                false -> SavedInspection::ManifestMismatch
+            }
+        },
+        refusal -> SavedInspection::Malformed { reason: refusal }
     }
 }

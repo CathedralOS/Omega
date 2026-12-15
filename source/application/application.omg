@@ -511,6 +511,15 @@ machine build_usage_error(
         |compile|::BuildRefusal::MissingRoot -> |err|::ErrorConsole::write_line("missing root Omega source or Psi path"),
         |compile|::BuildRefusal::CompareTests -> |err|::ErrorConsole::write_line("--compare-tests requires a source build that runs its registered tests"),
         |compile|::BuildRefusal::Tests -> |err|::ErrorConsole::write_line("--tests requires a source build that runs its registered tests"),
+        |compile|::BuildRefusal::MissingTrust -> |err|::ErrorConsole::write_line("--trusted-artifact requires a value"),
+        |compile|::BuildRefusal::InvalidTrust -> |err|::ErrorConsole::write_line("--trusted-artifact requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::MalformedDigest ->
+            |err|::ErrorConsole::write_line("--trusted-artifact requires the 64 hexadecimal digits issued by the trusted producer"),
+        |compile|::BuildRefusal::MissingInputLimit -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a value"),
+        |compile|::BuildRefusal::InvalidInputLimit -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::InputLimitNumber -> |err|::ErrorConsole::write_line("--max-psi-input-bytes requires a nonnegative integer byte count"),
+        |compile|::BuildRefusal::InputLimitNeedsPsi -> |err|::ErrorConsole::write_line("--max-psi-input-bytes applies to a saved .psi program"),
+        |compile|::BuildRefusal::TrustNeedsPsi -> |err|::ErrorConsole::write_line("--trusted-artifact applies to a saved .psi program"),
         |compile|::BuildRefusal::SavedFlags ->
             |err|::ErrorConsole::write_line("saved Psi compilation accepts --trusted-artifact, --max-psi-input-bytes, --target and --build-dir"),
         |compile|::BuildRefusal::SavedSource ->

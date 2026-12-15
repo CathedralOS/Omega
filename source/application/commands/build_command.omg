@@ -5,6 +5,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
 use commands/build_sources.omg;
 use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
+use commands/saved_psi.omg as saved;
 // Parse once and retain the checked workspace for every requested target.
 use commands/read_file.omg as input;
 use commands/source_diagnostics.omg as diagnostics;
@@ -36,6 +37,7 @@ public data Project {
     workspace: |frontend|::Stage06Workspace;
     emission: |executable|::Workspace;
     portable: |executable|::SharedPsi;
+    artifact: |saved|::Artifact;
     image: [u8; 65536];
     manifest: |planner|::ParsedBuildManifest;
 }
@@ -512,35 +514,94 @@ public machine plan_target(
             }
         },
         _ -> {
-            transition |executable|::emit_default_application(
-                    @project.workspace,
-                    slot,
-                    request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
-                    @mutable project.emission,
-                    @mutable project.image[..]
-                ) {
-                |executable|::Outcome::UnsupportedEntry -> failure("omega: unsupported program entry contract"),
-                |executable|::Outcome::MissingEntryContract -> {
-                    |err|::ErrorConsole::write("omega: target `");
-                    |err|::ErrorConsole::write(|targets|::profile_target_name(directory.target));
-                    failure("` has no unique checked entry contract")
-                },
-                |executable|::Outcome::PublicationFailed -> failure("omega: could not publish the selected program entry to checked Psi"),
-                |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
-                |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
-                |executable|::Outcome::Portable { length, manifest } -> {
-                    transition |executable|::retain_portable(@mutable project.portable, @project.emission, length, manifest) {
-                        true -> true,
-                        false -> failure("omega: invalid portable artifact length")
-                    }
-                },
-                |executable|::Outcome::Ready { length } ->
-                    match length > 0 && length <= project.image.length {
-                        true -> blocks? |output|::publish(directory, @project.image[..length]),
-                        false -> failure("omega: invalid native image length")
-                    }
-            }
+            let product: |executable|::Outcome = |executable|::emit_default_application(
+                @project.workspace,
+                slot,
+                request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
+                @mutable project.emission,
+                @mutable project.image[..]
+            );
+            blocks? publish_product(product, project, directory, false, false)
         }
+    }
+}
+
+public machine compile_saved(
+    project: @mutable Project,
+    directory: @|output|::Directory,
+    options: |compile|::PsiInput,
+    batch: bool
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+{
+    let length: u64 = project.artifact.length;
+    transition options.trusted && length > 0 && length <= project.artifact.bytes.length {
+        false -> failure("error: missing trusted Psi artifact"),
+        true -> {
+            let product: |executable|::Outcome = |executable|::emit_saved_application(
+                @project.artifact.bytes[..length],
+                options.identity,
+                directory.target,
+                @mutable project.emission,
+                @mutable project.image[..]
+            );
+            blocks? publish_product(product, project, directory, true, batch)
+        }
+    }
+}
+
+machine publish_product(
+    product: |executable|::Outcome,
+    project: @mutable Project,
+    directory: @|output|::Directory,
+    from_saved: bool,
+    batch: bool
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    crashes? Trap
+{
+    match batch && from_saved && !(product in |executable|::Outcome::Ready) {
+        true -> {
+            |err|::ErrorConsole::write("target ");
+            |err|::ErrorConsole::write(|targets|::profile_target_name(directory.target));
+            |err|::ErrorConsole::write(" failed: ");
+        },
+        false -> {}
+    };
+    transition product {
+        |executable|::Outcome::ManifestMismatch -> failure("error: saved Psi manifest differs from the artifact authorized by this host"),
+        |executable|::Outcome::UnsupportedEntry -> failure("omega: unsupported program entry contract"),
+        |executable|::Outcome::MissingEntryContract -> {
+            match from_saved {
+                true -> |err|::ErrorConsole::write("error: target `"),
+                false -> |err|::ErrorConsole::write("omega: target `")
+            };
+            |err|::ErrorConsole::write(|targets|::profile_target_name(directory.target));
+            failure("` has no unique checked entry contract")
+        },
+        |executable|::Outcome::PublicationFailed ->
+            match from_saved {
+                true -> failure("error: saved Psi verification failed"),
+                false -> failure("omega: could not publish the selected program entry to checked Psi")
+            },
+        |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
+        |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
+        |executable|::Outcome::Portable { length, manifest } -> {
+            transition |executable|::retain_portable(@mutable project.portable, @project.emission, length, manifest) {
+                true -> true,
+                false -> failure("omega: invalid portable artifact length")
+            }
+        },
+        |executable|::Outcome::Ready { length } ->
+            match length > 0 && length <= project.image.length {
+                true -> blocks? |output|::publish(directory, @project.image[..length], from_saved),
+                false -> failure("omega: invalid native image length")
+            }
     }
 }
 
