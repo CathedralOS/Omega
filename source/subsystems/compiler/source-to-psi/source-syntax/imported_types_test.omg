@@ -146,3 +146,86 @@ public machine test_distinct_exported_types_survive_file_qualification()
         @mutable symbols
     ) in |resolve_batch|::ModuleResult::InvalidPage);
 }
+
+public machine test_imported_constructor_and_case_use_the_selected_file()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine first() -> |src|::Shape { |src|::Shape {} } machine second() -> |src|::Mode { | src | :: Mode :: Ready {} }public data Shape {} public data Mode { case Ready; }",
+        133,
+        true
+    );
+}
+
+public machine test_imported_constructor_does_not_fall_back_to_a_local_name()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture("use a.omg as src; data Shape {} machine first() -> Shape { |src|::Shape {} }public data Other {}", 76, false);
+    constructor_fixture(
+        "use a.omg as src; data Mode { case Ready; } machine first() -> Mode { |src|::Mode::Ready {} }public data Mode { case NotReady; }",
+        93,
+        false
+    );
+    constructor_fixture("use a.omg as src; data Shape {} machine first() -> Shape { |other|::Shape {} }public data Shape {}", 78, false);
+}
+
+machine constructor_fixture(
+    bytes: @[u8],
+    split: u64,
+    accepted: bool
+)
+    requires split <= bytes.length
+    crashes? Trap
+{
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let entry: @[u8] = @bytes[..split];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            0,
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            0,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Complete -> {
+            check(accepted);
+            let shape: u32 = bindings[0].root_syms[0];
+            let mode: u32 = bindings[0].root_syms[1];
+            let ready: u32 = |side|::find_child_by_name_and_kind(@symbols, mode, |side|::lookup_name_id(@symbols.names, "Ready"), |side|::KIND_VARIANT);
+            check(shape != 0 && mode != 0 && ready != 0);
+            check(first.expr_syms[0] == shape && first.expr_syms[1] == ready);
+            mutable typed: |types|::TypedSyntaxSideTable;
+            mutable output: [|type_batch|::TypedPage; 2];
+            check(|type_batch|::type_with_entry(
+                entry,
+                @pages[0].parsed.roots,
+                @first,
+                bytes,
+                @pages[1..],
+                @bindings[..],
+                @mutable symbols,
+                @mutable typed,
+                @mutable output[..]
+            ) in |type_batch|::ModuleResult::Complete);
+            check(|types|::type_data_a(@typed.pool, output[0].expr_types[0]) == shape);
+            check(|types|::type_data_a(@typed.pool, output[0].expr_types[1]) == mode);
+        },
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(!accepted && source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
