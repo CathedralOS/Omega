@@ -115,30 +115,31 @@ public machine execution_realization_pair_is_exact(
     }
 }
 
-machine path_has_absent_field(
-    segments: @[PathSegment; 4],
-    segment_len: u64
+machine is_valid_path_segment_kind(
+    kind: u32
 ) -> bool {
-    match segment_len > MAX_PATH_SEGMENTS {
-        true -> true,
-        false -> scan(segments, 0u64, segment_len)
-    }
+    kind >= PATH_SEG_FIELD && kind <= PATH_SEG_CASE
+}
+
+machine path_has_absent_field(
+    segments: @[PathSegment]
+) -> bool {
+    scan(segments, 0u64)
 
     machine scan(
-        segments: @[PathSegment; 4],
-        segment_index: u64,
-        limit: u64
+        segments: @[PathSegment],
+        segment_index: u64
     ) -> bool
-        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
-        terminates by limit - segment_index
+        requires segment_index <= segments.length
+        terminates by segments.length - segment_index
     {
-        transition segment_index < limit {
+        transition segment_index < segments.length {
             false -> false,
             true -> {
                 let seg: PathSegment = segments[segment_index];
-                transition seg.kind == PATH_SEG_FIELD && seg.identity_or_index == 0u64 {
+                transition !is_valid_path_segment_kind(seg.kind) || (seg.kind == PATH_SEG_FIELD && seg.identity_or_index == 0u64) {
                     true -> true,
-                    false -> scan(segments, segment_index + 1u64, limit)
+                    false -> scan(segments, segment_index + 1u64)
                 }
             }
         }
@@ -146,30 +147,25 @@ machine path_has_absent_field(
 }
 
 machine content_segments_are_nonempty(
-    segments: @[PathSegment; 4],
-    segment_len: u64
+    segments: @[PathSegment]
 ) -> bool {
-    match segment_len > MAX_PATH_SEGMENTS {
-        true -> false,
-        false -> scan(segments, 0u64, segment_len)
-    }
+    scan(segments, 0u64)
 
     machine scan(
-        segments: @[PathSegment; 4],
-        segment_index: u64,
-        limit: u64
+        segments: @[PathSegment],
+        segment_index: u64
     ) -> bool
-        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
-        terminates by limit - segment_index
+        requires segment_index <= segments.length
+        terminates by segments.length - segment_index
     {
-        transition segment_index < limit {
+        transition segment_index < segments.length {
             false -> true,
             true -> {
                 let seg: PathSegment = segments[segment_index];
-                let bad_empty: bool = (seg.kind == PATH_SEG_CASE || seg.kind == PATH_SEG_FIELD) && seg.name_is_empty;
-                transition bad_empty {
+                let bad_segment: bool = !is_valid_path_segment_kind(seg.kind) || ((seg.kind == PATH_SEG_CASE || seg.kind == PATH_SEG_FIELD) && seg.name_is_empty);
+                transition bad_segment {
                     true -> false,
-                    false -> scan(segments, segment_index + 1u64, limit)
+                    false -> scan(segments, segment_index + 1u64)
                 }
             }
         }
@@ -177,23 +173,21 @@ machine content_segments_are_nonempty(
 }
 
 machine projections_are_canonical(
-    projections: @[ContentProjectionRecord; 4],
-    projection_len: u64
+    projections: @[ContentProjectionRecord]
 ) -> bool {
-    transition projection_len > 0u64 && projection_len <= MAX_CONTENT_PROJECTIONS {
+    transition projections.length > 0u64 {
         false -> false,
-        true -> scan(projections, 0u64, projection_len)
+        true -> scan(projections, 0u64)
     }
 
     machine scan(
-        projections: @[ContentProjectionRecord; 4],
-        projection_index: u64,
-        limit: u64
+        projections: @[ContentProjectionRecord],
+        projection_index: u64
     ) -> bool
-        requires projection_index <= limit && limit <= MAX_CONTENT_PROJECTIONS
-        terminates by limit - projection_index
+        requires projection_index <= projections.length
+        terminates by projections.length - projection_index
     {
-        transition projection_index < limit {
+        transition projection_index < projections.length {
             false -> true,
             true -> {
                 let current: ContentProjectionRecord = projections[projection_index];
@@ -204,7 +198,7 @@ machine projections_are_canonical(
                 };
                 transition item_ok && order_ok {
                     false -> false,
-                    true -> scan(projections, projection_index + 1u64, limit)
+                    true -> scan(projections, projection_index + 1u64)
                 }
             }
         }
@@ -212,33 +206,30 @@ machine projections_are_canonical(
 }
 
 machine paths_equal(
-    left: @[PathSegment; 4],
-    left_len: u64,
-    right: @[PathSegment; 4],
-    right_len: u64
+    left: @[PathSegment],
+    right: @[PathSegment]
 ) -> bool {
-    transition left_len == right_len && left_len <= MAX_PATH_SEGMENTS {
+    transition left.length == right.length {
         false -> false,
-        true -> scan(left, right, 0u64, left_len)
+        true -> scan(left, right, 0u64)
     }
 
     machine scan(
-        left: @[PathSegment; 4],
-        right: @[PathSegment; 4],
-        segment_index: u64,
-        limit: u64
+        left: @[PathSegment],
+        right: @[PathSegment],
+        segment_index: u64
     ) -> bool
-        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
-        terminates by limit - segment_index
+        requires left.length == right.length && segment_index <= left.length
+        terminates by left.length - segment_index
     {
-        transition segment_index < limit {
+        transition segment_index < left.length {
             false -> true,
             true -> {
                 let lhs: PathSegment = left[segment_index];
                 let rhs: PathSegment = right[segment_index];
-                transition lhs.kind == rhs.kind && lhs.identity_or_index == rhs.identity_or_index {
+                transition is_valid_path_segment_kind(lhs.kind) && lhs.kind == rhs.kind && lhs.identity_or_index == rhs.identity_or_index {
                     false -> false,
-                    true -> scan(left, right, segment_index + 1u64, limit)
+                    true -> scan(left, right, segment_index + 1u64)
                 }
             }
         }
@@ -246,26 +237,23 @@ machine paths_equal(
 }
 
 machine paired_entry_and_content_paths_match(
-    entry_path: @[PathSegment; 4],
-    entry_len: u64,
-    content_segments: @[PathSegment; 4],
-    content_len: u64
+    entry_path: @[PathSegment],
+    content_segments: @[PathSegment]
 ) -> bool {
-    transition entry_len == content_len && entry_len <= MAX_PATH_SEGMENTS {
+    transition entry_path.length == content_segments.length {
         false -> false,
-        true -> scan(entry_path, content_segments, 0u64, entry_len)
+        true -> scan(entry_path, content_segments, 0u64)
     }
 
     machine scan(
-        entry_path: @[PathSegment; 4],
-        content_segments: @[PathSegment; 4],
-        segment_index: u64,
-        limit: u64
+        entry_path: @[PathSegment],
+        content_segments: @[PathSegment],
+        segment_index: u64
     ) -> bool
-        requires segment_index <= limit && limit <= MAX_PATH_SEGMENTS
-        terminates by limit - segment_index
+        requires entry_path.length == content_segments.length && segment_index <= entry_path.length
+        terminates by entry_path.length - segment_index
     {
-        transition segment_index < limit {
+        transition segment_index < entry_path.length {
             false -> true,
             true -> {
                 let entry_seg: PathSegment = entry_path[segment_index];
@@ -277,7 +265,7 @@ machine paired_entry_and_content_paths_match(
                 };
                 transition segment_ok {
                     false -> false,
-                    true -> scan(entry_path, content_segments, segment_index + 1u64, limit)
+                    true -> scan(entry_path, content_segments, segment_index + 1u64)
                 }
             }
         }
@@ -291,28 +279,32 @@ public machine claim_source_is_canonical(
     let entry_ok: bool = match source.has_entry {
         false -> true,
         true ->
-            source.entry_claim == source.claim && source.entry_path_len <= MAX_PATH_SEGMENTS && !path_has_absent_field(
-                @source.entry_path,
-                source.entry_path_len
-            )
+            match source.entry_claim == source.claim && source.entry_path_len <= MAX_PATH_SEGMENTS {
+                false -> false,
+                true -> !path_has_absent_field(@source.entry_path[0u64..source.entry_path_len])
+            }
     };
     let content_ok: bool = match source.has_content {
         false -> true,
         true ->
-            source.content_claim == source.claim && source.content_version_is_entry && source.content_segment_len <= MAX_PATH_SEGMENTS && projections_are_canonical(
-                @source.projections,
-                source.projection_len
-            ) && content_segments_are_nonempty(@source.content_segments, source.content_segment_len)
+            match source.content_claim == source.claim && source.content_version_is_entry && source.content_segment_len <= MAX_PATH_SEGMENTS && source.projection_len <= MAX_CONTENT_PROJECTIONS {
+                false -> false,
+                true ->
+                    projections_are_canonical(@source.projections[0u64..source.projection_len])
+                        && content_segments_are_nonempty(@source.content_segments[0u64..source.content_segment_len])
+            }
     };
     let paired_ok: bool = match source.has_entry && source.has_content {
         false -> true,
         true ->
-            source.entry_input == source.content_root && paired_entry_and_content_paths_match(
-                @source.entry_path,
-                source.entry_path_len,
-                @source.content_segments,
-                source.content_segment_len
-            )
+            match source.entry_input == source.content_root && source.entry_path_len <= MAX_PATH_SEGMENTS && source.content_segment_len <= MAX_PATH_SEGMENTS {
+                false -> false,
+                true ->
+                    paired_entry_and_content_paths_match(
+                        @source.entry_path[0u64..source.entry_path_len],
+                        @source.content_segments[0u64..source.content_segment_len]
+                    )
+            }
     };
     (source.has_entry || source.has_content) && entry_ok && content_ok && paired_ok
 }
@@ -330,12 +322,20 @@ machine argument_matches_source(
     argument: @StructuralArgumentRecord,
     source: @CompletionClaimSourceRecord
 ) -> bool {
-    match source_input_place(source) == argument.place {
+    match source_input_place(source) == argument.place && argument.path_len <= MAX_PATH_SEGMENTS {
         false -> false,
         true ->
             match source.has_entry {
                 false -> true,
-                true -> argument.path_len == 0u64 || paths_equal(@source.entry_path, source.entry_path_len, @argument.path, argument.path_len)
+                true ->
+                    match argument.path_len == 0u64 {
+                        true -> true,
+                        false ->
+                            match source.entry_path_len <= MAX_PATH_SEGMENTS {
+                                false -> false,
+                                true -> paths_equal(@source.entry_path[0u64..source.entry_path_len], @argument.path[0u64..argument.path_len])
+                            }
+                    }
             }
     }
 }
@@ -604,7 +604,12 @@ machine any_argument_has_absent_field(
         transition argument_index < arguments.length {
             false -> false,
             true -> {
-                transition path_has_absent_field(@arguments[argument_index].path, arguments[argument_index].path_len) {
+                let arg: StructuralArgumentRecord = arguments[argument_index];
+                let bad_path: bool = match arg.path_len <= MAX_PATH_SEGMENTS {
+                    false -> true,
+                    true -> path_has_absent_field(@arg.path[0u64..arg.path_len])
+                };
+                transition bad_path {
                     true -> true,
                     false -> scan(arguments, argument_index + 1u64)
                 }
