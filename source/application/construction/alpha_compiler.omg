@@ -1470,7 +1470,6 @@ machine expr_end_call(
     |acor|::check_word_argument(st, fn_idx, argc, actual);
     |acor|::check_view(st, fn_idx, argc, actual);
     |acor|::retain_argument(st, idx, argc, record);
-    |acor|::emit_push(st, 0);
     let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition st.tok_kind == |acor|::TK_COMMA {
         true -> expr_call_next_arg(st, base, idx, next_argc, fuel),
@@ -1488,6 +1487,8 @@ machine expr_call_next_arg(
     requires idx < |acor|::MAX_OPS, fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 14
 {
+    // Only another argument can overwrite this value before the call.
+    |acor|::emit_push(st, 0);
     st.op_b[idx] = next_argc;
     |acor|::next_tok(st);
     st.op_c[idx] = st.tok_start;

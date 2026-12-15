@@ -870,7 +870,9 @@ public machine emit_struct_base(
     };
 }
 
-machine emit_pop_args(
+// Register zero still holds the last argument after moving FP. Store it
+// before restoring earlier arguments in reverse evaluation order.
+machine emit_arguments(
     st: @mutable CompilerState,
     count: u64
 )
@@ -879,10 +881,15 @@ machine emit_pop_args(
     transition count > 0 {
         true -> {
             let idx: u64 = count - 1;
-            emit_pop(st, 0);
             let slot_reg: u8 = slot_operand(st, 1, ((idx as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping);
             emit_rr(st, OP_STORE, slot_reg, 0);
-            emit_pop_args(st, idx)
+            transition idx > 0 {
+                true -> {
+                    emit_pop(st, 0);
+                    emit_arguments(st, idx)
+                },
+                _ -> {}
+            }
         },
         _ -> {}
     }
@@ -6305,21 +6312,21 @@ machine emit_checked_call(
 ) {
     match is_tail == 1 && fn_idx == st.cur_fn {
         true -> {
-            emit_pop_args(st, argc);
+            emit_arguments(st, argc);
             let baddr: u64 = st.cur_body_addr;
             _ = emit_jmp(st, baddr);
         },
         _ -> {
             match is_tail == 1 && st.has_local_struct == 0 {
                 true -> {
-                    emit_pop_args(st, argc);
+                    emit_arguments(st, argc);
                     let patch: u64 = emit_jmp(st, 0);
                     add_fixup(st, patch, fn_idx);
                 },
                 _ -> {
                     let fsz: u64 = st.frame_size;
                     emit_offset(st, OP_ADD, REG_FP, fsz);
-                    emit_pop_args(st, argc);
+                    emit_arguments(st, argc);
                     let patch: u64 = emit_call(st, 0);
                     add_fixup(st, patch, fn_idx);
                     emit_offset(st, OP_SUB, REG_FP, fsz);

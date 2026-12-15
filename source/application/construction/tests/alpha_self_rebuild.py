@@ -1973,6 +1973,27 @@ machine take(n: u8, ok: bool) -> u8 { transition ok { true -> n, _ -> 7 } }
         packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
         check_resolution(native, rebuilt, packet, 0, 42, expression)
 
+    # The last argument stays in register zero across frame adjustment.
+    # Nest a single-argument call inside another call with a pending value.
+    for expression in ("pick(7, identity(42))", "pick(7, pick(1, 42))",
+                       "pick(identity(7), pick(identity(1), identity(42)))"):
+        source = f"""
+machine identity(n: u8) -> u8 {{ n }}
+machine pick(first: u8, last: u8) -> u8 {{ last }}
+machine main() -> u8 {{ let n: u8 = {expression}; n }}
+"""
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, 0, 42, expression)
+
+    source = b"machine identity(n: u8) -> u8 { n } machine main() -> u8 { identity(42) }"
+    packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+    for compiler in (native, rebuilt):
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
+        assert result.returncode == 0 and not result.stderr
+        assert run_alpha_native(result.stdout) == (42, b"")
+        assert bytes((11, 253, 0)) not in result.stdout  # STORE SP, r0
+        assert bytes((10, 0, 253)) not in result.stdout  # LOAD r0, SP
+
     # A leaf binary expression needs a store and load, but no motion
     # of the temporary stack pointer (register 253).
     source = b"machine main() -> u8 { 40 + 2 }"
