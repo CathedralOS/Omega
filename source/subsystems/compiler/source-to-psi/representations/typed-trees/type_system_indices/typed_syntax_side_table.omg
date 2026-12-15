@@ -121,6 +121,7 @@ public data TypedMetrics [copy] {
 }
 
 public data DomainPredicate [copy] {
+    indices: |rel|::PageHandleSpan;
     subject: u32;
     facts: |rel|::PageHandleSpan;
 }
@@ -132,8 +133,6 @@ public data TypedSyntaxSideTable {
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
-    // Domain symbols carry their declared subject type in sym_types.
-    domain_index_arity: [u32; MAX_TYPED_SYMBOLS];
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
     fact_values: [|rel|::PageHandle; |machines|::CONTRACT_ROW_CAPACITY];
@@ -156,7 +155,7 @@ public machine domain_arity_matches(
     symbol: u32,
     arity: u32
 ) -> bool {
-    symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.domain_index_arity[(symbol - 1) as u64] == arity
+    symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.domain_predicates[(symbol - 1) as u64].indices.count == arity
 }
 
 public machine is_variant(
@@ -593,7 +592,6 @@ public machine init_typed_side_table(
     clear_types(@mutable typed.sym_types[..], 0u64);
     clear_types(@mutable typed.variant_owner[..], 0u64);
     clear_types(@mutable typed.variant_arity[..], 0u64);
-    clear_types(@mutable typed.domain_index_arity[..], 0u64);
     // Only rows covered by a current declaration's span are reachable.
     clear_predicates(typed, MAX_TYPED_SYMBOLS);
     clear_types(@mutable typed.membership_domains[..], 0u64);

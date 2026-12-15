@@ -320,6 +320,55 @@ public machine test_membership_respects_fixed_carriers_and_written_indices()
     require_ok(|envelope|::parse_through_prepare_text(excess, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
 }
 
+public machine test_domain_const_parameter_types_are_visible_in_the_predicate()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine above() -> bool { 8u64 in u64::AtMost::<7> } machine exact() -> bool { 8u64 in AtMost::<8> }";
+    require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    require_ok(workspace.typed.expr_types[0] == |envelope|::STAGE03_TYPE_U64);
+    require_ok(workspace.typed.expr_types[1] == |envelope|::STAGE03_TYPE_U64);
+    require_ok(workspace.typed.expr_types[2] == |envelope|::STAGE03_TYPE_BOOL);
+    let bad: @[u8] = "domain<const Bound: Missing> u64::AtMost<Bound>;";
+    require_ok(|envelope|::parse_resolve_and_type_text(bad, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+}
+
+public machine test_domain_const_indices_check_the_declared_value_type()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let type_name: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool { x in AtMost::<bool> }";
+    let narrow: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool { x in AtMost::<8u8> }";
+    let wrong_fact: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; domain u64::Small requires self in AtMost::<bool>;";
+    refuse(type_name, @mutable workspace);
+    refuse(narrow, @mutable workspace);
+    refuse(wrong_fact, @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_resolve_and_type_text(source, workspace) {
+            |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+            _ -> require_ok(false)
+        };
+    }
+}
+
+public machine test_domain_const_indices_in_direct_facts_use_their_own_binder()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; domain<const Bound: u64> u64::Nested<Bound> requires self in AtMost::<Bound>; domain u64::Small requires self in AtMost::<8>;";
+    require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    require_ok(workspace.typed.fact_targets[1] > 0 && workspace.typed.fact_targets[1] == workspace.typed.fact_targets[2]);
+}
+
 public machine test_domain_predicates_bind_the_subject_and_forward_names()
     satisfies ResolvePipelineTests::run
     crashes? Trap
