@@ -471,6 +471,66 @@ fn application_lookahead_leaves_qualified_names_to_the_parser() {
 }
 
 #[test]
+fn static_arithmetic_keeps_the_selected_name_as_an_operand() {
+    use syntax_trees::expression::BinaryOperator;
+    use syntax_trees::types::TypeReferenceNode;
+
+    for (source, operator, argument_index) in [
+        (
+            "machine prepare_buffer() { allocate::<Header, Layout::<Entry>::size /* gap */ + 1, Trailer>() }",
+            BinaryOperator::Add,
+            1,
+        ),
+        (
+            "machine prepare_buffer() { allocate::<encoded_size::<Entry> * 2>() }",
+            BinaryOperator::Multiply,
+            0,
+        ),
+    ] {
+        let syntax = crate::tests::parse_source(source);
+        let expressions = &syntax.expressions;
+        let call = expressions
+            .iter_expressions()
+            .find_map(|(_, node)| match node {
+                ExpressionNode::Call(call) => Some(call),
+                _ => None,
+            })
+            .expect("allocation call");
+        let argument = &call.machine_arguments[argument_index];
+        let TypeReferenceNode::ConstExpression(expression) = syntax
+            .type_references
+            .type_reference(argument.type_reference)
+        else {
+            panic!("expected a constant expression in {source}");
+        };
+        let ExpressionNode::Binary(binary) = expressions.expression(*expression) else {
+            panic!("expected a binary expression in {source}");
+        };
+        assert_eq!(binary.operator, operator);
+        assert!(matches!(
+            expressions.expression(binary.right),
+            ExpressionNode::Integer(_)
+        ));
+        let ExpressionNode::Name {
+            application: Some(application),
+            ..
+        } = expressions.expression(binary.left)
+        else {
+            panic!("expected an applied name in {source}");
+        };
+        assert_eq!(application.arguments[0].path[0].as_str(&syntax), "Entry");
+        if operator == BinaryOperator::Add {
+            let member = expressions.static_member(application.member).unwrap();
+            assert_eq!(member.path[0].as_str(&syntax), "size");
+            assert_eq!(call.machine_arguments.len(), 3);
+            assert_eq!(call.machine_arguments[2].path[0].as_str(&syntax), "Trailer");
+        } else {
+            assert!(!application.member.is_valid());
+        }
+    }
+}
+
+#[test]
 fn static_operands_keep_called_members_on_their_receiver() {
     use syntax_trees::types::TypeReferenceNode;
 
@@ -755,6 +815,7 @@ fn rejected_nested_static_attempts_leave_the_published_prefix_intact() {
         "::<Outer<Inner<3>>, value + >()",
         "::<Header, Buffer<Base + 1>, 4 + >()",
         "::<Header, Layout::<Entry>::size::<Width, 'late>(), Trailer>()",
+        "::<Header, Layout::<Entry>::size + >()",
         "::<42, 0xffu0>()",
         "::<42,0xffu0 /* gap */>()",
         "::<42,0xffu0 + 1>()",

@@ -31,8 +31,9 @@ use crate::expressions::postfix::{
     parse_member_suffix, range_separator, take_range_separator, try_parse_static_machine_arguments,
 };
 use crate::expressions::primary::{
-    applied_requirement_member, spanned, starts_fixed_array_type, starts_lifetime_reference_type,
-    try_applied_requirement_head, try_generic_type_operand, try_uninvoked_application,
+    RequirementHead, applied_requirement_member, spanned, starts_fixed_array_type,
+    starts_lifetime_reference_type, try_applied_requirement_head, try_generic_type_operand,
+    try_uninvoked_application,
 };
 use crate::patterns::bindings::{BoundField, rewrite_row_bindings};
 use crate::patterns::fields::DestructureFields;
@@ -1391,9 +1392,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     ) -> StepResult<'tokens, 'source> {
         let start = input;
         let after_application = start.after_uninvoked_application();
-        let called_member = after_application.and_then(applied_requirement_member);
+        let requirement = after_application.and_then(applied_requirement_member);
         if after_application.is_some()
-            && called_member.is_none()
+            && !matches!(requirement, Some(RequirementHead::Called { .. }))
             && let Some((path, rest)) = try_uninvoked_application(syntax_trees, start, None)
         {
             if context.allows_struct_literal() && rest.at_punctuation(PunctuationKind::LeftBrace) {
@@ -1426,7 +1427,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 .set_source_span(expression, start.source_span_until(rest));
             return Ok(Step::Value(expression, rest));
         }
-        if let Some(separator) = called_member
+        if let Some(RequirementHead::Called { separator }) = requirement
             && let Some((head, rest)) = try_applied_requirement_head(syntax_trees, start, separator)
         {
             let rest = rest.take_punctuation(PunctuationKind::LeftParen, "(")?;

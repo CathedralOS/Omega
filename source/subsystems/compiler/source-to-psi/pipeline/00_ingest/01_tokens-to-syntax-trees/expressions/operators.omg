@@ -37,6 +37,17 @@ public machine is_arithmetic(
     infix.precedence >= BITWISE_OR
 }
 
+// A static argument ends at the first closing angle. Check just the
+// current token so two nested closers cannot form a right shift.
+public machine is_arithmetic_punctuation(
+    code: u8
+) -> bool {
+    match |tokens|::compact_decode(code) {
+        |tokens|::TokenKind::Punctuation { punctuation } -> is_arithmetic(lookup(punctuation)),
+        _ -> false
+    }
+}
+
 public machine is_comparison(
     infix: Infix
 ) -> bool {
@@ -127,9 +138,9 @@ public machine binary_node(
 // expressions/parse.rs::ChainKind::StaticArgument. Only arithmetic
 // operators continue the chain. Adjacent closing angles end two lists.
 public machine ends_static_argument(
-    op: Infix
+    infix: Infix
 ) -> bool {
-    (op.precedence > 0 && op.precedence < BITWISE_OR) || op.operator in |values|::BinaryOperator::ShiftRight
+    (infix.precedence > 0 && infix.precedence < BITWISE_OR) || infix.operator in |values|::BinaryOperator::ShiftRight
 }
 
 // The lexer leaves adjacent closing angle brackets separate. Only two

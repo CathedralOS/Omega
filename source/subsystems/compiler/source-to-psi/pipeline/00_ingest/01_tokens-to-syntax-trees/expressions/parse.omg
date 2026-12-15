@@ -1217,7 +1217,6 @@ machine begin_primary(
                     },
                 false ->
                     match |generic|::try_applied_requirement_head(stream, cursor, generation) {
-                        |generic|::RequirementHead::Absent -> primary_path_head(source, stream, cursor, generation, table, stack, depth),
                         |generic|::RequirementHead::Called { separator, head_end, receiver_end, target, rest } -> {
                             mutable receiver: |input|::ParserCursor = cursor;
                             receiver.end = receiver_end;
@@ -1229,7 +1228,8 @@ machine begin_primary(
                                 rest: rest,
                                 depth: depth
                             }
-                        }
+                        },
+                        _ -> primary_path_head(source, stream, cursor, generation, table, stack, depth)
                     }
             }
         },
