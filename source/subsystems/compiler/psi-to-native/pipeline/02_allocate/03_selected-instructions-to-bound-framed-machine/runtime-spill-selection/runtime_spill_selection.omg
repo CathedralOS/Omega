@@ -23,6 +23,7 @@ public const DEF_KIND_LOCAL_FRAME_ADDRESS: u8 = 4u8;
 public const DEF_KIND_INCOMING_FRAME_LOAD: u8 = 5u8;
 public const DEF_KIND_INCOMING_FRAME_ADDRESS: u8 = 6u8;
 public const DEF_KIND_BYTE_LITERAL_IMAGE_ADDRESS: u8 = 7u8;
+public const DEF_KIND_PACKED_LOAD: u8 = 8u8;
 
 public const MAX_PREEMPTIVE_CHEAP_IMM_OCCURRENCES: u32 = 16u32;
 public const MAX_PREEMPTIVE_IMM_OCCURRENCES: u32 = 4u32;
@@ -73,14 +74,49 @@ public machine clamp_relief_span(
     }
 }
 
+// Exact rational comparison of `a_uses / a_span` vs `b_uses / b_span` over full u64
+// without overflow (remainders are < 64, products < 4096).
+// Returns: 0 = equal, 1 = lhs < rhs, 2 = lhs > rhs.
+machine compare_capped_density(
+    a_uses: u64,
+    a_span: u64,
+    b_uses: u64,
+    b_span: u64
+) -> u8
+    requires a_span >= 1u64 && a_span <= MAX_RELIEF_SPAN && b_span >= 1u64 && b_span <= MAX_RELIEF_SPAN
+{
+    let a_quot: u64 = a_uses / a_span;
+    let b_quot: u64 = b_uses / b_span;
+    match a_quot != b_quot {
+        true ->
+            match a_quot < b_quot {
+                true -> 1u8,
+                false -> 2u8
+            },
+        false -> {
+            let a_rem: u64 = a_uses % a_span;
+            let b_rem: u64 = b_uses % b_span;
+            let lhs_rem: u64 = a_rem * b_span;
+            let rhs_rem: u64 = b_rem * a_span;
+            match lhs_rem != rhs_rem {
+                true ->
+                    match lhs_rem < rhs_rem {
+                        true -> 1u8,
+                        false -> 2u8
+                    },
+                false -> 0u8
+            }
+        }
+    }
+}
+
 // Returns true when candidate `a` ranks strictly ahead of `b` (smaller SpillCandidateRank).
-// Expects loop_uses <= 1_000_000_000_000_000 to keep exact cross-multiplication in u64.
+// Matches Rust `SpillCandidateRank::cmp` across the full u64 `loop_uses` range,
+// including the post-density `occurrences` tie-breaker.
 public machine spill_candidate_precedes(
     a: SpillCandidate,
     b: SpillCandidate
-) -> bool
-    requires a.loop_uses <= 1000000000000000u64 && b.loop_uses <= 1000000000000000u64
-{
+) -> bool {
     let a_indirect: bool = a.direct_relief == 0u64;
     let b_indirect: bool = b.direct_relief == 0u64;
     match a_indirect != b_indirect {
@@ -91,20 +127,24 @@ public machine spill_candidate_precedes(
                 false -> {
                     let a_span: u64 = clamp_relief_span(a.live_points);
                     let b_span: u64 = clamp_relief_span(b.live_points);
-                    let lhs: u64 = a.loop_uses * b_span;
-                    let rhs: u64 = b.loop_uses * a_span;
-                    match lhs != rhs {
-                        true -> lhs < rhs,
+                    let density_cmp: u8 = compare_capped_density(a.loop_uses, a_span, b.loop_uses, b_span);
+                    match density_cmp != 0u8 {
+                        true -> density_cmp == 1u8,
                         false -> {
-                            match a.is_member != b.is_member {
-                                true -> a.is_member,
+                            match a.occurrences != b.occurrences {
+                                true -> a.occurrences < b.occurrences,
                                 false -> {
-                                    match a.direct_relief != b.direct_relief {
-                                        true -> a.direct_relief > b.direct_relief,
+                                    match a.is_member != b.is_member {
+                                        true -> a.is_member,
                                         false -> {
-                                            match a.live_points != b.live_points {
-                                                true -> a.live_points > b.live_points,
-                                                false -> a.reg_id < b.reg_id
+                                            match a.direct_relief != b.direct_relief {
+                                                true -> a.direct_relief > b.direct_relief,
+                                                false -> {
+                                                    match a.live_points != b.live_points {
+                                                        true -> a.live_points > b.live_points,
+                                                        false -> a.reg_id < b.reg_id
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -140,15 +180,14 @@ machine select_best_spill_loop(
             let cand: SpillCandidate = candidates[idx];
             let reg64: u64 = cand.reg_id as u64;
             let is_active: bool = reg64 < active_pos.length && active_pos[reg64] != INVALID_POS;
-            let within_bound: bool = cand.loop_uses <= 1000000000000000u64;
-            match is_active && within_bound {
+            match is_active {
                 false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, has_best, best_idx),
                 true -> {
                     match has_best && best_idx < candidates.length {
                         false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, idx),
                         true -> {
                             let cur_best: SpillCandidate = candidates[best_idx];
-                            match cur_best.loop_uses <= 1000000000000000u64 && spill_candidate_precedes(cand, cur_best) {
+                            match spill_candidate_precedes(cand, cur_best) {
                                 true -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, idx),
                                 false -> select_best_spill_loop(candidates, active_pos, idx + 1u64, true, best_idx)
                             }
@@ -362,9 +401,13 @@ public machine classify_rematerializable_kind(
             },
         3u8 -> REMAT_CHEAP_IMMEDIATE,
         4u8 ->
-            match slot_alignment <= 16u64 {
-                true -> REMAT_CHEAP_FRAME_ADDRESS,
-                false -> REMAT_FRAME_ADDRESS
+            match slot_alignment == 0u64 {
+                true -> REMAT_NONE,
+                false ->
+                    match is_x86_64 && slot_alignment <= 16u64 {
+                        true -> REMAT_CHEAP_FRAME_ADDRESS,
+                        false -> REMAT_FRAME_ADDRESS
+                    }
             },
         5u8 -> REMAT_FRAME_ADDRESS,
         6u8 ->
@@ -376,6 +419,11 @@ public machine classify_rematerializable_kind(
             match is_x86_64 {
                 true -> REMAT_CHEAP_FRAME_ADDRESS,
                 false -> REMAT_FRAME_ADDRESS
+            },
+        8u8 ->
+            match is_x86_64 {
+                true -> REMAT_FRAME_ADDRESS,
+                false -> REMAT_NONE
             },
         _ -> REMAT_NONE
     }
@@ -409,7 +457,7 @@ public machine is_preemptive_remat_eligible(
     cand: SpillCandidate
 ) -> bool {
     let max_occs: u32 = remat_preemptive_limit(cand.remat_kind);
-    cand.direct_relief > 0u64 && !cand.zero_relief && max_occs > 0u32 && cand.occurrences <= max_occs
+    cand.direct_relief > 0u64 && !cand.zero_relief && max_occs > 0u32 && cand.occurrences > 0u32 && cand.occurrences <= max_occs
 }
 
 // Dense per-register attempt progression for recover_single_function_no_candidate_views.
@@ -422,20 +470,25 @@ public machine next_no_candidate_recovery_action(
         false -> ACTION_EXHAUSTED,
         true -> {
             let flags: u8 = attempted[idx];
-            match (flags & ATTEMPT_STANDARD) == 0u8 {
-                true -> {
-                    attempted[idx] = flags | ATTEMPT_STANDARD;
-                    ACTION_TRY_STANDARD
-                },
-                false -> {
-                    match (flags & ATTEMPT_PER_USE) == 0u8 {
+            let valid_mask: u8 = ATTEMPT_STANDARD | ATTEMPT_PER_USE;
+            match (flags & (255u8 ^ valid_mask)) != 0u8 {
+                true -> ACTION_EXHAUSTED,
+                false ->
+                    match (flags & ATTEMPT_STANDARD) == 0u8 {
                         true -> {
-                            attempted[idx] = flags | ATTEMPT_PER_USE;
-                            ACTION_TRY_PER_USE
+                            attempted[idx] = flags | ATTEMPT_STANDARD;
+                            ACTION_TRY_STANDARD
                         },
-                        false -> ACTION_EXHAUSTED
+                        false -> {
+                            match (flags & ATTEMPT_PER_USE) == 0u8 {
+                                true -> {
+                                    attempted[idx] = flags | ATTEMPT_PER_USE;
+                                    ACTION_TRY_PER_USE
+                                },
+                                false -> ACTION_EXHAUSTED
+                            }
+                        }
                     }
-                }
             }
         }
     }

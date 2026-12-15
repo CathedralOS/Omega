@@ -780,8 +780,8 @@ impl FunctionRoster {
         roster.remat_kind_by_reg = vec![REMAT_NONE; len];
         let mut split_count = 0usize;
         let mut remat_count = 0usize;
-        let regs: Vec<VirtualRegisterId> = roster.entries.iter().map(|&(_, reg)| reg).collect();
-        for reg in regs {
+        for entry_index in 0..roster.entries.len() {
+            let reg = roster.entries[entry_index].1;
             if body.blocks.has_fixed_definition(reg) {
                 split_count += 1;
             } else {
@@ -1236,6 +1236,34 @@ pub(super) fn select_roster_candidate(
     Some((roster.function, selected))
 }
 
+type ColdHeadroomKey = (
+    std::cmp::Reverse<usize>,
+    std::cmp::Reverse<usize>,
+    std::cmp::Reverse<u64>,
+    VirtualRegisterId,
+);
+
+fn insert_cold_headroom_candidate(
+    top: &mut Vec<(ColdHeadroomKey, VirtualRegisterId)>,
+    limit: usize,
+    key: ColdHeadroomKey,
+    register: VirtualRegisterId,
+) {
+    if limit == 0 {
+        return;
+    }
+    if top.len() == limit && key >= top[limit - 1].0 {
+        return;
+    }
+    let insert_pos = top.partition_point(|&(existing_key, _)| existing_key < key);
+    if top.len() < limit {
+        top.insert(insert_pos, (key, register));
+    } else if insert_pos < limit {
+        top.pop();
+        top.insert(insert_pos, (key, register));
+    }
+}
+
 /// Selects up to `limit` cold (`loop_uses == 0`), active, non-zero-relief
 /// registers directly interfering with a heavily saturated failed domain so a
 /// single spill batch can reserve reload scratch headroom without triggering
@@ -1248,15 +1276,7 @@ pub(super) fn select_cold_headroom_candidates(
     if domain.function() != roster.function || limit == 0 {
         return Vec::new();
     }
-    let mut ranked: Vec<(
-        (
-            std::cmp::Reverse<usize>,
-            std::cmp::Reverse<usize>,
-            std::cmp::Reverse<u64>,
-            VirtualRegisterId,
-        ),
-        VirtualRegisterId,
-    )> = Vec::new();
+    let mut top: Vec<(ColdHeadroomKey, VirtualRegisterId)> = Vec::new();
     for &(reg, direct_relief) in &domain.direct_pressure {
         if direct_relief == 0
             || roster.active_position(reg).is_none()
@@ -1271,12 +1291,12 @@ pub(super) fn select_cold_headroom_candidates(
             std::cmp::Reverse(domain.live_points_of(reg)),
             reg,
         );
-        ranked.push((key, reg));
+        if top.is_empty() {
+            top.reserve(limit.min(domain.direct_pressure.len()));
+        }
+        insert_cold_headroom_candidate(&mut top, limit, key, reg);
     }
-    ranked.sort_unstable_by_key(|&(key, _)| key);
-    ranked
-        .into_iter()
-        .take(limit)
+    top.into_iter()
         .map(|(_, reg)| (roster.function, reg))
         .collect()
 }
@@ -1667,7 +1687,11 @@ fn rematerializable_kind(
 
 #[cfg(test)]
 mod tests {
-    use super::is_single_halfword_immediate;
+    use super::{
+        ColdHeadroomKey, VirtualRegisterId, insert_cold_headroom_candidate,
+        is_single_halfword_immediate,
+    };
+    use std::cmp::Reverse;
 
     #[test]
     fn single_halfword_immediates_match_single_insn_constants() {
@@ -1679,5 +1703,37 @@ mod tests {
         assert!(is_single_halfword_immediate(!(0x1234u64 << 16)));
         assert!(!is_single_halfword_immediate(0x0001_0001));
         assert!(!is_single_halfword_immediate(0x1234_5678_9ABC_DEF0));
+    }
+
+    #[test]
+    fn bounded_cold_headroom_insertion_retains_best_ranked_subset() {
+        let mut top: Vec<(ColdHeadroomKey, VirtualRegisterId)> = Vec::new();
+        let candidates = [
+            (
+                (Reverse(10), Reverse(2), Reverse(20), VirtualRegisterId(0)),
+                VirtualRegisterId(0),
+            ),
+            (
+                (Reverse(15), Reverse(3), Reverse(30), VirtualRegisterId(1)),
+                VirtualRegisterId(1),
+            ),
+            (
+                (Reverse(15), Reverse(1), Reverse(80), VirtualRegisterId(3)),
+                VirtualRegisterId(3),
+            ),
+            (
+                (Reverse(15), Reverse(3), Reverse(40), VirtualRegisterId(2)),
+                VirtualRegisterId(2),
+            ),
+        ];
+        for (key, reg) in candidates {
+            insert_cold_headroom_candidate(&mut top, 2, key, reg);
+        }
+        let picked: Vec<VirtualRegisterId> = top.into_iter().map(|(_, reg)| reg).collect();
+        assert_eq!(picked, vec![VirtualRegisterId(2), VirtualRegisterId(1)]);
+
+        let mut empty = Vec::new();
+        insert_cold_headroom_candidate(&mut empty, 0, candidates[0].0, candidates[0].1);
+        assert!(empty.is_empty());
     }
 }

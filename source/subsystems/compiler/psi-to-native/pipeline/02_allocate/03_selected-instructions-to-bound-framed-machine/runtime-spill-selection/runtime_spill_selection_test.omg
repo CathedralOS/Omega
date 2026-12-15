@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -262,4 +261,93 @@ public machine test_dense_attempt_progression_and_roster_removal()
     let s3: |sel|::RosterSummary = |sel|::roster_remove_register(@mutable active_pos[..], @split_inadmissible[..], @remat_inadmissible[..], s2, 0u32);
     require_ok(s3.remaining_split == 1u64);
     require_ok(s3.remaining_remat == 0u64);
+}
+
+public machine test_runtime_spill_selection_parity_and_fail_closed()
+    satisfies RuntimeSpillSelectionTests::run
+    crashes? Trap
+{
+    // Exact full-u64 loop_uses comparison without overflow or silent candidate dropping.
+    let huge_wide: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 0u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 18446744073709551615u64,
+        live_points: 64u64,
+        is_member: false,
+        neighbor_degree: 4u64,
+        occurrences: 2u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let huge_narrow: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 1u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 18446744073709551600u64,
+        live_points: 10u64,
+        is_member: false,
+        neighbor_degree: 4u64,
+        occurrences: 2u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let huge_cands: [|sel|::SpillCandidate; 2] = [huge_wide, huge_narrow];
+    let huge_active: [u32; 2] = [0u32, 1u32];
+    require_ok(|sel|::spill_candidate_precedes(huge_wide, huge_narrow));
+    require_ok(!|sel|::spill_candidate_precedes(huge_narrow, huge_wide));
+    require_ok(|sel|::select_best_spill_candidate(@huge_cands[..], @huge_active[..]) == 0u64);
+
+    // Equal capped density ties on fewer occurrences before is_member (matching Rust SpillCandidateRank).
+    let low_occ: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 2u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 16u64,
+        is_member: false,
+        neighbor_degree: 4u64,
+        occurrences: 2u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    let high_occ: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 3u32,
+        direct_relief: 1u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 16u64,
+        is_member: true,
+        neighbor_degree: 4u64,
+        occurrences: 5u32,
+        remat_kind: |sel|::REMAT_NONE
+    };
+    require_ok(|sel|::spill_candidate_precedes(low_occ, high_occ));
+    require_ok(!|sel|::spill_candidate_precedes(high_occ, low_occ));
+
+    // Local frame address classification distinguishes x86-64 vs AArch64 and rejects alignment 0.
+    require_ok(|sel|::classify_rematerializable_kind(|sel|::DEF_KIND_LOCAL_FRAME_ADDRESS, true, 0u64, 16u64) == |sel|::REMAT_CHEAP_FRAME_ADDRESS);
+    require_ok(|sel|::classify_rematerializable_kind(|sel|::DEF_KIND_LOCAL_FRAME_ADDRESS, true, 0u64, 32u64) == |sel|::REMAT_FRAME_ADDRESS);
+    require_ok(|sel|::classify_rematerializable_kind(|sel|::DEF_KIND_LOCAL_FRAME_ADDRESS, false, 0u64, 16u64) == |sel|::REMAT_FRAME_ADDRESS);
+    require_ok(|sel|::classify_rematerializable_kind(|sel|::DEF_KIND_LOCAL_FRAME_ADDRESS, true, 0u64, 0u64) == |sel|::REMAT_NONE);
+
+    // PackedLoad rematerialization is x86-64 only.
+    require_ok(|sel|::classify_rematerializable_kind(|sel|::DEF_KIND_PACKED_LOAD, true, 0u64, 0u64) == |sel|::REMAT_FRAME_ADDRESS);
+    require_ok(|sel|::classify_rematerializable_kind(|sel|::DEF_KIND_PACKED_LOAD, false, 0u64, 0u64) == |sel|::REMAT_NONE);
+
+    // Zero-occurrence candidate is not preemptive-remat eligible.
+    let zero_occ: |sel|::SpillCandidate = |sel|::SpillCandidate {
+        reg_id: 4u32,
+        direct_relief: 2u64,
+        zero_relief: false,
+        loop_uses: 0u64,
+        live_points: 10u64,
+        is_member: false,
+        neighbor_degree: 2u64,
+        occurrences: 0u32,
+        remat_kind: |sel|::REMAT_CHEAP_IMMEDIATE
+    };
+    require_ok(!|sel|::is_preemptive_remat_eligible(zero_occ));
+
+    // Corrupt upper attempt bits fail closed to ACTION_EXHAUSTED.
+    mutable corrupt_attempted: [u8; 2] = [128u8, 0u8];
+    require_ok(|sel|::next_no_candidate_recovery_action(@mutable corrupt_attempted[..], 0u32) == |sel|::ACTION_EXHAUSTED);
+    require_ok(corrupt_attempted[0u64] == 128u8);
 }
