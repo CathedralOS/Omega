@@ -624,3 +624,28 @@ public machine test_reference_binding_and_referent_have_distinct_write_access()
         };
     }
 }
+
+public machine test_record_and_case_defaults_follow_the_declaration()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let pair: @[u8] = "data Pair { first: u64; second: u64; } machine f() -> Pair { Pair { second: 7, .. } }";
+    require_ok(|envelope|::parse_through_check_text(pair, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.inst_count == 3 && workspace.lowered.insts[2].op == |lpir|::OP_STRUCT_INIT);
+    require_ok(workspace.lowered.insts[0].imm_u64 == 7 && workspace.lowered.insts[1].imm_u64 == 0);
+    require_ok(workspace.lowered.args[0] == 2 && workspace.lowered.args[1] == 1);
+    let swapped: @[u8] = "data Pair { first: u64; second: u64; } machine f() -> Pair { Pair { second: 7, first: 3 } }";
+    require_ok(|envelope|::parse_through_check_text(swapped, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[0].imm_u64 == 7 && workspace.lowered.insts[1].imm_u64 == 3);
+    require_ok(workspace.lowered.args[0] == 2 && workspace.lowered.args[1] == 1);
+    let choice: @[u8] = "data Choice { case Empty; case Some(flag: bool, count: i32); } machine f() -> Choice { Choice::Some { .. } }";
+    require_ok(|envelope|::parse_through_check_text(choice, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_BOOL && workspace.lowered.insts[0].imm_u64 == 0);
+    require_ok(workspace.lowered.insts[1].op == |lpir|::OP_CONST_INT && workspace.lowered.insts[1].imm_u64 == 0);
+    require_ok(workspace.lowered.insts[2].op == |lpir|::OP_CASE_INIT && workspace.lowered.insts[2].arg_b == 2);
+    let missing: @[u8] = "data Pair { first: u64; second: u64; } machine f() -> Pair { Pair { second: 7 } }";
+    require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    let no_case: @[u8] = "data Choice { case Empty; } machine f() -> Choice { Choice { .. } }";
+    require_ok(|envelope|::parse_through_check_text(no_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
+}

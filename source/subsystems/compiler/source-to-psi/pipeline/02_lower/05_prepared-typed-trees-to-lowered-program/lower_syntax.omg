@@ -11,6 +11,7 @@
 // - Fails closed on unresolved locals, unresolved call targets, invalid handles,
 //   or IR table capacity overflow.
 
+use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -635,93 +636,54 @@ machine append_call_args_from_span(
     }
 }
 
-machine append_struct_args_from_span(
-    tables: @|trees|::SyntaxTreeTables,
-    span: |rel|::PageHandleSpan,
-    val_map: @ExprValueMap,
-    program: @mutable |lpir|::LoweredProgram
-) -> u32 {
-    let args_start: u32 = program.arg_count;
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> args_start,
-        false -> {
-            let base: u64 = (span.start.arena_index - 1u32) as u64;
-            let count: u64 = span.count as u64;
-            transition base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base {
-                true -> {
-                    loop (tables, base, 0u64, count, val_map, program);
-                    args_start
-                },
-                false -> {
-                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
-                    args_start
-                }
-            }
-        }
-    }
-
-    machine loop(
-        tables: @|trees|::SyntaxTreeTables,
-        base: u64,
-        offset: u64,
-        count: u64,
-        val_map: @ExprValueMap,
-        program: @mutable |lpir|::LoweredProgram
-    )
-        requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset
-    {
-        transition offset < count && |lpir|::is_ok(program) {
-            true -> {
-                let val_id: u32 = get_expr_val(val_map, tables.expressions.fields[base + offset].value);
-                _ = |lpir|::append_arg(program, val_id);
-                loop (tables, base, offset + 1u64, count, val_map, program)
-            },
-            false -> {}
-        }
-    }
-}
-
-// The worklist has already evaluated the expressions in source order.
-// Materialize the payload in declaration order, preserving the selected case.
-machine emit_case(
+// Authored operands have already run in source order. Use the field symbols
+// indexed in declaration order for storage, including explicit .. defaults.
+machine emit_literal(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     block: u32,
-    variant: u32,
+    constructor: u32,
     type_id: u32,
     fields: |rel|::PageHandleSpan,
+    zero_omitted: bool,
     values: @ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
 ) -> u32 {
+    let variant: bool = |tside|::is_variant(typed, constructor);
+    let owner: u32 = match variant {
+        true -> constructor,
+        false -> |tside|::type_data_a(@typed.pool, type_id)
+    };
     let count: u64 = fields.count as u64;
     let base: u64 = match fields.start.arena_index > 0 {
         true -> (fields.start.arena_index - 1) as u64,
         false -> 0u64
     };
-    mutable ordered: [u32; |tside|::MAX_TYPED_SYMBOLS] = zero_value::<[u32; |tside|::MAX_TYPED_SYMBOLS]>();
+    let limit: u64 = resolved.symbol_count as u64;
+    mutable operands: [u32; |rside|::MAX_SYMBOLS] = zero_value::<[u32; |rside|::MAX_SYMBOLS]>();
     transition {
-        variant == 0 || (variant as u64) > typed.variant_arity.length || count > ordered.length || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base -> {
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, variant);
+        owner == 0 || owner > resolved.symbol_count || limit > |rside|::MAX_SYMBOLS || (count > 0 && fields.start.arena_index == 0) || base > tables.expressions.fields.length || count > tables.expressions.fields.length - base -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
-        // Omitted fields require a checked zero-value construction.
-        fields.count != typed.variant_arity[(variant - 1) as u64] -> {
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, variant);
+        !collect(source, tables, resolved, owner, values, base, 0, count, @mutable operands[..]) -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
         _ -> {
             let start: u32 = program.arg_count;
-            match collect(source, tables, resolved, variant, values, base, 0, count, @mutable ordered[..count]) {
+            emit(tables, resolved, typed, block, owner, variant, zero_omitted, @operands, 0, limit, program);
+            let end: u32 = program.arg_count;
+            transition |lpir|::is_ok(program) && end >= start {
+                false -> |lpir|::VALUE_NONE,
                 true -> {
-                    emit(@ordered[..count], 0, program);
-                    |lpir|::append_inst(program, block, |lpir|::OP_CASE_INIT, type_id, start, fields.count, variant as u64)
-                },
-                false -> {
-                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, variant);
-                    |lpir|::VALUE_NONE
+                    let arity: u32 = end - start;
+                    transition variant {
+                        true -> |lpir|::append_inst(program, block, |lpir|::OP_CASE_INIT, type_id, start, arity, owner as u64),
+                        false -> |lpir|::append_inst(program, block, |lpir|::OP_STRUCT_INIT, type_id, start, arity, 0)
+                    }
                 }
             }
         }
@@ -731,7 +693,7 @@ machine emit_case(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        variant: u32,
+        owner: u32,
         values: @ExprValueMap,
         base: u64,
         offset: u64,
@@ -746,18 +708,18 @@ machine emit_case(
             false -> {
                 let init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
                 let name: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, init.name);
-                let child: u32 = |rside|::find_child_by_name_and_kind(resolved, variant, name, |rside|::KIND_FIELD);
-                let first: u64 = (variant as u64) + 1;
+                let child: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_FIELD);
+                let value: u32 = get_expr_val(values, init.value);
                 let symbol: u64 = child as u64;
-                transition symbol < first {
+                transition symbol == 0 || value == |lpir|::VALUE_NONE {
                     true -> false,
                     false -> {
-                        let pos: u64 = symbol - first;
+                        let pos: u64 = symbol - 1;
                         transition pos < ordered.length && ordered[pos] == |lpir|::VALUE_NONE {
                             false -> false,
                             true -> {
-                                ordered[pos] = get_expr_val(values, init.value);
-                                collect(source, tables, resolved, variant, values, base, offset + 1, count, ordered)
+                                ordered[pos] = value;
+                                collect(source, tables, resolved, owner, values, base, offset + 1, count, ordered)
                             }
                         }
                     }
@@ -767,19 +729,89 @@ machine emit_case(
     }
 
     machine emit(
-        args: @[u32],
-        offset: u64,
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block: u32,
+        owner: u32,
+        variant: bool,
+        zero_omitted: bool,
+        operands: @[u32; |rside|::MAX_SYMBOLS],
+        slot: u64,
+        limit: u64,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires offset <= args.length
-        terminates by args.length - offset
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot
     {
-        transition offset < args.length && |lpir|::is_ok(program) {
+        transition slot < limit && |lpir|::is_ok(program) {
+            false -> {},
             true -> {
-                _ = |lpir|::append_arg(program, args[offset]);
-                emit(args, offset + 1, program)
-            },
-            false -> {}
+                match resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_FIELD {
+                    true -> {
+                        let operand: u32 = match {
+                            operands[slot] != |lpir|::VALUE_NONE -> operands[slot],
+                            zero_omitted -> scalar_zero(tables, resolved, typed, block, variant, slot, program),
+                            _ -> |lpir|::VALUE_NONE
+                        };
+                        match operand == |lpir|::VALUE_NONE {
+                            true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, owner),
+                            false -> {
+                                _ = |lpir|::append_arg(program, operand);
+                            }
+                        };
+                    },
+                    false -> {}
+                };
+                emit(tables, resolved, typed, block, owner, variant, zero_omitted, operands, slot + 1, limit, program)
+            }
+        }
+    }
+
+    // Never manufacture a borrowed reference, erased proof or qualified value.
+    // A direct built-in integer or bool needs only its typed zero operand.
+    machine scalar_zero(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block: u32,
+        variant: bool,
+        slot: u64,
+        program: @mutable |lpir|::LoweredProgram
+    ) -> u32
+        requires slot < |rside|::MAX_SYMBOLS
+    {
+        let index: u64 = resolved.symbol_decl_index[slot] as u64;
+        let field: |decl|::DataField = match {
+            variant && index < tables.payload_field_count && index < tables.payload_fields.length -> tables.payload_fields[index],
+            !variant && index < tables.data_member_count && index < tables.data_members.length ->
+                match tables.data_members[index] {
+                    |decl|::DataMember::Field { value } -> value,
+                    _ -> |decl|::DataField { .. }
+                },
+            _ -> |decl|::DataField { .. }
+        };
+        let handle: u64 = field.type_reference.arena_index as u64;
+        transition !field.is_erased && handle > 0 && handle <= resolved.type_syms.length && slot < typed.sym_types.length {
+            false -> |lpir|::VALUE_NONE,
+            true -> {
+                let symbol: u64 = resolved.type_syms[handle - 1] as u64;
+                let ty: u32 = typed.sym_types[slot];
+                let builtin: bool = match symbol > 0 {
+                    true -> {
+                        let symbol_slot: u64 = symbol - 1;
+                        symbol_slot < resolved.symbol_kind.length && resolved.symbol_kind[symbol_slot] == |rside|::KIND_BUILTIN_TYPE
+                    },
+                    false -> false
+                };
+                transition {
+                    !builtin -> |lpir|::VALUE_NONE,
+                    ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
+                    |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
+                    |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
+                    _ -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0)
+                }
+            }
         }
     }
 }
@@ -932,13 +964,19 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::StructLiteral { value } -> {
                                     let constructor: u32 = resolved.expr_syms[slot];
-                                    match |tside|::is_variant(typed, constructor) {
-                                        true -> emit_case(source, tables, resolved, typed, block_id, constructor, expr_ty, value.fields, val_map, program),
-                                        false -> {
-                                            let args_start: u32 = append_struct_args_from_span(tables, value.fields, val_map, program);
-                                            |lpir|::append_inst(program, block_id, |lpir|::OP_STRUCT_INIT, expr_ty, args_start, value.fields.count, 0u64)
-                                        }
-                                    }
+                                    emit_literal(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        block_id,
+                                        constructor,
+                                        expr_ty,
+                                        value.fields,
+                                        value.zero_omitted_fields,
+                                        val_map,
+                                        program
+                                    )
                                 },
                                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
                                     let args_start: u32 = append_call_args_from_span(tables, elements, val_map, program);
