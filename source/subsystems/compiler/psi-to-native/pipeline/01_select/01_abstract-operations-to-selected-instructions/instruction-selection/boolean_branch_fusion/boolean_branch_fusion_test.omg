@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -168,4 +167,41 @@ public machine test_fuse_materialized_boolean_branches_and_polarity()
         |bbf|::NO_INDEX
     );
     assert_true(!r5.fused && r5.new_len == 3u64);
+
+    // 6. Obligations on cmp_zero, copy, mat, or prev_cmp (and settlement on prev_cmp) block fusion.
+    mutable b6: [|bbf|::InstNode; 3] = [
+        make_node(|bbf|::OP_COMPARE_I64, 0u64, 3u64, 0u64, 0u64, false),
+        make_node(|bbf|::OP_MAT_BOOL_U64_LE, 0u64, 0u64, 1u64, 0u64, true),
+        make_node(|bbf|::OP_COMPARE_I64_ZERO, 1u64, 0u64, 0u64, 0u64, false)
+    ];
+    b6[2u64].has_obligations = true;
+    assert_true(!|bbf|::fuse_materialized_boolean_branch(@mutable b6[..], 3u64, @uses_dead[..], |bbf|::TERM_COND_NONZERO, true, 10u64, 20u64, |bbf|::NO_INDEX).fused);
+    b6[2u64].has_obligations = false;
+    b6[1u64].has_obligations = true;
+    assert_true(!|bbf|::fuse_materialized_boolean_branch(@mutable b6[..], 3u64, @uses_dead[..], |bbf|::TERM_COND_NONZERO, true, 10u64, 20u64, |bbf|::NO_INDEX).fused);
+    b6[1u64].has_obligations = false;
+    b6[0u64].has_obligations = true;
+    let r6_prev: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+        @mutable b6[..],
+        3u64,
+        @uses_dead[..],
+        |bbf|::TERM_COND_NONZERO,
+        true,
+        10u64,
+        20u64,
+        |bbf|::NO_INDEX
+    );
+    assert_true(!r6_prev.fused && b6[0u64].src0 == 0u64 && b6[0u64].src1 == 3u64);
+    b6[0u64].has_obligations = false;
+    let r6_settle: |bbf|::FuseResult = |bbf|::fuse_materialized_boolean_branch(
+        @mutable b6[..],
+        3u64,
+        @uses_dead[..],
+        |bbf|::TERM_COND_NONZERO,
+        true,
+        10u64,
+        20u64,
+        0u64
+    );
+    assert_true(!r6_settle.fused && b6[0u64].src0 == 0u64 && b6[0u64].src1 == 3u64);
 }
