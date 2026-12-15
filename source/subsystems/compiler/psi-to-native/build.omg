@@ -46,6 +46,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/back_half_pipeline" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/front_half_pipeline" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/full_native_pipeline" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/callback_thunks" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/compile_body_and_observations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/component_settlement" }));
