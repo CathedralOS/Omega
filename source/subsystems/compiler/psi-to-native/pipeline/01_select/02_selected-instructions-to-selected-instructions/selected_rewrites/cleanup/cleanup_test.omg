@@ -743,3 +743,87 @@ public machine test_cleanup_fail_closed_and_disjoint_pointer_access()
     assert_eq_bool(overlap_res.any_removed, false);
     assert_eq_u64(overlap_func.blocks[0u64].instruction_count, 1u64);
 }
+
+public machine test_dead_stores_fail_closed_on_oob_loads_and_untracked_slots()
+    satisfies CleanupTests::run
+    crashes? Trap
+{
+    let all_ones: u64 = 18446744073709551615u64;
+
+    // 1. OOB INST_LOAD_RANGE fails closed (marks all tracked bytes live so prior store cannot be removed).
+    mutable oob_load_func: |dls|::StoreCleanFunction;
+    oob_load_func.slot_count = 1u64;
+    oob_load_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_load_func.block_count = 1u64;
+    oob_load_func.blocks[0u64].instruction_count = 2u64;
+    oob_load_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    oob_load_func.blocks[0u64].instructions[0u64].instruction_id = 40u32;
+    oob_load_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    oob_load_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    oob_load_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    oob_load_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    oob_load_func.blocks[0u64].instructions[1u64].instruction_id = 41u32;
+    oob_load_func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_LOAD_RANGE;
+    oob_load_func.blocks[0u64].instructions[1u64].slot_index = 5u64; // OOB slot_index >= slot_count
+    oob_load_func.blocks[0u64].instructions[1u64].byte_offset = 0u64;
+    oob_load_func.blocks[0u64].instructions[1u64].byte_width = 8u64;
+    let oob_load_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable oob_load_func);
+    assert_eq_bool(oob_load_res.any_removed, false);
+    assert_eq_u64(oob_load_func.blocks[0u64].instruction_count, 2u64);
+    assert_eq_u64(oob_load_res.live_in_masks[0u64], all_ones ^ 255u64);
+
+    // 2. INST_PACKED_READ_WRITE with OOB read_slot_index fails closed and preserves prior store.
+    mutable oob_packed_func: |dls|::StoreCleanFunction;
+    oob_packed_func.slot_count = 1u64;
+    oob_packed_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    oob_packed_func.block_count = 1u64;
+    oob_packed_func.blocks[0u64].instruction_count = 2u64;
+    oob_packed_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    oob_packed_func.blocks[0u64].instructions[0u64].instruction_id = 42u32;
+    oob_packed_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    oob_packed_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    oob_packed_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    oob_packed_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    oob_packed_func.blocks[0u64].instructions[1u64].instruction_id = 43u32;
+    oob_packed_func.blocks[0u64].instructions[1u64].kind_tag = |dls|::INST_PACKED_READ_WRITE;
+    oob_packed_func.blocks[0u64].instructions[1u64].slot_index = 0u64;
+    oob_packed_func.blocks[0u64].instructions[1u64].byte_offset = 0u64;
+    oob_packed_func.blocks[0u64].instructions[1u64].byte_width = 8u64;
+    oob_packed_func.blocks[0u64].instructions[1u64].read_slot_index = 3u64; // OOB read_slot_index
+    oob_packed_func.blocks[0u64].instructions[1u64].read_byte_offset = 0u64;
+    oob_packed_func.blocks[0u64].instructions[1u64].read_byte_width = 8u64;
+    let oob_packed_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable oob_packed_func);
+    assert_eq_bool(oob_packed_res.any_removed, false);
+    assert_eq_u64(oob_packed_func.blocks[0u64].instruction_count, 2u64);
+    assert_eq_u64(oob_packed_res.live_in_masks[0u64], all_ones ^ 255u64);
+
+    // 3. Slots extending past MAX_TRACKED_BYTES (64) or zero-sized slots are rejected by tracked_slots_disjoint.
+    mutable beyond64_func: |dls|::StoreCleanFunction;
+    beyond64_func.slot_count = 2u64;
+    beyond64_func.slots[0u64] = |dls|::SlotLayout { base_byte: 0u64, size_bytes: 8u64 };
+    beyond64_func.slots[1u64] = |dls|::SlotLayout { base_byte: 64u64, size_bytes: 8u64 };
+    beyond64_func.block_count = 1u64;
+    beyond64_func.blocks[0u64].instruction_count = 1u64;
+    beyond64_func.blocks[0u64].terminator_kind = |dls|::TERM_NORMAL_BRANCH_OR_RET;
+    beyond64_func.blocks[0u64].instructions[0u64].instruction_id = 44u32;
+    beyond64_func.blocks[0u64].instructions[0u64].kind_tag = |dls|::INST_STORE_RANGE;
+    beyond64_func.blocks[0u64].instructions[0u64].slot_index = 0u64;
+    beyond64_func.blocks[0u64].instructions[0u64].byte_offset = 0u64;
+    beyond64_func.blocks[0u64].instructions[0u64].byte_width = 8u64;
+    let beyond64_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable beyond64_func);
+    assert_eq_bool(beyond64_res.any_removed, false);
+    assert_eq_u64(beyond64_func.blocks[0u64].instruction_count, 1u64);
+
+    // Direct summarize_block_gen_and_not_kill on an untracked slot (>64 bytes) also fails closed.
+    let bad_slots: [|dls|::SlotLayout; 1] = [|dls|::SlotLayout { base_byte: 60u64, size_bytes: 8u64 }];
+    let gk_bad: |dls|::BlockGenKill = |dls|::summarize_block_gen_and_not_kill(@beyond64_func.blocks[0u64], @bad_slots[..]);
+    assert_eq_u64(gk_bad.gen_mask, all_ones);
+    assert_eq_u64(gk_bad.not_kill_mask, 0u64);
+
+    // 4. Positive twin: valid in-range slots with dead store still eliminate cleanly.
+    beyond64_func.slots[1u64] = |dls|::SlotLayout { base_byte: 8u64, size_bytes: 8u64 };
+    let valid_res: |dls|::DeadStorePassResult = |dls|::eliminate_dead_local_stores_cfg(@mutable beyond64_func);
+    assert_eq_bool(valid_res.any_removed, true);
+    assert_eq_u64(valid_res.removed_count, 1u64);
+    assert_eq_u64(beyond64_func.blocks[0u64].instruction_count, 0u64);
+}
