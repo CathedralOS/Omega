@@ -151,6 +151,7 @@ impl Projection {
                 let fact = match row {
                     Row::Other(0) => 0,
                     Row::MayBlock => 1,
+                    Row::CallerTransfer => 14,
                     Row::Atomic(_) => 9,
                     Row::CatalogCall => 10,
                     Row::Other(_) => 255,
@@ -161,6 +162,9 @@ impl Projection {
                             return;
                         };
                         used.insert(key);
+                        if (fact == 13) != module.activation_operation(boundary_id).is_some() {
+                            complete = false;
+                        }
                         if fact == 12
                             && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
                                 match &boundary.declaration {
@@ -323,7 +327,7 @@ impl Projection {
             sep = ",";
         }
         format!(
-            "psisync-v6.3 dispatch entry={} graph={graph}{bindings}{catalog} pairs={pairs}\n",
+            "psisync-v6.4 dispatch entry={} graph={graph}{bindings}{catalog} pairs={pairs}\n",
             self.entry
         )
     }
@@ -333,7 +337,7 @@ impl Projection {
 fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
-        (false, 4 | 6 | 8 | 11 | 12 | 253) | (true, 5) => target == 0,
+        (false, 4 | 6 | 8 | 11 | 12 | 13 | 253) | (true, 5) => target == 0,
         _ => false,
     }
 }
@@ -356,6 +360,8 @@ fn allowed(tag: u8, fact: u8, live: bool) -> bool {
         (38, 8) => true,
         (38, 11) => true,
         (38, 12) => true,
+        (38, 13) => true,
+        (127, 14) => true,
         (38, 253) => !live,
         _ => false,
     }
@@ -426,7 +432,7 @@ mod tests {
         for fact in u8::MIN..=u8::MAX {
             assert_eq!(
                 resolution(false, fact, 0),
-                matches!(fact, 4 | 6 | 8 | 11 | 12 | 253)
+                matches!(fact, 4 | 6 | 8 | 11 | 12 | 13 | 253)
             );
             assert_eq!(resolution(true, fact, 0), fact == 5);
             assert_eq!(resolution(false, fact, u64::MAX), fact == 2);
@@ -473,7 +479,7 @@ mod tests {
         graph.check().unwrap();
         assert_eq!(
             graph.report(),
-            "psisync-v6.3 dispatch entry=42 graph=42:0:7,7:3:42,18446744073709551615:6 pairs=00007901260226032604260526fd\n"
+            "psisync-v6.4 dispatch entry=42 graph=42:0:7,7:3:42,18446744073709551615:6 pairs=00007901260226032604260526fd\n"
         );
         graph.bodies[1].calls.push(u64::MAX);
         assert!(graph.check().is_err());

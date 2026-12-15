@@ -203,7 +203,7 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
         other => panic!("expected concrete entry machine, got {other:?}"),
     };
     assert!(normal.synchronization_dispatch.starts_with(&format!(
-        "psisync-v6.3 dispatch entry={} graph=",
+        "psisync-v6.4 dispatch entry={} graph=",
         entry_id.get()
     )));
     let authorized = authorize_terminal_artifact(

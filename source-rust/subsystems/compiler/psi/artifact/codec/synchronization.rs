@@ -96,6 +96,7 @@ impl crate::ClosedTerminalModule {
 pub enum SynchronizationRow {
     Other(u8),
     MayBlock,
+    CallerTransfer,
     Atomic(AtomicAccessEvent),
     CatalogCall,
     BoundaryCall(BoundaryMachineId),
@@ -116,6 +117,7 @@ impl SynchronizationRow {
         match self {
             Self::Other(code) => code,
             Self::MayBlock => 121,
+            Self::CallerTransfer => 127,
             Self::CatalogCall => 111,
             Self::Atomic(event) => match event {
                 AtomicAccessEvent::Load { .. } => 71,
@@ -172,6 +174,7 @@ fn reviewed(row: SynchronizationRow) -> bool {
     match row {
         SynchronizationRow::Other(0) => true,
         SynchronizationRow::MayBlock => true,
+        SynchronizationRow::CallerTransfer => true,
         SynchronizationRow::Atomic(_) => true,
         SynchronizationRow::CatalogCall => true,
         SynchronizationRow::BoundaryCall(_) => true,
@@ -189,6 +192,9 @@ fn first_unreviewed_with(
     root: Option<TargetMachineCallable>,
     admit_row: impl Fn(SynchronizationRow) -> bool,
 ) -> Option<(u64, u8)> {
+    let caller = std::cell::LazyCell::new(
+        || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
+    );
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
         if rejected.is_some() {
@@ -197,6 +203,9 @@ fn first_unreviewed_with(
         let accepted = match row {
             SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
                 reviewed_boundary(module, id)
+                    || (matches!(row, SynchronizationRow::BoundaryCall(_))
+                        && module.activation_operation(id).is_some()
+                        && *caller)
             }
             _ => admit_row(row),
         };
@@ -273,12 +282,14 @@ pub fn visit_at(
         Some(TargetMachineCallable::Machine(id)) if module.machines.iter().any(|m| m.id == id) => {}
         _ => emit(Other(255)),
     }
-    if !execution.task_activation_demands.is_empty() {
+    let caller = matches!(entry, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id));
+    if !caller && !execution.task_activation_demands.is_empty() {
         emit(Other(122));
     }
-    if execution.suspension_call_plan_count != 0
-        || !execution.suspension_call_sites.is_empty()
-        || !execution.suspension_call_plans.is_empty()
+    if !caller
+        && (execution.suspension_call_plan_count != 0
+            || !execution.suspension_call_sites.is_empty()
+            || !execution.suspension_call_plans.is_empty())
     {
         emit(Other(121));
     }
@@ -303,13 +314,15 @@ pub fn visit_at(
         for block in &machine.blocks {
             for op in &block.operations {
                 let row = operation(&op.kind);
-                emit(if row == CatalogCall && !*local {
+                emit(if caller && matches!(row, Other(125 | 126)) {
+                    CallerTransfer
+                } else if row == CatalogCall && !*local {
                     Other(111)
                 } else {
                     row
                 });
                 if op.suspension_crossing.is_some() {
-                    emit(Other(121));
+                    emit(if caller { CallerTransfer } else { Other(121) });
                 }
             }
             emit(match block.terminator {
@@ -337,7 +350,7 @@ pub fn visit_at(
             || machine.declared_must_block
             || machine.declared_must_suspend
         {
-            emit(Other(121));
+            emit(if caller { CallerTransfer } else { Other(121) });
         } else if machine.published_may_block {
             emit(MayBlock);
         }

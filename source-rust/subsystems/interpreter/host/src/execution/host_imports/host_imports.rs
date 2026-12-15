@@ -563,6 +563,9 @@ impl<'host> HostContext<'host> {
 }
 
 pub(super) trait HostBindingTarget<'host> {
+    fn execution_root(&self) -> Option<semantic_vocabulary::MachineId> {
+        None
+    }
     fn bind_storage_resolver(
         &mut self,
         resolver: std::rc::Rc<dyn terminal_interpreter::TerminalProviderStorageResolver + 'host>,
@@ -575,6 +578,9 @@ pub(super) trait HostBindingTarget<'host> {
     ) -> Result<(), TerminalRuntimeError>;
 }
 impl<'host> HostBindingTarget<'host> for TerminalInstance<'host, '_> {
+    fn execution_root(&self) -> Option<semantic_vocabulary::MachineId> {
+        Some(self.selected_entry_machine())
+    }
     fn bind_storage_resolver(
         &mut self,
         resolver: std::rc::Rc<dyn terminal_interpreter::TerminalProviderStorageResolver + 'host>,
@@ -768,7 +774,8 @@ pub(super) fn bind<'host>(
                     wasm_is_32bit,
                     std::rc::Rc::clone(&wasm_state),
                 )?;
-                let synchronous = adapter.is_synchronous_memory_grow();
+                let synchronous =
+                    adapter.completes_locally(program.module(), instance.execution_root(), *slot);
                 instance.bind_import(*slot, adapter)?;
                 if synchronous {
                     installed.synchronous.push(*slot);

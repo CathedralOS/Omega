@@ -29,11 +29,23 @@ pub(in crate::execution::host_imports) struct WasmIntrinsicImport<'host> {
 }
 
 impl<'host> WasmIntrinsicImport<'host> {
-    /// Only linear memory growth completes synchronously without atomic
-    /// wait/notify semantics; `WasmThreads` wait/notify intrinsics stay
-    /// unreviewed (`252`) to match native `serial_builtin`.
-    pub(in crate::execution::host_imports) fn is_synchronous_memory_grow(&self) -> bool {
-        matches!(self.kind, WasmIntrinsicKind::MemoryGrow { .. })
+    pub(in crate::execution::host_imports) fn completes_locally(
+        &self,
+        module: &terminal_psi::TerminalModule,
+        root: Option<semantic_vocabulary::MachineId>,
+        slot: semantic_vocabulary::BoundaryMachineId,
+    ) -> bool {
+        match self.kind {
+            WasmIntrinsicKind::MemoryGrow { .. }
+            | WasmIntrinsicKind::Notify
+            | WasmIntrinsicKind::AtomicNotify => true,
+            WasmIntrinsicKind::Wait32 => {
+                root.is_some_and(|entry| module.wait_is_immediate(entry, slot, 32))
+            }
+            WasmIntrinsicKind::Wait64 | WasmIntrinsicKind::AtomicWait64 => {
+                root.is_some_and(|entry| module.wait_is_immediate(entry, slot, 64))
+            }
+        }
     }
 
     pub(in crate::execution::host_imports) fn admit(
