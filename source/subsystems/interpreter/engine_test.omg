@@ -4,7 +4,7 @@
 //     and IEEE 754 float `BoundaryCall` tag 35)
 //   - `interpreter_host_numerics` (C `abs`, `toupper`, `lldiv` boundary calls)
 //   - `interpreter_byte_sequences` (predicate tag 104, equality tag 105, concat tag 95,
-//     subslice tag 113, u8/u32/u64 LE write tag 152, length-checked read tag 151,
+//     subslice tag 113, u8/u32/u64 LE write tag 152 and read tag 151,
 //     and structural byte-sequence field ops tags 58/59/60/86)
 //   - `interpreter_atomics_and_call_args` (atomic Load/Store/RMW/Swap/CompareExchange tag 93
 //     plus ordering legality refusals)
@@ -856,6 +856,79 @@ public machine test_c_numeric_boundaries_positive_and_negative(
 // ============================================================================
 // Test 3: Byte sequences (95, 104, 105, 113, 151, 152, 58, 59, 60, 86)
 // ============================================================================
+
+machine run_byte_read(
+    bufs: @mutable EngineTestBufs,
+    index: u64,
+    result_type: |places|::ScalarTypeWire
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
+    let bytes: [u8; 9] = [99u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 254u8];
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 450u64, 1u64, 20u64, @bytes[..]);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 451u64, 1u64, scalar_u64_type(), index, 0u64);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 452u64, 2u64, scalar_u64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115u8);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u8);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 453u64, 3u64, result_type);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 151u8);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u8);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 992u64);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 923u64);
+    require_ok(writer.offset <= 4096u64);
+    register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
+    run_module(bufs, writer.offset, 0u64, 0u64)
+}
+
+public machine test_byte_read_little_endian(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    // Each read ends at the last byte. Both word reads are unaligned.
+    require_ok(is_complete_unit(run_byte_read(bufs, 8u64, scalar_u8_type())));
+    require_ok(bufs.vm.scalar_vals[2u64].width_bits == 8u16 && bufs.vm.scalar_vals[2u64].lo == 254u64);
+    require_ok(is_complete_unit(run_byte_read(bufs, 5u64, scalar_u32_type())));
+    require_ok(bufs.vm.scalar_vals[2u64].width_bits == 32u16 && bufs.vm.scalar_vals[2u64].lo == 0xfe070605u64);
+    require_ok(is_complete_unit(run_byte_read(bufs, 1u64, scalar_u64_type())));
+    require_ok(bufs.vm.scalar_vals[2u64].width_bits == 64u16 && bufs.vm.scalar_vals[2u64].lo == 0xfe07060504030201u64);
+}
+
+public machine test_byte_read_requires_full_width(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_malformed(run_byte_read(bufs, 6u64, scalar_u32_type())));
+    require_ok(is_malformed(run_byte_read(bufs, 2u64, scalar_u64_type())));
+    require_ok(is_malformed(run_byte_read(bufs, 18446744073709551615u64, scalar_u64_type())));
+}
+
+public machine test_byte_read_rejects_invalid_result_types(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_malformed(run_byte_read(bufs, 0u64, scalar_u16_type())));
+    require_ok(is_malformed(run_byte_read(bufs, 0u64, scalar_i32_type())));
+    require_ok(is_malformed(run_byte_read(bufs, 0u64, scalar_f32_type())));
+}
 
 machine run_byte_access(
     bufs: @mutable EngineTestBufs,
