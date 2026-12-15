@@ -6,6 +6,7 @@
 */
 
 use {symbol_table}/storage.omg;
+use machine_specializations.omg as specializations;
 
 public const PARAM_TYPE: u8 = 0u8;
 public const PARAM_CONST: u8 = 1u8;
@@ -36,13 +37,6 @@ public data EntryTemplateResult [copy] {
     template_state: |storage|::SymbolHandle;
 }
 
-machine same_symbol(
-    left: |storage|::SymbolHandle,
-    right: |storage|::SymbolHandle
-) -> bool {
-    left.arena_index == right.arena_index && left.generation == right.generation
-}
-
 machine contains_symbol(
     symbols: @[|storage|::SymbolHandle],
     target: |storage|::SymbolHandle,
@@ -54,7 +48,7 @@ machine contains_symbol(
     transition position < symbols.length {
         false -> false,
         true ->
-            match same_symbol(symbols[position], target) {
+            match |specializations|::same_symbol(symbols[position], target) {
                 true -> true,
                 false -> contains_symbol(symbols, target, position + 1u64)
             }
@@ -74,7 +68,7 @@ machine unique_entry_position(
     transition position < correspondence.length {
         false -> selected,
         true ->
-            match same_symbol(correspondence[position].instance, entry) {
+            match |specializations|::same_symbol(correspondence[position].instance, entry) {
                 false -> unique_entry_position(correspondence, entry, position + 1u64, selected),
                 true ->
                     match selected < correspondence.length {
@@ -114,51 +108,8 @@ public machine entry_template(
     }
 }
 
-// One-based starts into the shared state roster and captured-state table.
-public data StateSpan [copy] {
-    start: u32;
-    count: u32;
-}
-
-public data InstantiationReceipt [copy] {
-    instance: |storage|::SymbolHandle;
-    template: |storage|::SymbolHandle;
-    lexical_owner: |storage|::SymbolHandle;
-    source_states: StateSpan;
-    instance_states: StateSpan;
-    correspondence: StateSpan;
-}
-
-data ReceiptLookup [copy] {
-    position: u64;
-    ambiguous: bool;
-}
-
-machine find_receipt(
-    receipts: @[InstantiationReceipt],
-    instance: |storage|::SymbolHandle,
-    position: u64,
-    selected: u64
-) -> ReceiptLookup
-    requires position <= receipts.length
-    terminates by receipts.length - position
-{
-    transition position < receipts.length {
-        false -> ReceiptLookup { position: selected, ambiguous: false },
-        true ->
-            match same_symbol(receipts[position].instance, instance) {
-                false -> find_receipt(receipts, instance, position + 1u64, selected),
-                true ->
-                    match selected < receipts.length {
-                        true -> ReceiptLookup { position: receipts.length, ambiguous: true },
-                        false -> find_receipt(receipts, instance, position + 1u64, position)
-                    }
-            }
-    }
-}
-
 machine receipt_entry(
-    receipt: InstantiationReceipt,
+    receipt: |specializations|::InstantiationReceipt,
     states: @[|storage|::SymbolHandle],
     correspondence: @[CapturedMachineState],
     entry: |storage|::SymbolHandle
@@ -190,7 +141,9 @@ machine receipt_entry(
 }
 
 machine match_state_path(
-    receipts: @[InstantiationReceipt],
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
     states: @[|storage|::SymbolHandle],
     correspondence: @[CapturedMachineState],
     instance: |storage|::SymbolHandle,
@@ -201,21 +154,33 @@ machine match_state_path(
 ) -> bool
     terminates by remaining
 {
-    transition same_symbol(instance, template) {
-        true -> same_symbol(instance_state, source_state),
+    transition |specializations|::same_symbol(instance, template) {
+        true -> |specializations|::same_symbol(instance_state, source_state),
         false ->
             match remaining > 0u64 {
                 false -> false,
                 true -> {
-                    let receipt: ReceiptLookup = find_receipt(receipts, instance, 0u64, receipts.length);
+                    let receipt: |specializations|::ReceiptLookup = |specializations|::find_receipt(receipts, by_instance, runs, instance);
                     match receipt.position < receipts.length {
                         false -> false,
                         true -> {
-                            let selected: InstantiationReceipt = receipts[receipt.position];
+                            let selected: |specializations|::InstantiationReceipt = receipts[receipt.position];
                             let mapped: |storage|::SymbolHandle = receipt_entry(selected, states, correspondence, instance_state);
                             match |storage|::sym_handle_is_valid_shape(mapped) && |storage|::sym_handle_is_valid_shape(selected.template) {
                                 false -> false,
-                                true -> match_state_path(receipts, states, correspondence, selected.template, template, source_state, mapped, remaining - 1u64)
+                                true ->
+                                    match_state_path(
+                                        receipts,
+                                        by_instance,
+                                        runs,
+                                        states,
+                                        correspondence,
+                                        selected.template,
+                                        template,
+                                        source_state,
+                                        mapped,
+                                        remaining - 1u64
+                                    )
                             }
                         }
                     }
@@ -225,7 +190,9 @@ machine match_state_path(
 }
 
 public machine instantiated_machine_state_matches(
-    receipts: @[InstantiationReceipt],
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
     states: @[|storage|::SymbolHandle],
     correspondence: @[CapturedMachineState],
     instance: |storage|::SymbolHandle,
@@ -236,6 +203,8 @@ public machine instantiated_machine_state_matches(
     |storage|::sym_handle_is_valid_shape(instance) && |storage|::sym_handle_is_valid_shape(template) && |storage|::sym_handle_is_valid_shape(source_state)
         && |storage|::sym_handle_is_valid_shape(instance_state) && match_state_path(
         receipts,
+        by_instance,
+        runs,
         states,
         correspondence,
         instance,
@@ -257,7 +226,9 @@ public data FrameWalkResult [copy] {
 }
 
 machine append_enclosing_frames(
-    receipts: @[InstantiationReceipt],
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
     owner: |storage|::SymbolHandle,
     owners: @mutable [|storage|::SymbolHandle],
     count: u64
@@ -272,7 +243,7 @@ machine append_enclosing_frames(
             match contains_symbol(@owners[..count], owner, 0u64) {
                 true -> FrameWalkResult { status: FRAMES_CYCLE, .. },
                 false -> {
-                    let receipt: ReceiptLookup = find_receipt(receipts, owner, 0u64, receipts.length);
+                    let receipt: |specializations|::ReceiptLookup = |specializations|::find_receipt(receipts, by_instance, runs, owner);
                     match receipt.ambiguous {
                         true -> FrameWalkResult { status: FRAMES_AMBIGUOUS, .. },
                         false ->
@@ -284,9 +255,9 @@ machine append_enclosing_frames(
                                         true -> {
                                             let parent: |storage|::SymbolHandle = receipts[receipt.position].lexical_owner;
                                             owners[count] = owner;
-                                            match same_symbol(parent, owner) {
+                                            match |specializations|::same_symbol(parent, owner) {
                                                 true -> FrameWalkResult { status: FRAMES_OK, count: count + 1u64 },
-                                                false -> append_enclosing_frames(receipts, parent, owners, count + 1u64)
+                                                false -> append_enclosing_frames(receipts, by_instance, runs, parent, owners, count + 1u64)
                                             }
                                         }
                                     }
@@ -298,13 +269,15 @@ machine append_enclosing_frames(
 }
 
 public machine enclosing_invocation_frames(
-    receipts: @[InstantiationReceipt],
+    receipts: @[|specializations|::InstantiationReceipt],
+    by_instance: @[u64],
+    runs: @|specializations|::InstanceRuns,
     owner: |storage|::SymbolHandle,
     owners: @mutable [|storage|::SymbolHandle]
 ) -> FrameWalkResult
     ensures result.count <= owners.length
 {
-    append_enclosing_frames(receipts, owner, owners, 0u64)
+    append_enclosing_frames(receipts, by_instance, runs, owner, owners, 0u64)
 }
 
 // Check ownership after resolving the machine declarations. The lexical
