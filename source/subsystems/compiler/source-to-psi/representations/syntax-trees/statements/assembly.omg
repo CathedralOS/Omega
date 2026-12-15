@@ -10,6 +10,7 @@ public data AuthoredAssembly [copy] {
 }
 
 public data Contract [copy] {
+    ranking: |rel|::PageHandle;
     facts: |rel|::PageHandleSpan;
     has_clobbers: bool;
     clobbers: |rel|::PageHandleSpan;
@@ -21,6 +22,8 @@ public data Fact [copy] {
 }
 
 public data Block [copy] {
+    parent: |rel|::PageHandle;
+    adjacent: |ids|::Identifier;
     label: |ids|::Identifier;
     contract: Contract;
     instructions: |rel|::PageHandleSpan;

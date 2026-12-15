@@ -1150,6 +1150,8 @@ public machine error_message(
         Reason::DiscardNonCall -> |src|::append_bytes(out, 0, "`_ =` discards a call result; only a call can follow `_ =`"),
         Reason::Assembly { issue } -> {
             transition issue {
+                |assembly|::Issue::LocalMachine -> |src|::append_bytes(out, 0, "a local assembly block must be declared with `asm machine`"),
+                |assembly|::Issue::LocalLabel -> |src|::append_bytes(out, 0, "declare an assembly block with `asm machine` and transfer to it explicitly"),
                 |assembly|::Issue::Empty -> |src|::append_bytes(out, 0, "an asm block must contain at least one instruction"),
                 |assembly|::Issue::Separator -> |src|::append_bytes(out, 0, "multiple asm instructions must be separated by `;`"),
                 |assembly|::Issue::DuplicateClobbers -> |src|::append_bytes(out, 0, "an asm block may declare `clobbers` only once"),
