@@ -3,7 +3,15 @@
 // `VirtualMemoryHost` + `Run::initialize_zeroed` so execution stays well under
 // Linux's default 8 MiB stack limit.
 
+use {interpreter_byte_sequences}/byte_sequences.omg as bs_view;
+use {interpreter_byte_sequences}/equality.omg as bs_eq;
+use {interpreter_byte_sequences}/predicate.omg as bs_pred;
+use {interpreter_byte_sequences}/storage.omg as bs_store;
+use {interpreter_byte_sequences}/write.omg as bs_write;
+use {interpreter_host_imports}/numerics_and_io.omg as host_io;
+use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_wire}/module_catalog.omg as catalog;
+use {psi_declaration_encoding}/places.omg;
 use values.omg as vals;
 
 public const MAX_MACHINES_INDEXED: u64 = 512u64;
@@ -13,6 +21,7 @@ public const MAX_SCALAR_SLOTS: u64 = 16384u64;
 public const MAX_PLACE_SLOTS: u64 = 4096u64;
 public const MAX_LEAF_CELLS: u64 = 8192u64;
 public const MAX_CASE_CELLS: u64 = 2048u64;
+public const MAX_BYTE_FIELDS: u64 = 256u64;
 public const MAX_BYTE_ARENA: u64 = 524288u64;
 public const MAX_OUT_BUF: u64 = 16384u64;
 public const MAX_PATH_DEPTH: u64 = 8u64;
@@ -56,6 +65,12 @@ public data CaseCell [copy] {
     root_id: u64;
     path: PathKey;
     case_id: u64;
+}
+
+public data ByteFieldCell [copy] {
+    root_id: u64;
+    path: PathKey;
+    binding: PlaceBinding;
 }
 
 public data CallFrame [copy] {
@@ -110,11 +125,16 @@ public data InterpreterState {
     cases: [CaseCell; 2048];
     case_count: u64;
 
+    byte_fields: [ByteFieldCell; 256];
+    byte_field_count: u64;
+
     byte_arena: [u8; 524288];
     byte_arena_used: u64;
 
     out_buf: [u8; 16384];
     out_len: u64;
+    stdout_bytes_written: u64;
+    stderr_bytes_written: u64;
 
     tmp_scalars: [|vals|::ScalarVal; 64];
     tmp_places: [PlaceBinding; 64];
@@ -1160,8 +1180,401 @@ public machine place_bytes_equal(
     b: PlaceBinding,
     b_len: u64
 ) -> bool {
-    match a_len != b_len {
+    transition a_len != b_len {
         true -> false,
-        false -> place_bytes_equal_loop(semantic, vm, a, b, 0u64, a_len)
+        false -> {
+            let left_semantic: bool = a.kind == PLACE_BYTES_SEMANTIC && a.offset <= semantic.length && a_len <= semantic.length - a.offset;
+            let right_semantic: bool = b.kind == PLACE_BYTES_SEMANTIC && b.offset <= semantic.length && b_len <= semantic.length - b.offset;
+            let left_arena: bool = a.kind == PLACE_BYTES_ARENA && a.offset <= MAX_BYTE_ARENA && a_len <= MAX_BYTE_ARENA - a.offset;
+            let right_arena: bool = b.kind == PLACE_BYTES_ARENA && b.offset <= MAX_BYTE_ARENA && b_len <= MAX_BYTE_ARENA - b.offset;
+            transition {
+                left_semantic && right_semantic ->
+                    |bs_eq|::execute_byte_sequence_equal(true, @semantic[a.offset..a.offset + a_len], a_len, @semantic[b.offset..b.offset + b_len], b_len).equal,
+                left_semantic && right_arena ->
+                    |bs_eq|::execute_byte_sequence_equal(true, @semantic[a.offset..a.offset + a_len], a_len, @vm.byte_arena[b.offset..b.offset + b_len], b_len).equal,
+                left_arena && right_semantic ->
+                    |bs_eq|::execute_byte_sequence_equal(true, @vm.byte_arena[a.offset..a.offset + a_len], a_len, @semantic[b.offset..b.offset + b_len], b_len).equal,
+                left_arena && right_arena ->
+                    |bs_eq|::execute_byte_sequence_equal(
+                        true,
+                        @vm.byte_arena[a.offset..a.offset + a_len],
+                        a_len,
+                        @vm.byte_arena[b.offset..b.offset + b_len],
+                        b_len
+                    ).equal,
+                _ -> place_bytes_equal_loop(semantic, vm, a, b, 0u64, a_len)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Canonical byte-sequence predicates, concatenation, subslice, LE write, fields
+// ============================================================================
+
+public machine eval_place_byte_predicate(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    byte_length: u64,
+    predicate_kind: u8,
+    result_is_boolean: bool
+) -> |bs_pred|::ByteSequencePredicateOutcome {
+    transition byte_length > binding.len {
+        true -> |bs_pred|::ByteSequencePredicateOutcome {
+                status: |bs_pred|::PREDICATE_LENGTH_OUT_OF_RANGE,
+                verdict: false
+            },
+        false -> {
+            transition {
+                binding.kind == PLACE_BYTES_SEMANTIC -> {
+                    transition binding.offset <= semantic.length && byte_length <= semantic.length - binding.offset {
+                        false -> |bs_pred|::ByteSequencePredicateOutcome {
+                                status: |bs_pred|::PREDICATE_LENGTH_OUT_OF_RANGE,
+                                verdict: false
+                            },
+                        true ->
+                            |bs_pred|::execute_byte_sequence_predicate(
+                                result_is_boolean,
+                                predicate_kind,
+                                @semantic[binding.offset..binding.offset + byte_length],
+                                byte_length
+                            )
+                    }
+                },
+                binding.kind == PLACE_BYTES_ARENA -> {
+                    transition binding.offset <= MAX_BYTE_ARENA && byte_length <= MAX_BYTE_ARENA - binding.offset {
+                        false -> |bs_pred|::ByteSequencePredicateOutcome {
+                                status: |bs_pred|::PREDICATE_LENGTH_OUT_OF_RANGE,
+                                verdict: false
+                            },
+                        true ->
+                            |bs_pred|::execute_byte_sequence_predicate(
+                                result_is_boolean,
+                                predicate_kind,
+                                @vm.byte_arena[binding.offset..binding.offset + byte_length],
+                                byte_length
+                            )
+                    }
+                },
+                (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && byte_length <= MAX_OUT_BUF -> {
+                    stage_elem_view_loop(vm, binding.root_id, binding.path, binding.offset, byte_length, 0u64);
+                    |bs_pred|::execute_byte_sequence_predicate(result_is_boolean, predicate_kind, @vm.out_buf[0u64..byte_length], byte_length)
+                },
+                _ -> |bs_pred|::ByteSequencePredicateOutcome {
+                        status: |bs_pred|::PREDICATE_LENGTH_OUT_OF_RANGE,
+                        verdict: false
+                    }
+            }
+        }
+    }
+}
+
+machine copy_place_bytes_into_arena_loop(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    source: PlaceBinding,
+    destination_offset: u64,
+    byte_length: u64,
+    cursor: u64
+) -> bool
+    requires destination_offset <= MAX_BYTE_ARENA, byte_length <= MAX_BYTE_ARENA - destination_offset, cursor <= byte_length
+    terminates by byte_length - cursor
+{
+    transition cursor >= byte_length {
+        true -> true,
+        false -> {
+            let read_byte: ScalarLookupResult = read_place_byte_at(semantic, vm, source, cursor);
+            match read_byte.found {
+                false -> false,
+                true -> {
+                    vm.byte_arena[destination_offset + cursor] = (read_byte.val.lo & 255u64) as u8;
+                    copy_place_bytes_into_arena_loop(semantic, vm, source, destination_offset, byte_length, cursor + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine copy_place_bytes_to_arena(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    source: PlaceBinding,
+    byte_length: u64
+) -> ArenaAllocResult {
+    transition byte_length > source.len || |sa_check|::validate_grant_range(vm.byte_arena_used, byte_length) != |sa_check|::SA_OK {
+        true -> ArenaAllocResult { ok: false, offset: 0u64 },
+        false -> {
+            let allocation: ArenaAllocResult = arena_alloc(vm, byte_length);
+            transition allocation.ok && allocation.offset <= MAX_BYTE_ARENA && byte_length <= MAX_BYTE_ARENA - allocation.offset {
+                false -> ArenaAllocResult { ok: false, offset: 0u64 },
+                true ->
+                    match copy_place_bytes_into_arena_loop(semantic, vm, source, allocation.offset, byte_length, 0u64) {
+                        true -> allocation,
+                        false -> ArenaAllocResult { ok: false, offset: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine concat_place_bytes_to_arena(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    left_source: PlaceBinding,
+    left_length: u64,
+    right_source: PlaceBinding,
+    right_length: u64
+) -> ArenaAllocResult {
+    transition left_length > left_source.len || right_length > right_source.len || left_length > MAX_BYTE_ARENA || right_length > MAX_BYTE_ARENA - left_length {
+        true -> ArenaAllocResult { ok: false, offset: 0u64 },
+        false -> {
+            let total_length: u64 = left_length + right_length;
+            let allocation: ArenaAllocResult = arena_alloc(vm, total_length);
+            transition allocation.ok && allocation.offset <= MAX_BYTE_ARENA && total_length <= MAX_BYTE_ARENA - allocation.offset && left_length <= MAX_BYTE_ARENA - allocation.offset {
+                false -> ArenaAllocResult { ok: false, offset: 0u64 },
+                true -> {
+                    let left_copied: bool = copy_place_bytes_into_arena_loop(semantic, vm, left_source, allocation.offset, left_length, 0u64);
+                    let right_offset: u64 = allocation.offset + left_length;
+                    transition left_copied && right_offset <= MAX_BYTE_ARENA && right_length <= MAX_BYTE_ARENA - right_offset {
+                        false -> ArenaAllocResult { ok: false, offset: 0u64 },
+                        true ->
+                            match copy_place_bytes_into_arena_loop(semantic, vm, right_source, right_offset, right_length, 0u64) {
+                                true -> allocation,
+                                false -> ArenaAllocResult { ok: false, offset: 0u64 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine commit_le_bytes_loop(
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    base_index: u64,
+    lane_bytes: @[u8; 8],
+    width_bytes: u64,
+    lane_index: u64
+) -> bool
+    requires width_bytes <= 8u64, lane_index <= width_bytes
+    terminates by width_bytes - lane_index
+{
+    transition lane_index >= width_bytes {
+        true -> true,
+        false ->
+            match write_place_byte_at(vm, binding, |vals|::wadd64(base_index, lane_index), lane_bytes[lane_index]) {
+                false -> false,
+                true -> commit_le_bytes_loop(vm, binding, base_index, lane_bytes, width_bytes, lane_index + 1u64)
+            }
+    }
+}
+
+// Canonical little-endian byte-sequence write supporting `u8` (1), `u32` (4), and `u64` (8)
+// via `{interpreter_byte_sequences}/write.omg`.
+public machine write_place_le_scalar(
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    claimed_length: u64,
+    byte_index: u64,
+    scalar_value: |vals|::ScalarVal
+) -> bool {
+    let is_unsigned: bool = scalar_value.tag == |vals|::VAL_INT && scalar_value.sign == |places|::INT_WIRE_UNSIGNED;
+    let is_address: bool = scalar_value.sign == |places|::INT_WIRE_ADDRESS;
+    let write_width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, scalar_value.width_bits as u64);
+    transition write_width == 0u64 || claimed_length != binding.len || byte_index > claimed_length || write_width > claimed_length - byte_index {
+        true -> false,
+        false -> {
+            let empty_window: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+            let encoded: |bs_write|::ByteWriteResult = |bs_write|::apply_le_byte_write(
+                empty_window,
+                write_width,
+                write_width,
+                0u64,
+                write_width,
+                scalar_value.lo
+            );
+            transition encoded.ok {
+                false -> false,
+                true -> commit_le_bytes_loop(vm, binding, byte_index, @encoded.bytes, write_width, 0u64)
+            }
+        }
+    }
+}
+
+// Canonical byte-sequence subslice via `{interpreter_byte_sequences}/byte_sequences.omg`.
+public machine subslice_byte_place(
+    binding: PlaceBinding,
+    start: u64,
+    end: u64
+) -> PlaceLookupResult {
+    transition binding.offset > |bs_store|::U64_MAX_VALUE - binding.len {
+        true -> PlaceLookupResult { found: false, binding: empty_place() },
+        false -> {
+            let view_meta: |bs_view|::ByteSequenceViewMeta = |bs_view|::ByteSequenceViewMeta {
+                backing_id: binding.root_id,
+                has_namespace: false,
+                exposure_namespace: 0u64,
+                backing_len: binding.offset + binding.len,
+                window_start: binding.offset,
+                window_end: binding.offset + binding.len,
+                ref_count: 1u64,
+                has_descriptor_home: false,
+                home_identity: 0u64,
+                home_type: 0u64,
+                has_original_array: false,
+                array_offset: 0u64,
+                array_len: 0u64
+            };
+            let sliced: |bs_view|::SubsliceResult = |bs_view|::view_subslice(view_meta, start, end);
+            transition sliced.status == |bs_store|::BS_OK {
+                false -> PlaceLookupResult { found: false, binding: empty_place() },
+                true -> {
+                    let next_len: u64 = |bs_view|::view_len(sliced.view);
+                    mutable updated: PlaceBinding = binding;
+                    updated.offset = sliced.view.window_start;
+                    updated.len = next_len;
+                    updated.cap = next_len;
+                    PlaceLookupResult { found: true, binding: updated }
+                }
+            }
+        }
+    }
+}
+
+// Structural byte-sequence field table (`StructuralByteSequenceField*` and `StructuralByteViewFieldStore`).
+machine byte_field_find_loop(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    cursor: u64,
+    count: u64
+) -> IndexLookupResult
+    requires cursor <= count && count <= MAX_BYTE_FIELDS
+    terminates by count - cursor
+{
+    transition cursor >= count {
+        true -> IndexLookupResult { found: false, index: 0u64 },
+        false ->
+            match vm.byte_fields[cursor].root_id == root_id && path_equal(vm.byte_fields[cursor].path, path) {
+                true -> IndexLookupResult { found: true, index: cursor },
+                false -> byte_field_find_loop(vm, root_id, path, cursor + 1u64, count)
+            }
+    }
+}
+
+public machine byte_field_get(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> PlaceLookupResult {
+    let count: u64 = vm.byte_field_count;
+    transition count <= MAX_BYTE_FIELDS {
+        false -> PlaceLookupResult { found: false, binding: empty_place() },
+        true -> {
+            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, 0u64, count);
+            transition found.found && found.index < MAX_BYTE_FIELDS {
+                true -> PlaceLookupResult { found: true, binding: vm.byte_fields[found.index].binding },
+                false -> PlaceLookupResult { found: false, binding: empty_place() }
+            }
+        }
+    }
+}
+
+public machine byte_field_set(
+    vm: @mutable InterpreterState,
+    root_id: u64,
+    path: PathKey,
+    binding: PlaceBinding
+) -> bool {
+    let count: u64 = vm.byte_field_count;
+    transition count <= MAX_BYTE_FIELDS {
+        false -> false,
+        true -> {
+            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, 0u64, count);
+            transition {
+                found.found && found.index < MAX_BYTE_FIELDS -> {
+                    vm.byte_fields[found.index].binding = binding;
+                    true
+                },
+                count < MAX_BYTE_FIELDS -> {
+                    vm.byte_fields[count] = ByteFieldCell { root_id: root_id, path: path, binding: binding };
+                    vm.byte_field_count = count + 1u64;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine copy_subtree_byte_fields_loop(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey,
+    cursor: u64,
+    original_count: u64
+) -> bool
+    requires cursor <= original_count && original_count <= MAX_BYTE_FIELDS && (src_prefix.len as u64) <= MAX_PATH_DEPTH
+    terminates by original_count - cursor
+{
+    transition cursor >= original_count {
+        true -> true,
+        false -> {
+            let entry: ByteFieldCell = vm.byte_fields[cursor];
+            let matched: bool = entry.root_id == src_root && entry.path.len >= src_prefix.len && path_has_prefix_loop(entry.path, src_prefix, 0u64);
+            match matched {
+                false -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, cursor + 1u64, original_count),
+                true -> {
+                    let prefix_length: u64 = src_prefix.len as u64;
+                    let target_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, prefix_length);
+                    match byte_field_set(vm, dst_root, target_path, entry.binding) {
+                        false -> false,
+                        true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, cursor + 1u64, original_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine copy_subtree_byte_fields(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey
+) -> bool {
+    let original_count: u64 = vm.byte_field_count;
+    transition original_count <= MAX_BYTE_FIELDS && (src_prefix.len as u64) <= MAX_PATH_DEPTH {
+        false -> false,
+        true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, 0u64, original_count)
+    }
+}
+
+// Validate and account for stdout (descriptor 1) / stderr (descriptor 2) stream writes
+// via `{interpreter_host_imports}/numerics_and_io.omg`.
+public machine record_stream_output(
+    vm: @mutable InterpreterState,
+    descriptor: i64,
+    byte_count: u64
+) -> bool {
+    let status: u8 = |host_io|::check_buffered_stream_write(descriptor, vm.stdout_bytes_written, vm.stderr_bytes_written, byte_count, false, 0u64, 0u64, 0u64);
+    transition status == |host_io|::STREAM_WRITE_OK {
+        false -> false,
+        true -> {
+            match descriptor == 1i64 {
+                true -> {
+                    vm.stdout_bytes_written = |vals|::wadd64(vm.stdout_bytes_written, byte_count);
+                },
+                false -> {
+                    vm.stderr_bytes_written = |vals|::wadd64(vm.stderr_bytes_written, byte_count);
+                }
+            };
+            true
+        }
     }
 }
