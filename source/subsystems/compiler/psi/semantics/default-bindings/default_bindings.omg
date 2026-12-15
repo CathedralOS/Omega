@@ -90,6 +90,29 @@ machine bsearch_db_type_step(
     }
 }
 
+machine db_types_strictly_sorted(
+    types: @[DbTypeRow],
+    idx: u64
+) -> bool
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    transition types.length <= 1u64 {
+        true -> true,
+        false -> {
+            transition idx >= types.length - 1u64 {
+                true -> true,
+                false -> {
+                    transition types[idx].type_id < types[idx + 1u64].type_id {
+                        true -> db_types_strictly_sorted(types, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 data DfsFrame [copy] {
     idx: u64;
     end: u64;
@@ -282,26 +305,31 @@ public machine zero_defaults_supported(
     fields: @[DbFieldRow],
     carrier: u32
 ) -> bool {
-    let empty: DfsFrame = DfsFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
-    mutable stack: [DfsFrame; 16] = [
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty
-    ];
-    zero_defaults_loop(types, fields, @mutable stack[..], 0u64, true, carrier, 0u64, 4096u64)
+    transition !db_types_strictly_sorted(types, 0u64) {
+        true -> false,
+        false -> {
+            let empty: DfsFrame = DfsFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
+            mutable stack: [DfsFrame; 16] = [
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty
+            ];
+            zero_defaults_loop(types, fields, @mutable stack[..], 0u64, true, carrier, 0u64, 4096u64)
+        }
+    }
 }
 
 // Tail-recursive explicit-stack DFS mirroring zero-alloc `type_has_defaults`.
@@ -336,51 +364,66 @@ machine type_has_defaults_loop(
                                         false -> {
                                             let next_mask: u64 = pending_mask | (1u64 << pos);
                                             let row: DbTypeRow = types[pos];
-                                            let next_found: bool = acc_found || row.has_requires;
-                                            let is_arr: bool = row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL || row.shape == DB_SHAPE_FIXED_ARRAY_SYMBOLIC;
-                                            transition is_arr {
-                                                true ->
-                                                    type_has_defaults_loop(types, fields, stack, sp, true, row.child_type, next_mask, next_found, budget - 1u64),
+                                            transition row.shape > DB_SHAPE_OTHER {
+                                                true -> DEF_MISSING_ERR,
                                                 false -> {
-                                                    transition row.fields_start <= fields.length {
-                                                        false -> DEF_MISSING_ERR,
-                                                        true -> {
-                                                            transition row.fields_len <= fields.length - row.fields_start {
+                                                    let next_found: bool = acc_found || row.has_requires;
+                                                    let is_arr: bool = row.shape == DB_SHAPE_FIXED_ARRAY_LITERAL || row.shape == DB_SHAPE_FIXED_ARRAY_SYMBOLIC;
+                                                    transition is_arr {
+                                                        true ->
+                                                            type_has_defaults_loop(
+                                                                types,
+                                                                fields,
+                                                                stack,
+                                                                sp,
+                                                                true,
+                                                                row.child_type,
+                                                                next_mask,
+                                                                next_found,
+                                                                budget - 1u64
+                                                            ),
+                                                        false -> {
+                                                            transition row.fields_start <= fields.length {
                                                                 false -> DEF_MISSING_ERR,
                                                                 true -> {
-                                                                    transition row.fields_len == 0u64 {
-                                                                        true ->
-                                                                            type_has_defaults_loop(
-                                                                                types,
-                                                                                fields,
-                                                                                stack,
-                                                                                sp,
-                                                                                false,
-                                                                                0u32,
-                                                                                0u64,
-                                                                                next_found,
-                                                                                budget - 1u64
-                                                                            ),
-                                                                        false -> {
-                                                                            transition sp < stack.length {
-                                                                                false -> DEF_CYCLE_ERR,
-                                                                                true -> {
-                                                                                    stack[sp] = DfsFrame {
-                                                                                        idx: row.fields_start,
-                                                                                        end: row.fields_start + row.fields_len,
-                                                                                        active_mask: next_mask
-                                                                                    };
+                                                                    transition row.fields_len <= fields.length - row.fields_start {
+                                                                        false -> DEF_MISSING_ERR,
+                                                                        true -> {
+                                                                            transition row.fields_len == 0u64 {
+                                                                                true ->
                                                                                     type_has_defaults_loop(
                                                                                         types,
                                                                                         fields,
                                                                                         stack,
-                                                                                        sp + 1u64,
+                                                                                        sp,
                                                                                         false,
                                                                                         0u32,
                                                                                         0u64,
                                                                                         next_found,
                                                                                         budget - 1u64
-                                                                                    )
+                                                                                    ),
+                                                                                false -> {
+                                                                                    transition sp < stack.length {
+                                                                                        false -> DEF_CYCLE_ERR,
+                                                                                        true -> {
+                                                                                            stack[sp] = DfsFrame {
+                                                                                                idx: row.fields_start,
+                                                                                                end: row.fields_start + row.fields_len,
+                                                                                                active_mask: next_mask
+                                                                                            };
+                                                                                            type_has_defaults_loop(
+                                                                                                types,
+                                                                                                fields,
+                                                                                                stack,
+                                                                                                sp + 1u64,
+                                                                                                false,
+                                                                                                0u32,
+                                                                                                0u64,
+                                                                                                next_found,
+                                                                                                budget - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }
@@ -414,9 +457,25 @@ machine type_has_defaults_loop(
                                 true -> {
                                     let f: DbFieldRow = fields[fr.idx];
                                     stack[top] = DfsFrame { idx: fr.idx + 1u64, end: fr.end, active_mask: fr.active_mask };
-                                    transition f.field_kind == DB_FIELD_STRUCTURAL {
-                                        true -> type_has_defaults_loop(types, fields, stack, sp, true, f.nested_type, fr.active_mask, acc_found, budget - 1u64),
-                                        false -> type_has_defaults_loop(types, fields, stack, sp, false, 0u32, 0u64, acc_found, budget - 1u64)
+                                    transition f.field_kind > DB_FIELD_OTHER {
+                                        true -> DEF_MISSING_ERR,
+                                        false -> {
+                                            transition f.field_kind == DB_FIELD_STRUCTURAL {
+                                                true ->
+                                                    type_has_defaults_loop(
+                                                        types,
+                                                        fields,
+                                                        stack,
+                                                        sp,
+                                                        true,
+                                                        f.nested_type,
+                                                        fr.active_mask,
+                                                        acc_found,
+                                                        budget - 1u64
+                                                    ),
+                                                false -> type_has_defaults_loop(types, fields, stack, sp, false, 0u32, 0u64, acc_found, budget - 1u64)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -433,26 +492,31 @@ public machine type_has_defaults(
     fields: @[DbFieldRow],
     type_id: u32
 ) -> u8 {
-    let empty: DfsFrame = DfsFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
-    mutable stack: [DfsFrame; 16] = [
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty,
-        empty
-    ];
-    type_has_defaults_loop(types, fields, @mutable stack[..], 0u64, true, type_id, 0u64, false, 4096u64)
+    transition !db_types_strictly_sorted(types, 0u64) {
+        true -> DEF_MISSING_ERR,
+        false -> {
+            let empty: DfsFrame = DfsFrame { idx: 0u64, end: 0u64, active_mask: 0u64 };
+            mutable stack: [DfsFrame; 16] = [
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty,
+                empty
+            ];
+            type_has_defaults_loop(types, fields, @mutable stack[..], 0u64, true, type_id, 0u64, false, 4096u64)
+        }
+    }
 }
 
 // Mirrors `displayed(memberships)` classification of projected qualifications.

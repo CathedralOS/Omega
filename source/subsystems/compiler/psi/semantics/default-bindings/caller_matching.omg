@@ -73,7 +73,8 @@ machine match_telescope_step(
         true -> CALLER_MATCH,
         false -> {
             let a: TelescopeArgRow = args[idx];
-            transition a.kind == ARG_KIND_MACHINE_OR_PROOF {
+            // Only type and const arguments are supported; reject machine/proof and any unknown tag.
+            transition a.kind != ARG_KIND_TYPE && a.kind != ARG_KIND_CONST {
                 true -> CALLER_ERR_PARAM_UNSUPPORTED,
                 false -> {
                     transition a.expected_id != a.described_id {
