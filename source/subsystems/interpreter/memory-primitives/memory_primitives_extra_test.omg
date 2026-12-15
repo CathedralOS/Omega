@@ -628,3 +628,99 @@ machine test_aggregate_projection_planning_reading_and_staging()
     let after_read: |agp|::ProjectionReadOutcome = |agp|::read_storage_projection(@plan_outcome.plan, @cells, |ps|::SCALAR_TYPE_U16);
     expect_true(after_read.status == |agp|::PROJECTION_OK && after_read.raw_bits == 48042u64);
 }
+
+machine encoded_scalar(
+    source_type: u8,
+    view_type: u8,
+    logical_type: u8
+) -> |ps|::PrimitiveStorage {
+    mutable endpoint: |ps|::PrimitiveStorageEndpointRecord = |ps|::empty_endpoint_record();
+    endpoint.endpoint_kind = |ps|::ENDPOINT_SCALAR;
+    mutable storage: |ps|::PrimitiveStorage = |ps|::primitive_storage_canonical(endpoint, source_type, true);
+    storage.logical_scalar_type = logical_type;
+    storage.encoding = |ps|::PrimitiveStorageEncoding {
+        has_encoding: true,
+        stored_scalar_type: source_type,
+        view_scalar_type: view_type
+    };
+    storage
+}
+
+machine test_signed_byte_codec_round_trip()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_I8, |ps|::SCALAR_TYPE_I64);
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    // The logical i64 values -128, -129 and +128 have distinct fit results.
+    let minimum: u64 = 18446744073709551488u64;
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I64, minimum, 0u64) == |ps|::STORAGE_OK);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I64, minimum - 1u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I64, 128u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    expect_true(writes.write_count == 1u64 && writes.entries[0u64].raw_bits == 128u64);
+    expect_true(|ps|::primitive_storage_writes_commit(@mutable writes, @mutable cells) == |ps|::STORAGE_OK);
+    expect_true(cells.cells[0u64].scalar_type == |ps|::SCALAR_TYPE_U8);
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@storage, @cells);
+    expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == minimum && observed.observed_scalar_type == |ps|::SCALAR_TYPE_I64);
+}
+
+machine test_encoded_write_retains_source_type()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_I8, |ps|::SCALAR_TYPE_I8);
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I8, 255u64, 0u64) == |ps|::STORAGE_OK);
+    expect_true(writes.entries[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_U8 && writes.entries[0u64].raw_bits == 255u64);
+}
+
+machine test_encoded_write_checks_boolean_source()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U8);
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_U8, 2u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    expect_true(writes.write_count == 0u64);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_U8, 1u64, 0u64) == |ps|::STORAGE_OK);
+    expect_true(writes.entries[0u64].stored_scalar_type == |ps|::SCALAR_TYPE_BOOL);
+}
+
+machine test_encoded_reads_extend_by_view_sign()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    let signed_view: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I16, |ps|::SCALAR_TYPE_I32);
+    let unsigned_view: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I32);
+    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, signed_view.endpoint, |ps|::SCALAR_TYPE_U16, 65535u64) == |ps|::STORAGE_OK);
+    let negative: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@signed_view, @cells);
+    let positive: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@unsigned_view, @cells);
+    expect_true(negative.status == |ps|::STORAGE_OK && negative.raw_bits == 4294967295u64);
+    expect_true(positive.status == |ps|::STORAGE_OK && positive.raw_bits == 65535u64);
+
+    let incompatible: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I16, |ps|::SCALAR_TYPE_U32);
+    expect_true(|ps|::scalar_reference_observation(@incompatible, @cells).status == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
+    mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @incompatible, |ps|::SCALAR_TYPE_U32, 1u64, 0u64) == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
+    expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @unsigned_view, |ps|::SCALAR_TYPE_I32, 65536u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    expect_true(writes.write_count == 0u64);
+}
+
+machine test_encoded_boolean_and_width_checks()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap
+{
+    let boolean: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL);
+    mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 2u64) == |ps|::STORAGE_OK);
+    expect_true(|ps|::scalar_reference_observation(@boolean, @cells).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 1u64) == |ps|::STORAGE_OK);
+    let observed: |ps|::ScalarObservationOutcome = |ps|::scalar_reference_observation(@boolean, @cells);
+    expect_true(observed.status == |ps|::STORAGE_OK && observed.raw_bits == 1u64);
+    let wider: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16);
+    expect_true(|ps|::scalar_reference_observation(@wider, @cells).status == |ps|::STORAGE_ERROR_SCALAR_RANGE);
+    let invalid: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_U16);
+    expect_true(|ps|::scalar_reference_observation(@invalid, @cells).status == |ps|::STORAGE_ERROR_TYPE_MISMATCH);
+}
