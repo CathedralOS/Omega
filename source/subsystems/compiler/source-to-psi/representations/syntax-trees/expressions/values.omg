@@ -133,16 +133,18 @@ public data ExpressionQualifier [copy] {
     alias: |rel|::SyntaxSpan;
 }
 
-// fast_tables.omg alone publishes two 256-element and four 128-element
-// arrays before the first call. Array elements and call operands share
-// one file-wide handle list. Their parent nodes also need source spans.
-public const EXPRESSION_HANDLE_CAPACITY: u64 = 1536u64;
+// Array elements and call operands share one file-wide handle list.
+// packed_128_operation_spec alone passes 3,300 arguments across its calls.
+// The operands still fit the node page with room for the enclosing calls.
+public const EXPRESSION_HANDLE_CAPACITY: u64 = 3584u64;
 const EXPRESSION_CAPACITY: u64 = 4096u64;
 const PATH_MEMBER_CAPACITY: u64 = 2048u64;
 // Matches and transition dispatches share the file's subject captures.
 public const SUBJECT_CAPTURE_CAPACITY: u64 = 256u64;
 public const STRUCT_FIELD_CAPACITY: u64 = 512u64;
-public const MATCH_ARM_CAPACITY: u64 = 256u64;
+// A match in the compiler can have hundreds of arms on one subject.
+// The unfinished arm list and the published patterns use this same bound.
+public const MATCH_ARM_CAPACITY: u64 = 512u64;
 
 public data ExpressionTable {
     subjects: [MatchSubjectCapture; SUBJECT_CAPTURE_CAPACITY];

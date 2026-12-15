@@ -1,3 +1,6 @@
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use {source_parser_token_input}/token_input.omg as input;
+use {stage01_statements_and_transitions}/sequence.omg;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/types.omg;
@@ -931,4 +934,35 @@ public machine test_nested_static_list_retries_values_and_resumes_siblings()
             crash Trap;
         }
     };
+}
+
+public machine test_call_rewinds_an_inner_array_when_the_outer_list_is_full()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() {}", @mutable file) in |syntax|::ParseResult::Complete);
+    let source: @[u8] = "send(1, [2, 3]); }";
+    let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
+    check(scan.status == |lexer|::OK);
+    let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    let capacity: u32 = |values|::EXPRESSION_HANDLE_CAPACITY as u32;
+    check(capacity >= 3300u32 && file.roots.tables.expressions.count == 0);
+
+    // The array fits before the call runs out of room. Retrying with
+    // one extra slot must publish the array first and then both operands.
+    file.roots.tables.expressions.handle_count = capacity - 3u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == capacity - 3u32);
+    file.roots.tables.expressions.handle_count = capacity - 4u32;
+    check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.expressions.handle_count == capacity);
+    check(file.roots.tables.expressions.expression_handles[|values|::EXPRESSION_HANDLE_CAPACITY - 4].arena_index == 3u32);
+    check(file.roots.tables.expressions.expression_handles[|values|::EXPRESSION_HANDLE_CAPACITY - 3].arena_index == 4u32);
+    check(file.roots.tables.expressions.expression_handles[|values|::EXPRESSION_HANDLE_CAPACITY - 2].arena_index == 2u32);
+    check(file.roots.tables.expressions.expression_handles[|values|::EXPRESSION_HANDLE_CAPACITY - 1].arena_index == 5u32);
+    match file.roots.tables.expressions.nodes[5] {
+        |values|::ExpressionNode::Call { value } -> check(value.arguments.start.arena_index == capacity - 1u32 && value.arguments.count == 2u32),
+        _ -> check(false)
+    }
 }

@@ -472,7 +472,7 @@ public machine test_match_arms_and_patterns_rewind_independently_at_capacity()
     check(|syntax|::parse_text("machine f() { match x { _ -> x } }", @mutable file) in |syntax|::ParseResult::Complete);
     let before: u64 = file.roots.tables.expressions.count;
     let capacity: u32 = |values|::MATCH_ARM_CAPACITY as u32;
-    check(capacity >= 256 && file.roots.tables.expressions.arm_count == 1 && file.roots.tables.expressions.pattern_count == 0);
+    check(capacity >= 446 && file.roots.tables.expressions.arm_count == 1 && file.roots.tables.expressions.pattern_count == 0);
     let source: @[u8] = "match x { 1 -> a, 2 -> b }; }";
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
