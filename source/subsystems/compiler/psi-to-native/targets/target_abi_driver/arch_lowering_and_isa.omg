@@ -1,0 +1,514 @@
+// Stage 3 of `backend_target_abi_driver`: architecture-specific lowering
+// metadata and real ISA encoding agreement for x86-64 and AArch64.
+//
+// Composes canonical `{backend_target}`, `{backend_calling_conventions}`,
+// `{backend_target_x86_64}`, `{backend_target_aarch64}`,
+// `{backend_isa_x86_64}`, `{backend_x86_64_encoding}`, and
+// `{backend_isa_aarch64}`.
+
+use {wire}/codec_bytes.omg;
+use {compiler_foundation}/language-core/native_arch.omg;
+use {compiler_psi}/layouts/geometry/scalar_fragments.omg;
+use {backend_target}/target_profile.omg;
+use {backend_calling_conventions}/frame_unwind.omg;
+use {backend_calling_conventions}/plans.omg as calling_plans;
+use {backend_target_x86_64}/callback_geometry.omg as x86_callback_geometry;
+use {backend_target_x86_64}/float_sizes.omg as x86_float_sizes;
+use {backend_target_x86_64}/frame_protocol.omg as x86_target_frame;
+use {backend_target_x86_64}/generated_entry.omg as x86_generated_entry;
+use {backend_target_x86_64}/hosted_kernel.omg as x86_hosted_kernel;
+use {backend_target_x86_64}/physical_model.omg as x86_physical_model;
+use {backend_isa_x86_64}/callback_field_encoding.omg as x86_callback_encoding;
+use {backend_isa_x86_64}/frame_protocol.omg as x86_isa_frame;
+use {backend_isa_x86_64}/hosted_kernel.omg as x86_isa_hosted;
+use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected_form;
+use {backend_x86_64_encoding}/crypto.omg as x86_crypto_encoding;
+use {backend_x86_64_encoding}/packed_integer.omg as x86_packed_integer;
+use {backend_x86_64_encoding}/packed_types.omg as x86_packed_types;
+use {backend_target_aarch64}/callback_geometry.omg as aarch64_callback_geometry;
+use {backend_target_aarch64}/float_sizes.omg as aarch64_float_sizes;
+use {backend_target_aarch64}/frame_protocol.omg as aarch64_target_frame;
+use {backend_target_aarch64}/generated_entry.omg as aarch64_generated_entry;
+use {backend_target_aarch64}/physical_model.omg as aarch64_physical_model;
+use {backend_isa_aarch64}/callback_field_encoding.omg as aarch64_callback_encoding;
+use {backend_isa_aarch64}/calls_jumps_and_memory_forms.omg as aarch64_calls_jumps;
+use {backend_isa_aarch64}/frame_protocol.omg as aarch64_isa_frame;
+use {backend_isa_aarch64}/immediate_offset.omg as aarch64_immediate_offset;
+use {backend_isa_aarch64}/selected_form_encoding.omg as aarch64_selected_form;
+use refusals.omg;
+
+public data IsaEncodingScratch {
+    prologue_bytes: [u8; 128];
+    epilogue_bytes: [u8; 128];
+    prologue_steps: [|frame_unwind|::FrameProtocolStep; 16];
+    epilogue_steps: [|frame_unwind|::FrameProtocolStep; 16];
+    callback_bytes: [u8; 64];
+    entry_bytes: [u8; 32];
+    insts: [|calling_plans|::GeneratedEntryInstruction; 16];
+    reg_pool: [|native_arch|::MachineRegister; 64];
+    reads: [|native_arch|::MachineRegister; 32];
+    writes: [|native_arch|::MachineRegister; 32];
+}
+
+public data ArchLoweringRequest [copy] {
+    callback_root_index: u8;
+    empty_callback_placements: bool;
+    frame_size_bytes: u64;
+    frame_slot_offset_bytes: u64;
+    frame_probe_touches_override: u32;
+    use_probe_touches_override: bool;
+    corrupt_model_identity: bool;
+    corrupt_generated_entry: bool;
+}
+
+public data ArchLoweringReport [copy] {
+    ok: bool;
+    refusal: u8;
+    detail: u8;
+    has_direct_exit_syscall: bool;
+    exit_syscall_number: u32;
+    callback_predicted_bytes: u16;
+    callback_fragment_bytes: u64;
+    prologue_bytes_len: u64;
+    epilogue_bytes_len: u64;
+    entry_instruction_count: u64;
+    float_arith_min_bytes: u16;
+    isa_round_trip_verified: bool;
+}
+
+machine fail_arch_lowering(
+    refusal: u8,
+    detail: u8
+) -> ArchLoweringReport {
+    ArchLoweringReport {
+        ok: false,
+        refusal: refusal,
+        detail: detail,
+        has_direct_exit_syscall: false,
+        exit_syscall_number: 0u32,
+        callback_predicted_bytes: 0u16,
+        callback_fragment_bytes: 0u64,
+        prologue_bytes_len: 0u64,
+        epilogue_bytes_len: 0u64,
+        entry_instruction_count: 0u64,
+        float_arith_min_bytes: 0u16,
+        isa_round_trip_verified: false
+    }
+}
+
+public machine default_arch_lowering_request(
+    architecture: u8
+) -> ArchLoweringRequest {
+    let default_root: u8 = match architecture == |target_profile|::ARCH_X86_64 {
+        true -> 7u8, // rdi on x86-64
+        _ -> 0u8 // x0 on AArch64
+    };
+    ArchLoweringRequest {
+        callback_root_index: default_root,
+        empty_callback_placements: false,
+        frame_size_bytes: 32u64,
+        frame_slot_offset_bytes: 0u64,
+        frame_probe_touches_override: 0u32,
+        use_probe_touches_override: false,
+        corrupt_model_identity: false,
+        corrupt_generated_entry: false
+    }
+}
+
+public machine verify_arch_lowering_and_isa(
+    scratch: @mutable IsaEncodingScratch,
+    native_target: |target_profile|::NativeTarget,
+    physical_model_identity: [u8; 32],
+    request: ArchLoweringRequest
+) -> ArchLoweringReport {
+    transition native_target.architecture == |target_profile|::ARCH_X86_64 {
+        true -> verify_x86_64_lowering_and_isa(scratch, native_target, physical_model_identity, request),
+        _ -> {
+            transition native_target.architecture == |target_profile|::ARCH_AARCH64 {
+                true -> verify_aarch64_lowering_and_isa(scratch, native_target, physical_model_identity, request),
+                _ -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET, native_target.architecture)
+            }
+        }
+    }
+}
+
+machine verify_x86_64_lowering_and_isa(
+    scratch: @mutable IsaEncodingScratch,
+    native_target: |target_profile|::NativeTarget,
+    physical_model_identity: [u8; 32],
+    request: ArchLoweringRequest
+) -> ArchLoweringReport {
+    // 1. Hosted kernel syscall agreement (Linux / macOS have direct syscalls; Windows does not).
+    let kernel_opt: |x86_hosted_kernel|::OptHostedKernel = |x86_hosted_kernel|::hosted_kernel(native_target);
+    let syscall_supported: bool = |x86_hosted_kernel|::hosted_syscall_target(native_target);
+    let exit_syscall_opt: |x86_hosted_kernel|::OptU32 = |x86_hosted_kernel|::hosted_exit_syscall_number(native_target);
+    let expected_direct_syscall: bool = native_target.object_format == |target_profile|::FMT_ELF || native_target.object_format == |target_profile|::FMT_MACHO;
+    transition syscall_supported != expected_direct_syscall || kernel_opt.some != expected_direct_syscall || exit_syscall_opt.some != expected_direct_syscall {
+        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, 10u8),
+        _ -> {
+            // 2. Callback field geometry & ISA fragment encoding agreement.
+            let placement: |scalar_fragments|::LayoutPlacementReport = |scalar_fragments|::placement_at(16u64);
+            let one_placement: [|scalar_fragments|::LayoutPlacementReport; 1] = [placement];
+            let no_placements: [|scalar_fragments|::LayoutPlacementReport; 0] = [];
+            let root_reg: |native_arch|::MachineRegister = |native_arch|::reg_x86_gpr(request.callback_root_index);
+            let predicted: |x86_callback_geometry|::OptU16 = match request.empty_callback_placements {
+                true -> |x86_callback_geometry|::callback_field_bytes(root_reg, @no_placements[..]),
+                _ -> |x86_callback_geometry|::callback_field_bytes(root_reg, @one_placement[..])
+            };
+            transition !predicted.some {
+                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, request.callback_root_index),
+                _ -> {
+                    let encoded_cb: |x86_selected_form|::AppendResult = |x86_callback_encoding|::append_x86_64_callback_field_fragment(
+                        @mutable scratch.callback_bytes[..],
+                        0u64,
+                        |native_arch|::reg_x86_gpr(11u8),
+                        root_reg,
+                        |native_arch|::reg_x86_gpr(10u8),
+                        |native_arch|::reg_x86_gpr(0u8),
+                        placement
+                    );
+                    // `callback_field_bytes` predicts 7-byte RIP-relative LEA + fragment bytes.
+                    transition !encoded_cb.ok || (7u64 + encoded_cb.next_len) != (predicted.value as u64) {
+                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, 255u8),
+                        _ -> {
+                            // 3. Frame protocol validation & real prologue/epilogue emission.
+                            transition request.frame_size_bytes > 2147483647u64 {
+                                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, |x86_target_frame|::FRAME_ERR_INVALID_FRAME_SIZE),
+                                _ -> {
+                                    let canonical_touches_u64: u64 = |x86_target_frame|::expected_stack_probe_touches(request.frame_size_bytes);
+                                    let canonical_touches: u32 = match canonical_touches_u64 <= 4294967295u64 {
+                                        true -> canonical_touches_u64 as u32,
+                                        _ -> 4294967295u32
+                                    };
+                                    let probe_touches: u32 = match request.use_probe_touches_override {
+                                        true -> request.frame_probe_touches_override,
+                                        _ -> canonical_touches
+                                    };
+                                    let probe: |x86_target_frame|::X86_64StackProbe = |x86_target_frame|::X86_64StackProbe {
+                                        interval_bytes: |x86_target_frame|::X86_64_STACK_PROBE_INTERVAL_BYTES,
+                                        touches: probe_touches
+                                    };
+                                    let frame_slots: [|x86_target_frame|::X86_64FrameSlot; 1] = [|x86_target_frame|::X86_64FrameSlot { view_id: |x86_physical_model|::VIEW_RBX, offset_bytes: request.frame_slot_offset_bytes, size_bytes: 8u64 }];
+                                    mutable supplied_identity: [u8; 32] = physical_model_identity;
+                                    match request.corrupt_model_identity {
+                                        true -> {
+                                            supplied_identity[0u64] = supplied_identity[0u64] ^ 1u8;
+                                        },
+                                        _ -> {}
+                                    };
+                                    let model_matches: bool = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
+                                    let frame_valid: u8 = |x86_target_frame|::validate_x86_64_frame_protocol(
+                                        model_matches,
+                                        request.frame_size_bytes,
+                                        probe,
+                                        @frame_slots[..]
+                                    );
+                                    transition frame_valid != |x86_target_frame|::FRAME_OK {
+                                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, frame_valid),
+                                        _ -> {
+                                            let encoded_frame: |x86_isa_frame|::EncodedFrameResult = |x86_isa_frame|::encode_system_v_amd64_frame_protocol(
+                                                @supplied_identity,
+                                                @physical_model_identity,
+                                                request.frame_size_bytes,
+                                                probe,
+                                                @frame_slots[..],
+                                                @mutable scratch.prologue_bytes[..],
+                                                @mutable scratch.epilogue_bytes[..],
+                                                @mutable scratch.prologue_steps[..],
+                                                @mutable scratch.epilogue_steps[..]
+                                            );
+                                            transition encoded_frame.error != |x86_isa_frame|::ISA_FRAME_OK || encoded_frame.prologue_len == 0u64
+                                                    || encoded_frame.epilogue_len == 0u64 {
+                                                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, encoded_frame.error),
+                                                _ -> {
+                                                    // 4. Float arithmetic size bounds check.
+                                                    let float_bounds: |x86_float_sizes|::MachineSizeBounds = |x86_float_sizes|::ieee_float_arithmetic_size(
+                                                        |x86_float_sizes|::FLOAT_OP_ADD,
+                                                        |x86_float_sizes|::FLOAT_FMT_BINARY64,
+                                                        |x86_float_sizes|::INT_CARRIER_I64,
+                                                        |x86_float_sizes|::TRUNC_DOMAIN_EXACT
+                                                    );
+                                                    transition float_bounds.minimum_bytes == 0u16 || float_bounds.minimum_bytes > float_bounds.maximum_bytes {
+                                                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FLOAT_OR_EFFECTS_INVALID, 1u8),
+                                                        _ -> {
+                                                            // 5. Generated entry sequence & decoder verification (`ret` = 0xc3).
+                                                            scratch.entry_bytes[0u64] = match request.corrupt_generated_entry {
+                                                                true -> 0x06u8, // invalid/unsupported opcode in 64-bit mode
+                                                                _ -> |x86_isa_hosted|::ORDINARY_RETURN_BYTE
+                                                            };
+                                                            let decoded_entry: |x86_generated_entry|::X86GeneratedEntryDecode = |x86_generated_entry|::decode_x86_64_generated_entry(
+                                                                @scratch.entry_bytes[0u64..1u64],
+                                                                false,
+                                                                0u32,
+                                                                @mutable scratch.insts[..],
+                                                                @mutable scratch.reg_pool[..],
+                                                                @mutable scratch.reads[..],
+                                                                @mutable scratch.writes[..]
+                                                            );
+                                                            transition decoded_entry.error != |x86_generated_entry|::X86_GEN_OK || decoded_entry.inst_count != 1u64 {
+                                                                true ->
+                                                                    fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID, decoded_entry.error),
+                                                                _ -> {
+                                                                    // 6. Real ISA encoding round-trip across `isa-x86_64` and `x86_64-encoding`.
+                                                                    let jump_form: |x86_selected_form|::SmallForm = |x86_selected_form|::encode_jump(16i64);
+                                                                    let jump_len: u64 = jump_form.len as u64;
+                                                                    let jump_valid: bool = match jump_form.ok && jump_len > 0u64 && jump_len <= 8u64 {
+                                                                        true -> |x86_selected_form|::validate_jump(16i64, @jump_form.bytes[0u64..jump_len]),
+                                                                        _ -> false
+                                                                    };
+                                                                    let exit_enc_ok: bool = match expected_direct_syscall {
+                                                                        true -> |x86_selected_form|::encode_hosted_exit_process(native_target, 0u8).ok,
+                                                                        _ -> !|x86_selected_form|::encode_hosted_exit_process(native_target, 0u8).ok
+                                                                    };
+                                                                    let crypto_insn: |x86_crypto_encoding|::CryptoInstruction = |x86_crypto_encoding|::CryptoInstruction {
+                                                                        operation: |x86_crypto_encoding|::CRYPTO_AES_ENCRYPT_ROUND,
+                                                                        destination_xmm: 1u8,
+                                                                        source_xmm: 2u8
+                                                                    };
+                                                                    let crypto_enc: |x86_packed_types|::EncodedInsn = |x86_crypto_encoding|::encode_crypto_instruction(crypto_insn);
+                                                                    let crypto_len: u64 = crypto_enc.len as u64;
+                                                                    let crypto_round_trip: bool = match crypto_enc.ok && crypto_len > 0u64 && crypto_len <= 15u64 {
+                                                                        true -> {
+                                                                            let crypto_dec: |x86_crypto_encoding|::DecodedCryptoInsn = |x86_crypto_encoding|::decode_crypto_instruction(@crypto_enc.bytes[0u64..crypto_len]);
+                                                                            crypto_dec.ok && crypto_dec.consumed == crypto_len && crypto_dec.insn.operation == crypto_insn.operation
+                                                                                && crypto_dec.insn.destination_xmm == crypto_insn.destination_xmm
+                                                                                && crypto_dec.insn.source_xmm == crypto_insn.source_xmm
+                                                                        },
+                                                                        _ -> false
+                                                                    };
+                                                                    let packed_insn: |x86_packed_types|::PackedInstruction = |x86_packed_types|::PackedInstruction {
+                                                                        op: |x86_packed_types|::OP_ADD_WORDS,
+                                                                        r0: 3u8,
+                                                                        r1: 4u8,
+                                                                        r2: 0u8,
+                                                                        imm8: 0u8,
+                                                                        disp: 0i32,
+                                                                        imm64: 0u64
+                                                                    };
+                                                                    let packed_enc: |x86_packed_types|::EncodedInsn = |x86_packed_integer|::encode_instruction(packed_insn);
+                                                                    let packed_len: u64 = packed_enc.len as u64;
+                                                                    let packed_round_trip: bool = match packed_enc.ok && packed_len > 0u64 && packed_len <= 15u64 {
+                                                                        true -> {
+                                                                            let packed_dec: |x86_packed_types|::DecodedInsn = |x86_packed_integer|::decode_instruction(@packed_enc.bytes[0u64..packed_len]);
+                                                                            packed_dec.ok && packed_dec.consumed == packed_len && |x86_packed_types|::packed_insn_eq(
+                                                                                packed_dec.insn,
+                                                                                packed_insn
+                                                                            )
+                                                                        },
+                                                                        _ -> false
+                                                                    };
+                                                                    transition !jump_valid || !exit_enc_ok || !crypto_round_trip || !packed_round_trip {
+                                                                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ISA_ENCODING_MISMATCH, 1u8),
+                                                                        _ ->
+                                                                            ArchLoweringReport {
+                                                                                ok: true,
+                                                                                refusal: |refusals|::ABI_DRIVER_OK,
+                                                                                detail: 0u8,
+                                                                                has_direct_exit_syscall: expected_direct_syscall,
+                                                                                exit_syscall_number: exit_syscall_opt.value,
+                                                                                callback_predicted_bytes: predicted.value,
+                                                                                callback_fragment_bytes: encoded_cb.next_len,
+                                                                                prologue_bytes_len: encoded_frame.prologue_len,
+                                                                                epilogue_bytes_len: encoded_frame.epilogue_len,
+                                                                                entry_instruction_count: decoded_entry.inst_count,
+                                                                                float_arith_min_bytes: float_bounds.minimum_bytes,
+                                                                                isa_round_trip_verified: true
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_aarch64_lowering_and_isa(
+    scratch: @mutable IsaEncodingScratch,
+    native_target: |target_profile|::NativeTarget,
+    physical_model_identity: [u8; 32],
+    request: ArchLoweringRequest
+) -> ArchLoweringReport {
+    // 1. Callback field geometry & ISA fragment encoding agreement.
+    let placement: |scalar_fragments|::LayoutPlacementReport = |scalar_fragments|::placement_at(16u64);
+    let one_placement: [|scalar_fragments|::LayoutPlacementReport; 1] = [placement];
+    let no_placements: [|scalar_fragments|::LayoutPlacementReport; 0] = [];
+    let root_reg: |native_arch|::MachineRegister = |native_arch|::reg_aarch64_x(request.callback_root_index);
+    let predicted: |aarch64_callback_geometry|::OptU16 = match request.empty_callback_placements {
+        true -> |aarch64_callback_geometry|::callback_field_bytes(root_reg, @no_placements[..]),
+        _ -> |aarch64_callback_geometry|::callback_field_bytes(root_reg, @one_placement[..])
+    };
+    transition !predicted.some {
+        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, request.callback_root_index),
+        _ -> {
+            let encoded_cb: |aarch64_immediate_offset|::AppendBytesResult = |aarch64_callback_encoding|::append_aarch64_callback_field_fragment(
+                @mutable scratch.callback_bytes[..],
+                0u64,
+                16u8,
+                request.callback_root_index,
+                17u8,
+                15u8,
+                placement
+            );
+            // `callback_field_bytes` predicts 8-byte ADRP+ADD address load + fragment bytes.
+            transition !encoded_cb.ok || (8u64 + encoded_cb.next_len) != (predicted.value as u64) {
+                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID, 254u8),
+                _ -> {
+                    // 2. AAPCS64 frame protocol planning & real prologue/epilogue encoding.
+                    transition request.frame_size_bytes > 2147483647u64 || request.frame_slot_offset_bytes > 2147483647u64 {
+                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, |aarch64_target_frame|::FRAME_ERR_INVALID_FRAME_SIZE),
+                        _ -> {
+                            let canonical_touches: u32 = match request.frame_size_bytes > 4096u64 {
+                                true -> (((request.frame_size_bytes - 1u64) / 4096u64) + 1u64) as u32,
+                                _ -> 0u32
+                            };
+                            let probe_touches: u32 = match request.use_probe_touches_override {
+                                true -> request.frame_probe_touches_override,
+                                _ -> canonical_touches
+                            };
+                            let probe: |aarch64_target_frame|::Aarch64StackProbe = |aarch64_target_frame|::Aarch64StackProbe {
+                                interval_bytes: 4096u64,
+                                touches: probe_touches
+                            };
+                            let frame_slots: [|aarch64_target_frame|::Aarch64FrameSlot; 2] = [
+                                |aarch64_target_frame|::Aarch64FrameSlot {
+                                    view_id: |aarch64_physical_model|::view_x(19u8),
+                                    offset_bytes: request.frame_slot_offset_bytes,
+                                    size_bytes: 8u64
+                                },
+                                |aarch64_target_frame|::Aarch64FrameSlot {
+                                    view_id: |aarch64_physical_model|::view_x(20u8),
+                                    offset_bytes: request.frame_slot_offset_bytes + 8u64,
+                                    size_bytes: 8u64
+                                }
+                            ];
+                            mutable supplied_identity: [u8; 32] = physical_model_identity;
+                            match request.corrupt_model_identity {
+                                true -> {
+                                    supplied_identity[0u64] = supplied_identity[0u64] ^ 1u8;
+                                },
+                                _ -> {}
+                            };
+                            let model_matches: bool = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
+                            let frame_plan: |aarch64_target_frame|::Aarch64FramePlanResult = |aarch64_target_frame|::plan_aapcs64_frame_protocol(
+                                model_matches,
+                                request.frame_size_bytes,
+                                probe,
+                                @frame_slots[..]
+                            );
+                            transition frame_plan.error != |aarch64_target_frame|::FRAME_OK {
+                                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, frame_plan.error),
+                                _ -> {
+                                    let encoded_frame: |aarch64_isa_frame|::EncodedFrameResult = |aarch64_isa_frame|::encode_aapcs64_frame_protocol(
+                                        @supplied_identity,
+                                        @physical_model_identity,
+                                        request.frame_size_bytes,
+                                        probe,
+                                        @frame_slots[..],
+                                        @mutable scratch.prologue_bytes[..],
+                                        @mutable scratch.epilogue_bytes[..],
+                                        @mutable scratch.prologue_steps[..],
+                                        @mutable scratch.epilogue_steps[..]
+                                    );
+                                    transition encoded_frame.error != |aarch64_isa_frame|::ISA_FRAME_OK || encoded_frame.prologue_len == 0u64
+                                            || encoded_frame.epilogue_len == 0u64 {
+                                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID, encoded_frame.error),
+                                        _ -> {
+                                            // 3. AArch64 float arithmetic size check.
+                                            let float_bytes: u16 = |aarch64_float_sizes|::ieee_float_arithmetic_size(
+                                                |aarch64_float_sizes|::FLOAT_OP_ADD,
+                                                |aarch64_float_sizes|::FLOAT_FMT_BINARY64,
+                                                |aarch64_float_sizes|::INT_CARRIER_I64,
+                                                |aarch64_float_sizes|::TRUNC_DOMAIN_EXACT,
+                                                |aarch64_float_sizes|::CMP_OP_EQUAL
+                                            );
+                                            transition float_bytes == 0u16 || (float_bytes % 4u16) != 0u16 {
+                                                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_FLOAT_OR_EFFECTS_INVALID, 2u8),
+                                                _ -> {
+                                                    // 4. Generated entry sequence (`ret` = 0xd65f_03c0) & decoder check.
+                                                    let entry_word: u32 = match request.corrupt_generated_entry {
+                                                        true -> 0u32, // invalid UDF #0 word
+                                                        _ -> |aarch64_generated_entry|::ORDINARY_RETURN_WORD
+                                                    };
+                                                    _ = |codec_bytes|::write_u32(@mutable scratch.entry_bytes[..], 0u64, entry_word);
+                                                    let decoded_entry: |aarch64_generated_entry|::A64GeneratedEntryDecode = |aarch64_generated_entry|::decode_aarch64_generated_entry(
+                                                        @scratch.entry_bytes[0u64..4u64],
+                                                        false,
+                                                        0u32,
+                                                        @mutable scratch.insts[..],
+                                                        @mutable scratch.reg_pool[..],
+                                                        @mutable scratch.reads[..],
+                                                        @mutable scratch.writes[..]
+                                                    );
+                                                    transition decoded_entry.error != |aarch64_generated_entry|::A64_GEN_OK || decoded_entry.inst_count != 1u64 {
+                                                        true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID, decoded_entry.error),
+                                                        _ -> {
+                                                            // 5. Real AArch64 instruction encoding checks (`word_movz`, jump, direct call template).
+                                                            let movz_x0_42: u32 = |aarch64_selected_form|::word_movz(0u8, 42u16, 0u8);
+                                                            mutable call_bytes: [u8; 8];
+                                                            let call_res: |aarch64_immediate_offset|::AppendBytesResult = |aarch64_calls_jumps|::encode_direct_call_template(
+                                                                false,
+                                                                @mutable call_bytes[..]
+                                                            );
+                                                            mutable jump_bytes: [u8; 8];
+                                                            let jump_res: |aarch64_immediate_offset|::AppendBytesResult = |aarch64_calls_jumps|::encode_selected_jump_form(
+                                                                16i64,
+                                                                @mutable jump_bytes[..]
+                                                            );
+                                                            let call_word: u32 = |codec_bytes|::u32_from_le_bytes(
+                                                                call_bytes[0u64],
+                                                                call_bytes[1u64],
+                                                                call_bytes[2u64],
+                                                                call_bytes[3u64]
+                                                            );
+                                                            let encoding_ok: bool = movz_x0_42 == 0xd280_0540u32 && call_res.ok && call_res.next_len == 4u64
+                                                                && call_word == |aarch64_selected_form|::BL_ZERO && jump_res.ok && jump_res.next_len == 4u64;
+                                                            transition !encoding_ok {
+                                                                true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ISA_ENCODING_MISMATCH, 2u8),
+                                                                _ -> {
+                                                                    let is_linux: bool = native_target.object_format == |target_profile|::FMT_ELF;
+                                                                    let exit_num: u32 = match is_linux {
+                                                                        true -> 94u32, // Linux AArch64 exit_group
+                                                                        _ -> 0u32
+                                                                    };
+                                                                    ArchLoweringReport {
+                                                                        ok: true,
+                                                                        refusal: |refusals|::ABI_DRIVER_OK,
+                                                                        detail: 0u8,
+                                                                        has_direct_exit_syscall: is_linux,
+                                                                        exit_syscall_number: exit_num,
+                                                                        callback_predicted_bytes: predicted.value,
+                                                                        callback_fragment_bytes: encoded_cb.next_len,
+                                                                        prologue_bytes_len: encoded_frame.prologue_len,
+                                                                        epilogue_bytes_len: encoded_frame.epilogue_len,
+                                                                        entry_instruction_count: decoded_entry.inst_count,
+                                                                        float_arith_min_bytes: float_bytes,
+                                                                        isa_round_trip_verified: true
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
