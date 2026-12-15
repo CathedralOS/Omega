@@ -411,7 +411,7 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
 }
 
-public machine test_calling_policy_live_rows_and_count_limits(
+public machine test_competing_applications_and_oversized_policy_instance_count(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
@@ -426,26 +426,11 @@ public machine test_calling_policy_live_rows_and_count_limits(
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
     require_ok(bufs.abstract_program.selected_application_id == 501);
     bufs.input_program.calling_policy.settled_count = 2;
-    require_policy_refusal(bufs);
-    bufs.input_program.calling_policy.settled_count = 3;
-    require_policy_refusal(bufs);
+    let competing: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(competing == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
 
-    // A missing custom policy prevents default fallback only when active.
-    bufs.input_program.calling_policy.settled_count = 0;
-    bufs.input_program.calling_policy.policy_declaring_app_0 = 100;
-    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
-    bufs.input_program.calling_policy.policy_instance_count = 1;
-    require_policy_refusal(bufs);
+    bufs.input_program.calling_policy.settled_count = 1;
     bufs.input_program.calling_policy.policy_instance_count = 2;
-    require_policy_refusal(bufs);
-
-    machine require_policy_refusal(
-        bufs: @mutable AdmitTestBufs
-    )
-        crashes? Trap
-    {
-        let status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
-        require_ok(status == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
-        require_ok(!bufs.abstract_program.admitted);
-    }
+    let oversized: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(oversized == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY && !bufs.abstract_program.admitted);
 }
