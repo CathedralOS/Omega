@@ -209,6 +209,7 @@ fn packed_vec_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted packed-vector-load recognizer for LICM; other kinds return None.
     match *kind {
+        SelectedInstructionKind::PackedLoad256 { byte_offset } => Some((byte_offset, 32)),
         SelectedInstructionKind::PackedLoad128 { byte_offset } => Some((byte_offset, 16)),
         SelectedInstructionKind::PackedLoad64ZeroExtend { byte_offset } => Some((byte_offset, 8)),
         SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset } => Some((byte_offset, 4)),
@@ -1304,10 +1305,10 @@ fn movable_header_shift(
 /// Stage 06 Loop-Invariant Code Motion (LICM):
 /// Hoists pure, non-trapping constant materializations, bit-transfers
 /// (`MaterializeI64`, `BitsToFloat32/64`, `PackedMaterializeZero`, `FrameAddress`,
-/// `AddressOffset`), and loop-invariant vector loads (`PackedLoad128`,
-/// `PackedLoad64ZeroExtend`, `PackedLoad32ZeroExtend`) from provably immutable
-/// or non-aliased storage out of call-free natural loops into their unique
-/// `Jump` preheader, with CSE and a target-aware vector register pressure cap.
+/// `AddressOffset`), and loop-invariant 4-, 8-, 16- and 32-byte vector
+/// loads from provably immutable or non-aliased storage out of call-free
+/// natural loops into their unique `Jump` preheader, with CSE and a
+/// target-aware vector register pressure cap.
 /// Preserves `blocks_and_calls_unchanged` and exact `provenance` accounting.
 pub(super) fn hoist_loop_invariants(
     function: &mut SelectedFunction,
@@ -1513,6 +1514,21 @@ fn hoist_invariants(
     let gpr64_class = environment
         .constraint(environment.selected_keys().copy_i64)
         .and_then(|row| row.operands.first().map(|o| o.class));
+    // XMM, YMM and ZMM views overlap. Count all live packed values against
+    // the same budget, including wider temporaries that cannot move.
+    let keys = environment.selected_keys();
+    let load_class = |key: Option<RegisterConstraintKey>| {
+        environment
+            .constraint(key?)?
+            .operands
+            .get(1)
+            .map(|operand| operand.class)
+    };
+    let vector_classes = [
+        Some(vec128_class),
+        load_class(keys.packed_load_256),
+        load_class(keys.packed_load_512),
+    ];
     let mut vec_vregs: StampMap<usize> = StampMap::new();
     let mut num_vec_vregs = 0usize;
     let mut gpr_vregs: StampMap<usize> = StampMap::new();
@@ -1521,7 +1537,7 @@ fn hoist_invariants(
     let mut param_block_map: StampMap<usize> = StampMap::new();
     for r in &function.virtual_registers {
         reg_class_map.insert(r.id.0, r.class);
-        if r.class == vec128_class && !vec_vregs.contains_key(r.id.0) {
+        if vector_classes.contains(&Some(r.class)) && !vec_vregs.contains_key(r.id.0) {
             vec_vregs.insert(r.id.0, num_vec_vregs);
             num_vec_vregs += 1;
         }
@@ -1574,11 +1590,18 @@ fn hoist_invariants(
 
     let view_places = collect_borrowed_view_places(function);
     let ptr_info = build_pointer_origins(function, &is_multi_def);
-    let allocatable_vecs = environment
-        .physical()
-        .model()
-        .class(vec128_class)
-        .map_or(0, |c| c.views.len());
+    let allocatable_vecs = vector_classes
+        .into_iter()
+        .flatten()
+        .map(|class| {
+            environment
+                .physical()
+                .model()
+                .class(class)
+                .map_or(0, |info| info.views.len())
+        })
+        .min()
+        .unwrap_or(0);
     let allocatable_gprs = gpr64_class
         .and_then(|c| environment.physical().model().class(c))
         .map_or(0, |c| c.views.len());
