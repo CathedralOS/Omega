@@ -77,31 +77,35 @@ public machine select_import_recipe(
     arch: u8,
     has_imports: bool
 ) -> u8 {
-    match !has_imports {
-        true -> RECIPE_EMPTY,
+    match object_format > FMT_WASM_COMPONENT || arch > |tp|::ARCH_WASM64 {
+        true -> RECIPE_INVALID,
         _ ->
-            match object_format == FMT_COFF || object_format == FMT_MACHO {
-                true ->
-                    match arch == |tp|::ARCH_X86_64 {
-                        true -> RECIPE_X86_INDIRECT,
-                        _ ->
-                            match arch == |tp|::ARCH_AARCH64 {
-                                true -> RECIPE_AARCH64_INDIRECT,
-                                _ -> RECIPE_INVALID
-                            }
-                    },
+            match !has_imports {
+                true -> RECIPE_EMPTY,
                 _ ->
-                    match object_format == FMT_ELF {
+                    match object_format == FMT_COFF || object_format == FMT_MACHO {
                         true ->
                             match arch == |tp|::ARCH_X86_64 {
-                                true -> RECIPE_X86_ELF,
+                                true -> RECIPE_X86_INDIRECT,
                                 _ ->
                                     match arch == |tp|::ARCH_AARCH64 {
-                                        true -> RECIPE_AARCH64_ELF,
+                                        true -> RECIPE_AARCH64_INDIRECT,
                                         _ -> RECIPE_INVALID
                                     }
                             },
-                        _ -> RECIPE_INVALID
+                        _ ->
+                            match object_format == FMT_ELF {
+                                true ->
+                                    match arch == |tp|::ARCH_X86_64 {
+                                        true -> RECIPE_X86_ELF,
+                                        _ ->
+                                            match arch == |tp|::ARCH_AARCH64 {
+                                                true -> RECIPE_AARCH64_ELF,
+                                                _ -> RECIPE_INVALID
+                                            }
+                                    },
+                                _ -> RECIPE_INVALID
+                            }
                     }
             }
     }
@@ -194,23 +198,27 @@ public machine retain_import_locator_by_digest(
                 true -> IMPORT_ADMIT_CAPACITY,
                 _ -> {
                     let first: u64 = partition_point_digest(@digest_index[..], incoming.digest_hi, incoming.digest_lo, 0u64, n);
-                    let dup: bool = bucket_has_locator(@retained[..], @digest_index[..], n, incoming, first);
-                    match dup {
-                        true -> IMPORT_ADMIT_DUPLICATE,
+                    let bucket_status: u8 = bucket_has_locator(@retained[..], @digest_index[..], n, incoming, first);
+                    match bucket_status == 2u8 {
+                        true -> IMPORT_ADMIT_CAPACITY,
                         _ ->
-                            match n < retained.length && n < digest_index.length && first <= n {
-                                true -> {
-                                    shift_digest_right(digest_index, n, first);
-                                    retained[n] = incoming;
-                                    digest_index[first] = ImportDigestSlot {
-                                        digest_hi: incoming.digest_hi,
-                                        digest_lo: incoming.digest_lo,
-                                        retained_index: n
-                                    };
-                                    $retained_count = n + 1u64;
-                                    IMPORT_ADMIT_ADDED
-                                },
-                                _ -> IMPORT_ADMIT_CAPACITY
+                            match bucket_status == 1u8 {
+                                true -> IMPORT_ADMIT_DUPLICATE,
+                                _ ->
+                                    match n < retained.length && n < digest_index.length && first <= n {
+                                        true -> {
+                                            shift_digest_right(digest_index, n, first);
+                                            retained[n] = incoming;
+                                            digest_index[first] = ImportDigestSlot {
+                                                digest_hi: incoming.digest_hi,
+                                                digest_lo: incoming.digest_lo,
+                                                retained_index: n
+                                            };
+                                            $retained_count = n + 1u64;
+                                            IMPORT_ADMIT_ADDED
+                                        },
+                                        _ -> IMPORT_ADMIT_CAPACITY
+                                    }
                             }
                     }
                 }
@@ -252,36 +260,36 @@ public machine retain_import_locator_by_digest(
         }
     }
 
+    // Returns 0u8 = absent, 1u8 = duplicate, 2u8 = corrupt retained_index (>= n).
     machine bucket_has_locator(
         retained: @[ImportLocatorEntry],
         slots: @[ImportDigestSlot],
         n: u64,
         incoming: ImportLocatorEntry,
         slot_index: u64
-    ) -> bool
+    ) -> u8
         requires n <= retained.length && n <= slots.length && slot_index <= n
         terminates by n - slot_index
     {
         transition slot_index < n {
-            false -> false,
+            false -> 0u8,
             _ -> {
                 let s: ImportDigestSlot = slots[slot_index];
                 match digest_pair_cmp(s.digest_hi, s.digest_lo, incoming.digest_hi, incoming.digest_lo) != 0i8 {
-                    true -> false,
-                    _ -> {
-                        let same: bool = match s.retained_index < n {
-                            true -> {
+                    true -> 0u8,
+                    _ ->
+                        match s.retained_index >= n {
+                            true -> 2u8,
+                            _ -> {
                                 let row: ImportLocatorEntry = retained[s.retained_index];
-                                row.target_id == incoming.target_id && row.digest_hi == incoming.digest_hi && row.digest_lo == incoming.digest_lo
-                                    && row.symbol_tag == incoming.symbol_tag
-                            },
-                            _ -> false
-                        };
-                        match same {
-                            true -> true,
-                            _ -> bucket_has_locator(retained, slots, n, incoming, slot_index + 1u64)
+                                let same: bool = row.target_id == incoming.target_id && row.digest_hi == incoming.digest_hi && row.digest_lo == incoming.digest_lo
+                                    && row.symbol_tag == incoming.symbol_tag;
+                                match same {
+                                    true -> 1u8,
+                                    _ -> bucket_has_locator(retained, slots, n, incoming, slot_index + 1u64)
+                                }
+                            }
                         }
-                    }
                 }
             }
         }
@@ -296,8 +304,7 @@ public machine retain_import_locator_by_digest(
         terminates by slot_index - stop
     {
         transition slot_index > stop {
-            false -> {
-            },
+            false -> {},
             _ -> {
                 slots[slot_index] = slots[slot_index - 1u64];
                 shift_digest_right(slots, slot_index - 1u64, stop)
@@ -373,9 +380,18 @@ machine reserve_home(
     match !shape.present {
         true -> reserve_region(end, cur_align, 0u64, 1u64),
         _ ->
-            match |bv|::is_borrowed_class(shape.class) {
-                true -> reserve_region(end, cur_align, 8u64, 8u64),
-                _ -> reserve_region(end, cur_align, shape.byte_size as u64, shape.alignment as u64)
+            match shape.class > |bv|::VAL_CLASS_BORROWED_SCALAR_REF {
+                true -> ReserveStep {
+                        status: PLAN_ERR_UNADMITTED,
+                        offset: 0u64,
+                        end: 0u64,
+                        alignment: 0u64
+                    },
+                _ ->
+                    match |bv|::is_borrowed_class(shape.class) {
+                        true -> reserve_region(end, cur_align, 8u64, 8u64),
+                        _ -> reserve_region(end, cur_align, shape.byte_size as u64, shape.alignment as u64)
+                    }
             }
     }
 }
@@ -456,7 +472,7 @@ public machine fixed_activation_fits(
     base: u64,
     available: u64
 ) -> bool {
-    match base == 0u64 || layout.alignment == 0u64 || !|bv|::is_pow2_u64(layout.alignment) {
+    match layout.status != PLAN_OK || layout.stack_bottom > layout.stack_top || base == 0u64 || layout.alignment == 0u64 || !|bv|::is_pow2_u64(layout.alignment) {
         true -> false,
         _ -> {
             let rem: u64 = base % layout.alignment;
@@ -637,8 +653,7 @@ public machine insert_handler_measurement(
                 table.rows[pos] = table.rows[pos - 1u64];
                 shift_right(table, slot, pos - 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
