@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_side;
 use source_to_psi_envelope.omg as envelope;
@@ -526,4 +527,135 @@ public machine test_ranking_inputs_refuse_the_first_unbound_name()
         check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
         check(symbols.refusal.span_start == start && symbols.refusal.span_end == end);
     }
+}
+
+machine ranking_of(
+    symbols: @|side|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> |side|::RankingViewSelection
+    crashes? Trap
+{
+    check(owner > 0 && owner <= symbols.symbol_count && (owner as u64) <= symbols.ranking_views.length);
+    symbols.ranking_views[(owner - 1) as u64]
+}
+
+machine selected_declaration(
+    symbols: @|side|::ResolvedSyntaxSideTable,
+    owner: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match ranking_of(symbols, owner) {
+        |side|::RankingViewSelection::Declaration { symbol } -> check(symbol == expected && expected != 0),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine resolve_views(
+    bytes: @[u8],
+    symbols: @mutable |side|::ResolvedSyntaxSideTable
+) -> u32
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    check(|syntax|::parse_text(bytes, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @parsed.roots, symbols);
+    check(|side|::is_ok(symbols));
+    |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE)
+}
+
+public machine test_ranking_view_shadowing_and_table_reuse()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let builtin: u32 = resolve_views("machine walk(input: @[u8]) terminates by input -> Slice :: Length {}", @mutable symbols);
+    match ranking_of(@symbols, builtin) {
+        |side|::RankingViewSelection::Builtin { view_id } -> check(view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH),
+        _ -> {
+            crash Trap;
+        }
+    };
+    let plain: u32 = resolve_views("machine walk(n: u64) terminates by n {}", @mutable symbols);
+    check(builtin == plain && ranking_of(@symbols, plain) in |side|::RankingViewSelection::Unresolved);
+    let unknown: u32 = resolve_views("machine walk(n: u64) terminates by n -> Nat::Descending {}", @mutable symbols);
+    check(ranking_of(@symbols, unknown) in |side|::RankingViewSelection::Unresolved);
+    let authored: u32 = resolve_views(
+        "machine walk(n: u64) terminates by n -> Slice::Length {} measure Slice /*name*/ :: Length(x: u64) -> u64 { x }",
+        @mutable symbols
+    );
+    let name: u32 = |side|::lookup_name_id(@symbols.names, "Slice::Length");
+    selected_declaration(@symbols, authored, |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, name, |side|::NS_MEASURE));
+    let ambiguous: u32 = resolve_views(
+        "machine walk(n: u64) terminates by n -> Slice::Length {} measure Slice::Length(x: u64) -> u64 { x } machine Slice::Length() {}",
+        @mutable symbols
+    );
+    check(ranking_of(@symbols, ambiguous) in |side|::RankingViewSelection::Unresolved);
+}
+
+public machine test_ranking_view_stops_at_the_nearest_machine_scope()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let walk: u32 = resolve_views(
+        "machine walk(n: u64) terminates by n -> Rank { machine child(x: u64) terminates by x -> Rank {} machine Rank() {} } measure Rank(y: u64) -> u64 { y }",
+        @mutable symbols
+    );
+    let rank: u32 = |side|::find_child_by_name_and_kind(@symbols, walk, |side|::lookup_name_id(@symbols.names, "Rank"), |side|::KIND_STATE);
+    let child: u32 = |side|::find_child_by_name_and_kind(@symbols, walk, |side|::lookup_name_id(@symbols.names, "child"), |side|::KIND_STATE);
+    selected_declaration(@symbols, walk, rank);
+    selected_declaration(@symbols, child, rank);
+    let overloaded: u32 = resolve_views("machine walk(n: u64) terminates by n -> Rank {} machine Rank(x: u64) {} machine Rank(y: bool) {}", @mutable symbols);
+    check(ranking_of(@symbols, overloaded) in |side|::RankingViewSelection::Unresolved);
+}
+
+public machine test_ranking_views_use_only_visible_imported_declarations()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "use order.omg as ord; machine walk(n: u64) terminates by n -> |ord|::Counter :: Rank {} machine other(n: u64) terminates by n -> |ord|::Visible {} machine hidden(n: u64) terminates by n -> |ord|::Absent {} machine Absent() {}measure Counter::Rank(n: u64) -> u64 { n } public machine Visible() {}";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 225), file(1, 225, 70)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..225],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    // The import occupies the first root and has no declaration symbol.
+    check(first.root_syms[0] == |side|::SYMBOL_NONE);
+    selected_declaration(@symbols, first.root_syms[1], bindings[0].root_syms[0]);
+    selected_declaration(@symbols, first.root_syms[2], bindings[0].root_syms[1]);
+    check(ranking_of(@symbols, first.root_syms[3]) in |side|::RankingViewSelection::Unresolved);
+    pages[1].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(|resolve_batch|::resolve_imported_with_entry(
+        @bytes[..225],
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    check(ranking_of(@symbols, first.root_syms[1]) in |side|::RankingViewSelection::Unresolved);
+    selected_declaration(@symbols, first.root_syms[2], bindings[0].root_syms[1]);
 }

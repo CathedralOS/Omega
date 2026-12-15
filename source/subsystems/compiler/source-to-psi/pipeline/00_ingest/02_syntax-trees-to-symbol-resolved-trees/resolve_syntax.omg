@@ -12,6 +12,7 @@
 //   closed on duplicate declarations, undeclared types, undeclared identifiers,
 //   invalid handles, or table capacity overflow.
 
+use declaration_lookup.omg as declarations;
 use spelled_integers.omg;
 use root_bindings.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
@@ -199,52 +200,7 @@ machine intern_identifier(
     identifier: |ids|::Identifier,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
-    identifier_name(source, owned_arena, identifier, true, resolved)
-}
-
-// Probing the full spelling of a member expression must not populate
-// the name pool with every path that might instead select a case.
-machine identifier_name(
-    source: @[u8],
-    arena: @|ids|::IdentifierTextArena,
-    name: |ids|::Identifier,
-    insert: bool,
-    resolved: @mutable ResolvedSyntaxSideTable
-) -> u32 {
-    let span: |rel|::SyntaxSpan = name.source_span.span;
-    let base: u64 = name.owned_start;
-    transition {
-        name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length ->
-            select_name(@source[span.start..span.end], span, insert, resolved),
-        name.kind == |ids|::IDENT_KIND_OWNED && base <= arena.owned_bytes.length && name.owned_len <= arena.owned_bytes.length - base ->
-            select_name(@arena.owned_bytes[base..(base + name.owned_len)], span, insert, resolved),
-        name.kind == |ids|::IDENT_KIND_MISSING -> SYMBOL_NONE,
-        _ -> {
-            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
-            SYMBOL_NONE
-        }
-    }
-
-    machine select_name(
-        spelling: @[u8],
-        span: |rel|::SyntaxSpan,
-        insert: bool,
-        resolved: @mutable ResolvedSyntaxSideTable
-    ) -> u32 {
-        // An imported value includes its file selector. The name pool
-        // otherwise holds only the spelling in the defining module.
-        transition insert || (resolved.has_file_selection && spelling.length > 0 && spelling[0] == 124u8) {
-            false -> lookup_name_id(@resolved.names, spelling),
-            true -> {
-                let id: u32 = intern_name(@mutable resolved.names, spelling);
-                match id == 0 {
-                    true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, 0, 0),
-                    false -> {}
-                };
-                id
-            }
-        }
-    }
+    |declarations|::identifier_name(source, owned_arena, identifier, true, resolved)
 }
 
 // declarations/builtin_type_names.rs. A type declaration competes with
@@ -924,17 +880,7 @@ public machine index_measure(
                         SYMBOL_NONE
                     },
                     _ -> {
-                        // File-qualified heads may already own text in this arena.
-                        mutable scratch: |ids|::IdentifierTextArena;
-                        match members[0].kind == |ids|::IDENT_KIND_OWNED {
-                            true -> {
-                                scratch.owned_len = tables.expressions.path_text.owned_len;
-                                scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-                            },
-                            false -> {}
-                        };
-                        let name: |ids|::Identifier = |ids|::ident_from_path(source, @mutable scratch, members);
-                        let id: u32 = intern_identifier(source, @scratch, name, resolved);
+                        let id: u32 = |declarations|::ranking_name(source, tables, members, resolved);
                         let parent: u32 = resolved.active_module;
                         transition id != 0 {
                             true ->
@@ -1673,7 +1619,7 @@ machine scoped_name_id(
                     record_refusal(resolved, REFUSAL_CAPACITY, right.start, right.end, SYMBOL_NONE, SYMBOL_NONE);
                     SYMBOL_NONE
                 },
-                _ -> identifier_name(source, @scratch, path, declare, resolved)
+                _ -> |declarations|::identifier_name(source, @scratch, path, declare, resolved)
             }
         }
     }
@@ -1979,7 +1925,7 @@ machine imported_type(
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
     let alias: u32 = intern_identifier(source, @tables.type_references.generated_names, name.qualifier, resolved);
-    let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+    let file: |rside|::FileAlias = |declarations|::imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
     let owner: u32 = file.scope;
     let span: |rel|::SyntaxSpan = name.qualifier.source_span.span;
     transition {
@@ -2038,27 +1984,6 @@ machine fixed_member(
         transition slot < MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_MATHEMATICAL_DEFINITION {
             true -> (slot + 1) as u32,
             false -> SYMBOL_NONE
-        }
-    }
-}
-
-machine imported_scope(
-    resolved: @ResolvedSyntaxSideTable,
-    source_id: u64,
-    alias: u32,
-    index: u64
-) -> |rside|::FileAlias
-    requires index <= resolved.file_aliases.length
-    terminates by resolved.file_aliases.length - index
-{
-    transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
-        false -> |rside|::FileAlias { .. },
-        true -> {
-            let row: |rside|::FileAlias = resolved.file_aliases[index];
-            transition row.importer == source_id && row.name == alias {
-                true -> row,
-                false -> imported_scope(resolved, source_id, alias, index + 1)
-            }
         }
     }
 }
@@ -2334,7 +2259,7 @@ machine resolve_named_path(
             spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, role, file, start, pos + 1),
             start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
                 let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
-                let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
+                let selected: |rside|::FileAlias = |declarations|::imported_scope(resolved, source_id, alias, 0);
                 transition {
                     selected.scope == SYMBOL_NONE -> SYMBOL_NONE,
                     // source_symbols/table/lookup.rs: only the installed
@@ -2393,7 +2318,7 @@ machine candidate(
                 true -> {
                     let spelling: @[u8] = @resolved.names.bytes[start..end];
                     transition spelling.length > 0 && spelling[0] == 124u8 {
-                        true -> qualified(resolved, source_id, spelling, 1),
+                        true -> qualified(resolved, source_id, spelling),
                         false -> Candidate {
                                 symbol: |rside|::lexical_candidate(resolved, scope, name, NS_VALUE | NS_TYPE),
                                 ..
@@ -2407,27 +2332,16 @@ machine candidate(
     machine qualified(
         resolved: @ResolvedSyntaxSideTable,
         source_id: u64,
-        spelling: @[u8],
-        pos: u64
+        spelling: @[u8]
     ) -> Candidate
-        requires 1 <= pos && pos <= spelling.length
-        terminates by spelling.length - pos
+        requires spelling.length > 0
     {
-        transition {
-            pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length || pos + 3 >= spelling.length -> Candidate { .. },
-            spelling[pos] != 124u8 -> qualified(resolved, source_id, spelling, pos + 1),
-            pos == 1 || spelling[pos + 1] != 58u8 || spelling[pos + 2] != 58u8 -> Candidate { .. },
-            _ -> {
-                let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos]);
-                let file: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
-                let leaf: u32 = lookup_name_id(@resolved.names, @spelling[pos + 3..]);
-                transition file.scope == SYMBOL_NONE || leaf == 0 {
-                    true -> Candidate { .. },
-                    false -> {
-                        let found: u32 = find_direct_child_in_namespace(resolved, file.scope, leaf, NS_VALUE | NS_TYPE);
-                        visible_member(resolved, found, file.same_instance)
-                    }
-                }
+        let key: |declarations|::ImportedMember = |declarations|::imported_member(resolved, source_id, spelling, 1);
+        transition key.file.scope == SYMBOL_NONE || key.name == 0 {
+            true -> Candidate { .. },
+            false -> {
+                let found: u32 = find_direct_child_in_namespace(resolved, key.file.scope, key.name, NS_VALUE | NS_TYPE);
+                visible_member(resolved, found, key.file.same_instance)
             }
         }
     }
@@ -2670,7 +2584,7 @@ machine resolve_name_expression(
                     // file prefix. A case still follows the ordinary head.
                     let full: u32 = match {
                         count != 2 -> SYMBOL_NONE,
-                        _ -> identifier_name(source, @tables.expressions.path_text, name, false, resolved)
+                        _ -> |declarations|::identifier_name(source, @tables.expressions.path_text, name, false, resolved)
                     };
                     let selected: u32 = candidate(resolved, scope_symbol, name.source_span.source_id, full).symbol;
                     transition selected > 0 && (selected as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(selected - 1) as u64] == KIND_CONSTANT {
@@ -4396,9 +4310,9 @@ public machine resolve_const_body(
     match declaration.scope.kind != |ids|::IDENT_KIND_MISSING {
         true -> {
             let arena: @|ids|::IdentifierTextArena = @tables.type_references.generated_names;
-            let head: u32 = identifier_name(source, arena, declaration.scope, false, resolved);
+            let head: u32 = |declarations|::identifier_name(source, arena, declaration.scope, false, resolved);
             let owner: u32 = |rside|::find_child_by_name_and_kind(resolved, module_scope, head, |rside|::KIND_DATA);
-            let leaf: u32 = identifier_name(source, arena, declaration.name, false, resolved);
+            let leaf: u32 = |declarations|::identifier_name(source, arena, declaration.name, false, resolved);
             let variant: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT);
             match owner != SYMBOL_NONE && variant != SYMBOL_NONE {
                 true -> {
@@ -4456,6 +4370,7 @@ machine resolve_single_machine_body(
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
     // names/bodies/statements.rs resolves ranking expressions in entry
     // scope. The range is a single expression with two child bounds.
+    |declarations|::resolve_ranking_view(source, tables, declaration.ranking_view, machine_sym, resolved);
     match declaration.ranking_subjects.count != 0 {
         true -> {
             resolve_ranking_list(source, tables, signatures, parameters, declaration.ranking_subjects, machine_sym, @mutable stack, resolved, 0);

@@ -78,19 +78,6 @@ public machine termination_interface_is_published(
     iface.kind == TERM_IFACE_PUBLISHED
 }
 
-// --- RankingViewSelection ---------------------------------------------------
-
-public const RANK_VIEW_UNRESOLVED: u8 = 0u8;
-public const RANK_VIEW_DECLARATION: u8 = 1u8;
-public const RANK_VIEW_BUILTIN: u8 = 2u8;
-public const RANK_VIEW_CANONICAL_DEFAULT: u8 = 3u8;
-
-public data RankingViewSelection [copy] {
-    kind: u8;
-    symbol: |sym|::SymbolHandle;
-    view_id: u32;
-}
-
 public data ProgressPremise [copy] {
     profile: u32;
     root: |sym|::SymbolHandle;
