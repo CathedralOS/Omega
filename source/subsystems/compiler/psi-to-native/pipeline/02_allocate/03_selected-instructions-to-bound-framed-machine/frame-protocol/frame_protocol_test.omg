@@ -673,6 +673,72 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
     expect(r_probe.status == |fp|::PROTO_ERR_NON_CANONICAL_PROBE);
     expect(out_fp_slots[0u64].view_id == 777u32);
 
+    // Duplicate view_id in register view catalog fails closed with PROTO_ERR_MODEL_MISMATCH.
+    let dup_views: [|fp|::RegisterViewInfo; 2] = [
+        |fp|::RegisterViewInfo {
+            view_id: 10u32,
+            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_number: 3u8
+        },
+        |fp|::RegisterViewInfo {
+            view_id: 10u32,
+            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_number: 12u8
+        }
+    ];
+    let one_restore: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
+    let one_fn_fp: [|fp|::FunctionLayoutIn; 1] = [|fp|::FunctionLayoutIn { machine_id: 1u32, frame_size_bytes: 32u64, red_zone_resident_bytes: 0u64, return_custody_kind: |fp|::CUSTODY_CALLER_STACK_SLOT, probe_interval_bytes: 4096u64, probe_touches: 0u32, restores_start: 0u64, restores_count: 1u64 }];
+    let r_dup_view: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @one_fn_fp[..],
+        @one_restore[..],
+        @dup_views[..],
+        2u64,
+        @mutable out_fp_fns[..],
+        @mutable out_fp_slots[..]
+    );
+    expect(r_dup_view.status == |fp|::PROTO_ERR_MODEL_MISMATCH);
+
+    // Mismatched x86-64 register-kind vs slot width (16-byte GPR or 8-byte XMM) refuses with PROTO_ERR_NON_CANONICAL_ENCODING.
+    let kind_views: [|fp|::RegisterViewInfo; 2] = [
+        |fp|::RegisterViewInfo {
+            view_id: 10u32,
+            reg_kind: |fp|::REG_KIND_X86_GPR,
+            reg_number: 3u8
+        },
+        |fp|::RegisterViewInfo {
+            view_id: 12u32,
+            reg_kind: |fp|::REG_KIND_X86_XMM,
+            reg_number: 6u8
+        }
+    ];
+    let bad_gpr_16: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 10u32, frame_offset_bytes: 16u64, size_bytes: 16u64 }];
+    let r_gpr_16: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @one_fn_fp[..],
+        @bad_gpr_16[..],
+        @kind_views[..],
+        2u64,
+        @mutable out_fp_fns[..],
+        @mutable out_fp_slots[..]
+    );
+    expect(r_gpr_16.status == |fp|::PROTO_ERR_NON_CANONICAL_ENCODING);
+
+    let bad_xmm_8: [|fp|::UnwindRestoreRow; 1] = [|fp|::UnwindRestoreRow { view_id: 12u32, frame_offset_bytes: 8u64, size_bytes: 8u64 }];
+    let r_xmm_8: |fp|::FrameProtocolPlanResult = |fp|::plan_target_frame_protocols(
+        header,
+        1u64,
+        @one_fn_fp[..],
+        @bad_xmm_8[..],
+        @kind_views[..],
+        2u64,
+        @mutable out_fp_fns[..],
+        @mutable out_fp_slots[..]
+    );
+    expect(r_xmm_8.status == |fp|::PROTO_ERR_NON_CANONICAL_ENCODING);
+
     // 2. physical_stack_demand: unknown arch refused, ARCH_WASM64 accepted with 0 linkage.
     let fns_ok: [|sd|::StackFunctionIn; 2] = [
         |sd|::StackFunctionIn {

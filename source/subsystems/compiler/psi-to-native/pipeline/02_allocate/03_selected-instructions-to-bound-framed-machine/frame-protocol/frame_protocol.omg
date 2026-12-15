@@ -235,6 +235,45 @@ machine lookup_register_view(
     }
 }
 
+machine view_id_seen_earlier(
+    j: u64,
+    limit: u64,
+    view_id: u32,
+    views: @[RegisterViewInfo]
+) -> bool
+    requires j <= limit
+    requires limit <= views.length
+    terminates by limit - j
+{
+    match j >= limit {
+        true -> false,
+        false ->
+            match views[j].view_id == view_id {
+                true -> true,
+                false -> view_id_seen_earlier(j + 1u64, limit, view_id, views)
+            }
+    }
+}
+
+machine views_have_unique_ids(
+    idx: u64,
+    count: u64,
+    views: @[RegisterViewInfo]
+) -> bool
+    requires idx <= count
+    requires count <= views.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false ->
+            match view_id_seen_earlier(0u64, idx, views[idx].view_id, views) {
+                true -> false,
+                false -> views_have_unique_ids(idx + 1u64, count, views)
+            }
+    }
+}
+
 machine write_reversed_slots(
     i: u64,
     count: u64,
@@ -562,11 +601,12 @@ machine accumulate_protocol_effects(
             let reg: RegLookup = lookup_register_view(0u64, view_count, r.view_id, views);
             let ok_reg: bool = match codec == CODEC_X86_64 {
                 true ->
-                    reg.found && ((reg.reg_kind == REG_KIND_X86_GPR && reg.reg_number < 16u8) || (reg.reg_kind == REG_KIND_X86_XMM && reg.reg_number < 16u8)),
+                    reg.found && ((reg.reg_kind == REG_KIND_X86_GPR && reg.reg_number < 16u8 && r.size_bytes == 8u64) || (reg.reg_kind == REG_KIND_X86_XMM
+                        && reg.reg_number < 16u8 && r.size_bytes == 16u64)),
                 false ->
                     match codec == CODEC_AARCH64 {
                         true ->
-                            reg.found && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number < 31u8) || (reg.reg_kind == REG_KIND_AARCH64_D
+                            reg.found && r.size_bytes == 8u64 && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number < 31u8) || (reg.reg_kind == REG_KIND_AARCH64_D
                                 && reg.reg_number < 32u8)),
                         false -> false
                     }
@@ -1006,7 +1046,7 @@ public machine plan_target_frame_protocols(
                                 total_slots_written: 0u64
                             },
                         false ->
-                            match header.env_model_id != header.canonical_model_id {
+                            match header.env_model_id != header.canonical_model_id || !views_have_unique_ids(0u64, view_count, views) {
                                 true ->
                                     FrameProtocolPlanResult {
                                         status: PROTO_ERR_MODEL_MISMATCH,

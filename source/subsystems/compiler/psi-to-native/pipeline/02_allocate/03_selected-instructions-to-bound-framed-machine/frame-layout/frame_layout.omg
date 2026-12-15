@@ -301,7 +301,12 @@ public machine plan_function_frame_layout(
             match out_res.status != LAYOUT_OK {
                 true -> err_layout(out_res.status),
                 false -> {
-                    let cs_valid: bool = validate_callee_save_slots(0u64, callee_save_count, callee_save_area_bytes, callee_save_slots);
+                    let cs_valid: bool = !(callee_save_count == 0u64 && callee_save_area_bytes != 0u64) && validate_callee_save_slots(
+                        0u64,
+                        callee_save_count,
+                        callee_save_area_bytes,
+                        callee_save_slots
+                    );
                     let pres_align: u64 = max_callee_save_alignment(0u64, callee_save_count, 8u64, callee_save_slots);
                     let need_saved_link: bool = contract.continuation_kind == CUSTODY_LINK_REGISTER && (contains_call || writes_link_register
                         || policy == POLICY_CANONICAL_SAVED_RETURN);
@@ -491,6 +496,37 @@ machine outgoing_overlaps_earlier(
     }
 }
 
+machine callee_save_conflicts_earlier(
+    j: u64,
+    limit: u64,
+    abstract_slot: u16,
+    storage_view: u16,
+    s_off: u64,
+    s_end: u64,
+    slots: @[CalleeSaveFrameSlot]
+) -> bool
+    requires j <= limit
+    requires limit <= slots.length
+    terminates by limit - j
+{
+    match j >= limit {
+        true -> false,
+        false -> {
+            let earlier: CalleeSaveFrameSlot = slots[j];
+            let dup_identity: bool = earlier.abstract_slot == abstract_slot || earlier.storage_view == storage_view;
+            let e_end: u64 = match earlier.frame_offset_bytes <= 18446744073709551615u64 - earlier.size_bytes {
+                true -> earlier.frame_offset_bytes + earlier.size_bytes,
+                false -> 18446744073709551615u64
+            };
+            let overlaps: bool = earlier.frame_offset_bytes < s_end && s_off < e_end;
+            match dup_identity || overlaps {
+                true -> true,
+                false -> callee_save_conflicts_earlier(j + 1u64, limit, abstract_slot, storage_view, s_off, s_end, slots)
+            }
+        }
+    }
+}
+
 machine validate_callee_save_slots(
     idx: u64,
     count: u64,
@@ -505,10 +541,18 @@ machine validate_callee_save_slots(
         true -> true,
         false -> {
             let s: CalleeSaveFrameSlot = slots[idx];
-            let valid: bool = s.size_bytes > 0u64 && is_power_of_two_u64(s.alignment_bytes) && s.frame_offset_bytes <= area_bytes && s.size_bytes <= area_bytes - s.frame_offset_bytes;
-            match valid {
-                true -> validate_callee_save_slots(idx + 1u64, count, area_bytes, slots),
-                false -> false
+            match s.size_bytes > 0u64 && s.alignment_bytes > 0u64 && is_power_of_two_u64(s.alignment_bytes) && s.frame_offset_bytes <= area_bytes
+                    && s.size_bytes <= area_bytes - s.frame_offset_bytes {
+                false -> false,
+                true -> {
+                    let aligned_ok: bool = (s.frame_offset_bytes % s.alignment_bytes) == 0u64;
+                    let s_end: u64 = s.frame_offset_bytes + s.size_bytes;
+                    let conflict: bool = callee_save_conflicts_earlier(0u64, idx, s.abstract_slot, s.storage_view, s.frame_offset_bytes, s_end, slots);
+                    match aligned_ok && !conflict {
+                        true -> validate_callee_save_slots(idx + 1u64, count, area_bytes, slots),
+                        false -> false
+                    }
+                }
             }
         }
     }
