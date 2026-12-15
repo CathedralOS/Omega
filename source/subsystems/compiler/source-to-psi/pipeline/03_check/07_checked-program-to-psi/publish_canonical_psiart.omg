@@ -1360,7 +1360,8 @@ public machine publish_for_entry(
                                                                 CANONICAL_PUB_CAPACITY,
                                                             workspace.input.structural_place_count < first_place || workspace.input.structural_place_count > |canonical_publish|::CANONICAL_MAX_STRUCTURAL_PLACES ->
                                                                 CANONICAL_PUB_CAPACITY,
-                                                            (final_state.crash_mask & declared_mask) != final_state.crash_mask -> CANONICAL_PUB_INVALID_CFG,
+                                                            (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
+                                                                CANONICAL_PUB_INVALID_CFG,
                                                             _ -> {
                                                                 let declared_result_id: u64 = match return_is_unit {
                                                                     true -> 0u64,

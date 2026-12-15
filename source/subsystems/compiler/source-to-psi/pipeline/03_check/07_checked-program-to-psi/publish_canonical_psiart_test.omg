@@ -529,6 +529,75 @@ public machine test_zeroed_record_place(
     }
 }
 
+// Keep the impossible Abort arm on x == 41 without adding Abort to a
+// Trap-only contract. A forged admission must not authorize a reachable arm.
+public machine test_publish_impossible_crash_guard(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    program.insts[0].imm_u64 = 41;
+    program.insts[1].imm_u64 = 41;
+    program.insts[2].op = |lowered_ir|::OP_EQ;
+    program.insts[2].type_id = |typed_table|::TYPE_BOOL;
+    program.machines[0].return_type = |typed_table|::TYPE_UNIT;
+    program.machines[0].block_count = 3;
+    let good: u32 = |lowered_ir|::append_block(@mutable program);
+    let bad: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_BRANCH, 3, 0, good, bad);
+    |lowered_ir|::set_block_terminator(@mutable program, good, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, bad, |lowered_ir|::TERM_CRASH, |lowered_ir|::CRASH_ABORT, 0, 0, 0);
+    program.crash_route_count = 1;
+    program.crash_routes[0] = |lowered_ir|::LoweredCrashRoute {
+        machine_id: 1,
+        cause: |lowered_ir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(result.ok && result.written > 0 && result.written <= bufs.out_bytes.length);
+    mutable args: [u64; 8];
+    match |scalar_inspection|::read_for_native_admission(
+            @bufs.out_bytes[..result.written],
+            |closed_module|::default_load_limits(),
+            "",
+            @mutable bufs.decoded_params[..],
+            @mutable bufs.decoded_ops[..],
+            @mutable args[..]
+        ) {
+        |scalar_inspection|::Inspection::Program { summary } -> {
+            require_ok(summary.count == 1 && summary.machines[0].body.crash_mask == |scalar_body|::CRASH_MASK_TRAP);
+            require_ok(summary.blocks.count == 3 && summary.blocks.guards[2].first.value == 3 && !summary.blocks.guards[2].first.expected);
+        },
+        _ -> require_ok(false)
+    };
+    program.insts[0].imm_u64 = 40;
+    let reachable: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!reachable.ok && reachable.error_code == |canonical_stage07|::CANONICAL_PUB_INVALID_CFG && reachable.written == 0);
+}
+
 public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls(
     bufs: @mutable CanonicalPsiartTestBufs
 )

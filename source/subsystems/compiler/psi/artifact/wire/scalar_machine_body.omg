@@ -362,7 +362,8 @@ public machine write_block(
     arguments: @[u64],
     out: @mutable [u8],
     offset: u64,
-    block: ScalarBlock
+    block: ScalarBlock,
+    guard: BooleanGuard
 ) -> |codec_bytes|::WriteResult {
     transition {
         block.op_count > 4294967295 || block.first_op > rows.length || block.op_count > rows.length - block.first_op || block.param_count > 4294967295 || block.first_param > params.length || block.param_count > params.length - block.first_param ->
@@ -382,7 +383,7 @@ public machine write_block(
                 _ -> prefix
             };
             transition operations.ok {
-                true -> write_terminator(out, operations.next_pos, arguments, block.exit),
+                true -> write_terminator(out, operations.next_pos, arguments, block.exit, guard),
                 _ -> operations
             }
         }
@@ -629,11 +630,49 @@ machine write_arguments(
     }
 }
 
+// A single Equal(Value(id, Boolean), Boolean(expected)) occupies 25 bytes
+// between the site count and the empty frontier. See read_boolean_guard.
+machine write_guarded_crash(
+    out: @mutable [u8],
+    offset: u64,
+    head: |terminator|::TerminatorHead,
+    guard: BooleanGuard
+) -> |terminator|::WireCursor {
+    let fail: |terminator|::WireCursor = |terminator|::WireCursor { code: |terminator|::ERR_INVALID_TAG, offset: offset };
+    transition {
+        head.tag != |terminator|::TAG_CRASH || head.primary_id == 0 || (head.aux_tag != 1 && head.aux_tag != 2) -> fail,
+        offset > out.length || out.length - offset < 43 -> fail,
+        _ -> {
+            mutable writer: |wire|::WireWriter = |wire|::writer_new();
+            writer.offset = offset;
+            _ = |wire|::write_u8(@mutable writer, out, head.tag);
+            _ = |wire|::write_id(@mutable writer, out, head.primary_id);
+            _ = |wire|::write_u8(@mutable writer, out, head.aux_tag);
+            _ = |wire|::write_u32(@mutable writer, out, 1);
+            _ = |wire|::write_u32(@mutable writer, out, 1);
+            _ = |wire|::write_u8(@mutable writer, out, 4);
+            _ = |wire|::write_u32(@mutable writer, out, 1);
+            _ = |wire|::write_u8(@mutable writer, out, 1);
+            _ = |wire|::write_id(@mutable writer, out, guard.value);
+            _ = |wire|::write_u8(@mutable writer, out, |places|::SCALAR_BOOLEAN);
+            _ = |wire|::write_u32(@mutable writer, out, 1);
+            _ = |wire|::write_u8(@mutable writer, out, 2);
+            _ = |wire|::write_bool(@mutable writer, out, guard.expected);
+            _ = |wire|::write_u32(@mutable writer, out, 0);
+            match writer.offset == offset + 43 {
+                true -> |terminator|::WireCursor { code: |terminator|::OK, offset: writer.offset },
+                false -> fail
+            }
+        }
+    }
+}
+
 machine write_terminator(
     out: @mutable [u8],
     offset: u64,
     arguments: @[u64],
-    exit: ScalarExit
+    exit: ScalarExit,
+    guard: BooleanGuard
 ) -> |codec_bytes|::WriteResult {
     mutable head: |terminator|::TerminatorHead = |terminator|::empty_terminator_head();
     match exit {
@@ -661,7 +700,10 @@ machine write_terminator(
             head.list_count_b = 0u32;
         }
     };
-    let prefix: |terminator|::WireCursor = |terminator|::encode_terminator_head(out, offset, head);
+    let prefix: |terminator|::WireCursor = match guard.value != 0 {
+        true -> write_guarded_crash(out, offset, head, guard),
+        false -> |terminator|::encode_terminator_head(out, offset, head)
+    };
     transition prefix.code == |terminator|::OK {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
@@ -1803,20 +1845,72 @@ machine normalize_guard(
             }
         }
     }
+}
 
-    machine producer(
-        ops: @[ScalarOperation],
-        count: u64,
-        id: u64
-    ) -> u64
-        terminates by count
-    {
-        transition {
-            count == 0 || count > ops.length -> ops.length,
-            ops[count - 1].result.id == id -> count - 1,
-            _ -> producer(ops, count - 1, id)
+machine producer(
+    ops: @[ScalarOperation],
+    count: u64,
+    id: u64
+) -> u64
+    terminates by count
+{
+    transition {
+        count == 0 || count > ops.length -> ops.length,
+        ops[count - 1].result.id == id -> count - 1,
+        _ -> producer(ops, count - 1, id)
+    }
+}
+
+// An undeclared crash can be published only with its actual branch fact,
+// independently proved impossible. Restrict the proof to equality of
+// two same-carrier constants defined in this machine's entry block.
+public machine impossible_crash_guard(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    ops: @[ScalarOperation],
+    target: u64
+) -> BooleanGuard {
+    let unknown: BooleanGuard = BooleanGuard { .. };
+    let first: u64 = body.first_block;
+    transition {
+        body.block_count == 0 || first >= MAX_BLOCKS || body.block_count > MAX_BLOCKS - first -> unknown,
+        table.rows[first].id != body.entry_block -> unknown,
+        _ -> {
+            let start: u64 = table.rows[first].first_op;
+            let count: u64 = table.rows[first].op_count;
+            let end: u64 = start +| count;
+            let fact: BooleanGuard = branch_fact(table, body, target, body.block_count);
+            transition {
+                fact.value == 0 || start > end || end > ops.length || end - start != count -> unknown,
+                _ -> {
+                    let definitions: @[ScalarOperation] = @ops[start..end];
+                    let test: u64 = producer(definitions, definitions.length, fact.value);
+                    transition {
+                        test >= definitions.length || definitions[test].kind != INTEGER_EQUAL || !is_boolean(definitions[test].result.scalar_type) -> unknown,
+                        _ -> {
+                            let left: u64 = producer(definitions, test, definitions[test].left);
+                            let right: u64 = producer(definitions, test, definitions[test].right);
+                            transition {
+                                left >= definitions.length || right >= definitions.length -> unknown,
+                                definitions[left].kind != INTEGER_CONSTANT || definitions[right].kind != INTEGER_CONSTANT -> unknown,
+                                !same_type(definitions[left].result.scalar_type, unsigned_type(64)) || !same_type(definitions[right].result.scalar_type, unsigned_type(64)) ->
+                                    unknown,
+                                (definitions[left].constant == definitions[right].constant) == fact.expected -> unknown,
+                                _ -> fact
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+public machine declared_crash(
+    mask: u8,
+    cause: u8
+) -> bool {
+    (cause == 1 && (mask & CRASH_MASK_TRAP) != 0) || (cause == 2 && (mask & CRASH_MASK_ABORT) != 0)
 }
 
 machine valid_guards(
@@ -1900,8 +1994,14 @@ machine check_values(
                                 when_true
                             ) && check_transfer(table, body, block_slot, params, ops, arguments, at, when_false),
                         ScalarExit::Crash { edge as _, cause } ->
-                            ((cause == 1u8 && (body.crash_mask & CRASH_MASK_TRAP) != 0u8) || (cause == 2u8 && (body.crash_mask & CRASH_MASK_ABORT) != 0u8))
-                                && (guards.first.value == 0 || (native_admission && valid_guards(table, block_slot, params, body, ops, at, guards)))
+                            match guards.first.value == 0 {
+                                true -> declared_crash(body.crash_mask, cause),
+                                false ->
+                                    native_admission && valid_guards(table, block_slot, params, body, ops, at, guards) && (declared_crash(
+                                        body.crash_mask,
+                                        cause
+                                    ) || impossible_crash_guard(table, body, ops, row.id).value != 0)
+                            }
                     };
                     transition unique && valid_rows && valid && index < body.block_count {
                         true -> check_values(table, body, params, ops, arguments, native_admission, index + 1),
