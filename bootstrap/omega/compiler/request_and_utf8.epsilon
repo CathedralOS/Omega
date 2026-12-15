@@ -737,9 +737,20 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
 machine OmegaUtf8Validation::validate(@mutable self, source: @[u8]) {
     self.valid = 1;
     self.error_offset = 0;
-    transition source.len {
-        0 -> return
-        _ -> scan(0)
+    transition true { true -> ascii(0) }
+
+    // Eight ASCII bytes are eight complete scalars. At the first
+    // short or mixed group, let the ordinary validator check every
+    // remaining byte and report malformed sequences at their lead.
+    machine ascii(index: i32) {
+        transition (source.len - index >= 8) &&
+            (source[index] < 128) && (source[index + 1] < 128) &&
+            (source[index + 2] < 128) && (source[index + 3] < 128) &&
+            (source[index + 4] < 128) && (source[index + 5] < 128) &&
+            (source[index + 6] < 128) && (source[index + 7] < 128) {
+            true -> ascii(index + 8)
+            _ -> scan(index)
+        }
     }
 
     machine scan(index: i32) {
