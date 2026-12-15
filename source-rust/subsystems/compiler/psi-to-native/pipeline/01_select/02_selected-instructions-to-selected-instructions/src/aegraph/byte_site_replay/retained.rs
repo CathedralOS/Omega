@@ -2,7 +2,7 @@
 //! snapshot must independently exhaust it. Visit and output audits check
 //! the actual register declarations and writers against those contracts.
 mod borrows;
-pub(super) use borrows::Borrows;
+pub(super) use borrows::{Borrows, check_copy_interval};
 mod entries;
 mod source;
 use super::{

@@ -251,8 +251,31 @@ expansion tree.
 operation references and weights both by the number of paths. The verifier
 rejects references outside the original machine and missing references
 outside the structural forms listed under `DAG unselected structural`.
-Missing length, leaf copy and release operations remain unresolved. A
-reference in the input does not establish the replacement's semantics.
+The `DAG structural consumers` line reports input-side evidence. Each
+unselected length must read a whole borrowed byte view and have one scalar
+use in the same block. The next operation, allowing an intervening integer
+literal, must use that exact value in a selected comparison, subtraction,
+byte read or byte write. Byte accesses must name the same place and a write
+requires mutable access. The length check counts scalar operands across the
+machine, including terminators.
+
+Each unselected shared copy must reach a direct call followed by a release
+of that temporary or transfer to a block parameter with the same root.
+The verifier checks the interval from copy to use, type, access and cleanup
+and pairs the releases in block order. These checks establish input
+relationships only. They give no credit for a replacement register, a
+removed bounds check or the computation of an inlined result.
+
+To compare the original inventory against a full-body control, set
+`OMEGA_DAG_REQUIRE_PAIRED_INPUT=1` and supply exactly two paths in
+`OMEGA_DAG_TRACES`, control first. Both must contain one stage with
+one visit per published function, canonical Psi, argument tables, sealed
+invocations and final operands. Only the second may remove bodies and
+it must remove at least one. The verifier compares Psi fingerprints and
+ordered input stage, function, argument, call, contract and ABI records.
+It rejects a changed reference even when the new inventory by itself has
+a plausible consumer. An identical error in both inputs can escape this
+comparison. Run strict proof checks separately on each eligible capture.
 
 `expected_calls` counts paths ending at a published target or a non-machine
 call. `matched` counts unique published calls whose checked origin chains

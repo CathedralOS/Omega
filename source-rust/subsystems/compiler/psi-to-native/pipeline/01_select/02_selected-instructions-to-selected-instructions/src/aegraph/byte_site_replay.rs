@@ -3,6 +3,8 @@
 mod bindings;
 mod origins;
 mod outputs;
+mod paired;
+pub(super) use paired::InputPair;
 mod retained;
 mod sealed;
 mod visits;
