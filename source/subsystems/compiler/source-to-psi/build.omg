@@ -26,6 +26,7 @@ use source-syntax/trait_signatures_test.omg;
 use source-syntax/compound_assignment_test.omg;
 use source-syntax/locals_test.omg;
 use source-syntax/float_test.omg;
+use source-syntax/domain_policy_test.omg;
 use source-syntax/domain_suffix_test.omg;
 use source-syntax/generic_types_test.omg;
 use source-syntax/generic_parameters_test.omg;
@@ -160,6 +161,7 @@ machine build(
     _ = builder.tests.group::<|compound_assignment_test|::CompoundTests::run>();
     _ = builder.tests.group::<|locals_test|::LocalTests::run>();
     _ = builder.tests.group::<|float_test|::FloatTests::run>();
+    _ = builder.tests.group::<|domain_policy_test|::DomainPolicyTests::run>();
     _ = builder.tests.group::<|domain_suffix_test|::DomainSuffixTests::run>();
     _ = builder.tests.group::<|generic_types_test|::GenericTypeTests::run>();
     _ = builder.tests.group::<|generic_parameters_test|::GenericParameterTests::run>();

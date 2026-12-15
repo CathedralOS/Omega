@@ -1618,7 +1618,7 @@ machine imported_type(
             let found: u32 = match scope > 0 && scope <= resolved.symbol_count && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |rside|::KIND_MATHEMATICAL_DEFINITION
                     && (owner as u64) <= MAX_SYMBOLS && owner > 0 && resolved.module_is_foundation[(owner - 1) as u64] {
                 true -> foundation_member(source, leaf, resolved),
-                false -> visible_type(resolved, file, id)
+                false -> visible_symbol(resolved, file, id, NS_TYPE)
             };
             transition found != SYMBOL_NONE {
                 true -> found,
@@ -1683,12 +1683,13 @@ machine imported_scope(
     }
 }
 
-machine visible_type(
+machine visible_symbol(
     resolved: @ResolvedSyntaxSideTable,
     file: |rside|::FileAlias,
-    id: u32
+    id: u32,
+    namespace_mask: u32
 ) -> u32 {
-    let found: u32 = find_direct_child_in_namespace(resolved, file.scope, id, NS_TYPE);
+    let found: u32 = find_direct_child_in_namespace(resolved, file.scope, id, namespace_mask);
     transition found > 0 && (found as u64) <= MAX_SYMBOLS && (file.same_instance || resolved.symbol_is_public[(found - 1) as u64]) {
         true -> found,
         false -> SYMBOL_NONE
@@ -1860,7 +1861,28 @@ machine resolve_constructor(
     name: u32,
     source_id: u64
 ) -> u32 {
-    let direct: u32 = lookup_lexical(resolved, scope, name, NS_TYPE | NS_VALUE);
+    resolve_named_path(resolved, scope, name, source_id, PathRole::Constructor)
+}
+
+data PathRole [copy] {
+    case Constructor;
+    case AccessPolicy;
+}
+
+// Both roles consume a normalized spelling and resolve a file prefix
+// through the importer's selected file. Only constructors admit a case.
+machine resolve_named_path(
+    resolved: @ResolvedSyntaxSideTable,
+    scope: u32,
+    name: u32,
+    source_id: u64,
+    role: PathRole
+) -> u32 {
+    let namespace_mask: u32 = match role {
+        PathRole::Constructor -> NS_TYPE | NS_VALUE,
+        PathRole::AccessPolicy -> |rside|::NS_CONFORMANCE
+    };
+    let direct: u32 = lookup_lexical(resolved, scope, name, namespace_mask);
     transition {
         direct != SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > MAX_NAMES -> direct,
         _ -> {
@@ -1871,7 +1893,7 @@ machine resolve_constructor(
             transition start <= end && end <= resolved.names.bytes.length {
                 true -> {
                     let spelling: @[u8] = @resolved.names.bytes[start..end];
-                    qualified(resolved, scope, source_id, spelling, |rside|::FileAlias { .. }, 0, 0)
+                    qualified(resolved, scope, source_id, spelling, role, |rside|::FileAlias { .. }, 0, 0)
                 },
                 false -> SYMBOL_NONE
             }
@@ -1883,7 +1905,7 @@ machine resolve_constructor(
         file: |rside|::FileAlias,
         name: u32
     ) -> u32 {
-        let symbol: u32 = visible_type(resolved, file, name);
+        let symbol: u32 = visible_symbol(resolved, file, name, NS_TYPE);
         transition symbol > 0 && (symbol as u64) <= MAX_SYMBOLS {
             false -> SYMBOL_NONE,
             true -> {
@@ -1903,6 +1925,7 @@ machine resolve_constructor(
         scope: u32,
         source_id: u64,
         spelling: @[u8],
+        role: PathRole,
         file: |rside|::FileAlias,
         start: u64,
         pos: u64
@@ -1916,15 +1939,18 @@ machine resolve_constructor(
                     true -> imported_constructor(resolved, file, lookup_name_id(@resolved.names, @spelling[start..])),
                     false -> SYMBOL_NONE
                 },
-            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, file, start, pos + 1),
+            spelling[pos] != 58u8 || spelling[pos + 1] != 58u8 -> qualified(resolved, scope, source_id, spelling, role, file, start, pos + 1),
             start == 0 && pos >= 3 && spelling[0] == 124u8 && spelling[pos - 1] == 124u8 -> {
                 let alias: u32 = lookup_name_id(@resolved.names, @spelling[1..pos - 1]);
                 let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
-                transition selected.scope != SYMBOL_NONE {
-                    true -> qualified(resolved, scope, source_id, spelling, selected, pos + 2, pos + 2),
-                    false -> SYMBOL_NONE
+                transition {
+                    selected.scope == SYMBOL_NONE -> SYMBOL_NONE,
+                    role in PathRole::AccessPolicy ->
+                        visible_symbol(resolved, selected, lookup_name_id(@resolved.names, @spelling[pos + 2..]), |rside|::NS_CONFORMANCE),
+                    _ -> qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2)
                 }
             },
+            role in PathRole::AccessPolicy -> SYMBOL_NONE,
             _ -> {
                 let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[start..pos]);
                 let case_name: u32 = lookup_name_id(@resolved.names, @spelling[pos + 2..]);
@@ -3372,6 +3398,53 @@ public machine resolve_conformance_header(
     }
 }
 
+// selections/domain_establishment.rs chooses a single implementation.
+// Its trait and plan belong to evaluation. Keep the full static application
+// on this syntax page and publish the selection on its root slot.
+machine resolve_access_policy(
+    source: @[u8],
+    expressions: @|exprs|::ExpressionTable,
+    policy: |rel|::PageHandle,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let id: u64 = policy.arena_index as u64;
+    transition {
+        id == 0 || !is_ok(resolved) -> {},
+        id >(expressions.static_count as u64) || id > |exprs|::STATIC_ARGUMENT_CAPACITY -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+        _ ->
+            match expressions.static_arguments[id - 1] {
+                |exprs|::StaticMachineArgument::Name { path, application } -> {
+                    let first: u64 = path.start.arena_index as u64;
+                    let used: u64 = expressions.path_count as u64;
+                    let end: u64 = first + (path.count as u64);
+                    transition {
+                        path.start.generation != policy.generation || first == 0 || path.count == 0 || end < 2 || end - 2 >= used || end - 2 >= expressions.path_members.length ->
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                        _ -> {
+                            let last: |ids|::Identifier = expressions.path_members[end - 2];
+                            let span: |rel|::SyntaxSpan = last.source_span.span;
+                            let name: u32 = intern_identifier(source, @expressions.path_text, last, resolved);
+                            // A file-qualified declaration is a single normalized
+                            // head. Never retry a longer path by its bare leaf.
+                            let selected: u32 = match path.count == 1 && application.member.arena_index == 0 {
+                                true -> resolve_named_path(resolved, resolved.active_module, name, last.source_span.source_id, PathRole::AccessPolicy),
+                                false -> SYMBOL_NONE
+                            };
+                            match selected == SYMBOL_NONE {
+                                true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY, span.start, span.end, owner, 0),
+                                false -> {
+                                    resolved.static_syms[id - 1] = selected;
+                                }
+                            };
+                        }
+                    }
+                },
+                _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
+            }
+    }
+}
+
 public machine resolve_domain_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3404,6 +3477,7 @@ public machine resolve_domain_declaration(
             enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, sym, @mutable stack, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
             resolve_domain_facts(source, tables, signatures, parameters, clauses, declaration.requires_facts, sym, 0, 0, @mutable stack, resolved);
+            resolve_access_policy(source, @tables.expressions, declaration.access_policy, sym, resolved);
         }
     }
 }

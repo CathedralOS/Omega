@@ -1,0 +1,159 @@
+use source-syntax/source_syntax.omg as syntax;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait DomainPolicyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+machine imported(
+    bytes: @[u8],
+    split: u64,
+    accepted: bool,
+    generic: bool
+)
+    requires split <= bytes.length
+    crashes? Trap
+{
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let entry: @[u8] = @bytes[..split];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_imported_with_entry(
+            entry,
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            0,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Complete -> {
+            check(accepted);
+            let owner: u32 = bindings[0].root_syms[1];
+            check(owner != 0 && owner != first.root_syms[2]);
+            match generic {
+                true -> check(first.static_syms[0] == 0 && first.static_syms[1] == owner),
+                false -> check(first.static_syms[0] == owner)
+            };
+        },
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
+            check(!accepted && source_id == 0 && refusal.kind == |side|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine local_policy(
+    bytes: @[u8],
+    accepted: bool,
+    generic: bool
+)
+    crashes? Trap
+{
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @page.roots, @mutable resolved);
+    match accepted {
+        true -> {
+            check(|side|::is_ok(@resolved));
+            let name: u32 = |side|::lookup_name_id(@resolved.names, "Policy");
+            let owner: u32 = |side|::find_direct_child_in_namespace(@resolved, |side|::ROOT_SYMBOL, name, |side|::NS_CONFORMANCE);
+            check(owner != 0);
+            match generic {
+                true -> check(resolved.static_syms[0] == 0 && resolved.static_syms[1] == owner),
+                false -> check(resolved.static_syms[0] == owner)
+            };
+        },
+        false -> {
+            check(resolved.refusal.kind == |side|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY);
+            check(resolved.static_syms[0] == 0);
+        }
+    };
+}
+
+// The Rust policy selector checks only the declaration identity. The
+// evaluator checks which trait the selected implementation satisfies.
+public machine test_access_policy_selects_only_the_declared_implementation()
+    satisfies DomainPolicyTests::run
+    crashes? Trap
+{
+    local_policy("trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access Policy;", true, false);
+    local_policy("data Policy {} trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access Policy;", true, false);
+    local_policy("data Seal {} domain Seal::Issued access Policy; trait Permit {} Policy satisfies Permit {} ", true, false);
+    local_policy("data Seal {} domain Seal::Issued access Policy;", false, false);
+    local_policy("data Policy {} data Seal {} domain Seal::Issued access Policy;", false, false);
+    local_policy("trait Policy {} data Seal {} domain Seal::Issued access Policy;", false, false);
+    local_policy("trait Permit {} Policy<const N: u64> satisfies Permit {} data Seal {} domain Seal::Issued access Policy<1>;", true, true);
+    imported(
+        "use a.omg as src; trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access |src|::Policy;public trait Permit {} public Policy satisfies Permit {}",
+        115,
+        true,
+        false
+    );
+    imported(
+        "use a.omg as src; trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access |src|::Policy;public trait Permit {} Policy satisfies Permit {}",
+        115,
+        true,
+        false
+    );
+    imported(
+        "use a.omg as src; trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access |src|::Policy;public trait Permit {} public Other satisfies Permit {}",
+        115,
+        false,
+        false
+    );
+    imported(
+        "use a.omg as src; trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access |src|::Policy;public data Policy {}",
+        115,
+        false,
+        false
+    );
+    imported(
+        "use a.omg as src; trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access | src | :: Policy<1>;public trait Permit {} public Policy<const N: u64> satisfies Permit {}",
+        122,
+        true,
+        true
+    );
+}
