@@ -1,8 +1,8 @@
-// Substitute the receiver's parameters into a declared field type. Pool
+// Substitute the receiver's parameters into a declared type. Pool
 // entries are interned after their children. Mark only reachable entries in
 // descending order, then rebuild them bottom up, sharing unchanged types.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use typed_syntax_side_table.omg as types;
 
 public machine instantiate(
     resolved: @|symbols|::ResolvedSyntaxSideTable,

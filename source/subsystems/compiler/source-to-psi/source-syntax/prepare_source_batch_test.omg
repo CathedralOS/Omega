@@ -185,7 +185,7 @@ public machine test_default_domain_fields_and_subject_are_local_to_the_declarati
     check(typed.fact_values[0].arena_index != 0 && typed.fact_values[1].arena_index != 0);
 
     mutable prepared: |prep|::PreparedSyntaxSideTable;
-    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
 
     let impossible: @[u8] = "data Never requires false {}";
@@ -194,7 +194,7 @@ public machine test_default_domain_fields_and_subject_are_local_to_the_declarati
     check(|side|::is_ok(@resolved));
     |type_batch|::type_resolved_file(impossible, @parsed.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     check(prepared.expr_const[0].kind == |prep|::CONST_BOOL && !prepared.expr_const[0].bool_val);
 
@@ -376,7 +376,7 @@ public machine test_measure_body_diagnostics_precede_preparation()
             true -> {
                 check(typed.expr_types[2] == |types|::TYPE_U64);
                 mutable prepared: |prep|::PreparedSyntaxSideTable;
-                |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+                |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
                 check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
                 check(prepared.refusal.span_start == 17 && prepared.refusal.span_end == 21);
             },
@@ -553,14 +553,14 @@ public machine test_ranking_arguments_and_bounds_reach_template_validation()
     check(typed.expr_types[0] == |types|::TYPE_U64 && typed.expr_types[1] == |types|::TYPE_U64);
     check(typed.expr_types[2] == |types|::TYPE_U64 && typed.expr_types[3] == |types|::TYPE_U64);
     check(typed.expr_types[4] == |types|::TYPE_U64 && typed.expr_types[5] == |types|::TYPE_U64 && typed.expr_types[6] == |types|::TYPE_UNIT);
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     typed.ranking_expression_custody[slot].view_arguments.count = 1;
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(prepared.refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == walk);
     typed.ranking_expression_custody[slot] = inputs;
     typed.ranking_expression_custody[slot].rank_range.arena_index = 0;
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(prepared.refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == walk);
     file.roots.tables.expressions.expression_handles[2].generation = 2;
     |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
@@ -586,7 +586,7 @@ public machine test_specialization_uses_checked_termination_and_closed_names()
     check(identity > 0 && (identity as u64) <= symbols.checked_termination_kind.length);
     let slot: u64 = (identity - 1) as u64;
     check(|side|::without_checked_termination(@symbols, identity));
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     check(prepared.metrics.generic_specs_count == 3 && prepared.specs.type_args_count == 2);
     check(symbols.static_syms[0] != symbols.static_syms[1] && symbols.static_syms[0] == symbols.static_syms[2]);
@@ -595,11 +595,11 @@ public machine test_specialization_uses_checked_termination_and_closed_names()
     // A checked Terminates result belongs to the original body only.
     let fresh: u8 = symbols.checked_termination_kind[slot];
     symbols.checked_termination_kind[slot] = |side|::CHECKED_TERMINATES;
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(prepared.refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == identity);
     symbols.checked_termination_kind[slot] = fresh;
     symbols.static_syms[0] = identity;
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
 
@@ -620,14 +620,44 @@ public machine test_boundary_call_does_not_invent_a_machine_specialization()
     let owner: u32 = |side|::find_child_by_name_and_kind(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "Reader"), |side|::KIND_TRAIT);
     let member: u32 = |side|::find_child_by_decl_and_kind(@symbols, owner, 1, |side|::KIND_STATE);
     check(owner != 0 && member != 0 && |types|::boundary_signature(@typed, member) != |types|::TYPE_NONE);
-    |prepare|::prepare_typed_file(@page.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@page.roots, @symbols, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     let count: u64 = page.roots.tables.expressions.count;
     check(count > 0 && count <= prepared.calls.length);
     let call: |prep|::PreparedCall = prepared.calls[count - 1];
     check(|prep|::machine_spec(call) == |prep|::SPEC_NONE && |prep|::find_monomorphic_spec(@prepared.specs, member) == |prep|::SPEC_NONE);
     transition call.target {
-        |prep|::CallTarget::Boundary { symbol } -> check(symbol == member),
+        |prep|::CallTarget::Boundary { application } -> check(application == 1 && typed.boundary_count == 1 && typed.boundary_applications[0].symbol == member),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_applied_boundary_retains_the_trait_even_for_equal_signatures()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "boundary trait Source<Role> { machine read(x: u64) -> u64 reaches none; } machine read_a(x: u64) -> u64 { Source::<bool>::read(x) } machine read_b(x: u64) -> u64 { Source::<u64>::read(x) } machine again(x: u64) -> u64 { Source::<bool>::read(x) }";
+    mutable page: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @page.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed) && typed.boundary_count == 2);
+    let first: |types|::BoundaryApplication = typed.boundary_applications[0];
+    let second: |types|::BoundaryApplication = typed.boundary_applications[1];
+    check(first.receiver != 0 && second.receiver != 0 && first.receiver != second.receiver);
+    check(first.symbol == second.symbol && first.signature == second.signature);
+    |prepare|::prepare_typed_file(@page.roots, @symbols, @mutable typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    let count: u64 = page.roots.tables.expressions.count;
+    check(count > 0 && count <= prepared.calls.length);
+    transition prepared.calls[count - 1].target {
+        |prep|::CallTarget::Boundary { application } -> check(application == 1),
         _ -> {
             crash Trap;
         }
@@ -648,7 +678,7 @@ public machine test_forwarded_type_arguments_close_per_copy()
     check(|side|::is_ok(@symbols));
     |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
     check(|types|::is_ok(@typed));
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     check(prepared.open_count == 1 && prepared.closed_count == 2 && prepared.specs.type_args_count == 4);
     let app: |prep|::OpenCall = prepared.open_calls[0];
@@ -657,10 +687,12 @@ public machine test_forwarded_type_arguments_close_per_copy()
     let first: |prep|::ClosedCall = prepared.closed_calls[0];
     let second: |prep|::ClosedCall = prepared.closed_calls[1];
     check(first.site == app.site && second.site == app.site && first.caller_spec != second.caller_spec);
-    check(first.target_spec != second.target_spec && first.target_spec > 0 && second.target_spec > 0);
-    check(|prep|::closed_call_spec(@prepared, first.caller_spec, slot) == first.target_spec);
-    check(|prep|::closed_call_spec(@prepared, second.caller_spec, slot) == second.target_spec);
-    check(|prep|::closed_call_spec(@prepared, |prep|::SPEC_NONE, slot) == |prep|::SPEC_NONE);
+    let a: u32 = selected(first.target);
+    let b: u32 = selected(second.target);
+    check(a != b && a > 0 && b > 0);
+    check(selected(|prep|::closed_call_target(@prepared, first.caller_spec, slot)) == a);
+    check(selected(|prep|::closed_call_target(@prepared, second.caller_spec, slot)) == b);
+    check(|prep|::closed_call_target(@prepared, |prep|::SPEC_NONE, slot) in |prep|::CallTarget::Missing);
     check(prepared.specs.type_args[0] != prepared.specs.type_args[1]);
     check(prepared.specs.type_args[2] == prepared.specs.type_args[0] && prepared.specs.type_args[3] == prepared.specs.type_args[1]);
 
@@ -670,9 +702,18 @@ public machine test_forwarded_type_arguments_close_per_copy()
     check(|side|::is_ok(@symbols));
     |type_batch|::type_resolved_file(reordered, @file.roots, @symbols, @mutable typed);
     check(|types|::is_ok(@typed));
-    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared));
     check(prepared.open_count == 1 && prepared.closed_count == 1 && prepared.specs.type_args_count == 4);
     check(prepared.specs.type_args[0] != prepared.specs.type_args[1]);
     check(prepared.specs.type_args[2] == prepared.specs.type_args[1] && prepared.specs.type_args[3] == prepared.specs.type_args[0]);
+
+    machine selected(
+        target: |prep|::CallTarget
+    ) -> u32 {
+        match target {
+            |prep|::CallTarget::Machine { spec } -> spec,
+            _ -> 0
+        }
+    }
 }

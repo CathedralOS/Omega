@@ -34,6 +34,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {typed_trees_type_system_indices}/substitution.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_applied_implementation_args}/applied_implementation_args.omg as app_impl;
@@ -1718,21 +1719,49 @@ machine prepare_call_expression(
         _ -> resolved.expr_syms[expr_slot]
     };
 
-    let boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
+    let declared_boundary: u32 = |tside|::boundary_signature(typed, callee_sym);
     transition {
         callee_sym == |rside|::SYMBOL_NONE -> {},
         // Integer embeddings in a content projection are proof terms. They
         // cannot be scheduled as ordinary runtime calls.
         selected != 0 && expr_slot < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, selected),
-        boundary != |tside|::TYPE_NONE -> {
+        declared_boundary != |tside|::TYPE_NONE -> {
+            let head: u64 = call_value.receiver.arena_index as u64;
+            let receiver: u32 = match head > 0 && head <= typed.expr_types.length {
+                true -> typed.expr_types[head - 1],
+                false -> |tside|::TYPE_NONE
+            };
+            let application: u32 = |tside|::find_boundary_application(typed, callee_sym, receiver);
+            let boundary: u32 = |tside|::applied_boundary_signature(typed, application);
             transition {
-                !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->
+                boundary == |tside|::TYPE_NONE || !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
                 call_value.arguments.count != |tside|::type_data_b(@typed.pool, boundary) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 _ -> {
-                    prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { symbol: callee_sym };
+                    let owner: u64 = caller as u64;
+                    let index: u64 = prepared.open_count as u64;
+                    match {
+                        receiver == |tside|::TYPE_NONE || owner == 0 || owner > resolved.type_parameters.length || resolved.type_parameters[owner - 1].count == 0 -> {
+                            match receiver == |tside|::TYPE_NONE || |tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) {
+                                true -> {
+                                    prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { application: application };
+                                },
+                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym)
+                            };
+                        },
+                        index >= prepared.open_calls.length ->
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, callee_sym),
+                        _ -> {
+                            prepared.open_calls[index] = |pside|::OpenCall {
+                                caller: caller,
+                                site: expr_slot as u32,
+                                target: |pside|::OpenTarget::Boundary { application: application }
+                            };
+                            prepared.open_count = (index + 1) as u32;
+                        }
+                    };
                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 }
             }
@@ -3580,9 +3609,7 @@ machine defer_open_call(
                     prepared.open_calls[row] = |pside|::OpenCall {
                         caller: caller,
                         site: site as u32,
-                        target: target,
-                        first: base as u32,
-                        count: arguments.count
+                        target: |pside|::OpenTarget::Machine { symbol: target, first: base as u32, count: arguments.count }
                     };
                     prepared.open_count = (row + 1) as u32;
                     prepared.open_argument_count = (base + count) as u32;
@@ -3659,15 +3686,17 @@ machine defer_open_call(
 // itself is the worklist, including recursive and transitive calls.
 public machine close_applications(
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     transition prepared.open_count == 0 {
         true -> {},
-        false -> drain(resolved, prepared, 0)
+        false -> drain(resolved, typed, prepared, 0)
     }
 
     machine drain(
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         cursor: u64
     )
@@ -3679,16 +3708,17 @@ public machine close_applications(
             cursor >= |pside|::MAX_SPECS -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0),
             _ -> {
                 match prepared.specs.arg_count[cursor] > 0 {
-                    true -> sites(resolved, cursor, 0, prepared),
+                    true -> sites(resolved, typed, cursor, 0, prepared),
                     false -> {}
                 };
-                drain(resolved, prepared, cursor + 1)
+                drain(resolved, typed, prepared, cursor + 1)
             }
         }
     }
 
     machine sites(
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
         cursor: u64,
         index: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -3702,10 +3732,10 @@ public machine close_applications(
             _ -> {
                 let row: |pside|::OpenCall = prepared.open_calls[index];
                 match row.caller == prepared.specs.template_sym[cursor] {
-                    true -> close_one(resolved, cursor, row, prepared),
+                    true -> close_one(resolved, typed, cursor, row, prepared),
                     false -> {}
                 };
-                sites(resolved, cursor, index + 1, prepared)
+                sites(resolved, typed, cursor, index + 1, prepared)
             }
         }
     }
@@ -3713,40 +3743,150 @@ public machine close_applications(
 
 machine close_one(
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
     cursor: u64,
     row: |pside|::OpenCall,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires cursor < |pside|::MAX_SPECS
 {
-    let count: u64 = row.count as u64;
-    let target: u64 = row.target as u64;
     let output: u64 = prepared.closed_count as u64;
+    transition output >= prepared.closed_calls.length {
+        true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.caller),
+        false -> {
+            let target: |pside|::CallTarget = match row.target {
+                |pside|::OpenTarget::Machine { symbol, first, count } -> close_machine(resolved, cursor, row.caller, symbol, first, count as u64, prepared),
+                |pside|::OpenTarget::Boundary { application } -> close_boundary(resolved, typed, @prepared.specs, cursor, application as u64)
+            };
+            transition target in |pside|::CallTarget::Missing {
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, row.caller),
+                false -> {
+                    prepared.closed_calls[output] = |pside|::ClosedCall {
+                        caller_spec: (cursor + 1) as u32,
+                        site: row.site,
+                        target: target
+                    };
+                    prepared.closed_count = (output + 1) as u32;
+                }
+            }
+        }
+    }
+}
+
+// The caller's registered arguments can close a trait application even if
+// there is no direct use of that concrete trait anywhere in the module.
+machine close_boundary(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    specs: @|pside|::SpecializationTable,
+    cursor: u64,
+    id: u64
+) -> |pside|::CallTarget
+    requires cursor < |pside|::MAX_SPECS
+{
     transition {
-        count == 0 || count > MAX_SPEC_TYPE_ARGS || target == 0 || target > |rside|::MAX_SYMBOLS || target >(resolved.symbol_count as u64) ->
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, row.target),
-        output >= prepared.closed_calls.length -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, row.target),
+        id == 0 || id > typed.boundary_count || id > typed.boundary_applications.length -> |pside|::CallTarget::Missing,
+        _ -> {
+            let row: |tside|::BoundaryApplication = typed.boundary_applications[id - 1];
+            let caller: u32 = caller_type(specs, cursor, typed);
+            transition caller == |tside|::TYPE_NONE {
+                true -> |pside|::CallTarget::Missing,
+                false -> {
+                    let receiver: u32 = |substitution|::instantiate(resolved, caller, row.receiver, @mutable typed.pool);
+                    let signature: u32 = |substitution|::instantiate(resolved, caller, row.signature, @mutable typed.pool);
+                    transition !|tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) || signature == |tside|::TYPE_NONE {
+                        true -> |pside|::CallTarget::Missing,
+                        false -> {
+                            |tside|::retain_boundary_application(typed, row.symbol, receiver, signature, 0, 0);
+                            let closed: u32 = |tside|::find_boundary_application(typed, row.symbol, receiver);
+                            transition closed != 0 && |tside|::applied_boundary_signature(typed, closed) == signature {
+                                true -> |pside|::CallTarget::Boundary { application: closed },
+                                false -> |pside|::CallTarget::Missing
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine caller_type(
+    specs: @|pside|::SpecializationTable,
+    cursor: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires cursor < |pside|::MAX_SPECS
+{
+    let first: u32 = typed.pool.args_count;
+    let before: u32 = typed.pool.count;
+    let count: u32 = specs.arg_count[cursor];
+    let ok: bool = arguments(specs, specs.arg_start[cursor] as u64, count as u64, typed);
+    let result: u32 = match ok {
+        true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, specs.template_sym[cursor], first, count),
+        false -> |tside|::TYPE_NONE
+    };
+    match before == typed.pool.count {
+        true -> {
+            typed.pool.args_count = first;
+        },
+        false -> {}
+    };
+    result
+
+    machine arguments(
+        specs: @|pside|::SpecializationTable,
+        index: u64,
+        remaining: u64,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            index >= specs.type_args.length || index >= (specs.type_args_count as u64) -> false,
+            _ -> {
+                let ty: u32 = |pside|::argument_type(specs, index, @typed.sym_types[..]);
+                transition ty != |tside|::TYPE_NONE && |tside|::append_type_arg(@mutable typed.pool, ty) {
+                    true -> arguments(specs, index + 1, remaining - 1, typed),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine close_machine(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    cursor: u64,
+    caller: u32,
+    symbol: u32,
+    first: u32,
+    count: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::CallTarget
+    requires cursor < |pside|::MAX_SPECS
+{
+    let target: u64 = symbol as u64;
+    transition {
+        count == 0 || count > MAX_SPEC_TYPE_ARGS || target == 0 || target > |rside|::MAX_SYMBOLS || target >(resolved.symbol_count as u64) -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
+            |pside|::CallTarget::Missing
+        },
         _ -> {
             mutable closed: [u32; MAX_SPEC_TYPE_ARGS];
             mutable structures: [u32; MAX_SPEC_TYPE_ARGS];
             let decl_index: u32 = resolved.symbol_decl_index[target -1];
-            let ok: bool = replace(resolved, prepared, row, cursor, 0, @mutable closed[..count], @mutable structures[..count]);
+            let ok: bool = replace(resolved, prepared, caller, first, cursor, 0, @mutable closed[..count], @mutable structures[..count]);
             transition ok {
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, row.target),
+                false -> |pside|::CallTarget::Missing,
                 true -> {
-                    let key: u64 = application_hash(row.target, @closed[..count], @structures[..count]);
-                    let spec: u32 = |pside|::register_application(prepared, row.target, decl_index, false, key, @closed[..count], @structures[..count]);
-                    match spec != |pside|::SPEC_NONE {
-                        true -> {
-                            prepared.closed_calls[output] = |pside|::ClosedCall {
-                                caller_spec: (cursor + 1) as u32,
-                                site: row.site,
-                                target_spec: spec
-                            };
-                            prepared.closed_count = (output + 1) as u32;
-                        },
-                        false -> {}
-                    };
+                    let key: u64 = application_hash(symbol, @closed[..count], @structures[..count]);
+                    let spec: u32 = |pside|::register_application(prepared, symbol, decl_index, false, key, @closed[..count], @structures[..count]);
+                    transition spec != |pside|::SPEC_NONE {
+                        true -> |pside|::CallTarget::Machine { spec: spec },
+                        false -> |pside|::CallTarget::Missing
+                    }
                 }
             }
         }
@@ -3755,7 +3895,8 @@ machine close_one(
     machine replace(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         prepared: @|pside|::PreparedSyntaxSideTable,
-        row: |pside|::OpenCall,
+        caller: u32,
+        first: u32,
         cursor: u64,
         index: u64,
         closed: @mutable [u32],
@@ -3764,19 +3905,19 @@ machine close_one(
         requires structures.length == closed.length && cursor < |pside|::MAX_SPECS && index <= closed.length && closed.length <= MAX_SPEC_TYPE_ARGS
         terminates by closed.length - index
     {
-        let at: u64 = (row.first as u64) + index;
+        let at: u64 = (first as u64) + index;
         transition {
             index == closed.length -> true,
             at >= prepared.open_arguments.length || at >= (prepared.open_argument_count as u64) -> false,
             _ -> {
                 let symbol: u32 = prepared.open_arguments[at];
-                let actual: ClosedArgument = close_type(resolved, @prepared.specs, cursor, row.caller, symbol);
+                let actual: ClosedArgument = close_type(resolved, @prepared.specs, cursor, caller, symbol);
                 transition actual.symbol == |rside|::SYMBOL_NONE && actual.structure == |tside|::TYPE_NONE {
                     true -> false,
                     false -> {
                         closed[index] = actual.symbol;
                         structures[index] = actual.structure;
-                        replace(resolved, prepared, row, cursor, index + 1, closed, structures)
+                        replace(resolved, prepared, caller, first, cursor, index + 1, closed, structures)
                     }
                 }
             }

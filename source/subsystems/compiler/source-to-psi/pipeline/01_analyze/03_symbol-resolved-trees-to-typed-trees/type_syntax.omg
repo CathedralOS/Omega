@@ -6,7 +6,7 @@ use policy_casts.omg;
 use record_casts.omg;
 use policy_operators.omg;
 use projection_embeddings.omg as projections;
-use field_types.omg;
+use {typed_trees_type_system_indices}/substitution.omg;
 use inferred_call_types.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
@@ -1602,7 +1602,7 @@ machine direct_signature(
                         true -> |type_declarations|::check_type_bounds(resolved, symbol, parameters, receiver, 0, typed),
                         false -> {}
                     };
-                    let signature: u32 = |field_types|::instantiate(resolved, receiver, raw, @mutable typed.pool);
+                    let signature: u32 = |substitution|::instantiate(resolved, receiver, raw, @mutable typed.pool);
                     match |tside|::is_ok(typed) && signature != |tside|::TYPE_NONE {
                         true -> {
                             typed.expr_types[head - 1] = signature;
@@ -1721,7 +1721,7 @@ machine field_type(
     field: u32
 ) -> u32 {
     let declared: u32 = |type_declarations|::get_sym_type(typed, field);
-    let result: u32 = |field_types|::instantiate(resolved, receiver, declared, @mutable typed.pool);
+    let result: u32 = |substitution|::instantiate(resolved, receiver, declared, @mutable typed.pool);
     match result == |tside|::TYPE_NONE {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, field, receiver),
         false -> {}
@@ -3063,7 +3063,7 @@ machine finish_expression_type(
                                                     let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
                                                     match |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_GENERIC_INSTANCE && callee_sym > 0
                                                             && (callee_sym as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(callee_sym - 1) as u64] == owner {
-                                                        true -> |field_types|::instantiate(resolved, receiver, signature, @mutable typed.pool),
+                                                        true -> |substitution|::instantiate(resolved, receiver, signature, @mutable typed.pool),
                                                         false -> |tside|::TYPE_NONE
                                                     }
                                                 }
@@ -3112,6 +3112,13 @@ machine finish_expression_type(
                                                 span_end,
                                                 typed
                                             );
+                                            match value.target_is_static && callee_sym_kind == |rside|::KIND_STATE {
+                                                true -> {
+                                                    let applied: u32 = get_expr_type(typed, value.receiver);
+                                                    |tside|::retain_boundary_application(typed, callee_sym, applied, callee_ty, span_start, span_end);
+                                                },
+                                                false -> {}
+                                            };
                                             return_type
                                         }
                                     }

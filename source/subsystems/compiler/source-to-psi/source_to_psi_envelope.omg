@@ -267,7 +267,12 @@ public machine parse_through_prepare_text(
                     transition |tside|::is_ok(@workspace.typed) {
                         false -> ParseThroughPrepareResult::TypeRefused { refusal: workspace.typed.refusal },
                         true -> {
-                            |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
+                            |prepare_batch|::prepare_typed_file(
+                                @workspace.parsed.roots,
+                                @workspace.resolved,
+                                @mutable workspace.typed,
+                                @mutable workspace.prepared
+                            );
                             transition |pside|::is_ok(@workspace.prepared) {
                                 true -> ParseThroughPrepareResult::Complete,
                                 false -> ParseThroughPrepareResult::PrepareRefused { refusal: workspace.prepared.refusal }
@@ -341,7 +346,12 @@ public machine parse_through_lower_text(
                     transition |tside|::is_ok(@workspace.typed) {
                         false -> ParseThroughLowerResult::TypeRefused { refusal: workspace.typed.refusal },
                         true -> {
-                            |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
+                            |prepare_batch|::prepare_typed_file(
+                                @workspace.parsed.roots,
+                                @workspace.resolved,
+                                @mutable workspace.typed,
+                                @mutable workspace.prepared
+                            );
                             transition |pside|::is_ok(@workspace.prepared) {
                                 false -> ParseThroughLowerResult::PrepareRefused { refusal: workspace.prepared.refusal },
                                 true -> {
@@ -433,7 +443,7 @@ public machine check_parsed_text(
             transition |tside|::is_ok(@workspace.typed) {
                 false -> ParseThroughCheckResult::TypeRefused { refusal: workspace.typed.refusal },
                 true -> {
-                    |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @workspace.typed, @mutable workspace.prepared);
+                    |prepare_batch|::prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared);
                     transition |pside|::is_ok(@workspace.prepared) {
                         false -> ParseThroughCheckResult::PrepareRefused { refusal: workspace.prepared.refusal },
                         true -> {

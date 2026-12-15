@@ -1272,7 +1272,7 @@ machine valid_boundary_call(
     typed: @|tside|::TypedSyntaxSideTable,
     inst: |lpir|::LoweredInst
 ) -> bool {
-    let signature: u32 = |tside|::boundary_signature(typed, inst.arg_a);
+    let signature: u32 = |tside|::applied_boundary_signature(typed, inst.arg_a);
     let base: u64 = inst.arg_b as u64;
     let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
     let count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
