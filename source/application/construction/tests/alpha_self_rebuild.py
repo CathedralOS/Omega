@@ -660,14 +660,10 @@ machine read({name}: u8) -> u8 requires {name} < 255 ensures result <= {name} {{
     cases.extend((246 if row[0] == "wrong-view" else 247, row)
                  for row in fixture_rows(directory / "natural_rank_cycles") if row[0] in direct_ranks)
     for refusal, (name, packet, outcome, expected) in cases:
-        for compiler in (binary, gen2):
-            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
-            assert not result.stderr, (name, compiler, result.stderr)
-            if outcome == "refuse":
-                assert (result.returncode, result.stdout) == (refusal, b""), (name, compiler)
-            else:
-                assert result.returncode == 0 and result.stdout, (name, compiler)
-                assert run_alpha_native(result.stdout) == (expected, b""), (name, compiler)
+        if outcome == "refuse":
+            check_resolution(binary, gen2, packet, refusal, None, name, timeout=30)
+        else:
+            check_resolution(binary, gen2, packet, 0, expected, name, timeout=30)
 
     # A write invalidates the step value before capture. A new binding
     # in a later arm must also forget the previous occupant of its slot.
@@ -1263,19 +1259,22 @@ machine entry_start()
 
 
 def check_resolution(
-    native: Path, rebuilt: Path, packet: bytes, status: int, value: int | None, case: str
+    native: Path, rebuilt: Path, packet: bytes, status: int, value: int | None, case: str, *, timeout: int = 60
 ) -> None:
     tapes = []
     for compiler in (native, rebuilt):
-        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
-        assert not result.stderr and result.returncode == status, (case, compiler, result.returncode)
+        result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=timeout)
+        assert not result.stderr and result.returncode == status, (case, compiler, result.returncode, result.stderr)
         if status:
             assert not result.stdout, (case, compiler)
         else:
-            assert run_alpha_native(result.stdout) == (value, b""), (case, compiler)
+            assert result.stdout, (case, compiler)
             tapes.append(result.stdout)
     if tapes:
+        # Both compilers must agree byte for byte. Stamp and execute their
+        # common program once for this input, including the host seed check.
         assert tapes[0] == tapes[1], case
+        assert run_alpha_native(tapes[0]) == (value, b""), case
 
 
 def verify_word_returns(native: Path, rebuilt: Path) -> None:
