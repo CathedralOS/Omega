@@ -1773,6 +1773,7 @@ machine run_representation_bytes(
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    write_scalar_types(bufs, @mutable writer, scalar_u8_type(), scalar_u8_type(), 2u64);
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_offset: u64 = writer.offset;
@@ -1781,7 +1782,7 @@ machine run_representation_bytes(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 564u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module(bufs, writer.offset, 0u64, 0u64)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3u64)
 }
 
 machine check_representation_window(
@@ -1837,6 +1838,7 @@ machine run_whole_representation(
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    write_scalar_types(bufs, @mutable writer, scalar_u8_type(), scalar_u8_type(), 2u64);
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let blocks_offset: u64 = writer.offset;
@@ -1855,7 +1857,7 @@ machine run_whole_representation(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 566u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module(bufs, writer.offset, 0u64, 0u64)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 3u64)
 }
 
 public machine test_whole_representation_captured_length(
@@ -2440,4 +2442,19 @@ public machine test_unaligned_representation_words(
     require_ok(is_complete_unit(run_unaligned_words(bufs, 5u64, true, true)));
     require_ok(bufs.vm.cells[2u64].val.lo == 17u64 && bufs.vm.cells[5u64].val.lo == 34u64);
     require_ok(bufs.vm.cells[3u64].val.lo == 0xcdu64 && bufs.vm.cells[4u64].val.lo == 0xabu64);
+
+    let view: |st|::PlaceBinding = bufs.vm.place_bindings[1u64];
+    let suffix: |st|::PlaceLookupResult = |st|::subslice_byte_place(view, 1u64, 2u64);
+    require_ok(suffix.found && suffix.binding.len == 1u64);
+    let word: |st|::ScalarLookupResult = |st|::read_view_scalar(@bufs.semantic[..], @bufs.vm, suffix.binding, suffix.binding.offset);
+    require_ok(word.found && word.val.lo == 0xabcdu64);
+    require_ok(!|st|::write_view_scalar(@mutable bufs.vm, view, 1u64, |vals|::u8_val(0u8)));
+    require_ok(!|st|::write_view_scalar(@mutable bufs.vm, view, 2u64, word.val));
+
+    // A sparse word needs two slots. One available slot cannot admit a partial write.
+    bufs.vm.cells[3u64].root_id = 0u64;
+    bufs.vm.cells[4u64].root_id = 0u64;
+    bufs.vm.cell_count = |st|::MAX_LEAF_CELLS - 1u64;
+    require_ok(!|st|::write_view_scalar(@mutable bufs.vm, view, 1u64, word.val));
+    require_ok(bufs.vm.cell_count == |st|::MAX_LEAF_CELLS - 1u64);
 }

@@ -49,9 +49,11 @@ public data PathKey [copy] {
     ids: [u64; 8];
 }
 
-// WholeRepresentation keeps the original scalar cells. Offsets and lengths
-// count target elements, including after a subslice or another conversion.
+// Offsets and lengths count target elements. A byte representation may
+// start between those elements in the original byte array.
 public data ScalarViewLayout [copy] {
+    byte_origin: u64;
+    writable: bool;
     backing_bytes: u8;
     element_bytes: u8;
     tag: u8;
@@ -61,6 +63,8 @@ public data ScalarViewLayout [copy] {
 public machine plain_layout(
 ) -> ScalarViewLayout {
     ScalarViewLayout {
+        byte_origin: 0u64,
+        writable: false,
         backing_bytes: 0u8,
         element_bytes: 0u8,
         tag: 0u8,
@@ -1082,7 +1086,13 @@ public machine read_place_byte_at(
                 },
                 binding.layout.backing_bytes != 0u8 -> {
                     match binding.layout.element_bytes == 1u8 && binding.offset <= |bs_store|::U64_MAX_VALUE - idx {
-                        true -> read_scalar_representation(vm, binding, binding.offset + idx),
+                        true -> {
+                            let position: u64 = binding.offset + idx;
+                            match binding.layout.byte_origin <= |bs_store|::U64_MAX_VALUE - position {
+                                true -> read_scalar_representation(vm, binding, |vals|::wadd64(binding.layout.byte_origin, position)),
+                                false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
+                            }
+                        },
                         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
                     }
                 },
@@ -1470,9 +1480,15 @@ machine read_le_bytes_loop(
     terminates by remaining
 {
     transition remaining == 0u64 {
-        true -> ScalarLookupResult {
+        true ->
+            ScalarLookupResult {
                 found: true,
-                val: |vals|::int_val_from_type(result_type, assembled, 0u64)
+                val: match {
+                    result_type.tag == |places|::SCALAR_IEEE_FLOAT && result_type.sub_tag == |places|::FLOAT_BINARY32 ->
+                        |vals|::float32_val((assembled & 4294967295u64) as u32),
+                    result_type.tag == |places|::SCALAR_IEEE_FLOAT && result_type.sub_tag == |places|::FLOAT_BINARY64 -> |vals|::float64_val(assembled),
+                    _ -> |vals|::int_val_from_type(result_type, assembled, 0u64)
+                }
             },
         false -> {
             let lane: u64 = remaining - 1u64;
@@ -1482,6 +1498,111 @@ machine read_le_bytes_loop(
                     && value.lo <= 255u64 {
                 false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
                 true -> read_le_bytes_loop(semantic, vm, binding, base_index, result_type, lane, |vals|::wshl64(assembled, 8u8) | value.lo)
+            }
+        }
+    }
+}
+
+// Convert one absolute element position to a plain view of its backing
+// bytes. Keep the original root and path so writes reach the same cells.
+machine representation_lane(
+    binding: PlaceBinding,
+    position: u64
+) -> PlaceLookupResult {
+    let width: u64 = binding.layout.element_bytes as u64;
+    let origin: u64 = binding.layout.byte_origin;
+    let missing: PlaceLookupResult = PlaceLookupResult { found: false, binding: empty_place() };
+    transition {
+        binding.kind != PLACE_ELEM_VIEW || binding.layout.backing_bytes != 1u8 || width == 0u64 || width > 8u64 -> missing,
+        position < binding.offset || position - binding.offset >= binding.len -> missing,
+        position >= (|bs_store|::U64_MAX_VALUE - origin) / width -> missing,
+        _ -> {
+            mutable bytes: PlaceBinding = binding;
+            bytes.layout = plain_layout();
+            bytes.offset = |vals|::wadd64(origin, |vals|::wmul64(position, width));
+            bytes.len = width;
+            bytes.cap = width;
+            PlaceLookupResult { found: true, binding: bytes }
+        }
+    }
+}
+
+public machine read_view_scalar(
+    semantic: @[u8],
+    vm: @InterpreterState,
+    binding: PlaceBinding,
+    position: u64
+) -> ScalarLookupResult {
+    transition binding.layout.backing_bytes == 1u8 {
+        false -> read_scalar_representation(vm, binding, position),
+        true -> {
+            let lane: PlaceLookupResult = representation_lane(binding, position);
+            let width: u64 = lane.binding.len;
+            transition !lane.found || width > 8u64 {
+                true -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
+                false -> {
+                    let scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+                        tag: binding.layout.tag,
+                        sub_tag: binding.layout.sub_tag,
+                        width_bits: (width * 8u64) as u16,
+                        contract_id: 0u64
+                    };
+                    read_le_bytes_loop(semantic, vm, lane.binding, 0u64, scalar, width, 0u64)
+                }
+            }
+        }
+    }
+}
+
+// Check all cells and capacity before committing any byte. An absent cell
+// denotes zero-initialized backing and needs a new slot on first write.
+machine can_store_lane(
+    vm: @InterpreterState,
+    lane: PlaceBinding,
+    remaining: u64,
+    free: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false -> {
+            let index: u64 = |vals|::wadd64(lane.offset, remaining - 1u64);
+            let cell: ScalarLookupResult = cell_get(vm, lane.root_id, path_append(lane.path, SEG_KIND_INDEX, index));
+            transition {
+                !cell.found -> {
+                    transition free > 0u64 {
+                        true -> can_store_lane(vm, lane, remaining - 1u64, free - 1u64),
+                        false -> false
+                    }
+                },
+                cell.val.tag != |vals|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED || cell.val.width_bits != 8u16 -> false,
+                _ -> can_store_lane(vm, lane, remaining - 1u64, free)
+            }
+        }
+    }
+}
+
+public machine write_view_scalar(
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    position: u64,
+    value: |vals|::ScalarVal
+) -> bool {
+    let layout: ScalarViewLayout = binding.layout;
+    let lane: PlaceLookupResult = representation_lane(binding, position);
+    let width: u64 = lane.binding.len;
+    transition {
+        !layout.writable || !lane.found || width > 8u64 || vm.cell_count > MAX_LEAF_CELLS -> false,
+        _ -> {
+            let matches: bool = match layout.tag {
+                |places|::SCALAR_INTEGER -> value.tag == |vals|::VAL_INT && value.sign == layout.sub_tag && value.width_bits as u64 == width * 8u64,
+                |places|::SCALAR_IEEE_FLOAT -> (width == 4u64 && value.tag == |vals|::VAL_FLOAT32) || (width == 8u64 && value.tag == |vals|::VAL_FLOAT64),
+                _ -> false
+            };
+            transition !matches || !can_store_lane(vm, lane.binding, width, MAX_LEAF_CELLS - vm.cell_count) {
+                true -> false,
+                false -> store_le_bytes(vm, lane.binding, 0u64, width, value.lo)
             }
         }
     }
@@ -1539,16 +1660,22 @@ public machine write_place_le_scalar(
     let write_width: u64 = |bs_write|::write_width_for_bits(is_unsigned, is_address, scalar_value.width_bits as u64);
     transition write_width == 0u64 || claimed_length != binding.len || byte_index > claimed_length || write_width > claimed_length - byte_index {
         true -> false,
+        false -> store_le_bytes(vm, binding, byte_index, write_width, scalar_value.lo)
+    }
+}
+
+machine store_le_bytes(
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    byte_index: u64,
+    write_width: u64,
+    bits: u64
+) -> bool {
+    transition write_width > 8u64 {
+        true -> false,
         false -> {
             let empty_window: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-            let encoded: |bs_write|::ByteWriteResult = |bs_write|::apply_le_byte_write(
-                empty_window,
-                write_width,
-                write_width,
-                0u64,
-                write_width,
-                scalar_value.lo
-            );
+            let encoded: |bs_write|::ByteWriteResult = |bs_write|::apply_le_byte_write(empty_window, write_width, write_width, 0u64, write_width, bits);
             transition encoded.ok {
                 false -> false,
                 true -> commit_le_bytes_loop(vm, binding, byte_index, @encoded.bytes, write_width, 0u64)
