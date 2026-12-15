@@ -255,6 +255,7 @@ machine visit(
             resolved.static_syms = binding.static_syms;
             resolved.type_syms = binding.type_syms;
             resolved.expr_syms = binding.expr_syms;
+            resolved.public_calls = binding.public_calls;
             resolved.fact_syms = binding.fact_syms;
             match phase {
                 Pass::Aliases -> {
@@ -314,6 +315,7 @@ public machine type_with_entry(
             let saved_static: [u32; |values|::STATIC_ARGUMENT_CAPACITY] = resolved.static_syms;
             let saved_types: [u32; |rside|::MAX_TYPE_SYMS] = resolved.type_syms;
             let saved_exprs: [u32; |rside|::MAX_EXPR_SYMS] = resolved.expr_syms;
+            let saved_public: [bool; |rside|::MAX_EXPR_SYMS] = resolved.public_calls;
             let saved_facts: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY] = resolved.fact_syms;
             let phases: [Pass; 3] = [Pass::Aliases, Pass::Signatures, Pass::Bodies];
             let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases, 0);
@@ -321,6 +323,7 @@ public machine type_with_entry(
             resolved.static_syms = saved_static;
             resolved.type_syms = saved_types;
             resolved.expr_syms = saved_exprs;
+            resolved.public_calls = saved_public;
             resolved.fact_syms = saved_facts;
             let empty: TypedPage = TypedPage { .. };
             load_page(@empty, typed);

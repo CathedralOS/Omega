@@ -2067,7 +2067,7 @@ machine select_direct_call(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
-        callee == 0 || callee >|tside|::MAX_EXPR_TYPES || (count > 0 && first == 0) || base > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - base -> {
+        slot >= |rside|::MAX_EXPR_SYMS || callee == 0 || callee >|tside|::MAX_EXPR_TYPES || (count > 0 && first == 0) || base > tables.expressions.expression_handles.length || count > tables.expressions.expression_handles.length - base -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
             |rside|::SYMBOL_NONE
         },
@@ -2075,7 +2075,7 @@ machine select_direct_call(
             mutable candidates: [|call_select|::OverloadCandidateRow; |rside|::MAX_SYMBOLS];
             mutable formals: [|call_select|::FormalParamRow; |tside|::MAX_TYPE_ARGS];
             mutable actuals: [|call_select|::CallArgumentRow; |tside|::MAX_TYPE_ARGS];
-            let members: u64 = collect(resolved, typed, group, @mutable candidates, 0, 0, symbols);
+            let members: u64 = collect(resolved, typed, group, resolved.public_calls[slot], @mutable candidates, 0, 0, symbols);
             fill_formals(@typed.pool, @mutable formals, 0, used);
             arguments(tables, typed, base, @mutable actuals, 0, count);
             let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(
@@ -2107,6 +2107,7 @@ machine select_direct_call(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         group: u32,
+        public_only: bool,
         out: @mutable [|call_select|::OverloadCandidateRow; |rside|::MAX_SYMBOLS],
         index: u64,
         n: u64,
@@ -2118,7 +2119,8 @@ machine select_direct_call(
     {
         transition {
             index >= limit || n >= |rside|::MAX_SYMBOLS -> n,
-            resolved.machine_overloads[index].group != group -> collect(resolved, typed, group, out, index + 1, n, limit),
+            resolved.machine_overloads[index].group != group || (public_only && !resolved.symbol_is_public[index]) ->
+                collect(resolved, typed, group, public_only, out, index + 1, n, limit),
             _ -> {
                 let symbol: u32 = (index + 1) as u32;
                 let sig: u32 = get_sym_type(typed, symbol);
@@ -2130,7 +2132,7 @@ machine select_direct_call(
                     has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
                     ..
                 };
-                collect(resolved, typed, group, out, index + 1, n + 1, limit)
+                collect(resolved, typed, group, public_only, out, index + 1, n + 1, limit)
             }
         }
     }
