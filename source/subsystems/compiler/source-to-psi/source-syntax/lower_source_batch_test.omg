@@ -1566,7 +1566,8 @@ public machine test_collection_lengths_are_not_field_projections()
     let id: u64 = work.lowered.blocks[0].term_val_a as u64;
     check(id > 0 && id <= work.lowered.insts.length && id <= work.verdict.ranges.length);
     check(work.lowered.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH);
-    check(work.verdict.ranges[id - 1].known && work.verdict.ranges[id - 1].minimum == 5 && work.verdict.ranges[id - 1].maximum == 5);
+    let result_range: |verdict|::Interval = work.verdict.ranges[id - 1];
+    check(result_range.known && result_range.minimum == 5 && result_range.maximum == 5);
 
     let dynamic: @[u8] = "machine extent(n: u64, xs: @[u8]) -> u64 { xs.length }";
     check(|envelope|::parse_through_check_text(dynamic, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
@@ -1592,7 +1593,8 @@ public machine test_window_extent_and_inclusive_end()
     check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let length: u64 = work.lowered.blocks[0].term_val_a as u64;
     check(length > 0 && length <= work.lowered.insts.length && length <= work.verdict.ranges.length);
-    check(work.verdict.ranges[length - 1].known && work.verdict.ranges[length - 1].minimum == 3 && work.verdict.ranges[length - 1].maximum == 3);
+    let result_range: |verdict|::Interval = work.verdict.ranges[length - 1];
+    check(result_range.known && result_range.minimum == 3 && result_range.maximum == 3);
     let view: u64 = work.lowered.insts[length - 1].arg_a as u64;
     check(view > 0 && view <= work.lowered.insts.length && work.lowered.insts[view - 1].op == |ir|::OP_COLLECTION_WINDOW);
     work.lowered.insts[view - 1].imm_u64 = length;
