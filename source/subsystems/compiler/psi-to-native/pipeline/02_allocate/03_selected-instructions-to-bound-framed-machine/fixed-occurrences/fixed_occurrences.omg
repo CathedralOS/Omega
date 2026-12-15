@@ -131,7 +131,17 @@ machine resolve_tied_slot(
                 true -> start + target_slot,
                 false -> NO_INDEX
             },
-        false -> find_operand_slot_step(operands, start, end, start, target_slot)
+        false -> {
+            let first: u64 = find_operand_slot_step(operands, start, end, start, target_slot);
+            match first == NO_INDEX {
+                true -> NO_INDEX,
+                false ->
+                    match find_operand_slot_step(operands, start, end, first + 1u64, target_slot) == NO_INDEX {
+                        true -> first,
+                        false -> NO_INDEX
+                    }
+            }
+        }
     }
 }
 
@@ -423,7 +433,7 @@ machine tie_closure_loop_step(
     terminates by remaining_passes
 {
     match remaining_passes == 0u64 {
-        true -> OK,
+        true -> ERR_CONSTRAINT_MISMATCH,
         false -> {
             let pass: ClosurePassResult = tie_closure_pass_step(operands, start, end, slots_are_identity, start, selected, false);
             match pass.status != OK {
@@ -563,6 +573,28 @@ machine all_same_block_step(
     }
 }
 
+machine refs_ordered_step(
+    refs: @[OccurrenceRef],
+    ref_count: u64,
+    ref_index: u64
+) -> bool
+    requires ref_count <= refs.length
+    requires ref_index >= 1u64 && ref_index <= ref_count
+    terminates by ref_count - ref_index
+{
+    match ref_index < ref_count {
+        false -> true,
+        true -> {
+            let prev: OccurrenceRef = refs[ref_index - 1u64];
+            let cur: OccurrenceRef = refs[ref_index];
+            match prev.inst_position <= cur.inst_position && prev.destructive_prefix <= cur.destructive_prefix {
+                true -> refs_ordered_step(refs, ref_count, ref_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 machine all_refs_compatible_step(
     refs: @[OccurrenceRef],
     ref_count: u64,
@@ -599,39 +631,48 @@ public machine is_instruction_local_occurrence(
     match escapes || ref_count == 0u64 || ref_count > 3u64 {
         true -> false,
         false -> {
-            let scanned: ConstrainedScan = scan_constrained_step(refs, ref_count, 0u64, 0u64, 0u64);
-            match scanned.count == 1u64 {
+            let ordered: bool = match ref_count <= 1u64 {
+                true -> true,
+                false -> refs_ordered_step(refs, ref_count, 1u64)
+            };
+            match ordered {
                 false -> false,
                 true -> {
-                    let occ: OccurrenceRef = refs[scanned.occ_idx];
-                    match all_same_block_step(refs, ref_count, 0u64, occ.block_index) {
+                    let scanned: ConstrainedScan = scan_constrained_step(refs, ref_count, 0u64, 0u64, 0u64);
+                    match scanned.count == 1u64 {
                         false -> false,
                         true -> {
-                            let first: OccurrenceRef = refs[0u64];
-                            let last: OccurrenceRef = refs[ref_count - 1u64];
-                            let first_destructive: u64 = match first.is_transport {
-                                true -> 0u64,
-                                false -> 1u64
-                            };
-                            let span_ok: bool = match first.inst_position < last.inst_position {
-                                false -> true,
-                                true ->
-                                    match last.destructive_prefix >= first.destructive_prefix && last.destructive_prefix - first.destructive_prefix >= first_destructive {
-                                        false -> false,
-                                        true -> {
-                                            let between: u64 = last.destructive_prefix - first.destructive_prefix - first_destructive;
-                                            let occ_inside: u64 = match occ.inst_position > first.inst_position && occ.inst_position < last.inst_position
-                                                    && !occ.is_transport {
-                                                true -> 1u64,
-                                                false -> 0u64
-                                            };
-                                            between == occ_inside
-                                        }
-                                    }
-                            };
-                            match span_ok {
+                            let occ: OccurrenceRef = refs[scanned.occ_idx];
+                            match all_same_block_step(refs, ref_count, 0u64, occ.block_index) {
                                 false -> false,
-                                true -> all_refs_compatible_step(refs, ref_count, 0u64, occ) && (ref_count > 1u64 || occ.access == ACCESS_DEF)
+                                true -> {
+                                    let first: OccurrenceRef = refs[0u64];
+                                    let last: OccurrenceRef = refs[ref_count - 1u64];
+                                    let first_destructive: u64 = match first.is_transport {
+                                        true -> 0u64,
+                                        false -> 1u64
+                                    };
+                                    let span_ok: bool = match first.inst_position < last.inst_position {
+                                        false -> true,
+                                        true ->
+                                            match last.destructive_prefix >= first.destructive_prefix && last.destructive_prefix - first.destructive_prefix >= first_destructive {
+                                                false -> false,
+                                                true -> {
+                                                    let between: u64 = last.destructive_prefix - first.destructive_prefix - first_destructive;
+                                                    let occ_inside: u64 = match occ.inst_position > first.inst_position && occ.inst_position < last.inst_position
+                                                            && !occ.is_transport {
+                                                        true -> 1u64,
+                                                        false -> 0u64
+                                                    };
+                                                    between == occ_inside
+                                                }
+                                            }
+                                    };
+                                    match span_ok {
+                                        false -> false,
+                                        true -> all_refs_compatible_step(refs, ref_count, 0u64, occ) && (ref_count > 1u64 || occ.access == ACCESS_DEF)
+                                    }
+                                }
                             }
                         }
                     }
@@ -858,6 +899,44 @@ machine scatter_block_settlements_step(
     }
 }
 
+machine blocks_are_identity_step(
+    blocks: @[BlockBounds],
+    idx: u64
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> true,
+        true ->
+            match blocks[idx].block_id == idx {
+                true -> blocks_are_identity_step(blocks, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine blocks_have_unique_ids_step(
+    blocks: @[BlockBounds],
+    idx: u64
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> true,
+        true ->
+            match find_block_linear_step(blocks, idx + 1u64, blocks[idx].block_id) == NO_INDEX {
+                true -> blocks_have_unique_ids_step(blocks, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
 // O(B + S) two-pass CSR grouping of boundary settlements by block index.
 public machine build_block_settlements_csr(
     blocks: @[BlockBounds],
@@ -874,21 +953,53 @@ public machine build_block_settlements_csr(
     requires
     blocks.length < offsets_out.length
 {
-    let _z: u64 = zero_u64_step(counts_scratch, blocks.length, 0u64);
-    let count_ok: bool = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
-    match count_ok {
+    let unique_blocks: bool = blocks_are_identity_step(blocks, 0u64) || blocks_have_unique_ids_step(blocks, 0u64);
+    match unique_blocks {
         false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
         true -> {
-            let prefix: CsrBuildResult = prefix_sum_offsets_step(@counts_scratch[..], blocks.length, 0u64, 0u64, offsets_out, next_pos_scratch);
-            match prefix.ok && prefix.total_grouped <= indices_out.length {
+            let _z: u64 = zero_u64_step(counts_scratch, blocks.length, 0u64);
+            let count_ok: bool = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
+            match count_ok {
                 false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
                 true -> {
-                    let scatter_ok: bool = scatter_block_settlements_step(blocks, settlements, 0u64, next_pos_scratch, indices_out);
-                    match scatter_ok {
+                    let prefix: CsrBuildResult = prefix_sum_offsets_step(@counts_scratch[..], blocks.length, 0u64, 0u64, offsets_out, next_pos_scratch);
+                    match prefix.ok && prefix.total_grouped <= indices_out.length {
                         false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
-                        true -> CsrBuildResult { ok: true, total_grouped: prefix.total_grouped }
+                        true -> {
+                            let scatter_ok: bool = scatter_block_settlements_step(blocks, settlements, 0u64, next_pos_scratch, indices_out);
+                            match scatter_ok {
+                                false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
+                                true -> CsrBuildResult { ok: true, total_grouped: prefix.total_grouped }
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Preflight: verifies every grouped settlement entry is in range before mutating `settlements`.
+machine verify_block_settlements_step(
+    settlement_indices: @[u64],
+    start: u64,
+    end: u64,
+    cursor: u64,
+    positions: @[u64],
+    settlements: @[SettlementEntry]
+) -> u8
+    requires start <= end
+    requires end <= settlement_indices.length
+    requires cursor >= start && cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> OK,
+        true -> {
+            let settlement_index: u64 = settlement_indices[cursor];
+            match settlement_index < settlements.length && settlements[settlement_index].inst_index < positions.length {
+                false -> ERR_SOURCE_MISMATCH,
+                true -> verify_block_settlements_step(settlement_indices, start, end, cursor + 1u64, positions, settlements)
             }
         }
     }
@@ -946,6 +1057,10 @@ public machine remap_block_settlements(
     let end: u64 = offsets[block_index + 1u64];
     match start <= end && end <= indices.length {
         false -> ERR_SOURCE_MISMATCH,
-        true -> remap_block_settlements_step(indices, start, end, start, positions, settlements)
+        true ->
+            match verify_block_settlements_step(indices, start, end, start, positions, @settlements[..]) != OK {
+                true -> ERR_SOURCE_MISMATCH,
+                false -> remap_block_settlements_step(indices, start, end, start, positions, settlements)
+            }
     }
 }

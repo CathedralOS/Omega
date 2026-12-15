@@ -328,3 +328,113 @@ public machine test_csr_block_settlements_and_remapping()
     );
     assert_true(!csr_missing.ok && csr_missing.total_grouped == 0u64);
 }
+
+public machine test_fail_closed_duplicate_slots_unsorted_refs_and_atomic_remap()
+    satisfies FixedOccurrencesTests::run
+    crashes? Trap
+{
+    // 1. Duplicate non-identity operand_slot target fails closed with ERR_CONSTRAINT_MISMATCH.
+    let dup_slot_ops: [|fo|::OperandSpec; 3] = [
+        |fo|::OperandSpec {
+            operand_slot: 10u64,
+            vreg: 1u64,
+            access: |fo|::ACCESS_DEF,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: true,
+            tied_to_slot: 20u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 20u64,
+            vreg: 2u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: true,
+            fixed_view_id: 3u64,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 20u64,
+            vreg: 3u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false
+        }
+    ];
+    mutable sel: [bool; 3];
+    assert_true(|fo|::compute_fixed_component(@dup_slot_ops[..], 0u64, 3u64, @mutable sel[..]) == |fo|::ERR_CONSTRAINT_MISMATCH);
+
+    // 2. Unsorted OccurrenceRef slice must return false instead of bypassing the destructive_prefix span check.
+    let unsorted_refs: [|fo|::OccurrenceRef; 2] = [
+        |fo|::OccurrenceRef {
+            block_index: 0u64,
+            inst_position: 5u64,
+            is_transport: false,
+            access: |fo|::ACCESS_USE,
+            has_fixed_view: true,
+            has_tied_to: false,
+            early_clobber: false,
+            is_constrained: true,
+            destructive_prefix: 5u64
+        },
+        |fo|::OccurrenceRef {
+            block_index: 0u64,
+            inst_position: 0u64,
+            is_transport: false,
+            access: |fo|::ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false,
+            is_constrained: false,
+            destructive_prefix: 0u64
+        }
+    ];
+    assert_true(!|fo|::is_instruction_local_occurrence(false, @unsorted_refs[..], 2u64));
+
+    // 3. Duplicate block_id in blocks fails closed in build_block_settlements_csr.
+    let dup_blocks: [|fo|::BlockBounds; 2] = [
+        |fo|::BlockBounds { block_id: 7u64, inst_len: 2u64 },
+        |fo|::BlockBounds { block_id: 7u64, inst_len: 2u64 }
+    ];
+    let one_settle: [|fo|::SettlementEntry; 1] = [|fo|::SettlementEntry { block_id: 7u64, inst_index: 0u64 }];
+    mutable counts: [u64; 3];
+    mutable next_pos: [u64; 3];
+    mutable offsets: [u64; 4];
+    mutable indices: [u64; 3];
+    let dup_csr: |fo|::CsrBuildResult = |fo|::build_block_settlements_csr(
+        @dup_blocks[..],
+        @one_settle[..],
+        @mutable counts[..],
+        @mutable next_pos[..],
+        @mutable offsets[..],
+        @mutable indices[..]
+    );
+    assert_true(!dup_csr.ok && dup_csr.total_grouped == 0u64);
+
+    // 4. remap_block_settlements leaves earlier entries untouched when a later entry in the same block fails.
+    let ok_blocks: [|fo|::BlockBounds; 1] = [|fo|::BlockBounds { block_id: 7u64, inst_len: 2u64 }];
+    mutable atomic_settlements: [|fo|::SettlementEntry; 2] = [
+        |fo|::SettlementEntry { block_id: 7u64, inst_index: 0u64 },
+        |fo|::SettlementEntry { block_id: 7u64, inst_index: 9u64 }
+    ];
+    let ok_csr: |fo|::CsrBuildResult = |fo|::build_block_settlements_csr(
+        @ok_blocks[..],
+        @atomic_settlements[..],
+        @mutable counts[..],
+        @mutable next_pos[..],
+        @mutable offsets[..],
+        @mutable indices[..]
+    );
+    assert_true(ok_csr.ok && ok_csr.total_grouped == 2u64);
+    let pos: [u64; 2] = [10u64, 20u64];
+    assert_true(|fo|::remap_block_settlements(@offsets[..], @indices[..], 0u64, @pos[..], @mutable atomic_settlements[..]) == |fo|::ERR_SOURCE_MISMATCH);
+    assert_true(atomic_settlements[0u64].inst_index == 0u64 && atomic_settlements[1u64].inst_index == 9u64);
+}
