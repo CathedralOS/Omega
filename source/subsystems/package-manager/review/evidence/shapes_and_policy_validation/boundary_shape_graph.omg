@@ -45,12 +45,16 @@ machine sort_and_check_disjoint(
     occupied: @mutable [ByteRange],
     len: u64
 ) -> bool {
-    match len <= 1u64 || len > occupied.length {
-        true -> true,
-        false -> {
-            sort_pass(occupied, len, 1u64);
-            check_adjacent(occupied, len - 1u64)
-        }
+    match len > occupied.length {
+        true -> false,
+        false ->
+            match len <= 1u64 {
+                true -> true,
+                false -> {
+                    sort_pass(occupied, len, 1u64);
+                    check_adjacent(occupied, len - 1u64)
+                }
+            }
     }
 
     machine sort_pass(
@@ -63,8 +67,7 @@ machine sort_and_check_disjoint(
         terminates by len - i
     {
         transition i < len {
-            false -> {
-            },
+            false -> {},
             true -> {
                 let key: ByteRange = occupied[i];
                 insert_down(occupied, i, key);
@@ -259,8 +262,7 @@ public machine validate_boundary_shape_graph(
         terminates by len - i
     {
         transition i < len {
-            false -> {
-            },
+            false -> {},
             true -> {
                 colors[i] = 0u8;
                 clear_colors(colors, len, i + 1u64)
@@ -524,12 +526,16 @@ public machine validate_boundary_shape_graph(
                                             }
                                         },
                                     false ->
-                                        match unfinished > 0u64 {
-                                            false -> 3u8,
-                                            true -> {
-                                                colors[fr.shape_idx] = 2u8;
-                                                step(shapes, fields, colors, frames, occupied, top, unvisited, unfinished - 1u64)
-                                            }
+                                        match sh.class_tag > 2u8 {
+                                            true -> 2u8,
+                                            false ->
+                                                match unfinished > 0u64 {
+                                                    false -> 3u8,
+                                                    true -> {
+                                                        colors[fr.shape_idx] = 2u8;
+                                                        step(shapes, fields, colors, frames, occupied, top, unvisited, unfinished - 1u64)
+                                                    }
+                                                }
                                         }
                                 }
                         }
