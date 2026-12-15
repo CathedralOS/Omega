@@ -88,6 +88,28 @@ machine refused(
     check(workspace.typed.refusal.kind == kind);
 }
 
+public machine test_borrowed_direct_call_preserves_nested_fields()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Leaf { code: u64; } data Branch { leaf: Leaf; } data Tree { branch: Branch; } machine read(value: @Leaf) -> u64 { value.code } machine main(tree: @Tree) -> u64 { read(@tree.branch.leaf) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(result.machine_count == 2 && result.entry_machine_id == 2);
+    check(publication.input.struct_arg_count == 1 && publication.input.path_seg_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
+    check(publication.input.struct_args[0].first_seg == 0 && publication.input.struct_args[0].seg_count == 2);
+    check(publication.input.path_segs[0].u64_a == 3 && publication.input.path_segs[1].u64_a == 2);
+}
+
 public machine test_borrowed_direct_call_roundtrips_the_caller_place()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
