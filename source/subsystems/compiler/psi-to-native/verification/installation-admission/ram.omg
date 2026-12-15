@@ -161,6 +161,40 @@ machine has_dup_helper_iter(
     }
 }
 
+machine find_source_body_bsearch(
+    bodies: @[SourceFunctionRamRecord],
+    machine_id: u32,
+    low: u64,
+    span: u64
+) -> u64
+    requires low <= bodies.length && span <= bodies.length - low
+    terminates by span
+{
+    transition (span == 0u64) {
+        true -> 18446744073709551615u64,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition (half <= span_m1 && half < bodies.length - low) {
+                false -> 18446744073709551615u64,
+                true -> {
+                    let mid: u64 = low + half;
+                    let mid_id: u32 = bodies[mid].machine_id;
+                    transition (mid_id == machine_id) {
+                        true -> mid,
+                        false -> {
+                            transition (mid_id < machine_id) {
+                                true -> find_source_body_bsearch(bodies, machine_id, mid + 1u64, span_m1 - half),
+                                false -> find_source_body_bsearch(bodies, machine_id, low, half)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_source_body_iter(
     bodies: @[SourceFunctionRamRecord],
     machine_id: u32,
@@ -290,7 +324,8 @@ machine check_obligations_iter(
                             let h_idx: u64 = find_scoped_helper_iter(helpers, scope, machine_id, ob.source_id, 0u64);
                             transition (h_idx < helpers.length) {
                                 true -> {
-                                    transition (helpers[h_idx].helper_kind == HELPER_KIND_INSTALL) {
+                                    let hk: u8 = helpers[h_idx].helper_kind;
+                                    transition (hk >= HELPER_KIND_INSTALL) {
                                         true -> RAM_ERR_NESTED_INSTALL,
                                         false ->
                                             check_obligations_iter(
@@ -352,40 +387,45 @@ machine check_obligations_iter(
                             }
                         },
                         false -> {
-                            let mc: MatchCallOutcome = find_call_by_owner_iter(
-                                calls,
-                                c_start,
-                                c_len,
-                                OWNER_KIND_EXTERNAL_COMPLETION,
-                                ob.source_id,
-                                0u64,
-                                0u64,
-                                0u64
-                            );
-                            transition (mc.found_count != 1u64 || mc.first_idx >= calls.length) {
-                                true -> RAM_ERR_NO_UNIQUE_CONCRETE_CALL,
+                            transition (ob.source_kind != RAM_SOURCE_EXTERNAL_COMPLETION) {
+                                true -> RAM_ERR_PLACED_BACKING,
                                 false -> {
-                                    let call_rec: PhysicalCallRecord = calls[mc.first_idx];
-                                    transition (!call_rec.targets_machine) {
-                                        true -> RAM_ERR_OUTSIDE_CLOSURE,
+                                    let mc: MatchCallOutcome = find_call_by_owner_iter(
+                                        calls,
+                                        c_start,
+                                        c_len,
+                                        OWNER_KIND_EXTERNAL_COMPLETION,
+                                        ob.source_id,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    transition (mc.found_count != 1u64 || mc.first_idx >= calls.length) {
+                                        true -> RAM_ERR_NO_UNIQUE_CONCRETE_CALL,
                                         false -> {
-                                            let in_closure: bool = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
-                                            transition (!in_closure) {
+                                            let call_rec: PhysicalCallRecord = calls[mc.first_idx];
+                                            transition (!call_rec.targets_machine) {
                                                 true -> RAM_ERR_OUTSIDE_CLOSURE,
-                                                false ->
-                                                    check_obligations_iter(
-                                                        scope,
-                                                        machine_id,
-                                                        obligations,
-                                                        ob_start,
-                                                        ob_len,
-                                                        ob_off + 1u64,
-                                                        helpers,
-                                                        calls,
-                                                        c_start,
-                                                        c_len,
-                                                        machines
-                                                    )
+                                                false -> {
+                                                    let in_closure: bool = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
+                                                    transition (!in_closure) {
+                                                        true -> RAM_ERR_OUTSIDE_CLOSURE,
+                                                        false ->
+                                                            check_obligations_iter(
+                                                                scope,
+                                                                machine_id,
+                                                                obligations,
+                                                                ob_start,
+                                                                ob_len,
+                                                                ob_off + 1u64,
+                                                                helpers,
+                                                                calls,
+                                                                c_start,
+                                                                c_len,
+                                                                machines
+                                                            )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -402,6 +442,7 @@ machine check_obligations_iter(
 machine check_selected_functions_iter(
     scope: RamExecutionScope,
     source_bodies: @[SourceFunctionRamRecord],
+    bodies_sorted: bool,
     obligations: @[RamObligationRecord],
     helpers: @[CheckedHelperRecord],
     selected_fns: @[SelectedFunctionCallsRecord],
@@ -416,7 +457,10 @@ machine check_selected_functions_iter(
         true -> RAM_OK,
         false -> {
             let sf: SelectedFunctionCallsRecord = selected_fns[idx];
-            let b_idx: u64 = find_source_body_iter(source_bodies, sf.machine_id, 0u64);
+            let b_idx: u64 = match bodies_sorted {
+                true -> find_source_body_bsearch(source_bodies, sf.machine_id, 0u64, source_bodies.length),
+                false -> find_source_body_iter(source_bodies, sf.machine_id, 0u64)
+            };
             transition (b_idx >= source_bodies.length) {
                 true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                 false -> {
@@ -425,14 +469,25 @@ machine check_selected_functions_iter(
                     let ob_len: u64 = body.obligations_len;
                     let c_start: u64 = sf.calls_start;
                     let c_len: u64 = sf.calls_len;
-                    transition (ob_len == 0u64) {
-                        true -> check_selected_functions_iter(scope, source_bodies, obligations, helpers, selected_fns, calls, machines, idx + 1u64),
+                    transition (ob_start > obligations.length || c_start > calls.length) {
+                        true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                         false -> {
-                            transition (ob_start > obligations.length || c_start > calls.length) {
+                            transition (ob_len > obligations.length - ob_start || c_len > calls.length - c_start) {
                                 true -> RAM_ERR_MISSING_ORIGINAL_BODY,
                                 false -> {
-                                    transition (ob_len > obligations.length - ob_start || c_len > calls.length - c_start) {
-                                        true -> RAM_ERR_MISSING_ORIGINAL_BODY,
+                                    transition (ob_len == 0u64) {
+                                        true ->
+                                            check_selected_functions_iter(
+                                                scope,
+                                                source_bodies,
+                                                bodies_sorted,
+                                                obligations,
+                                                helpers,
+                                                selected_fns,
+                                                calls,
+                                                machines,
+                                                idx + 1u64
+                                            ),
                                         false -> {
                                             let st: u32 = check_obligations_iter(
                                                 scope,
@@ -453,6 +508,7 @@ machine check_selected_functions_iter(
                                                     check_selected_functions_iter(
                                                         scope,
                                                         source_bodies,
+                                                        bodies_sorted,
                                                         obligations,
                                                         helpers,
                                                         selected_fns,
@@ -532,13 +588,13 @@ public machine validate_installed_ram(
     transition (scope.source_psi != scope.cohort_psi || scope.source_entry != scope.exec_entry) {
         true -> RAM_ERR_ENTRY_MISMATCH,
         false -> {
-            let dup_b: bool = match (source_bodies.length <= 1u64) {
+            let bodies_sorted: bool = match (source_bodies.length <= 1u64) {
+                true -> true,
+                false -> is_source_bodies_strictly_ascending(source_bodies, 1u64)
+            };
+            let dup_b: bool = match bodies_sorted {
                 true -> false,
-                false ->
-                    match (is_source_bodies_strictly_ascending(source_bodies, 1u64)) {
-                        true -> false,
-                        false -> has_dup_source_body_iter(source_bodies, 0u64)
-                    }
+                false -> has_dup_source_body_iter(source_bodies, 0u64)
             };
             transition (dup_b) {
                 true -> RAM_ERR_DUPLICATE_BODY,
@@ -553,7 +609,7 @@ public machine validate_installed_ram(
                     };
                     transition (dup_h) {
                         true -> RAM_ERR_DUPLICATE_HELPER,
-                        false -> check_selected_functions_iter(scope, source_bodies, obligations, helpers, selected_fns, calls, machines, 0u64)
+                        false -> check_selected_functions_iter(scope, source_bodies, bodies_sorted, obligations, helpers, selected_fns, calls, machines, 0u64)
                     }
                 }
             }

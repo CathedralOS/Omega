@@ -344,17 +344,17 @@ machine dom_fixpoint_iter(
     reach_mask: u64,
     round: u64,
     doms: @mutable [u64; 64]
-)
+) -> bool
     requires
     blocks.length <= 64u64 && round <= 64u64
     terminates by 64u64 - round
 {
     transition (round >= 64u64) {
-        true -> {},
+        true -> false,
         false -> {
             let changed: bool = dom_pass_iter(blocks, succs, entry, reach_mask, 0u64, false, doms);
             transition (!changed) {
-                true -> {},
+                true -> true,
                 false -> dom_fixpoint_iter(blocks, succs, entry, reach_mask, round + 1u64, doms)
             }
         }
@@ -380,10 +380,15 @@ public machine build_dominator_graph(
                         false -> {
                             let reach: u64 = compute_reachable_iter(blocks, succs, bit_for_block(entry), 0u64);
                             init_doms_iter(@mutable out_graph.dominators, blocks.length, entry, reach, 0u64);
-                            dom_fixpoint_iter(blocks, succs, entry, reach, 0u64, @mutable out_graph.dominators);
-                            out_graph.block_count = blocks.length;
-                            out_graph.reachable_mask = reach;
-                            SEL_OK
+                            let converged: bool = dom_fixpoint_iter(blocks, succs, entry, reach, 0u64, @mutable out_graph.dominators);
+                            transition (!converged) {
+                                true -> SEL_ERR_CAPACITY,
+                                false -> {
+                                    out_graph.block_count = blocks.length;
+                                    out_graph.reachable_mask = reach;
+                                    SEL_OK
+                                }
+                            }
                         }
                     }
                 }
@@ -454,6 +459,40 @@ machine has_dup_owner_iter(
     }
 }
 
+machine find_owner_bsearch(
+    owners: @[InstructionOwner],
+    target: InstructionOwner,
+    low: u64,
+    span: u64
+) -> u64
+    requires low <= owners.length && span <= owners.length - low
+    terminates by span
+{
+    transition (span == 0u64) {
+        true -> 18446744073709551615u64,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition (half <= span_m1 && half < owners.length - low) {
+                false -> 18446744073709551615u64,
+                true -> {
+                    let mid: u64 = low + half;
+                    let cur: InstructionOwner = owners[mid];
+                    transition (owner_eq(cur, target)) {
+                        true -> mid,
+                        false -> {
+                            transition (owner_lt(cur, target)) {
+                                true -> find_owner_bsearch(owners, target, mid + 1u64, span_m1 - half),
+                                false -> find_owner_bsearch(owners, target, low, half)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine find_owner_iter(
     owners: @[InstructionOwner],
     target: InstructionOwner,
@@ -492,6 +531,7 @@ machine clear_bools_iter(
 
 machine correlate_phys_iter(
     selected: @[InstructionOwner],
+    selected_sorted: bool,
     physical: @[InstructionOwner],
     idx: u64,
     seen: @mutable [bool],
@@ -508,7 +548,10 @@ machine correlate_phys_iter(
             }
         },
         false -> {
-            let pos: u64 = find_owner_iter(selected, physical[idx], 0u64);
+            let pos: u64 = match selected_sorted {
+                true -> find_owner_bsearch(selected, physical[idx], 0u64, selected.length),
+                false -> find_owner_iter(selected, physical[idx], 0u64)
+            };
             transition (pos >= selected.length) {
                 true -> SEL_ERR_UNMATCHED_PHYSICAL_INSTR,
                 false -> {
@@ -516,7 +559,7 @@ machine correlate_phys_iter(
                         true -> SEL_ERR_DUPLICATE_PHYSICAL_INSTR,
                         false -> {
                             seen[pos] = true;
-                            correlate_phys_iter(selected, physical, idx + 1u64, seen, matched_count + 1u64)
+                            correlate_phys_iter(selected, selected_sorted, physical, idx + 1u64, seen, matched_count + 1u64)
                         }
                     }
                 }
@@ -577,13 +620,13 @@ public machine correlate_native_instruction_sources(
     transition (selected.length > seen_scratch.length) {
         true -> SEL_ERR_CAPACITY,
         false -> {
-            let dup: bool = match (selected.length <= 1u64) {
+            let selected_sorted: bool = match (selected.length <= 1u64) {
+                true -> true,
+                false -> is_owners_strictly_ascending(selected, 1u64)
+            };
+            let dup: bool = match selected_sorted {
                 true -> false,
-                false ->
-                    match (is_owners_strictly_ascending(selected, 1u64)) {
-                        true -> false,
-                        false -> has_dup_owner_iter(selected, 0u64)
-                    }
+                false -> has_dup_owner_iter(selected, 0u64)
             };
             transition (dup) {
                 true -> SEL_ERR_DUPLICATE_SELECTED_INSTR,
@@ -592,7 +635,7 @@ public machine correlate_native_instruction_sources(
                         true -> SEL_OK,
                         false -> {
                             clear_bools_iter(seen_scratch, selected.length, 0u64);
-                            correlate_phys_iter(selected, physical, 0u64, seen_scratch, 0u64)
+                            correlate_phys_iter(selected, selected_sorted, physical, 0u64, seen_scratch, 0u64)
                         }
                     }
                 }
@@ -624,7 +667,8 @@ machine verify_blocks_term_iter(
                         true -> INSTR_KIND_PRIVILEGED_CRASH,
                         false -> INSTR_KIND_CRASH
                     };
-                    let bad: bool = (b.is_trap_terminator && b.terminal_kind != expected) || (!b.is_trap_terminator && b.terminal_kind == INSTR_KIND_PRIVILEGED_CRASH);
+                    let bad: bool = b.terminal_kind > INSTR_KIND_PRIVILEGED || (b.is_trap_terminator && b.terminal_kind != expected) || (!b.is_trap_terminator
+                        && b.terminal_kind == INSTR_KIND_PRIVILEGED_CRASH);
                     transition (bad) {
                         true -> SEL_ERR_TRAP_REALIZATION_DIFFERS,
                         false -> verify_blocks_term_iter(blocks, is_installed_exec, idx + 1u64)
