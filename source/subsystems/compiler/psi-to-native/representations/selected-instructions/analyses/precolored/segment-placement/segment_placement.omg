@@ -209,25 +209,29 @@ machine apply_conflict_edges_loop(
                                         true -> 18446744073709551615u64,
                                         false -> {
                                             let rem_count: u64 = popcount_u64(next_mask);
-                                            match rem_count == 1u64 && !queued[n_idx] && forced_len < forced_domains.length && forced_len < forced_views.length {
-                                                true -> {
-                                                    queued[n_idx] = true;
-                                                    forced_domains[forced_len] = neighbor;
-                                                    forced_views[forced_len] = lowest_view(next_mask);
-                                                    apply_conflict_edges_loop(
-                                                        conflicts,
-                                                        conflict_count,
-                                                        idx + 1u64,
-                                                        member,
-                                                        home,
-                                                        domain_count,
-                                                        retained_masks,
-                                                        queued,
-                                                        forced_domains,
-                                                        forced_views,
-                                                        forced_len + 1u64
-                                                    )
-                                                },
+                                            match rem_count == 1u64 && !queued[n_idx] {
+                                                true ->
+                                                    match forced_len < forced_domains.length && forced_len < forced_views.length {
+                                                        false -> 18446744073709551615u64,
+                                                        true -> {
+                                                            queued[n_idx] = true;
+                                                            forced_domains[forced_len] = neighbor;
+                                                            forced_views[forced_len] = lowest_view(next_mask);
+                                                            apply_conflict_edges_loop(
+                                                                conflicts,
+                                                                conflict_count,
+                                                                idx + 1u64,
+                                                                member,
+                                                                home,
+                                                                domain_count,
+                                                                retained_masks,
+                                                                queued,
+                                                                forced_domains,
+                                                                forced_views,
+                                                                forced_len + 1u64
+                                                            )
+                                                        }
+                                                    },
                                                 false ->
                                                     apply_conflict_edges_loop(
                                                         conflicts,
@@ -308,7 +312,7 @@ machine propagate_forced_loop(
                                 cursor + 1u64,
                                 next_len
                             ),
-                        false -> false
+                        false -> true
                     }
                 }
             }
@@ -399,7 +403,7 @@ machine clique_inner_loop(
                             ),
                         true -> {
                             match clique_len < clique.length {
-                                false -> false,
+                                false -> true,
                                 true -> {
                                     clique[clique_len] = nb_u32;
                                     let next_len: u64 = clique_len + 1u64;
@@ -1054,7 +1058,7 @@ machine block_closing_probe_find(
                 false -> BLOCK_CLOSING_ABSENT,
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    match entry_index >= BLOCK_CLOSING_MAX_ENTRIES {
+                    match entry_index >= table.entry_count || entry_index >= BLOCK_CLOSING_MAX_ENTRIES {
                         true -> BLOCK_CLOSING_ABSENT,
                         false ->
                             match table.entries[entry_index].block_id == block_id {
@@ -1094,7 +1098,7 @@ public machine block_closing_table_get(
     reaches none
 {
     let entry_index: u64 = block_closing_find_entry(table, block_id);
-    match entry_index == BLOCK_CLOSING_ABSENT || entry_index >= BLOCK_CLOSING_MAX_ENTRIES {
+    match entry_index == BLOCK_CLOSING_ABSENT || entry_index >= table.entry_count || entry_index >= BLOCK_CLOSING_MAX_ENTRIES {
         true -> BlockClosingLookup { found: false, domain_index: 0u64 },
         false -> BlockClosingLookup {
                 found: true,
@@ -1108,18 +1112,19 @@ machine block_closing_place_slot(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-)
+) -> bool
     requires entry_index < BLOCK_CLOSING_MAX_ENTRIES
     requires slot_position < BLOCK_CLOSING_SLOT_COUNT
     reaches none
     terminates by probes_left
 {
     match probes_left == 0u64 {
-        true -> {},
+        true -> false,
         false ->
             match table.slots[slot_position] == 0u16 {
                 true -> {
                     table.slots[slot_position] = (entry_index + 1u64) as u16;
+                    true
                 },
                 false -> block_closing_place_slot(table, entry_index, (slot_position + 1u64) & BLOCK_CLOSING_SLOT_MASK, probes_left - 1u64)
             }
@@ -1130,19 +1135,21 @@ machine block_closing_rehash_loop(
     table: @mutable BlockClosingTable,
     entry_index: u64,
     limit: u64
-)
+) -> bool
     requires limit <= BLOCK_CLOSING_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
     terminates by limit - entry_index
 {
     match entry_index == limit {
-        true -> {},
+        true -> true,
         false -> {
             let entry_block: u32 = table.entries[entry_index].block_id;
             let start_slot: u64 = block_closing_hash(entry_block) & BLOCK_CLOSING_SLOT_MASK;
-            block_closing_place_slot(table, entry_index, start_slot, BLOCK_CLOSING_SLOT_COUNT);
-            block_closing_rehash_loop(table, entry_index + 1u64, limit)
+            match block_closing_place_slot(table, entry_index, start_slot, BLOCK_CLOSING_SLOT_COUNT) {
+                false -> false,
+                true -> block_closing_rehash_loop(table, entry_index + 1u64, limit)
+            }
         }
     }
 }
@@ -1155,7 +1162,7 @@ public machine block_closing_table_insert(
     reaches none
 {
     let existing_index: u64 = block_closing_find_entry(table, block_id);
-    match existing_index != BLOCK_CLOSING_ABSENT && existing_index < BLOCK_CLOSING_MAX_ENTRIES {
+    match existing_index != BLOCK_CLOSING_ABSENT && existing_index < table.entry_count && existing_index < BLOCK_CLOSING_MAX_ENTRIES {
         true -> {
             table.entries[existing_index].domain_index = domain_index;
             true
@@ -1171,18 +1178,32 @@ public machine block_closing_table_insert(
                     match table.use_slots {
                         true -> {
                             let start_slot: u64 = block_closing_hash(block_id) & BLOCK_CLOSING_SLOT_MASK;
-                            block_closing_place_slot(table, entry_index, start_slot, BLOCK_CLOSING_SLOT_COUNT);
+                            match block_closing_place_slot(table, entry_index, start_slot, BLOCK_CLOSING_SLOT_COUNT) {
+                                true -> true,
+                                false -> {
+                                    table.entry_count = entry_index;
+                                    false
+                                }
+                            }
                         },
                         false ->
                             match next_count > BLOCK_CLOSING_INLINE_LIMIT {
                                 true -> {
-                                    table.use_slots = true;
-                                    block_closing_rehash_loop(table, 0u64, next_count);
+                                    block_closing_clear_slots_loop(table, 0u64, BLOCK_CLOSING_SLOT_COUNT);
+                                    match block_closing_rehash_loop(table, 0u64, next_count) {
+                                        true -> {
+                                            table.use_slots = true;
+                                            true
+                                        },
+                                        false -> {
+                                            table.entry_count = entry_index;
+                                            false
+                                        }
+                                    }
                                 },
-                                false -> {}
+                                false -> true
                             }
-                    };
-                    true
+                    }
                 }
             }
     }
