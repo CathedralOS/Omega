@@ -238,6 +238,7 @@ pub(crate) fn lower_plan_functions(
         defined_funcs.push(def);
     }
     defined_funcs.extend(worker_step_defs);
+    super::rotate::select_rotates(&mut defined_funcs, types, imported_count);
 
     Ok((defined_funcs, fn_metas, table_entries))
 }

@@ -4,6 +4,7 @@ pub mod function;
 pub mod imports_exports;
 pub(crate) mod ops;
 pub(crate) mod ops_ext;
+mod rotate;
 pub mod scalar;
 pub mod storage;
 
