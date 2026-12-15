@@ -21,6 +21,7 @@ fn record_opcode(site: u8, kind: &SelectedInstructionKind, calls: bool) -> bool 
                 || matches!(
                     kind,
                     SelectedInstructionKind::LoadIndexed { .. }
+                        | SelectedInstructionKind::WrappingSubtractI64Immediate { .. }
                         | SelectedInstructionKind::Load8 { .. }
                         | SelectedInstructionKind::Load16 { .. }
                         | SelectedInstructionKind::Load32 { .. }
@@ -509,11 +510,14 @@ fn entry_use(function: &SelectedFunction, formal: u64) -> Option<String> {
 }
 
 #[test]
-fn invocation_evidence_retains_call_and_load_width_at_excluded_sites() {
+fn invocation_evidence_retains_calls_load_widths_and_guard_offsets_at_excluded_sites() {
     use selected_instructions::SelectedCallTarget;
     use semantic_vocabulary::MachineId;
     for site in *b"bst" {
         for kind in [
+            SelectedInstructionKind::WrappingSubtractI64Immediate {
+                immediate: semantic_vocabulary::IntegerValue::Unsigned(48),
+            },
             SelectedInstructionKind::Load8Indexed,
             SelectedInstructionKind::Load16Indexed,
             SelectedInstructionKind::Load32Indexed,
