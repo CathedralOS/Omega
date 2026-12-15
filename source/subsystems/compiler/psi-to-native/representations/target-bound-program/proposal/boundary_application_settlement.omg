@@ -99,31 +99,59 @@ machine count_calling_by_abi_loop(
     }
 }
 
+const BAS_U64_MAX: u64 = 18446744073709551615u64;
+
+data OpaqueProjectionResult [copy] {
+    status: u32;
+    count: u64;
+}
+
+machine is_valid_application_kind(
+    application_kind: u8
+) -> bool {
+    application_kind == BAS_APP_EMPTY || application_kind == BAS_APP_APPLIED
+}
+
+machine validate_demand_kinds_loop(
+    demands: @[BoundaryDemandRow],
+    demand_count: u64,
+    idx: u64
+) -> bool
+    requires demand_count <= demands.length && idx <= demand_count
+    terminates by demand_count - idx
+{
+    transition (idx >= demand_count) {
+        true -> true,
+        false -> {
+            transition (!is_valid_application_kind(demands[idx].application_kind)) {
+                true -> false,
+                false -> validate_demand_kinds_loop(demands, demand_count, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine project_opaque_loop(
     calling: @[OpaqueCallingRow],
     calling_count: u64,
     idx: u64,
     acc: u64
-) -> u64
-    requires calling_count <= calling.length && idx <= calling_count && acc <= 1000000u64
+) -> OpaqueProjectionResult
+    requires calling_count <= calling.length && idx <= calling_count
     terminates by calling_count - idx
 {
     transition (idx >= calling_count) {
-        true -> acc,
+        true -> OpaqueProjectionResult { status: BAS_OK, count: acc },
         false -> {
             let row: OpaqueCallingRow = calling[idx];
             transition (row.opaque_count > 0u32 && !row.requirement_in_table) {
-                true -> 1000001u64,
+                true -> OpaqueProjectionResult { status: BAS_ERR_OPAQUE_ABSENT_REQ, count: 0u64 },
                 false -> {
-                    let add: u64 = match row.opaque_count <= 1000u32 {
-                        true -> row.opaque_count as u64,
-                        false -> 1000u64
-                    };
-                    let next_acc: u64 = match acc <= 1000000u64 - add {
-                        true -> acc + add,
-                        false -> 1000000u64
-                    };
-                    project_opaque_loop(calling, calling_count, idx + 1u64, next_acc)
+                    let add: u64 = row.opaque_count as u64;
+                    transition (add <= BAS_U64_MAX - acc) {
+                        false -> OpaqueProjectionResult { status: BAS_ERR_CAPACITY, count: 0u64 },
+                        true -> project_opaque_loop(calling, calling_count, idx + 1u64, acc + add)
+                    }
                 }
             }
         }
@@ -140,8 +168,7 @@ machine copy_all_provider_demands_loop(
     terminates by demand_count - idx
 {
     transition (idx >= demand_count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             provider_ops[idx] = demands[idx].terminal_operation;
             copy_all_provider_demands_loop(demands, demand_count, idx + 1u64, provider_ops)
@@ -175,11 +202,11 @@ machine split_demands_loop(
 {
     transition (idx >= demand_count) {
         true -> {
-            let opaque_res: u64 = project_opaque_loop(calling, calling_count, 0u64, 0u64);
-            transition (opaque_res > 1000000u64) {
+            let opaque_res: OpaqueProjectionResult = project_opaque_loop(calling, calling_count, 0u64, 0u64);
+            transition (opaque_res.status != BAS_OK) {
                 true ->
                     BoundarySettlementOutcome {
-                        status: BAS_ERR_OPAQUE_ABSENT_REQ,
+                        status: opaque_res.status,
                         native_realization_count: native_len,
                         provider_demand_count: provider_len,
                         opaque_application_count: 0u64
@@ -189,116 +216,127 @@ machine split_demands_loop(
                         status: BAS_OK,
                         native_realization_count: native_len,
                         provider_demand_count: provider_len,
-                        opaque_application_count: opaque_res
+                        opaque_application_count: opaque_res.count
                     }
             }
         },
         false -> {
             let demand: BoundaryDemandRow = demands[idx];
-            let cand: u64 = find_native_candidate_loop(bindings, binding_count, demand.declaration_identity, 0u64, 0u64, binding_count);
-            transition (cand > binding_count) {
+            transition (!is_valid_application_kind(demand.application_kind)) {
                 true ->
                     BoundarySettlementOutcome {
-                        status: BAS_ERR_COMPETING_NATIVE_RECEIPTS,
+                        status: BAS_ERR_NATIVE_NON_EMPTY_APP,
                         native_realization_count: native_len,
                         provider_demand_count: provider_len,
                         opaque_application_count: 0u64
                     },
                 false -> {
-                    transition (cand >= binding_count) {
-                        true -> {
-                            transition (provider_len >= provider_ops.length) {
-                                true ->
-                                    BoundarySettlementOutcome {
-                                        status: BAS_ERR_CAPACITY,
-                                        native_realization_count: native_len,
-                                        provider_demand_count: provider_len,
-                                        opaque_application_count: 0u64
-                                    },
-                                false -> {
-                                    provider_ops[provider_len] = demand.terminal_operation;
-                                    split_demands_loop(
-                                        demands,
-                                        demand_count,
-                                        bindings,
-                                        binding_count,
-                                        calling,
-                                        calling_count,
-                                        has_profile,
-                                        profile_target_id,
-                                        idx + 1u64,
-                                        native_len,
-                                        provider_len + 1u64,
-                                        native_ops,
-                                        provider_ops
-                                    )
-                                }
-                            }
-                        },
+                    let cand: u64 = find_native_candidate_loop(bindings, binding_count, demand.declaration_identity, 0u64, 0u64, binding_count);
+                    transition (cand > binding_count) {
+                        true ->
+                            BoundarySettlementOutcome {
+                                status: BAS_ERR_COMPETING_NATIVE_RECEIPTS,
+                                native_realization_count: native_len,
+                                provider_demand_count: provider_len,
+                                opaque_application_count: 0u64
+                            },
                         false -> {
-                            let binding: NativeBindingCandidate = bindings[cand];
-                            transition (demand.application_kind != BAS_APP_EMPTY) {
-                                true ->
-                                    BoundarySettlementOutcome {
-                                        status: BAS_ERR_NATIVE_NON_EMPTY_APP,
-                                        native_realization_count: native_len,
-                                        provider_demand_count: provider_len,
-                                        opaque_application_count: 0u64
-                                    },
-                                false -> {
-                                    let abi_count: u64 = count_calling_by_abi_loop(calling, calling_count, binding.abi_hash, 0u64, 0u64);
-                                    transition (abi_count != 1u64) {
+                            transition (cand >= binding_count) {
+                                true -> {
+                                    transition (provider_len >= provider_ops.length) {
                                         true ->
                                             BoundarySettlementOutcome {
-                                                status: BAS_ERR_NO_UNIQUE_CALLING_APP,
+                                                status: BAS_ERR_CAPACITY,
                                                 native_realization_count: native_len,
                                                 provider_demand_count: provider_len,
                                                 opaque_application_count: 0u64
                                             },
                                         false -> {
-                                            transition (!has_profile) {
+                                            provider_ops[provider_len] = demand.terminal_operation;
+                                            split_demands_loop(
+                                                demands,
+                                                demand_count,
+                                                bindings,
+                                                binding_count,
+                                                calling,
+                                                calling_count,
+                                                has_profile,
+                                                profile_target_id,
+                                                idx + 1u64,
+                                                native_len,
+                                                provider_len + 1u64,
+                                                native_ops,
+                                                provider_ops
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let binding: NativeBindingCandidate = bindings[cand];
+                                    transition (demand.application_kind != BAS_APP_EMPTY) {
+                                        true ->
+                                            BoundarySettlementOutcome {
+                                                status: BAS_ERR_NATIVE_NON_EMPTY_APP,
+                                                native_realization_count: native_len,
+                                                provider_demand_count: provider_len,
+                                                opaque_application_count: 0u64
+                                            },
+                                        false -> {
+                                            let abi_count: u64 = count_calling_by_abi_loop(calling, calling_count, binding.abi_hash, 0u64, 0u64);
+                                            transition (abi_count != 1u64) {
                                                 true ->
                                                     BoundarySettlementOutcome {
-                                                        status: BAS_ERR_MISSING_TARGET_PROFILE,
+                                                        status: BAS_ERR_NO_UNIQUE_CALLING_APP,
                                                         native_realization_count: native_len,
                                                         provider_demand_count: provider_len,
                                                         opaque_application_count: 0u64
                                                     },
                                                 false -> {
-                                                    transition (!binding.execution_valid || binding.target_id != profile_target_id) {
+                                                    transition (!has_profile) {
                                                         true ->
                                                             BoundarySettlementOutcome {
-                                                                status: BAS_ERR_NATIVE_EXECUTION_INVALID,
+                                                                status: BAS_ERR_MISSING_TARGET_PROFILE,
                                                                 native_realization_count: native_len,
                                                                 provider_demand_count: provider_len,
                                                                 opaque_application_count: 0u64
                                                             },
                                                         false -> {
-                                                            transition (native_len >= native_ops.length) {
+                                                            transition (!binding.execution_valid || binding.target_id != profile_target_id) {
                                                                 true ->
                                                                     BoundarySettlementOutcome {
-                                                                        status: BAS_ERR_CAPACITY,
+                                                                        status: BAS_ERR_NATIVE_EXECUTION_INVALID,
                                                                         native_realization_count: native_len,
                                                                         provider_demand_count: provider_len,
                                                                         opaque_application_count: 0u64
                                                                     },
                                                                 false -> {
-                                                                    native_ops[native_len] = demand.terminal_operation;
-                                                                    split_demands_loop(
-                                                                        demands,
-                                                                        demand_count,
-                                                                        bindings,
-                                                                        binding_count,
-                                                                        calling,
-                                                                        calling_count,
-                                                                        has_profile,
-                                                                        profile_target_id,
-                                                                        idx + 1u64,
-                                                                        native_len + 1u64,
-                                                                        provider_len,
-                                                                        native_ops,
-                                                                        provider_ops
-                                                                    )
+                                                                    transition (native_len >= native_ops.length) {
+                                                                        true ->
+                                                                            BoundarySettlementOutcome {
+                                                                                status: BAS_ERR_CAPACITY,
+                                                                                native_realization_count: native_len,
+                                                                                provider_demand_count: provider_len,
+                                                                                opaque_application_count: 0u64
+                                                                            },
+                                                                        false -> {
+                                                                            native_ops[native_len] = demand.terminal_operation;
+                                                                            split_demands_loop(
+                                                                                demands,
+                                                                                demand_count,
+                                                                                bindings,
+                                                                                binding_count,
+                                                                                calling,
+                                                                                calling_count,
+                                                                                has_profile,
+                                                                                profile_target_id,
+                                                                                idx + 1u64,
+                                                                                native_len + 1u64,
+                                                                                provider_len,
+                                                                                native_ops,
+                                                                                provider_ops
+                                                                            )
+                                                                        }
+                                                                    }
                                                                 }
                                                             }
                                                         }
@@ -348,23 +386,34 @@ public machine settle_boundary_applications(
         false -> {
             transition (binding_count == 0u64) {
                 true -> {
-                    copy_all_provider_demands_loop(demands, demand_count, 0u64, out_provider_ops);
-                    let opaque_res: u64 = project_opaque_loop(calling, calling_count, 0u64, 0u64);
-                    transition (opaque_res > 1000000u64) {
+                    transition (!validate_demand_kinds_loop(demands, demand_count, 0u64)) {
                         true ->
                             BoundarySettlementOutcome {
-                                status: BAS_ERR_OPAQUE_ABSENT_REQ,
+                                status: BAS_ERR_NATIVE_NON_EMPTY_APP,
                                 native_realization_count: 0u64,
-                                provider_demand_count: demand_count,
+                                provider_demand_count: 0u64,
                                 opaque_application_count: 0u64
                             },
-                        false ->
-                            BoundarySettlementOutcome {
-                                status: BAS_OK,
-                                native_realization_count: 0u64,
-                                provider_demand_count: demand_count,
-                                opaque_application_count: opaque_res
+                        false -> {
+                            copy_all_provider_demands_loop(demands, demand_count, 0u64, out_provider_ops);
+                            let opaque_res: OpaqueProjectionResult = project_opaque_loop(calling, calling_count, 0u64, 0u64);
+                            transition (opaque_res.status != BAS_OK) {
+                                true ->
+                                    BoundarySettlementOutcome {
+                                        status: opaque_res.status,
+                                        native_realization_count: 0u64,
+                                        provider_demand_count: demand_count,
+                                        opaque_application_count: 0u64
+                                    },
+                                false ->
+                                    BoundarySettlementOutcome {
+                                        status: BAS_OK,
+                                        native_realization_count: 0u64,
+                                        provider_demand_count: demand_count,
+                                        opaque_application_count: opaque_res.count
+                                    }
                             }
+                        }
                     }
                 },
                 false ->

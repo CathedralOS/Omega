@@ -65,8 +65,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -452,6 +451,92 @@ public machine test_boundary_and_comparison_settlement(
     require_true(b_res.opaque_application_count == 2u64);
     require_true(bufs.bas_native_ops[0u64] == 50u64);
     require_true(bufs.bas_provider_ops[0u64] == 51u64);
+
+    // High opaque_count (> 1000) must accumulate exactly instead of clamping to 1000.
+    bufs.bas_calling[0u64].opaque_count = 5000u32;
+    let b_hi: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x9001u64,
+        0x9001u64,
+        @bufs.bas_demands[..],
+        2u64,
+        @bufs.bas_bindings[..],
+        1u64,
+        @bufs.bas_calling[..],
+        1u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(b_hi.status == |bas|::BAS_OK && b_hi.opaque_application_count == 5000u64);
+
+    // Unknown application_kind fails closed in both native-split and provider-only paths.
+    bufs.bas_demands[1u64].application_kind = 2u8;
+    let b_bad_kind: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x9001u64,
+        0x9001u64,
+        @bufs.bas_demands[..],
+        2u64,
+        @bufs.bas_bindings[..],
+        1u64,
+        @bufs.bas_calling[..],
+        1u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(b_bad_kind.status == |bas|::BAS_ERR_NATIVE_NON_EMPTY_APP);
+    let b_bad_kind_zero_bindings: |bas|::BoundarySettlementOutcome = |bas|::settle_boundary_applications(
+        0x9001u64,
+        0x9001u64,
+        @bufs.bas_demands[..],
+        2u64,
+        @bufs.bas_bindings[..],
+        0u64,
+        @bufs.bas_calling[..],
+        1u64,
+        true,
+        3u32,
+        @mutable bufs.bas_native_ops[..],
+        @mutable bufs.bas_provider_ops[..]
+    );
+    require_true(b_bad_kind_zero_bindings.status == |bas|::BAS_ERR_NATIVE_NON_EMPTY_APP);
+
+    // Callback terminal operations: binary-search lookup after unsorted + duplicate key insert,
+    // and fail-closed CALLBACK_TABLE_OVERFLOW when distinct keys exceed out_entries capacity.
+    let cb_keys: [|cb|::CallbackOpKey; 4] = [
+        |cb|::CallbackOpKey { machine_id: 20u64, operation_id: 2u64 },
+        |cb|::CallbackOpKey { machine_id: 10u64, operation_id: 5u64 },
+        |cb|::CallbackOpKey { machine_id: 20u64, operation_id: 2u64 },
+        |cb|::CallbackOpKey { machine_id: 10u64, operation_id: 1u64 }
+    ];
+    let cb_scan_ops: [|cb|::TerminalOpEntry; 3] = [
+        |cb|::TerminalOpEntry {
+            machine_id: 10u64,
+            operation_id: 1u64,
+            kind: |cb|::CB_OP_BOUNDARY_CALL,
+            boundary_id: 1u64
+        },
+        |cb|::TerminalOpEntry {
+            machine_id: 20u64,
+            operation_id: 2u64,
+            kind: |cb|::CB_OP_BOUNDARY_CALL,
+            boundary_id: 2u64
+        },
+        |cb|::TerminalOpEntry {
+            machine_id: 10u64,
+            operation_id: 5u64,
+            kind: |cb|::CB_OP_BOUNDARY_CALL,
+            boundary_id: 3u64
+        }
+    ];
+    mutable cb_table: [|cb|::RequestedCallbackOp; 3];
+    let cb_built: u64 = |cb|::build_callback_terminal_operations(@cb_keys[..], 4u64, @cb_scan_ops[..], 3u64, @mutable cb_table[..]);
+    require_true(cb_built == 3u64);
+    let cb_hit: |cb|::CallbackOpLookupResult = |cb|::find_callback_operation(@cb_table[..], 3u64, 20u64, 2u64);
+    require_true(cb_hit.found && cb_hit.op_index == 1u64);
+    require_true(|cb|::build_callback_terminal_operations(@cb_keys[..], 4u64, @cb_scan_ops[..], 3u64, @mutable cb_table[0u64..2u64]) == |cb|::CALLBACK_TABLE_OVERFLOW);
 
     bufs.cmp_mod_machines[0u64] = 10u64;
     bufs.cmp_mod_machines[1u64] = 20u64;
