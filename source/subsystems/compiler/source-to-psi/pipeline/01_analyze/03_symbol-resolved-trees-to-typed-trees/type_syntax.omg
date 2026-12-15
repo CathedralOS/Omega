@@ -41,7 +41,7 @@ use {stage03_selections}/equality_preparation.omg as sel_eq;
 use {stage03_selections}/operator_calls.omg as sel_op;
 use {stage03_selections}/call_results_and_build_selections.omg as selections;
 use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as ref_alias;
-use {stage03_typing_queries}/call_and_field_queries.omg as tq_call;
+use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {stage03_typing_queries}/projection_spine_and_fields.omg as tq_proj;
 use {stage03_typing_queries}/result_types.omg as tq_res;
 use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
@@ -166,9 +166,9 @@ machine map_symbol_kind_to_call_probe_kind(
     symbol_kind: u8
 ) -> u32 {
     match {
-        symbol_kind == |rside|::KIND_MACHINE || symbol_kind == |rside|::KIND_STATE -> |tq_call|::CALL_TARGET_KIND_MACHINE_OR_STATE,
-        symbol_kind == |rside|::KIND_PARAMETER || symbol_kind == |rside|::KIND_BUILTIN_TYPE -> |tq_call|::CALL_TARGET_KIND_BUILTIN_OR_PARAM,
-        _ -> |tq_call|::CALL_TARGET_KIND_OTHER
+        symbol_kind == |rside|::KIND_MACHINE || symbol_kind == |rside|::KIND_STATE -> |call_queries|::CALL_TARGET_KIND_MACHINE_OR_STATE,
+        symbol_kind == |rside|::KIND_PARAMETER || symbol_kind == |rside|::KIND_BUILTIN_TYPE -> |call_queries|::CALL_TARGET_KIND_BUILTIN_OR_PARAM,
+        _ -> |call_queries|::CALL_TARGET_KIND_OTHER
     }
 }
 
@@ -1033,16 +1033,14 @@ machine destination_type(
                         },
                         true -> {
                             let length: |tside|::FixedArrayLength = |tside|::array_length(@typed.pool, expected);
-                            let query: |dom_queries|::ByteLiteralQuery = |dom_queries|::ByteLiteralQuery {
-                                is_string_literal: true,
-                                dest_is_fixed_array: true,
-                                elem_is_u8: |tside|::type_data_a(@typed.pool, expected) == |tside|::TYPE_U8,
+                            let query: |call_queries|::ByteLiteralQuery = |call_queries|::ByteLiteralQuery {
+                                element_is_u8: |tside|::type_data_a(@typed.pool, expected) == |tside|::TYPE_U8,
                                 has_closed_width: length in |tside|::FixedArrayLength::Literal,
                                 expected_width: match length {
                                     |tside|::FixedArrayLength::Literal { value } -> value,
                                     _ -> 0
                                 },
-                                actual_bytes: (byte_end - byte_start) as u64
+                                byte_count: (byte_end - byte_start) as u64
                             };
                             match |dom_pat|::validate_byte_literal_landing(query, start, end, typed) {
                                 true -> {
@@ -3074,7 +3072,7 @@ machine finish_expression_type(
                                         false -> group
                                     };
                                     let callee_sym_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, callee_sym);
-                                    _ = |tq_call|::classify_declared_call_target_probe(
+                                    _ = |call_queries|::classify_declared_call_target_probe(
                                         callee_sym != |rside|::SYMBOL_NONE,
                                         map_symbol_kind_to_call_probe_kind(callee_sym_kind)
                                     );
@@ -4401,8 +4399,7 @@ public machine validate_type_alias_arguments(
     }
 }
 
-// Validates projection spine resolution, unique conformance requirement lookup,
-// and byte-array literal landing fail-closed via canonical `stage03_typing_queries`.
+// Validate projection spine resolution and unique conformance requirement lookup.
 public machine validate_projection_and_conformance_query(
     projection_exprs: @[|tq_proj|::ProjectionExpressionNode],
     projection_types: @[|tq_proj|::ProjectionTypeNode],

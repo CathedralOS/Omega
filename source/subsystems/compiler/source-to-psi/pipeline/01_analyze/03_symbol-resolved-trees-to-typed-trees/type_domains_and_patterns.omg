@@ -17,6 +17,7 @@ use {domain_casts_and_queries}/cast_operand_and_view_accounting.omg as cast_view
 use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
 use {domain_casts_and_queries}/owner_and_step_accounting.omg as cast_step;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
+use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {exhaustiveness}/arm_dispatch.omg as exh_arm;
 use {exhaustiveness}/matrix_search.omg as exh_mat;
 use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
@@ -246,15 +247,14 @@ public machine validate_domain_cast_run(
     }
 }
 
-// Validates fixed byte-array string literal landing via `domain_casts_and_queries/typing_queries`.
+// Report a refused fixed byte array at the quoted literal.
 public machine validate_byte_literal_landing(
-    query: |dom_queries|::ByteLiteralQuery,
+    query: |call_queries|::ByteLiteralQuery,
     span_start: u64,
     span_end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool {
-    let landing_status: u8 = |dom_queries|::validate_fixed_byte_literal(query);
-    transition landing_status == 0u8 || landing_status == 1u8 {
+    transition |call_queries|::validate_fixed_byte_literal(query) == |call_queries|::BYTE_LITERAL_LANDED {
         true -> true,
         false -> {
             |tside|::record_refusal(
@@ -263,7 +263,7 @@ public machine validate_byte_literal_landing(
                 span_start,
                 span_end,
                 clamp_u64_to_u32(query.expected_width),
-                clamp_u64_to_u32(query.actual_bytes)
+                clamp_u64_to_u32(query.byte_count)
             );
             false
         }

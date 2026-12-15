@@ -75,6 +75,66 @@ public machine test_call_target_parameter_owner_selection()
     );
 }
 
+public machine test_byte_literal_constraint_depth_uses_the_carrier_table()
+    satisfies Stage03TypingQueriesTests::run
+    crashes? Trap
+{
+    mutable carriers: [|call_and_field_queries|::ByteArrayCarrierNode; 42];
+    carriers[0] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_PRIMITIVE_U8,
+        ..
+    };
+    carriers[1] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_FIXED_ARRAY,
+        inner_type_node: 0,
+        has_closed_width: true,
+        closed_width: 3
+    };
+    constrain(@mutable carriers[..], 2);
+    assert_equal_u32(|call_and_field_queries|::validate_byte_array_literal_landing(true, 3, @carriers[..], 41), |call_and_field_queries|::BYTE_LITERAL_LANDED);
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 4, @carriers[..], 41),
+        |call_and_field_queries|::BYTE_LITERAL_LENGTH_MISMATCH
+    );
+    carriers[1] = |call_and_field_queries|::ByteArrayCarrierNode {
+        node_kind: |call_and_field_queries|::TYPE_CARRIER_CONSTRAINED,
+        inner_type_node: 41,
+        ..
+    };
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 3, @carriers[..], 41),
+        |call_and_field_queries|::BYTE_LITERAL_INVALID_CARRIER
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 3, @carriers[..], 42),
+        |call_and_field_queries|::BYTE_LITERAL_INVALID_CARRIER
+    );
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 3, @carriers[..], |call_and_field_queries|::QUERY_ABSENT),
+        |call_and_field_queries|::BYTE_LITERAL_NO_OP
+    );
+
+    machine constrain(
+        carriers: @mutable [|call_and_field_queries|::ByteArrayCarrierNode],
+        index: u64
+    )
+        requires index >= 2 && index <= carriers.length && carriers.length <= 4294967295
+        terminates by carriers.length - index
+    {
+        transition index < carriers.length {
+            true -> {
+                carriers[index] = |call_and_field_queries|::ByteArrayCarrierNode {
+                    node_kind: |call_and_field_queries|::TYPE_CARRIER_CONSTRAINED,
+                    inner_type_node: (index - 1) as u32,
+                    ..
+                };
+                constrain(carriers, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 // 2. Fixed byte-array literal landing peels constraints and checks u8 element and exact width.
 public machine test_byte_array_literal_landing_and_scoped_names()
     satisfies Stage03TypingQueriesTests::run
@@ -126,6 +186,16 @@ public machine test_byte_array_literal_landing_and_scoped_names()
         |call_and_field_queries|::validate_byte_array_literal_landing(true, 4u64, @carriers[..], 3u32),
         |call_and_field_queries|::BYTE_LITERAL_INVALID_ELEMENT_TYPE
     );
+    assert_equal_u32(|call_and_field_queries|::validate_byte_array_literal_landing(true, 4, @carriers[..], 4), |call_and_field_queries|::BYTE_LITERAL_NO_OP);
+    assert_equal_u32(|call_and_field_queries|::validate_byte_array_literal_landing(false, 4, @carriers[..], 1), |call_and_field_queries|::BYTE_LITERAL_NO_OP);
+    carriers[1].has_closed_width = false;
+    assert_equal_u32(
+        |call_and_field_queries|::validate_byte_array_literal_landing(true, 0, @carriers[..], 1),
+        |call_and_field_queries|::BYTE_LITERAL_UNKNOWN_WIDTH
+    );
+    carriers[1].has_closed_width = true;
+    carriers[1].closed_width = 0;
+    assert_equal_u32(|call_and_field_queries|::validate_byte_array_literal_landing(true, 0, @carriers[..], 1), |call_and_field_queries|::BYTE_LITERAL_LANDED);
 
     let local_without_state: |call_and_field_queries|::ScopedNameInput = |call_and_field_queries|::ScopedNameInput {
         is_reserved_result: false,

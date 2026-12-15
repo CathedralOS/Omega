@@ -19,6 +19,7 @@ public const BYTE_LITERAL_LANDED: u32 = 1u32;
 public const BYTE_LITERAL_INVALID_ELEMENT_TYPE: u32 = 2u32;
 public const BYTE_LITERAL_UNKNOWN_WIDTH: u32 = 3u32;
 public const BYTE_LITERAL_LENGTH_MISMATCH: u32 = 4u32;
+public const BYTE_LITERAL_INVALID_CARRIER: u32 = 5u32;
 
 public const TYPE_CARRIER_CONSTRAINED: u32 = 0u32;
 public const TYPE_CARRIER_FIXED_ARRAY: u32 = 1u32;
@@ -53,6 +54,13 @@ public data CallTargetLookupFlags [copy] {
     trait_signature_indexed: bool;
     trait_signature_unique: bool;
     has_evidence_requirement: bool;
+}
+
+public data ByteLiteralQuery [copy] {
+    element_is_u8: bool;
+    has_closed_width: bool;
+    expected_width: u64;
+    byte_count: u64;
 }
 
 public data ByteArrayCarrierNode [copy] {
@@ -117,60 +125,59 @@ public machine select_call_target_parameter_owner(
 machine peel_constrained_carrier(
     carriers: @[ByteArrayCarrierNode],
     current_node: u32,
-    remaining_steps: u32
+    remaining_steps: u64
 ) -> u32
     terminates by remaining_steps
 {
-    transition remaining_steps == 0u32 || (current_node as u64) >= carriers.length {
+    transition remaining_steps == 0 || current_node == QUERY_ABSENT || (current_node as u64) >= carriers.length {
         true -> QUERY_ABSENT,
         false -> {
             let node: ByteArrayCarrierNode = carriers[current_node as u64];
             match node.node_kind == TYPE_CARRIER_CONSTRAINED {
-                true -> peel_constrained_carrier(carriers, node.inner_type_node, remaining_steps - 1u32),
+                true -> peel_constrained_carrier(carriers, node.inner_type_node, remaining_steps - 1),
                 false -> current_node
             }
         }
     }
 }
 
-// Validate landing a quoted string literal into an owned fixed byte array `[u8; N]`.
+// Both the typed syntax table and the carrier rows use the refusal order of
+// typing_queries/literals.rs::land_owned_fixed_byte_literal.
+public machine validate_fixed_byte_literal(
+    query: ByteLiteralQuery
+) -> u32 {
+    transition {
+        !query.element_is_u8 -> BYTE_LITERAL_INVALID_ELEMENT_TYPE,
+        !query.has_closed_width -> BYTE_LITERAL_UNKNOWN_WIDTH,
+        query.byte_count != query.expected_width -> BYTE_LITERAL_LENGTH_MISMATCH,
+        _ -> BYTE_LITERAL_LANDED
+    }
+}
+
 public machine validate_byte_array_literal_landing(
     expression_is_string: bool,
     string_byte_count: u64,
     carriers: @[ByteArrayCarrierNode],
     destination_node: u32
 ) -> u32 {
-    match expression_is_string {
-        false -> BYTE_LITERAL_NO_OP,
-        true -> {
-            let peeled_node: u32 = peel_constrained_carrier(carriers, destination_node, 32u32);
+    transition !expression_is_string || destination_node == QUERY_ABSENT {
+        true -> BYTE_LITERAL_NO_OP,
+        false -> {
+            let peeled_node: u32 = peel_constrained_carrier(carriers, destination_node, carriers.length);
             let peeled_slot: u64 = peeled_node as u64;
-            transition peeled_slot >= carriers.length {
-                true -> BYTE_LITERAL_NO_OP,
-                false -> {
+            transition {
+                peeled_node == QUERY_ABSENT || peeled_slot >= carriers.length -> BYTE_LITERAL_INVALID_CARRIER,
+                carriers[peeled_slot].node_kind != TYPE_CARRIER_FIXED_ARRAY -> BYTE_LITERAL_NO_OP,
+                _ -> {
                     let carrier: ByteArrayCarrierNode = carriers[peeled_slot];
-                    match carrier.node_kind == TYPE_CARRIER_FIXED_ARRAY {
-                        false -> BYTE_LITERAL_NO_OP,
-                        true -> {
-                            let element_slot: u64 = carrier.inner_type_node as u64;
-                            transition element_slot >= carriers.length {
-                                true -> BYTE_LITERAL_INVALID_ELEMENT_TYPE,
-                                false ->
-                                    match carriers[element_slot].node_kind == TYPE_CARRIER_PRIMITIVE_U8 {
-                                        false -> BYTE_LITERAL_INVALID_ELEMENT_TYPE,
-                                        true ->
-                                            match carrier.has_closed_width {
-                                                false -> BYTE_LITERAL_UNKNOWN_WIDTH,
-                                                true ->
-                                                    match string_byte_count == carrier.closed_width {
-                                                        true -> BYTE_LITERAL_LANDED,
-                                                        false -> BYTE_LITERAL_LENGTH_MISMATCH
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+                    let element_slot: u64 = carrier.inner_type_node as u64;
+                    let element_is_u8: bool = carrier.inner_type_node != QUERY_ABSENT && element_slot < carriers.length && carriers[element_slot].node_kind == TYPE_CARRIER_PRIMITIVE_U8;
+                    validate_fixed_byte_literal(ByteLiteralQuery {
+                        element_is_u8: element_is_u8,
+                        has_closed_width: carrier.has_closed_width,
+                        expected_width: carrier.closed_width,
+                        byte_count: string_byte_count
+                    })
                 }
             }
         }
