@@ -441,3 +441,119 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
     let ovf_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable sat_fn, 100u32, 10u32);
     require_true(!ovf_res.changed && ovf_res.sanitizers_inserted == 0u64);
 }
+
+public machine test_cleanup_passes_fail_closed_guards()
+    satisfies CleanupPassesTests::run
+    crashes? Trap
+{
+    // 1. Zero bit widths in is_extension_redundant fail closed.
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_ZERO_U8, 0u64, true, 0u8, false, 64u8), false);
+    assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_SIGN_I8, 0u64, false, 64u8, true, 0u8), false);
+
+    // 2. Out-of-range protected_mask bits fail closed even if succ_masks has stray high bits.
+    let stray_succs: [u64; 2] = [34u64, 0u64];
+    assert_eq_bool(|cp|::all_protected_reachable_after_fold(@stray_succs[..], 2u64, 0u64, 1u64, 0u64, 32u64), false);
+
+    // 3. Invalid split-store value_kind and unsorted tables fail closed.
+    mutable entries: [|cp|::SplitStore32Entry; 4];
+    let bad_rec: u64 = |cp|::record_split_store32(@mutable entries[..], 0u64, 1u32, 0u32, 99u8, 10u32);
+    require_true(bad_rec == 0u64);
+    entries[0u64] = |cp|::SplitStore32Entry {
+        slot_id: 1u32,
+        byte_offset: 4u32,
+        value_kind: |cp|::SPLIT_STORE_KIND_GPR,
+        value_vreg: 11u32
+    };
+    entries[1u64] = |cp|::SplitStore32Entry {
+        slot_id: 1u32,
+        byte_offset: 0u32,
+        value_kind: |cp|::SPLIT_STORE_KIND_GPR,
+        value_vreg: 10u32
+    };
+    let unsorted_match: |cp|::SplitStore32PairMatch = |cp|::lookup_split_store32_pair(@entries[..], 2u64, 1u32, 0u32);
+    require_true(!unsorted_match.matched);
+    entries[0u64] = |cp|::SplitStore32Entry {
+        slot_id: 1u32,
+        byte_offset: 0u32,
+        value_kind: 99u8,
+        value_vreg: 10u32
+    };
+    entries[1u64] = |cp|::SplitStore32Entry {
+        slot_id: 1u32,
+        byte_offset: 4u32,
+        value_kind: |cp|::SPLIT_STORE_KIND_GPR,
+        value_vreg: 11u32
+    };
+    let bad_kind_match: |cp|::SplitStore32PairMatch = |cp|::lookup_split_store32_pair(@entries[..], 2u64, 1u32, 0u32);
+    require_true(!bad_kind_match.matched);
+
+    // 4. fuse_compare_zero_branches_block refuses provenance work overflow.
+    mutable classes: [u16; 32];
+    classes[3u64] = 1u16;
+    mutable ovf_blk: |cb|::CmpBranchBlock;
+    ovf_blk.instruction_count = 1u64;
+    ovf_blk.instructions[0u64] = |cb|::CmpBranchInstruction {
+        instruction_id: 10u32,
+        kind_tag: |cb|::INST_COMPARE_I64_ZERO,
+        immediate_value: 0u64,
+        operand_0: 3u32,
+        operand_0_is_use: true,
+        operand_count: 1u8,
+        has_obligations: false,
+        has_edges: false,
+        provenance_ops_mask: 1u64,
+        provenance_work_units: 5u64,
+        is_memory_access: false
+    };
+    ovf_blk.terminator_kind = |cb|::TERM_COND_BRANCH_ZERO;
+    ovf_blk.terminator_operand_count = 0u8;
+    ovf_blk.terminator_provenance_work_units = 18446744073709551614u64;
+    require_true(!|cb|::fuse_compare_zero_branches_block(@mutable ovf_blk, @classes, 1u16));
+
+    // 5. split_x86_tbl_u8x16_function rejects OOB entry_block_index, colliding next_vreg_id, and duplicate defs with stale is_multi_def=false.
+    mutable dup_fn: |cb|::TblFunction;
+    dup_fn.block_count = 1u64;
+    dup_fn.entry_block_index = 0u64;
+    dup_fn.vreg_count = 4u64;
+    dup_fn.blocks[0u64].instruction_count = 3u64;
+    dup_fn.blocks[0u64].instructions[0u64] = |cb|::TblInstruction {
+        instruction_id: 1u32,
+        kind_tag: |cb|::INST_OTHER,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 1u32
+    };
+    dup_fn.blocks[0u64].instructions[1u64] = |cb|::TblInstruction {
+        instruction_id: 2u32,
+        kind_tag: |cb|::INST_OTHER,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 0u32,
+        operand_2: 0u32,
+        has_def: true,
+        def_vreg: 1u32
+    };
+    dup_fn.blocks[0u64].instructions[2u64] = |cb|::TblInstruction {
+        instruction_id: 3u32,
+        kind_tag: |cb|::INST_PACKED_TBL_U8X16,
+        immediate_value: 0u64,
+        operand_0: 0u32,
+        operand_1: 1u32,
+        operand_2: 2u32,
+        has_def: true,
+        def_vreg: 2u32
+    };
+    let dup_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable dup_fn, 100u32, 10u32);
+    require_true(!dup_res.changed && dup_res.sanitizers_inserted == 0u64);
+
+    // Colliding next_vreg_id (< vreg_count) and OOB entry_block_index fail closed even on single-def.
+    dup_fn.blocks[0u64].instructions[1u64].has_def = false;
+    let collide_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable dup_fn, 100u32, 2u32);
+    require_true(!collide_res.changed && collide_res.sanitizers_inserted == 0u64);
+    dup_fn.entry_block_index = 2u64;
+    let oob_entry_res: |cb|::SplitTblResult = |cb|::split_x86_tbl_u8x16_function(@mutable dup_fn, 100u32, 10u32);
+    require_true(!oob_entry_res.changed && oob_entry_res.sanitizers_inserted == 0u64);
+}
