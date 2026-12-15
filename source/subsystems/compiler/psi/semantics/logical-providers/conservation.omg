@@ -35,19 +35,17 @@ public data FormalMapResult [copy] {
     count: u64;
 }
 
-machine build_param_mappings_step(
+machine validate_param_mappings_step(
     boundary_params: @[ParamSlot],
     body_params: @[ParamSlot],
     refinements: @[RefinementPair],
     idx: u64,
-    len: u64,
-    out: @mutable [FormalMapping]
+    len: u64
 ) -> u8
     requires idx <= len
     requires len <= boundary_params.length
     requires len <= body_params.length
     requires len <= refinements.length
-    requires len < out.length
     terminates by len - idx
 {
     transition idx == len {
@@ -61,13 +59,77 @@ machine build_param_mappings_step(
                     let ap: ParamSlot = body_params[idx];
                     transition ap.type_id != bp.type_id || ap.position != bp.position {
                         true -> CONS_PARAM_TYPE_OR_POS_MISMATCH,
-                        false -> {
-                            out[idx] = FormalMapping { formal_place: bp.place_id, actual_place: ap.place_id };
-                            build_param_mappings_step(boundary_params, body_params, refinements, idx + 1u64, len, out)
-                        }
+                        false -> validate_param_mappings_step(boundary_params, body_params, refinements, idx + 1u64, len)
                     }
                 }
             }
+        }
+    }
+}
+
+machine param_place_seen_before(
+    boundary_params: @[ParamSlot],
+    limit: u64,
+    target_place: u32,
+    idx: u64
+) -> bool
+    requires limit <= boundary_params.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> false,
+        false -> {
+            transition boundary_params[idx].place_id == target_place {
+                true -> true,
+                false -> param_place_seen_before(boundary_params, limit, target_place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_dup_boundary_formal_places(
+    boundary_params: @[ParamSlot],
+    param_count: u64,
+    boundary_result_place: u32,
+    idx: u64
+) -> bool
+    requires param_count <= boundary_params.length
+    requires idx <= param_count
+    terminates by param_count - idx
+{
+    transition idx == param_count {
+        true -> param_place_seen_before(boundary_params, param_count, boundary_result_place, 0u64),
+        false -> {
+            transition param_place_seen_before(boundary_params, idx, boundary_params[idx].place_id, 0u64) {
+                true -> true,
+                false -> has_dup_boundary_formal_places(boundary_params, param_count, boundary_result_place, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine write_param_mappings_step(
+    boundary_params: @[ParamSlot],
+    body_params: @[ParamSlot],
+    idx: u64,
+    len: u64,
+    out: @mutable [FormalMapping]
+)
+    requires idx <= len
+    requires len <= boundary_params.length
+    requires len <= body_params.length
+    requires len < out.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> {},
+        false -> {
+            out[idx] = FormalMapping {
+                formal_place: boundary_params[idx].place_id,
+                actual_place: body_params[idx].place_id
+            };
+            write_param_mappings_step(boundary_params, body_params, idx + 1u64, len, out)
         }
     }
 }
@@ -81,13 +143,11 @@ machine sift_down_mapping_step(
     terminates by pos
 {
     transition pos == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = pos - 1u64;
             transition arr[prev].formal_place > arr[pos].formal_place {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let tmp: FormalMapping = arr[prev];
                     arr[prev] = arr[pos];
@@ -109,8 +169,7 @@ machine sort_mappings_step(
     terminates by len - idx
 {
     transition idx == len {
-        true -> {
-        },
+        true -> {},
         false -> {
             sift_down_mapping_step(arr, idx);
             sort_mappings_step(arr, idx + 1u64, len)
@@ -118,27 +177,8 @@ machine sort_mappings_step(
     }
 }
 
-machine has_dup_formal_place_step(
-    arr: @[FormalMapping],
-    idx: u64,
-    len: u64
-) -> bool
-    requires len <= arr.length
-    requires idx <= len
-    terminates by len - idx
-{
-    transition len <= 1u64 || idx >= len - 1u64 {
-        true -> false,
-        false -> {
-            transition arr[idx].formal_place == arr[idx + 1u64].formal_place {
-                true -> true,
-                false -> has_dup_formal_place_step(arr, idx + 1u64, len)
-            }
-        }
-    }
-}
-
 // Mirrors `formal_places(boundary, body, candidate)`.
+// Atomic: pre-validates parameters, result type, and uniqueness before mutating `out`.
 public machine build_formal_places(
     boundary_params: @[ParamSlot],
     body_params: @[ParamSlot],
@@ -157,25 +197,28 @@ public machine build_formal_places(
     transition param_count >= out.length {
         true -> FormalMapResult { status: CONS_PARAM_COUNT_MISMATCH, count: 0u64 },
         false -> {
-            let st: u8 = build_param_mappings_step(boundary_params, body_params, refinements, 0u64, param_count, out);
+            let st: u8 = validate_param_mappings_step(boundary_params, body_params, refinements, 0u64, param_count);
             transition st != CONS_OK {
                 true -> FormalMapResult { status: st, count: 0u64 },
                 false -> {
                     transition body_result_type != boundary_result_type {
                         true -> FormalMapResult { status: CONS_RESULT_MISMATCH, count: 0u64 },
                         false -> {
-                            out[param_count] = FormalMapping {
-                                formal_place: boundary_result_place,
-                                actual_place: body_result_place
-                            };
-                            let total: u64 = param_count + 1u64;
-                            transition total > 1u64 {
-                                false -> FormalMapResult { status: CONS_OK, count: total },
-                                true -> {
-                                    sort_mappings_step(out, 1u64, total);
-                                    transition has_dup_formal_place_step(@out[..], 0u64, total) {
-                                        true -> FormalMapResult { status: CONS_DUPLICATE_FORMAL_PLACE, count: 0u64 },
-                                        false -> FormalMapResult { status: CONS_OK, count: total }
+                            transition has_dup_boundary_formal_places(boundary_params, param_count, boundary_result_place, 0u64) {
+                                true -> FormalMapResult { status: CONS_DUPLICATE_FORMAL_PLACE, count: 0u64 },
+                                false -> {
+                                    write_param_mappings_step(boundary_params, body_params, 0u64, param_count, out);
+                                    out[param_count] = FormalMapping {
+                                        formal_place: boundary_result_place,
+                                        actual_place: body_result_place
+                                    };
+                                    let total: u64 = param_count + 1u64;
+                                    transition total > 1u64 {
+                                        false -> FormalMapResult { status: CONS_OK, count: total },
+                                        true -> {
+                                            sort_mappings_step(out, 1u64, total);
+                                            FormalMapResult { status: CONS_OK, count: total }
+                                        }
                                     }
                                 }
                             }
@@ -190,6 +233,37 @@ public machine build_formal_places(
 public data PlaceLookup [copy] {
     found: bool;
     actual_place: u32;
+}
+
+machine mappings_strictly_sorted(
+    arr: @[FormalMapping],
+    len: u64
+) -> bool
+    requires len <= arr.length
+{
+    transition len <= 1u64 {
+        true -> true,
+        false -> scan(arr, len, 1u64)
+    }
+
+    machine scan(
+        xs: @[FormalMapping],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= limit && limit <= xs.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true -> {
+                transition xs[idx - 1u64].formal_place < xs[idx].formal_place {
+                    true -> scan(xs, limit, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
 }
 
 machine bsearch_mapping_step(
@@ -298,6 +372,11 @@ public machine match_declared_guarantees(
 {
     transition guarantees_len == 0u64 {
         true -> CONS_NO_GUARANTEES,
-        false -> verify_guarantees_step(guarantees, 0u64, guarantees_len, mappings, map_len, ensures)
+        false -> {
+            transition mappings_strictly_sorted(mappings, map_len) {
+                false -> CONS_MISSING_ENSURE,
+                true -> verify_guarantees_step(guarantees, 0u64, guarantees_len, mappings, map_len, ensures)
+            }
+        }
     }
 }

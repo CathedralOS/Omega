@@ -129,18 +129,52 @@ machine upper_bound_provider_step(
     }
 }
 
+machine rows_sorted_by_provider_owner(
+    rows: @[CandidateRow]
+) -> bool {
+    transition rows.length <= 1u64 {
+        true -> true,
+        false -> scan(rows, 1u64)
+    }
+
+    machine scan(
+        xs: @[CandidateRow],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= xs.length
+        terminates by xs.length - idx
+    {
+        transition idx < xs.length {
+            false -> true,
+            true -> {
+                let prev: CandidateRow = xs[idx - 1u64];
+                let cur: CandidateRow = xs[idx];
+                transition !key_lt(cur.provider, cur.owner, prev.provider, prev.owner) {
+                    true -> scan(xs, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `chosen_candidates(choice, candidates)`.
 public machine chosen_candidates_range(
     rows: @[CandidateRow],
     provider: u32,
     owner: u32
 ) -> SliceRange {
-    let begin: u64 = lower_bound_provider_step(rows, 0u64, rows.length, provider, owner);
-    transition begin <= rows.length {
+    transition rows_sorted_by_provider_owner(rows) {
         false -> SliceRange { begin: 0u64, end: 0u64 },
         true -> {
-            let end: u64 = upper_bound_provider_step(rows, begin, rows.length - begin, provider, owner);
-            SliceRange { begin: begin, end: end }
+            let begin: u64 = lower_bound_provider_step(rows, 0u64, rows.length, provider, owner);
+            transition begin <= rows.length {
+                false -> SliceRange { begin: 0u64, end: 0u64 },
+                true -> {
+                    let end: u64 = upper_bound_provider_step(rows, begin, rows.length - begin, provider, owner);
+                    SliceRange { begin: begin, end: end }
+                }
+            }
         }
     }
 }
@@ -219,6 +253,39 @@ machine upper_bound_req_step(
     }
 }
 
+machine rows_sorted_by_requirement(
+    rows: @[CandidateRow],
+    begin: u64,
+    end: u64
+) -> bool
+    requires begin <= end
+    requires end <= rows.length
+{
+    transition end - begin <= 1u64 {
+        true -> true,
+        false -> scan(rows, begin + 1u64, end)
+    }
+
+    machine scan(
+        xs: @[CandidateRow],
+        idx: u64,
+        limit: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= limit && limit <= xs.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true -> {
+                transition xs[idx - 1u64].requirement <= xs[idx].requirement {
+                    true -> scan(xs, idx + 1u64, limit),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 public machine requirement_candidates_range(
     rows: @[CandidateRow],
     chosen: SliceRange,
@@ -230,12 +297,17 @@ public machine requirement_candidates_range(
             transition chosen.begin <= chosen.end {
                 false -> SliceRange { begin: 0u64, end: 0u64 },
                 true -> {
-                    let begin: u64 = lower_bound_req_step(rows, chosen.begin, chosen.end - chosen.begin, requirement);
-                    transition begin <= chosen.end {
+                    transition rows_sorted_by_requirement(rows, chosen.begin, chosen.end) {
                         false -> SliceRange { begin: 0u64, end: 0u64 },
                         true -> {
-                            let end: u64 = upper_bound_req_step(rows, begin, chosen.end - begin, requirement);
-                            SliceRange { begin: begin, end: end }
+                            let begin: u64 = lower_bound_req_step(rows, chosen.begin, chosen.end - chosen.begin, requirement);
+                            transition begin <= chosen.end {
+                                false -> SliceRange { begin: 0u64, end: 0u64 },
+                                true -> {
+                                    let end: u64 = upper_bound_req_step(rows, begin, chosen.end - begin, requirement);
+                                    SliceRange { begin: begin, end: end }
+                                }
+                            }
                         }
                     }
                 }
