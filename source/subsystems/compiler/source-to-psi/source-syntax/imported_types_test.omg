@@ -294,13 +294,95 @@ public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments
     );
 }
 
+public machine test_lifetime_only_constructors_keep_their_receiving_type()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        110,
+        ConstructorResult::Lifetime { slot: 1 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine set<'a>(builder: @mutable |src|::Plan<'a>, text: @'a[u8]) { builder.product = |src|::Product::App { name: text }; }public data Product<'store> { case App(name: @'store[u8]); case Empty; } public data Plan<'storage> { product: Product<'storage>; }",
+        141,
+        ConstructorResult::Lifetime { slot: 3 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product { name: text } }public data Product<'store> { name: @'store[u8]; }",
+        105,
+        ConstructorResult::Lifetime { slot: 1 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::Empty }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        97,
+        ConstructorResult::Lifetime { slot: 0 }
+    );
+    constructor_fixture(
+        "use a.omg as src; data Product<'view> { case App(name: @'view[u8]); } machine read<'a>(text: @'a[u8]) -> Product<'a> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        155,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::App { name: true } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        110,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::App {  } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        100,
+        ConstructorResult::Arity
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a, 'a> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        114,
+        ConstructorResult::Arity
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::Empty }public data Product { case Empty; }",
+        97,
+        ConstructorResult::Arity
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<bool> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
+        112,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::App { name: text } }public data Product<'store, T> { case App(name: @'store[u8]); case Empty; }",
+        110,
+        ConstructorResult::Arity
+    );
+}
+
 data ConstructorResult [copy] {
+    case Lifetime(slot: u64);
     case Missing;
     case InvalidApplication;
     case Records;
     case CaseValue(argument: u32);
     case Mismatch;
     case Arity;
+}
+
+machine check_lifetime_instance(
+    pool: @|types|::TypePool,
+    page: @|type_batch|::TypedPage,
+    owner: u32,
+    slot: u64
+)
+    crashes? Trap
+{
+    transition slot < page.expr_types.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let instance: u32 = page.expr_types[slot];
+            check(owner != 0 && |types|::type_kind(pool, instance) == |types|::TY_KIND_GENERIC_INSTANCE);
+            check(|types|::type_data_a(pool, instance) == owner && |types|::type_data_c(pool, instance) == 0);
+        }
+    }
 }
 
 machine constructor_fixture(
@@ -347,6 +429,10 @@ machine constructor_fixture(
                 @mutable output[..]
             );
             match expected {
+                ConstructorResult::Lifetime { slot } -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    check_lifetime_instance(@typed.pool, @output[0], bindings[0].root_syms[0], slot);
+                },
                 ConstructorResult::Records -> {
                     check(result in |type_batch|::ModuleResult::Complete);
                     let shape: u32 = bindings[0].root_syms[0];

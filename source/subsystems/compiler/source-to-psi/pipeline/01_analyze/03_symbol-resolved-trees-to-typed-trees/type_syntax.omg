@@ -626,9 +626,9 @@ machine get_type_ref_type(
     }
 }
 
-// Rust normalizes a payload-free case path to an empty constructor.
-// At a known destination, construction_destinations::land_destination
-// records the receiving application on the occurrence. The variant is shared.
+// construction_destinations::land_destination retains the receiving application
+// on the occurrence. An empty case needs no field substitution. Neither does
+// a lifetime-only constructor, whose fields have already been checked.
 machine case_destination_type(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -648,13 +648,24 @@ machine case_destination_type(
             let variant: u32 = resolved.expr_syms[index - 1];
             let arity: u32 = |tside|::type_data_c(@typed.pool, expected);
             transition {
-                owner == 0 || owner > resolved.type_parameters.length || arity == 0 || arity != resolved.type_parameters[owner - 1].count -> actual,
-                !empty_case(typed, variant, expected) -> actual,
+                owner == 0 || owner > resolved.type_parameters.length || arity != resolved.type_parameters[owner - 1].count -> actual,
+                owner != |tside|::type_data_a(@typed.pool, actual) as u64 -> actual,
+                arity == 0 && resolved.data_lifetime_count[owner - 1] == 0 -> actual,
+                arity > 0 && !empty_case(typed, variant, expected) -> actual,
                 _ -> {
                     let implicit: bool = match tables.expressions.nodes[index - 1] {
                         |exprs|::ExpressionNode::Name { members, application,.. } ->
-                            members.count > 1 && application.member.arena_index == 0 && !|exprs|::has_application(application),
-                        |exprs|::ExpressionNode::StructLiteral { value } -> value.application_type.arena_index == 0 && value.fields.count == 0,
+                            members.count > 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) && empty_case(
+                                typed,
+                                variant,
+                                expected
+                            ),
+                        |exprs|::ExpressionNode::StructLiteral { value } ->
+                            value.application_type.arena_index == 0 && (arity == 0 || value.fields.count == 0) && ((variant as u64) == owner || |tside|::case_matches_subject(
+                                typed,
+                                variant,
+                                expected
+                            )),
                         _ -> false
                     };
                     transition implicit {
@@ -778,6 +789,35 @@ machine type_arguments(
             !|tside|::append_type_arg(@mutable typed.pool, argument) -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
             _ -> {}
         }
+    }
+}
+
+// Match the data application before the pool interns the type arguments.
+// Lifetimes stay on the syntax occurrence and do not occupy type argument slots.
+machine lifetime_instance(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    count: u32,
+    arguments: |rel|::PageHandleSpan,
+    stack: @mutable TypeWorkStack,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = symbol as u64;
+    transition {
+        index == 0 || index > resolved.data_lifetime_count.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, symbol, 0);
+            |tside|::TYPE_NONE
+        },
+        resolved.data_lifetime_count[index - 1] != count -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, resolved.data_lifetime_count[index - 1], count);
+            |tside|::TYPE_NONE
+        },
+        resolved.type_parameters[index - 1].count != arguments.count -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, resolved.type_parameters[index - 1].count, arguments.count);
+            |tside|::TYPE_NONE
+        },
+        _ -> instance_type(tables, symbol, arguments, TYPE_PHASE_FINISH, stack, typed)
     }
 }
 
@@ -1136,7 +1176,7 @@ public machine lower_type_reference(
                                                             false -> arr_ty
                                                         }
                                                     },
-                                                    |types|::TypeReferenceNode::Generic { arguments,.. } -> {
+                                                    |types|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
                                                         let base_sym: u32 = resolved.type_syms[slot];
                                                         let base_kind: u8 = lookup_symbol_kind(resolved, base_sym);
                                                         _ = |ref_arith|::should_probe_trait_parameters_for_application(
@@ -1157,6 +1197,8 @@ public machine lower_type_reference(
                                                                 );
                                                                 |tside|::TYPE_NONE
                                                             },
+                                                            base_kind == |rside|::KIND_DATA && lifetime_arguments.count > 0 && arguments.count == 0 ->
+                                                                lifetime_instance(tables, resolved, base_sym, lifetime_arguments.count, arguments, stack, typed),
                                                             _ -> {
                                                                 instance_type(tables, base_sym, arguments, TYPE_PHASE_FINISH, stack, typed)
                                                             }

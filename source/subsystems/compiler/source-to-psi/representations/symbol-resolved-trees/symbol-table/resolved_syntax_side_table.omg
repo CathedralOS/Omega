@@ -162,6 +162,8 @@ public data ResolvedSyntaxSideTable {
     // Parameter declaration spans give each application its arity and each
     // parameter its argument position, independent of symbol insertion order.
     type_parameters: [|rel|::PageHandleSpan; MAX_SYMBOLS];
+    // Lifetime binders are separate from type and constant parameters.
+    data_lifetime_count: [u32; MAX_SYMBOLS];
     static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; MAX_TYPE_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
