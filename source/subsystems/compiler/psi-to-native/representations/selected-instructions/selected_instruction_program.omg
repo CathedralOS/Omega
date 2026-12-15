@@ -117,6 +117,10 @@ public data SelectedInstructionEntry [copy] {
     logical_imm_bits: u32;
     call_target_id: u64;
     call_arg_count: u64;
+    call_arg_0_vreg: u64;
+    call_arg_1_vreg: u64;
+    call_arg_2_vreg: u64;
+    call_arg_3_vreg: u64;
     call_slot_kind: u64;
     call_abi_order_digest: u64;
     reads_flags: bool;
