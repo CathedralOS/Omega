@@ -368,3 +368,91 @@ machine append_component(
         }
     }
 }
+
+public data Conflict [copy] {
+    case CannotCreate;
+    case Occupied;
+    case AliasedRoot;
+    case InvalidOwner;
+    case IdentityUnavailable;
+    case Moved;
+}
+
+// BuildDirConflict::fmt. Keep the original spelling on creation errors,
+// the admitted directory on owner and occupant conflicts.
+public machine format_conflict(
+    reason: Conflict,
+    directory: @[u8],
+    detail: @[u8],
+    requested: @[u8],
+    destination: @mutable [u8]
+) -> u64 {
+    match reason {
+        Conflict::CannotCreate -> occupied(directory, "cannot create the occupancy record", destination),
+        Conflict::Occupied -> occupied(directory, detail, destination),
+        Conflict::AliasedRoot ->
+            join(
+                destination,
+                "build directory `",
+                directory,
+                "` is already the output of a different source root `",
+                detail,
+                "` (this invocation compiles `",
+                requested,
+                "`); pass a separate --build-dir or remove the directory"
+            ),
+        Conflict::InvalidOwner -> join(destination, "build directory `", directory, "` has an unreadable or incomplete owner record", "", "", "", ""),
+        Conflict::IdentityUnavailable -> join(destination, "cannot verify the filesystem identity of build directory `", directory, "` (", detail, ")", "", ""),
+        Conflict::Moved ->
+            join(
+                destination,
+                "build directory `",
+                directory,
+                "` moved or was replaced during acquisition (the spelling now resolves to `",
+                detail,
+                "`); a renamed or symlinked ancestor changed underneath the admission check — retry, or use the canonical spelling directly",
+                "",
+                ""
+            )
+    }
+
+    machine occupied(
+        path: @[u8],
+        description: @[u8],
+        buffer: @mutable [u8]
+    ) -> u64 {
+        join(
+            buffer,
+            "another compilation is already using build directory `",
+            path,
+            "` (",
+            description,
+            "); if that compile is gone, remove `.omega-occupant`",
+            "",
+            ""
+        )
+    }
+
+    machine join(
+        buffer: @mutable [u8],
+        prefix: @[u8],
+        path: @[u8],
+        cause: @[u8],
+        first: @[u8],
+        separator: @[u8],
+        second: @[u8],
+        suffix: @[u8]
+    ) -> u64 {
+        let start: |cw|::WriteNameResult = append_literal(buffer, 0, prefix);
+        let named: |cw|::WriteNameResult = append_literal(buffer, start.len, path);
+        let explained: |cw|::WriteNameResult = append_literal(buffer, named.len, cause);
+        let primary: |cw|::WriteNameResult = append_literal(buffer, explained.len, first);
+        let middle: |cw|::WriteNameResult = append_literal(buffer, primary.len, separator);
+        let secondary: |cw|::WriteNameResult = append_literal(buffer, middle.len, second);
+        let end: |cw|::WriteNameResult = append_literal(buffer, secondary.len, suffix);
+        match start.ok && named.ok && explained.ok && primary.ok && middle.ok && secondary.ok && end.ok {
+            true -> end.len,
+            false -> 0u64
+        }
+    }
+}

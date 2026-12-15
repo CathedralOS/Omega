@@ -357,3 +357,18 @@ public machine test_build_directory_uses_host_paths_and_batch_suffixes()
         }
     }
 }
+
+public machine test_lease_conflicts_and_record_boundaries()
+    satisfies PublicationTests::run
+    crashes? Trap
+{
+    mutable message: [u8; 384];
+    let actual: u64 = |od|::format_conflict(|od|::Conflict::AliasedRoot, "/out", "one.omg", "two.omg", @mutable message[..]);
+    let expected: @[u8] = "build directory `/out` is already the output of a different source root `one.omg` (this invocation compiles `two.omg`); pass a separate --build-dir or remove the directory";
+    require_true(actual == expected.length && actual <= message.length && |cw|::bytes_eq(@message[..actual], expected));
+    require_true(|od|::format_conflict(|od|::Conflict::InvalidOwner, "/out", "", "", @mutable message[..8]) == 0);
+    let parsed: |cw|::WriteNameResult = |od|::format_occupant_detail("header\r\nroot one.omg\r\npid 42\r\n", @mutable message[..]);
+    require_true(parsed.ok && parsed.len <= message.length && |cw|::bytes_eq(@message[..parsed.len], "root one.omg, pid 42"));
+    let empty: |od|::OwnerCheckResult = |od|::check_owner_record("omega-build-directory-owner 1\nroot \n", "one.omg");
+    require_true(empty.status == |od|::OWNER_INVALID);
+}
