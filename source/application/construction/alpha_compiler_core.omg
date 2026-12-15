@@ -1595,8 +1595,9 @@ machine check_word_endpoints(
             next_tok(st);
             let op: u64 = st.tok_kind;
             next_tok(st);
-            transition slot < MAX_VARS && st.tok_kind == TK_INT && (op == TK_EQEQ || (op >= TK_LT && op <= TK_GE)) {
-                true -> {
+            let arithmetic: bool = op == TK_PLUS || op == TK_MINUS || op == TK_STAR;
+            transition {
+                slot < MAX_VARS && st.tok_kind == TK_INT && (op == TK_EQEQ || (op >= TK_LT && op <= TK_GE)) -> {
                     let kind: u64 = st.v_kind[slot];
                     let bound: u64 = st.tok_val;
                     let suffix: u64 = integer_suffix(st, SCALAR_U64);
@@ -1607,6 +1608,24 @@ machine check_word_endpoints(
                             let mismatch: bool = (suffix != 0 && suffix != kind) || (kind == SCALAR_U32 && bound > 4294967295);
                             let empty: bool = (op == TK_LT && word && bound == 0) || (op == TK_GT && maximum);
                             check_word_endpoints(st, body, impossible || mismatch || empty, fuel - 1)
+                        },
+                        _ -> {}
+                    }
+                },
+                // A bare unsigned sum, difference or product cannot
+                // serve as a predicate. If a comparison follows, the
+                // recursive scan stops before committing the refusal.
+                arithmetic && slot < MAX_VARS && st.v_entry[slot] == slot && st.tok_kind == TK_INT -> {
+                    _ = integer_suffix(st, SCALAR_U64);
+                    check_word_endpoints(st, body, true, fuel - 1)
+                },
+                slot < MAX_VARS && st.v_entry[slot] == slot && st.tok_kind == TK_IDENT && (arithmetic || (op >= TK_EQEQ && op <= TK_GE)) -> {
+                    let other: u64 = find_var(st, st.tok_start, st.tok_len);
+                    transition other < MAX_VARS && st.v_entry[other] == other {
+                        true -> {
+                            let mismatch: bool = st.v_kind[slot] != st.v_kind[other];
+                            next_tok(st);
+                            check_word_endpoints(st, body, impossible || arithmetic || mismatch, fuel - 1)
                         },
                         _ -> {}
                     }
