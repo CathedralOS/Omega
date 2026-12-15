@@ -912,7 +912,7 @@ public machine test_lower_folded_ranking_pages()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
-    let bytes: @[u8] = "machine first(a: u8) terminates by a in 0..=256 - 1 {}machine second(a: u16) terminates by a in 0..=255 + 1 {}";
+    let bytes: @[u8] = "machine first(a: u8) terminates by a in 0..=256 - 1 {}machine second(a: u16) terminates by a in 0..=65534 + 1 {}";
     let split: u64 = 54;
     check(split <= bytes.length);
     mutable pair: PreparedPair;
@@ -921,7 +921,7 @@ public machine test_lower_folded_ranking_pages()
     // Both upper bounds occupy the fifth expression slot, after the
     // subject, lower bound, and two operands. Only the first must fit u8.
     check(pair.facts[0].expr_const[4].kind == |prep|::CONST_UINT && pair.facts[0].expr_const[4].u64_val == 255);
-    check(pair.facts[1].expr_const[4].kind == |prep|::CONST_UINT && pair.facts[1].expr_const[4].u64_val == 256);
+    check(pair.facts[1].expr_const[4].kind == |prep|::CONST_UINT && pair.facts[1].expr_const[4].u64_val == 65535);
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.machine_count == 2);
     pair.facts[0].expr_const[4] = |prep|::const_uint(256);
