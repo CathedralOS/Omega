@@ -1,5 +1,6 @@
 //! Check byte addresses from a System V entry through a direct prefix.
-//! Only acyclic prefixes with a fixed spill frame are admitted here.
+//! Loop prefixes are checked with the facts common to all iterations.
+mod invariant;
 use super::{Flow, stack_slot};
 use iced_x86::{Code, FlowControl, Instruction, Mnemonic, OpKind, Register};
 
@@ -20,7 +21,8 @@ enum Value {
 }
 use Value::*;
 
-struct State {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct State {
     registers: [Value; 16],
     slots: Vec<Value>,
     loop_entry: bool,
@@ -216,7 +218,7 @@ impl Flow<'_> {
             visit(State::entry(self.rows[frame].immediate(1)), &path);
         }
     }
-    pub(super) fn direct(&self, first: usize, second: usize, inputs: super::Inputs) {
+    pub(super) fn direct(&mut self, first: usize, second: usize, inputs: super::Inputs) {
         match inputs {
             super::Inputs::Row { lane } => {
                 self.prefixes(first.max(second), |mut state, path| {
@@ -241,7 +243,7 @@ impl Flow<'_> {
             super::Inputs::Joined { .. } => panic!("expected direct inputs"),
         }
     }
-    fn loop_addresses(&self, first: usize, second: usize, scalars: u8, terms: u8) {
+    fn loop_addresses(&mut self, first: usize, second: usize, scalars: u8, terms: u8) {
         let frame = self.frame(first.min(second));
         let mut state = State::entry(self.rows[frame].immediate(1));
         state.loop_entry = true;
@@ -278,7 +280,7 @@ impl Flow<'_> {
             let start = self.branches.partition_point(|edge| edge.0 < row.ip());
             let stop = self.branches.partition_point(|edge| edge.0 <= row.ip());
             let mut incoming = self.branches[start..stop].iter().map(|edge| edge.1);
-            // Only the forward jump initializes the loop. Back edges are reported separately.
+            // Only the forward jump initializes the loop. The invariant includes all back edges.
             if header == Some(position) {
                 assert!(incoming.next().unwrap() < position);
                 assert!(
@@ -300,6 +302,7 @@ impl Flow<'_> {
                         .unwrap();
                     assert!(target > position && target < first.min(second));
                     assert!(header.replace(target).is_none());
+                    state = self.invariant(position, target, &state);
                     position = target;
                     continue;
                 }
@@ -421,12 +424,12 @@ fn byte_loop_addresses_require_guard_and_exact_arguments() {
         0x8b, 0x09, // data from descriptor in r9
         0xeb, 1, 0x90, // jump to loop header
         0x4d, 0x8d, 0x50, 1, // r10 = cursor + 1
-        0x49, 0x39, 0xca, 0x73, 19, // unsigned limit
+        0x49, 0x39, 0xca, 0x73, 23, // unsigned limit
         0x4a, 0x8d, 0x04, 0x17, // rax = first row + r10
         0x41, 0x0f, 0xb6, 0x04, 0x01, // first byte
         0x4a, 0x8d, 0x14, 0x07, // rdx = first row + cursor
         0x41, 0x0f, 0xb6, 0x14, 0x11, // second byte
-        0x90, 0xc3,
+        0x4d, 0x89, 0xd0, 0xeb, 0xe0, 0xc3, // advance and repeat
     ];
     let check = |bytes: &[u8]| {
         let rows: Vec<_> = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE)
@@ -435,6 +438,25 @@ fn byte_loop_addresses_require_guard_and_exact_arguments() {
         Flow::new(&rows).loop_addresses(14, 16, 5, 17);
     };
     check(&code);
+    let mut indirect = code.to_vec();
+    indirect.splice(52..53, [0xff, 0xe0]); // indirect jump on apparent exit
+    assert!(std::panic::catch_unwind(|| check(&indirect)).is_err());
+    // The first return restores the correct row before corrupting
+    // its saved copy. Only a subsequent return exposes the bad row.
+    let mut delayed = code.to_vec();
+    delayed[28] += 6;
+    delayed[51] -= 6;
+    delayed.splice(50..50, [0x4c, 0x89, 0xdf, 0x49, 0x89, 0xfb]); // rdi = r11, r11 = rdi
+    delayed.splice(17..17, [0x49, 0x89, 0xfb]); // save rdi in r11
+    let repeat = |bytes: &[u8]| {
+        let rows: Vec<_> = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE)
+            .into_iter()
+            .collect();
+        Flow::new(&rows).loop_addresses(15, 17, 5, 17);
+    };
+    repeat(&delayed);
+    delayed[58] = 0xf3; // r11 = rsi
+    assert!(std::panic::catch_unwind(|| repeat(&delayed)).is_err());
     for (position, change) in [
         (16, 8),
         (23, 2),
@@ -444,6 +466,9 @@ fn byte_loop_addresses_require_guard_and_exact_arguments() {
         (37, 0x02),
         (41, 0x06),
         (46, 0x01),
+        (49, 0xd8),
+        (51, 0xe1),
+        (27, 0xeb),
     ] {
         let mut changed = code;
         changed[position] = change;
