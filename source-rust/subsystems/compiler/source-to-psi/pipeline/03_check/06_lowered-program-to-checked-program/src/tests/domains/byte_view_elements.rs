@@ -551,6 +551,16 @@ fn returned_representation_views_keep_their_backing_for_subslicing() {
         "#,
     ] {
         assert_eq!(verdict(program), "accepted", "{program}");
+        // The helper establishes the backing. The caller still owes the
+        // bounds against the returned descriptor's own length.
+        for range in ["2u64..5u64", "3u64..1u64"] {
+            let refusal = verdict(&program.replace("2u64..4u64", range));
+            assert!(
+                refusal.starts_with("rejected")
+                    && !refusal.contains("without authenticated backing"),
+                "{range}: {refusal}"
+            );
+        }
     }
 }
 
