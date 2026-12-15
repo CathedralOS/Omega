@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use descriptor_regions_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "descriptor_regions" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../access/capabilities" }));
+    _ = builder.tests.group::<|test|::DescriptorRegionsTests::run>();
+}

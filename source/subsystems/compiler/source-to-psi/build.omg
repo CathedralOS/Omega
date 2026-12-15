@@ -63,7 +63,7 @@ machine build(
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/proofs/bounded/integer_bounds_and_open_terms" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/sync-model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/storage/sync-model" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic" })

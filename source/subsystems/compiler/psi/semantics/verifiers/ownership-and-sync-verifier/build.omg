@@ -1,0 +1,40 @@
+use {omega}/build/dependency.omg;
+use ownership_and_sync_verifier_test.omg as verifier_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_ownership_and_sync_verifier" };
+    // Pillar 1: Affine ownership, move/cleanup & partial-affine canonical subpackages (10).
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain-affine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain-affine-fences-permissions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain-affine-liveness-transferred" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain-affine-regions-and-access" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/plain-affine-walk-and-frontiers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/partial-affine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/owned-shape-transfers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/owned-structure-claims" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/nominal-cleanup-and-carriers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/affine-schedule-and-prepared-owner" }));
+    // Pillar 2: Lock-order deadlock-freedom canonical subpackages (8).
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-types" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-checks" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-transfer" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-analyzer-engine" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-analyzer-calls-cleanup" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-analyzer-helpers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-execution-and-preemption" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/lock-order-orchestration" }));
+    // Pillar 3: Synchronization, suspension loans, native borrows, escape & shared-mutation subpackages (10).
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/sync-model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/sync-progress-and-reachability" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/sync-facts-and-async-workers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/sync-component-and-owned-steps" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../execution/suspension-loans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../execution/suspension-frontier" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/native-borrows" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/returned-addresses" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../structural/shared-mutation" }));
+    _ = builder.tests.group::<|verifier_test|::OwnershipAndSyncVerifierTests::run, |verifier_test|::with_verifier_test_bundle>();
+}
