@@ -59,6 +59,9 @@ data ArrayBound [copy] {
 }
 
 data MachineCheckWorkspace {
+    unproved: [|s6_verdict|::UnprovedObligation; |lpir|::MAX_LOWERED_INSTS];
+    unproved_count: u64;
+    first_unproved: |cverdict|::CheckRefusal;
     contracts: [CrashContract; |lpir|::MAX_LOWERED_MACHINES];
     cfg_edges: [|s6_cf|::EdgeRow; MAX_MACHINE_EDGES];
     succ_offsets: [u64; 33];
@@ -2198,6 +2201,10 @@ machine check_instruction(
 
     match |cverdict|::is_ok(verdict) {
         true -> {
+            match |lpir|::needs_exact_arithmetic_proof(inst) && !verdict.exact_arithmetic_proved[inst_slot] {
+                true -> record_unproved_arithmetic(machine_idx, block_idx, inst_id, workspace, verdict),
+                false -> {}
+            };
             workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u8;
         },
         false -> {}
@@ -2562,9 +2569,48 @@ machine check_block(
     }
 }
 
-machine finalize_canonical_verdict(
+// Keep the first diagnostic location, but let the verdict see every
+// obligation. Later structural errors still take precedence.
+machine record_unproved_arithmetic(
+    owner: u32,
+    block: u32,
+    instruction: u32,
+    workspace: @mutable MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
+    let slot: u64 = workspace.unproved_count;
+    transition slot < workspace.unproved.length {
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, owner, block, instruction, 0),
+        true -> {
+            match slot == 0 {
+                true -> {
+                    workspace.first_unproved = |cverdict|::CheckRefusal {
+                        kind: |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC,
+                        machine_index: owner,
+                        block_index: block,
+                        inst_index: instruction,
+                        ..
+                    };
+                },
+                false -> {}
+            };
+            workspace.unproved[slot] = |s6_verdict|::UnprovedObligation {
+                machine: owner as u64,
+                kind: |s6_verdict|::OBL_OTHER,
+                source_obligation: instruction as u64,
+                ..
+            };
+            workspace.unproved_count = slot + 1;
+        }
+    }
+}
+
+machine finalize_canonical_verdict(
+    workspace: @MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires workspace.unproved_count <= workspace.unproved.length
+{
     let refusal_kind: u8 = verdict.refusal.kind;
     let unestablished_count: u64 = match refusal_kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL {
         true -> 1u64,
@@ -2578,7 +2624,7 @@ machine finalize_canonical_verdict(
         true -> 1u64,
         false -> 0u64
     };
-    let empty_unproved: [|s6_verdict|::UnprovedObligation; 0] = [];
+    // The driver publishes the summary and first site, so no copy of the filtered rows is needed.
     mutable filtered_unproved: [|s6_verdict|::UnprovedObligation; 0] = [];
     let summary: |s6_verdict|::VerdictSummary = |s6_verdict|::conclude_verdict(
         false,
@@ -2588,10 +2634,17 @@ machine finalize_canonical_verdict(
         unestablished_count,
         conflicts_count,
         0u64,
-        @empty_unproved[..],
-        0u64,
+        @workspace.unproved[..],
+        workspace.unproved_count,
         @mutable filtered_unproved[..]
     );
+    verdict.unproved_obligations = summary.unproved_count;
+    match summary.unproved_count > 0 && |cverdict|::is_ok(verdict) {
+        true -> {
+            verdict.refusal = workspace.first_unproved;
+        },
+        false -> {}
+    };
     verdict.admitted = (summary.outcome == |s6_verdict|::VERDICT_ACCEPTED) && |cverdict|::is_ok(verdict);
 }
 
@@ -2692,9 +2745,13 @@ public machine check_lowered_program(
         true -> {
             mutable states: LocalStateTable;
             mutable workspace: MachineCheckWorkspace;
+            workspace.unproved_count = 0;
             collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
             loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
-            finalize_canonical_verdict(verdict);
+            transition workspace.unproved_count <= workspace.unproved.length {
+                true -> finalize_canonical_verdict(@workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
+            }
         }
     }
 

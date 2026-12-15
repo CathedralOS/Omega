@@ -144,6 +144,16 @@ public data LoweredInst [copy] {
     imm_u64: u64;
 }
 
+// Exact word operations require an instruction-local safety proof before
+// their scalar implementation can be used. Explicit policies have their
+// own semantics and checks.
+public machine needs_exact_arithmetic_proof(
+    instruction: LoweredInst
+) -> bool {
+    let op: u8 = instruction.op;
+    instruction.imm_u64 == 0 && (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_SHL || op == OP_SHR)
+}
+
 public data LowerRefusal [copy] {
     kind: u8;
     span_start: u64;

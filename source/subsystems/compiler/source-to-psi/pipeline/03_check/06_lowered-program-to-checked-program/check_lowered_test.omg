@@ -1120,6 +1120,50 @@ public machine test_boundary_target_keeps_its_exact_signature()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 }
 
+public machine test_operation_safety_is_required_for_admission()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let local: u32 = |lpir|::append_local(@mutable program, 2, |tside|::TYPE_I64, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let x: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I64, local, 0, 0);
+    let one: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_INT, |tside|::TYPE_I64, 0, 0, 1);
+    let first: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_ADD, |tside|::TYPE_I64, x, one, 0);
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_SUB, |tside|::TYPE_I64, x, one, 0);
+    let product: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_MUL, |tside|::TYPE_I64, x, x, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, product, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 1,
+        local_count: 1,
+        return_type: |tside|::TYPE_I64,
+        entry_block: entry,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.unproved_obligations == 3 && verdict.discharged_obligations == 0);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNPROVED_ARITHMETIC && verdict.refusal.machine_index == 1 && verdict.refusal.block_index == entry
+        && verdict.refusal.inst_index == first);
+    // A later malformed use still receives the structural diagnostic.
+    program.insts[4].arg_b = product;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.unproved_obligations == 2 && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.insts[4].arg_b = x;
+    program.insts[2].imm_u64 = 1;
+    program.insts[3].imm_u64 = 2;
+    program.insts[4].imm_u64 = 1;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted && verdict.unproved_obligations == 0 && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_NONE);
+}
+
 public machine test_signed_exact_arithmetic_boundaries()
     satisfies CheckLoweredTests::run
     crashes? Trap

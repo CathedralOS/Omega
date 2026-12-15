@@ -591,11 +591,8 @@ machine proved_arithmetic(
         slot >= |lowered_ir|::MAX_LOWERED_INSTS -> false,
         _ -> {
             let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
-            let op: u8 = instruction.op;
-            let arithmetic: bool = op == |lowered_ir|::OP_ADD || op == |lowered_ir|::OP_SUB || op == |lowered_ir|::OP_MUL;
-            let shift: bool = op == |lowered_ir|::OP_SHL || op == |lowered_ir|::OP_SHR;
             transition {
-                (arithmetic || shift) && instruction.imm_u64 == 0 && (slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot]) ->
+                |lowered_ir|::needs_exact_arithmetic_proof(instruction) && (slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot]) ->
                     false,
                 _ -> proved_arithmetic(program, verdict, slot + 1)
             }
