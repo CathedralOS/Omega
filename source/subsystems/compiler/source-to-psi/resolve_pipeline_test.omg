@@ -1516,6 +1516,23 @@ public machine test_defaulted_application_locals()
     require_ok(!workspace.lowered.locals[0].defaulted);
 }
 
+public machine test_defaulted_array_application()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { mutable x: [u64; 257]; transition x[256] == 0 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(accepted.ok && accepted.written > 0);
+    require_ok(workspace.lowered.arg_count == 0 && workspace.lowered.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    workspace.lowered.insts[0].arg_b = 257;
+    let invalid: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!invalid.ok && invalid.written == 0);
+}
+
 public machine test_defaulted_record_field_access()
     satisfies ResolvePipelineTests::run
     crashes? Trap
