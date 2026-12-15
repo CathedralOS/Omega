@@ -33,3 +33,26 @@ timeout 850 omega --check --verify samples/programs/verification/real_addition/a
 As a negative check in a copy of the library, change just the right
 operand in `at` to read `pair.left` as well. The commutativity proof
 must fail because the computed sample now ignores the right input.
+
+## Packed sequences
+
+[The packed consumer](packed.omg) accepts two sequences whose state types
+and sampling machines can differ. In a contract, `added(pair)` fixes the
+two inputs and leaves the index open. The resulting rational function
+fits the state type of `source`. The proof of `packed_valid` checks
+positivity and regularity for this specific sequence. `packed_related`
+checks the distance bound at each index under replacement of both inputs.
+
+`packed_sum` projects a caller-supplied sequence only when the caller proves
+it is exactly `source(added(pair))`. This still requires the sequence as an
+argument because partially applied mathematical definitions are available
+in proof clauses. The example does not extract a representative from an
+opaque real.
+
+```sh
+timeout 180 omega --check --verify samples/programs/verification/real_addition/packed.omg </dev/null
+```
+
+For a negative check, change only the last call to
+`|sums|::packed_sum(pair, pair.left)`. The proof for `output` cannot
+justify projecting the left operand.
