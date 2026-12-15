@@ -1144,12 +1144,14 @@ data RevSccPushState [copy] {
     comp_size: u64;
     rem_unvisited: u64;
     has_unranked: bool;
+    overflow: bool;
 }
 
 data RevSccState [copy] {
     comp_size: u64;
     rem_unvisited: u64;
     has_unranked: bool;
+    overflow: bool;
 }
 
 machine kosaraju_fwd_dfs_loop(
@@ -1344,47 +1346,71 @@ machine kosaraju_rev_push_callers_loop(
                 sp: sp,
                 comp_size: comp_size,
                 rem_unvisited: rem_unvisited,
-                has_unranked: has_unranked
+                has_unranked: has_unranked,
+                overflow: false
             },
         true -> {
             let matrix_index: u64 = bounded_matrix_index(caller_index, num_machines, target_node, call_matrix.length);
-            transition matrix_index < call_matrix.length && call_matrix[matrix_index] && !visited[caller_index] && sp < num_machines && rem_unvisited > 0u64 {
+            transition matrix_index < call_matrix.length {
+                false -> RevSccPushState {
+                        sp: sp,
+                        comp_size: comp_size,
+                        rem_unvisited: rem_unvisited,
+                        has_unranked: has_unranked,
+                        overflow: true
+                    },
                 true -> {
-                    visited[caller_index] = true;
-                    cursor_stack[sp] = DfsCursor { node: caller_index, edge_off: 0u64 };
-                    let next_unranked: bool = has_unranked || !machines[caller_index].terminates;
-                    let next_comp_size: u64 = match comp_size < 1000000u64 {
-                        true -> comp_size + 1u64,
-                        false -> 1000000u64
-                    };
-                    kosaraju_rev_push_callers_loop(
-                        machines,
-                        call_matrix,
-                        num_machines,
-                        target_node,
-                        caller_index + 1u64,
-                        visited,
-                        cursor_stack,
-                        sp + 1u64,
-                        next_comp_size,
-                        rem_unvisited - 1u64,
-                        next_unranked
-                    )
-                },
-                false ->
-                    kosaraju_rev_push_callers_loop(
-                        machines,
-                        call_matrix,
-                        num_machines,
-                        target_node,
-                        caller_index + 1u64,
-                        visited,
-                        cursor_stack,
-                        sp,
-                        comp_size,
-                        rem_unvisited,
-                        has_unranked
-                    )
+                    transition call_matrix[matrix_index] && !visited[caller_index] {
+                        false ->
+                            kosaraju_rev_push_callers_loop(
+                                machines,
+                                call_matrix,
+                                num_machines,
+                                target_node,
+                                caller_index + 1u64,
+                                visited,
+                                cursor_stack,
+                                sp,
+                                comp_size,
+                                rem_unvisited,
+                                has_unranked
+                            ),
+                        true -> {
+                            transition sp < num_machines && rem_unvisited > 0u64 {
+                                false ->
+                                    RevSccPushState {
+                                        sp: sp,
+                                        comp_size: comp_size,
+                                        rem_unvisited: rem_unvisited,
+                                        has_unranked: has_unranked,
+                                        overflow: true
+                                    },
+                                true -> {
+                                    visited[caller_index] = true;
+                                    cursor_stack[sp] = DfsCursor { node: caller_index, edge_off: 0u64 };
+                                    let next_unranked: bool = has_unranked || !machines[caller_index].terminates;
+                                    let next_comp_size: u64 = match comp_size < 1000000u64 {
+                                        true -> comp_size + 1u64,
+                                        false -> 1000000u64
+                                    };
+                                    kosaraju_rev_push_callers_loop(
+                                        machines,
+                                        call_matrix,
+                                        num_machines,
+                                        target_node,
+                                        caller_index + 1u64,
+                                        visited,
+                                        cursor_stack,
+                                        sp + 1u64,
+                                        next_comp_size,
+                                        rem_unvisited - 1u64,
+                                        next_unranked
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1414,7 +1440,8 @@ machine kosaraju_rev_dfs_loop(
         false -> RevSccState {
                 comp_size: comp_size,
                 rem_unvisited: rem_unvisited,
-                has_unranked: has_unranked
+                has_unranked: has_unranked,
+                overflow: false
             },
         true -> {
             let top_index: u64 = sp - 1u64;
@@ -1432,24 +1459,36 @@ machine kosaraju_rev_dfs_loop(
                 rem_unvisited,
                 has_unranked
             );
-            transition 2u64 * pushed.rem_unvisited + pushed.sp < 2u64 * rem_unvisited + sp {
-                true ->
-                    kosaraju_rev_dfs_loop(
-                        machines,
-                        call_matrix,
-                        num_machines,
-                        visited,
-                        cursor_stack,
-                        pushed.sp,
-                        pushed.comp_size,
-                        pushed.rem_unvisited,
-                        pushed.has_unranked
-                    ),
-                false -> RevSccState {
+            transition pushed.overflow {
+                true -> RevSccState {
                         comp_size: pushed.comp_size,
                         rem_unvisited: pushed.rem_unvisited,
-                        has_unranked: pushed.has_unranked
+                        has_unranked: pushed.has_unranked,
+                        overflow: true
+                    },
+                false -> {
+                    transition 2u64 * pushed.rem_unvisited + pushed.sp < 2u64 * rem_unvisited + sp {
+                        true ->
+                            kosaraju_rev_dfs_loop(
+                                machines,
+                                call_matrix,
+                                num_machines,
+                                visited,
+                                cursor_stack,
+                                pushed.sp,
+                                pushed.comp_size,
+                                pushed.rem_unvisited,
+                                pushed.has_unranked
+                            ),
+                        false ->
+                            RevSccState {
+                                comp_size: pushed.comp_size,
+                                rem_unvisited: pushed.rem_unvisited,
+                                has_unranked: pushed.has_unranked,
+                                overflow: true
+                            }
                     }
+                }
             }
         }
     }
@@ -1464,7 +1503,7 @@ machine kosaraju_rev_scc_loop(
     order_buf: @[u64],
     remaining_order: u64,
     rem_unvisited: u64
-) -> bool
+) -> u64
     requires num_machines == machines.length
     requires num_machines <= 1000000u64
     requires num_machines <= visited.length
@@ -1474,45 +1513,65 @@ machine kosaraju_rev_scc_loop(
     terminates by remaining_order
 {
     transition remaining_order > 0u64 {
-        false -> false,
+        false -> STATUS_OK,
         true -> {
             let next_remaining: u64 = remaining_order - 1u64;
             let root: u64 = order_buf[next_remaining];
-            transition root < num_machines && root < visited.length && !visited[root] && rem_unvisited > 0u64 {
-                false -> kosaraju_rev_scc_loop(machines, call_matrix, num_machines, visited, cursor_stack, order_buf, next_remaining, rem_unvisited),
+            transition root < num_machines && root < visited.length {
+                false -> STATUS_ERR_CAPACITY,
                 true -> {
-                    visited[root] = true;
-                    cursor_stack[0u64] = DfsCursor { node: root, edge_off: 0u64 };
-                    let root_unranked: bool = !machines[root].terminates;
-                    let diag_index: u64 = bounded_matrix_index(root, num_machines, root, call_matrix.length);
-                    let root_self_loop: bool = root_unranked && diag_index < call_matrix.length && call_matrix[diag_index];
-                    transition root_self_loop {
-                        true -> true,
+                    transition visited[root] {
+                        true -> kosaraju_rev_scc_loop(machines, call_matrix, num_machines, visited, cursor_stack, order_buf, next_remaining, rem_unvisited),
                         false -> {
-                            let scc: RevSccState = kosaraju_rev_dfs_loop(
-                                machines,
-                                call_matrix,
-                                num_machines,
-                                visited,
-                                cursor_stack,
-                                1u64,
-                                1u64,
-                                rem_unvisited - 1u64,
-                                root_unranked
-                            );
-                            transition scc.has_unranked && scc.comp_size >= 2u64 {
-                                true -> true,
-                                false ->
-                                    kosaraju_rev_scc_loop(
-                                        machines,
-                                        call_matrix,
-                                        num_machines,
-                                        visited,
-                                        cursor_stack,
-                                        order_buf,
-                                        next_remaining,
-                                        scc.rem_unvisited
-                                    )
+                            transition rem_unvisited > 0u64 {
+                                false -> STATUS_ERR_CAPACITY,
+                                true -> {
+                                    visited[root] = true;
+                                    cursor_stack[0u64] = DfsCursor { node: root, edge_off: 0u64 };
+                                    let root_unranked: bool = !machines[root].terminates;
+                                    let diag_index: u64 = bounded_matrix_index(root, num_machines, root, call_matrix.length);
+                                    transition diag_index < call_matrix.length {
+                                        false -> STATUS_ERR_CAPACITY,
+                                        true -> {
+                                            let root_self_loop: bool = root_unranked && call_matrix[diag_index];
+                                            transition root_self_loop {
+                                                true -> STATUS_ERR_CALL_CYCLE,
+                                                false -> {
+                                                    let scc: RevSccState = kosaraju_rev_dfs_loop(
+                                                        machines,
+                                                        call_matrix,
+                                                        num_machines,
+                                                        visited,
+                                                        cursor_stack,
+                                                        1u64,
+                                                        1u64,
+                                                        rem_unvisited - 1u64,
+                                                        root_unranked
+                                                    );
+                                                    transition scc.overflow {
+                                                        true -> STATUS_ERR_CAPACITY,
+                                                        false -> {
+                                                            transition scc.has_unranked && scc.comp_size >= 2u64 {
+                                                                true -> STATUS_ERR_CALL_CYCLE,
+                                                                false ->
+                                                                    kosaraju_rev_scc_loop(
+                                                                        machines,
+                                                                        call_matrix,
+                                                                        num_machines,
+                                                                        visited,
+                                                                        cursor_stack,
+                                                                        order_buf,
+                                                                        next_remaining,
+                                                                        scc.rem_unvisited
+                                                                    )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1554,10 +1613,12 @@ machine check_unranked_call_cycles_loop(
                                 num_machines,
                                 max_scans
                             );
-                            clear_bools_loop(visited, num_machines, 0u64);
-                            match kosaraju_rev_scc_loop(machines, call_matrix, num_machines, visited, cursor_stack, @order_buf[..], order_len, num_machines) {
-                                true -> STATUS_ERR_CALL_CYCLE,
-                                false -> STATUS_OK
+                            transition order_len != num_machines {
+                                true -> STATUS_ERR_CAPACITY,
+                                false -> {
+                                    clear_bools_loop(visited, num_machines, 0u64);
+                                    kosaraju_rev_scc_loop(machines, call_matrix, num_machines, visited, cursor_stack, @order_buf[..], order_len, num_machines)
+                                }
                             }
                         }
                     }
