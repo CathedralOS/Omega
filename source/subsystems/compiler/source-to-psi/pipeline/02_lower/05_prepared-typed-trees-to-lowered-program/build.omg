@@ -1,10 +1,17 @@
 use {omega}/build/dependency.omg;
 use prepared_typed_trees_to_lowered_program_test.omg as stage05_tests;
+use lower_syntax_test.omg as lower_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "prepared_typed_trees_to_lowered_program" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/type_system_indices" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/prepared-source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/lowered-program" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "access_views" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "array_storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "assembly_and_rejections" }));
@@ -88,4 +95,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "typing_types" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "typing_values_and_order" }));
     _ = builder.tests.group::<|stage05_tests|::PreparedTypedTreesToLoweredProgramTests::run>();
+    _ = builder.tests.group::<|lower_tests|::LowerSyntaxTests::run>();
 }

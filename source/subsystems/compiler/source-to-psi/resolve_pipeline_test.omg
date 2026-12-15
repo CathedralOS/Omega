@@ -316,3 +316,25 @@ public machine test_parse_through_prepare_const_eval_and_specs()
         _ -> require_ok(false)
     };
 }
+
+public machine test_parse_through_lower_to_flat_ssa()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
+    mutable workspace: |envelope|::Stage05Workspace;
+    require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
+
+    // Two lowered machines (`add_u64` and `compute`), each with 1 entry block terminated by TERM_RETURN.
+    require_ok(workspace.lowered.machine_count == 2u32);
+    require_ok(workspace.lowered.block_count == 2u32);
+    require_ok(workspace.lowered.blocks[0].terminator_kind == |envelope|::STAGE05_TERM_RETURN);
+    require_ok(workspace.lowered.blocks[1].terminator_kind == |envelope|::STAGE05_TERM_RETURN);
+    // `add_u64` emits OP_PARAM, OP_PARAM, OP_LOAD_LOCAL, OP_LOAD_LOCAL, OP_ADD (inst 4).
+    require_ok(workspace.lowered.insts[4].op == |envelope|::STAGE05_OP_ADD);
+    // `compute` emits OP_PARAM, OP_LOAD_LOCAL, OP_FIELD_READ, OP_CONST_UINT(42), OP_CALL.
+    require_ok(workspace.lowered.inst_count == 10u32);
+    require_ok(workspace.lowered.insts[7].op == |envelope|::STAGE05_OP_FIELD_READ);
+    require_ok(workspace.lowered.insts[8].op == |envelope|::STAGE05_OP_CONST_UINT && workspace.lowered.insts[8].imm_u64 == 42u64);
+    require_ok(workspace.lowered.insts[9].op == |envelope|::STAGE05_OP_CALL);
+}

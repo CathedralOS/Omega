@@ -1,0 +1,379 @@
+// Flat SSA/CFG Lowered Program IR representation (`LoweredProgram`).
+//
+// Shared across Stage 05 (writer) and Stage 06/07 (immutable readers) via the
+// `lowered_program_names` representation package so numbered pipeline stages
+// never import each other (`check-boundary`).
+
+public const MAX_LOWERED_MACHINES: u64 = 128u64;
+public const MAX_LOWERED_LOCALS: u64 = 512u64;
+public const MAX_LOWERED_BLOCKS: u64 = 512u64;
+public const MAX_LOWERED_INSTS: u64 = 2048u64;
+public const MAX_LOWERED_ARGS: u64 = 1024u64;
+
+public const VALUE_NONE: u32 = 0u32;
+public const BLOCK_NONE: u32 = 0u32;
+public const LOCAL_NONE: u32 = 0u32;
+public const MACHINE_NONE: u32 = 0u32;
+
+// Block terminator kinds.
+public const TERM_NONE: u8 = 0u8;
+public const TERM_RETURN: u8 = 1u8;
+public const TERM_JUMP: u8 = 2u8;
+public const TERM_BRANCH: u8 = 3u8;
+public const TERM_TAIL_CALL: u8 = 4u8;
+public const TERM_CRASH: u8 = 5u8;
+
+// Flat SSA instruction opcodes.
+public const OP_NONE: u8 = 0u8;
+public const OP_CONST_UINT: u8 = 1u8;
+public const OP_CONST_INT: u8 = 2u8;
+public const OP_CONST_BOOL: u8 = 3u8;
+public const OP_PARAM: u8 = 4u8;
+public const OP_LOAD_LOCAL: u8 = 5u8;
+public const OP_STORE_LOCAL: u8 = 6u8;
+public const OP_ADD: u8 = 7u8;
+public const OP_SUB: u8 = 8u8;
+public const OP_MUL: u8 = 9u8;
+public const OP_DIV: u8 = 10u8;
+public const OP_MOD: u8 = 11u8;
+public const OP_BIT_AND: u8 = 12u8;
+public const OP_BIT_OR: u8 = 13u8;
+public const OP_BIT_XOR: u8 = 14u8;
+public const OP_SHL: u8 = 15u8;
+public const OP_SHR: u8 = 16u8;
+public const OP_EQ: u8 = 17u8;
+public const OP_NE: u8 = 18u8;
+public const OP_LT: u8 = 19u8;
+public const OP_LE: u8 = 20u8;
+public const OP_GT: u8 = 21u8;
+public const OP_GE: u8 = 22u8;
+public const OP_LOG_AND: u8 = 23u8;
+public const OP_LOG_OR: u8 = 24u8;
+public const OP_LOG_NOT: u8 = 25u8;
+public const OP_BIT_NOT: u8 = 26u8;
+public const OP_BORROW: u8 = 27u8;
+public const OP_DEREF: u8 = 28u8;
+public const OP_CAST: u8 = 29u8;
+public const OP_FIELD_READ: u8 = 30u8;
+public const OP_STRUCT_INIT: u8 = 31u8;
+public const OP_INDEX_READ: u8 = 32u8;
+public const OP_CALL: u8 = 33u8;
+
+// Fail-closed Stage 05 refusal kinds.
+public const LOWER_REFUSAL_NONE: u8 = 0u8;
+public const LOWER_REFUSAL_UNSUPPORTED_EXPR: u8 = 1u8;
+public const LOWER_REFUSAL_UNRESOLVED_LOCAL: u8 = 2u8;
+public const LOWER_REFUSAL_UNRESOLVED_CALL: u8 = 3u8;
+public const LOWER_REFUSAL_CAPACITY: u8 = 4u8;
+public const LOWER_REFUSAL_INVALID_HANDLE: u8 = 5u8;
+
+public data LoweredMachine [copy] {
+    sym_id: u32;
+    spec_id: u32;
+    param_start: u32;
+    param_count: u32;
+    return_type: u32;
+    entry_block: u32;
+    block_start: u32;
+    block_count: u32;
+    local_start: u32;
+    local_count: u32;
+}
+
+public data LoweredLocal [copy] {
+    sym_id: u32;
+    type_id: u32;
+    is_param: bool;
+    is_mutable: bool;
+}
+
+public data LoweredBlock [copy] {
+    inst_start: u32;
+    inst_count: u32;
+    terminator_kind: u8;
+    term_val_a: u32;
+    term_val_b: u32;
+    term_target_true: u32;
+    term_target_false: u32;
+}
+
+public data LoweredInst [copy] {
+    op: u8;
+    type_id: u32;
+    arg_a: u32;
+    arg_b: u32;
+    imm_u64: u64;
+}
+
+public data LowerRefusal [copy] {
+    kind: u8;
+    span_start: u64;
+    span_end: u64;
+    related_symbol: u32;
+}
+
+public data LoweredProgram {
+    machines: [LoweredMachine; MAX_LOWERED_MACHINES];
+    machine_count: u32;
+    locals: [LoweredLocal; MAX_LOWERED_LOCALS];
+    local_count: u32;
+    blocks: [LoweredBlock; MAX_LOWERED_BLOCKS];
+    block_count: u32;
+    insts: [LoweredInst; MAX_LOWERED_INSTS];
+    inst_count: u32;
+    args: [u32; MAX_LOWERED_ARGS];
+    arg_count: u32;
+    refusal: LowerRefusal;
+}
+
+public machine is_ok(
+    program: @LoweredProgram
+) -> bool {
+    program.refusal.kind == LOWER_REFUSAL_NONE
+}
+
+public machine record_refusal(
+    program: @mutable LoweredProgram,
+    kind: u8,
+    span_start: u64,
+    span_end: u64,
+    related_symbol: u32
+) {
+    transition program.refusal.kind == LOWER_REFUSAL_NONE {
+        true -> {
+            program.refusal = LowerRefusal {
+                kind: kind,
+                span_start: span_start,
+                span_end: span_end,
+                related_symbol: related_symbol
+            };
+        },
+        false -> {}
+    }
+}
+
+public machine init_lowered_program(
+    program: @mutable LoweredProgram
+) {
+    program.machine_count = 0u32;
+    program.local_count = 0u32;
+    program.block_count = 0u32;
+    program.inst_count = 0u32;
+    program.arg_count = 0u32;
+    program.refusal = LowerRefusal {
+        kind: LOWER_REFUSAL_NONE,
+        span_start: 0u64,
+        span_end: 0u64,
+        related_symbol: 0u32
+    };
+}
+
+public machine append_local(
+    program: @mutable LoweredProgram,
+    sym_id: u32,
+    type_id: u32,
+    is_param: bool,
+    is_mutable: bool
+) -> u32 {
+    let slot: u64 = program.local_count as u64;
+    transition slot < MAX_LOWERED_LOCALS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, sym_id);
+            LOCAL_NONE
+        },
+        true -> {
+            program.locals[slot] = LoweredLocal {
+                sym_id: sym_id,
+                type_id: type_id,
+                is_param: is_param,
+                is_mutable: is_mutable
+            };
+            program.local_count = (slot + 1u64) as u32;
+            (slot + 1u64) as u32
+        }
+    }
+}
+
+public machine append_block(
+    program: @mutable LoweredProgram
+) -> u32 {
+    let slot: u64 = program.block_count as u64;
+    transition slot < MAX_LOWERED_BLOCKS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+            BLOCK_NONE
+        },
+        true -> {
+            program.blocks[slot] = LoweredBlock {
+                inst_start: program.inst_count,
+                inst_count: 0u32,
+                terminator_kind: TERM_NONE,
+                term_val_a: VALUE_NONE,
+                term_val_b: VALUE_NONE,
+                term_target_true: BLOCK_NONE,
+                term_target_false: BLOCK_NONE
+            };
+            program.block_count = (slot + 1u64) as u32;
+            (slot + 1u64) as u32
+        }
+    }
+}
+
+public machine append_inst(
+    program: @mutable LoweredProgram,
+    block_id: u32,
+    op: u8,
+    type_id: u32,
+    arg_a: u32,
+    arg_b: u32,
+    imm_u64: u64
+) -> u32 {
+    let slot: u64 = program.inst_count as u64;
+    transition slot < MAX_LOWERED_INSTS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+            VALUE_NONE
+        },
+        true -> {
+            program.insts[slot] = LoweredInst {
+                op: op,
+                type_id: type_id,
+                arg_a: arg_a,
+                arg_b: arg_b,
+                imm_u64: imm_u64
+            };
+            program.inst_count = (slot + 1u64) as u32;
+            match block_id > 0u32 {
+                true -> {
+                    let bslot: u64 = (block_id - 1u32) as u64;
+                    match bslot < MAX_LOWERED_BLOCKS {
+                        true -> {
+                            let cur: u32 = program.blocks[bslot].inst_count;
+                            match cur < 4294967295u32 {
+                                true -> {
+                                    program.blocks[bslot].inst_count = cur + 1u32;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            (slot + 1u64) as u32
+        }
+    }
+}
+
+public machine set_block_terminator(
+    program: @mutable LoweredProgram,
+    block_id: u32,
+    terminator_kind: u8,
+    term_val_a: u32,
+    term_val_b: u32,
+    term_target_true: u32,
+    term_target_false: u32
+) {
+    transition block_id == BLOCK_NONE {
+        true -> {},
+        false -> {
+            let bslot: u64 = (block_id - 1u32) as u64;
+            transition bslot < MAX_LOWERED_BLOCKS {
+                true -> {
+                    program.blocks[bslot].terminator_kind = terminator_kind;
+                    program.blocks[bslot].term_val_a = term_val_a;
+                    program.blocks[bslot].term_val_b = term_val_b;
+                    program.blocks[bslot].term_target_true = term_target_true;
+                    program.blocks[bslot].term_target_false = term_target_false;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+public machine append_arg(
+    program: @mutable LoweredProgram,
+    value_id: u32
+) -> bool {
+    let slot: u64 = program.arg_count as u64;
+    transition slot < MAX_LOWERED_ARGS {
+        true -> {
+            program.args[slot] = value_id;
+            program.arg_count = (slot + 1u64) as u32;
+            true
+        },
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, 0u32);
+            false
+        }
+    }
+}
+
+public machine find_local_by_sym(
+    program: @LoweredProgram,
+    local_start: u32,
+    local_count: u32,
+    sym_id: u32
+) -> u32 {
+    let base: u64 = local_start as u64;
+    let count: u64 = local_count as u64;
+    transition sym_id != 0u32 && base <= MAX_LOWERED_LOCALS && count <= MAX_LOWERED_LOCALS - base {
+        true -> scan(program, base, 0u64, count, sym_id),
+        false -> LOCAL_NONE
+    }
+
+    machine scan(
+        program: @LoweredProgram,
+        base: u64,
+        offset: u64,
+        count: u64,
+        sym_id: u32
+    ) -> u32
+        requires offset <= count && base <= MAX_LOWERED_LOCALS && count <= MAX_LOWERED_LOCALS - base
+        terminates by count - offset
+    {
+        transition offset < count {
+            true -> {
+                let slot: u64 = base + offset;
+                transition slot < MAX_LOWERED_LOCALS && program.locals[slot].sym_id == sym_id {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(program, base, offset + 1u64, count, sym_id)
+                }
+            },
+            false -> LOCAL_NONE
+        }
+    }
+}
+
+public machine find_machine_by_spec(
+    program: @LoweredProgram,
+    spec_id: u32
+) -> u32 {
+    let limit: u64 = program.machine_count as u64;
+    transition spec_id != 0u32 && limit <= MAX_LOWERED_MACHINES {
+        true -> scan(program, 0u64, limit, spec_id),
+        false -> MACHINE_NONE
+    }
+
+    machine scan(
+        program: @LoweredProgram,
+        slot: u64,
+        limit: u64,
+        spec_id: u32
+    ) -> u32
+        requires slot <= limit && limit <= MAX_LOWERED_MACHINES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                transition program.machines[slot].spec_id == spec_id {
+                    true -> (slot + 1u64) as u32,
+                    false -> scan(program, slot + 1u64, limit, spec_id)
+                }
+            },
+            false -> MACHINE_NONE
+        }
+    }
+}

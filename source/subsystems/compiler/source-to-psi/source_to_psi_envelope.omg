@@ -22,9 +22,11 @@ use {syntax_trees_text}/identifiers.omg as syntax_ids;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
+use {prepared_typed_trees_to_lowered_program}/lower_syntax.omg as stage05_lower;
 
 public const STP_SUB_ENVELOPE_OK: u64 = 0u64;
 
@@ -572,3 +574,117 @@ public const STAGE04_CONST_UINT: u8 = |pside|::CONST_UINT;
 public const STAGE04_SPEC_NONE: u32 = |pside|::SPEC_NONE;
 public const STAGE04_REFUSAL_DIV_BY_ZERO: u8 = |pside|::PREP_REFUSAL_DIV_BY_ZERO;
 public const STAGE04_REFUSAL_CONST_OVERFLOW: u8 = |pside|::PREP_REFUSAL_CONST_OVERFLOW;
+
+public data ParseThroughLowerResult [copy] {
+    case Complete;
+    case ParseFailed(result: |syntax|::ParseResult);
+    case ResolveRefused(refusal: |rside|::ResolveRefusal);
+    case TypeRefused(refusal: |tside|::TypeRefusal);
+    case PrepareRefused(refusal: |pside|::PrepareRefusal);
+    case LowerRefused(refusal: |lpir|::LowerRefusal);
+}
+
+public data Stage05Workspace {
+    parsed: |syntax|::ParsedText;
+    resolved: |rside|::ResolvedSyntaxSideTable;
+    typed: |tside|::TypedSyntaxSideTable;
+    prepared: |pside|::PreparedSyntaxSideTable;
+    lowered: |lpir|::LoweredProgram;
+}
+
+// Stage 05 driver adapter lowering all concrete machines from Stage 00-04
+// representations into flat SSA/CFG `LoweredProgram` IR.
+public machine lower_prepared_file(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    |stage05_lower|::init_lowered_program(program);
+    let item_count: u64 = roots.count;
+    transition item_count <= roots.items.length {
+        false -> {},
+        true -> lower_roots(source, roots, resolved, typed, prepared, 0u64, item_count, program)
+    }
+
+    machine lower_roots(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        root_index: u64,
+        limit: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires root_index <= limit && limit <= 128u64
+        terminates by limit - root_index
+    {
+        transition root_index < limit && |stage05_lower|::is_ok(program) {
+            true -> {
+                let root_entry: |parser|::Root = roots.items[root_index];
+                match root_entry {
+                    |parser|::Root::Machine { declaration } -> {
+                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
+                        |stage05_lower|::lower_machine(source, @roots.tables, resolved, typed, prepared, @roots.parameters, declaration, machine_sym, program);
+                    },
+                    _ -> {}
+                };
+                lower_roots(source, roots, resolved, typed, prepared, root_index + 1u64, limit, program)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine parse_through_lower_text(
+    source: @[u8],
+    workspace: @mutable Stage05Workspace
+) -> ParseThroughLowerResult
+    crashes? Trap
+{
+    let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
+    transition parse_result {
+        |syntax|::ParseResult::Complete -> {
+            resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
+            transition |rside|::is_ok(@workspace.resolved) {
+                false -> ParseThroughLowerResult::ResolveRefused { refusal: workspace.resolved.refusal },
+                true -> {
+                    type_resolved_file(source, @workspace.parsed.roots, @workspace.resolved, @mutable workspace.typed);
+                    transition |tside|::is_ok(@workspace.typed) {
+                        false -> ParseThroughLowerResult::TypeRefused { refusal: workspace.typed.refusal },
+                        true -> {
+                            prepare_typed_file(@workspace.parsed.roots, @workspace.resolved, @mutable workspace.prepared);
+                            transition |pside|::is_ok(@workspace.prepared) {
+                                false -> ParseThroughLowerResult::PrepareRefused { refusal: workspace.prepared.refusal },
+                                true -> {
+                                    lower_prepared_file(
+                                        source,
+                                        @workspace.parsed.roots,
+                                        @workspace.resolved,
+                                        @workspace.typed,
+                                        @workspace.prepared,
+                                        @mutable workspace.lowered
+                                    );
+                                    transition |lpir|::is_ok(@workspace.lowered) {
+                                        true -> ParseThroughLowerResult::Complete,
+                                        false -> ParseThroughLowerResult::LowerRefused { refusal: workspace.lowered.refusal }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ParseThroughLowerResult::ParseFailed { result: parse_result }
+    }
+}
+
+public const STAGE05_OP_ADD: u8 = |lpir|::OP_ADD;
+public const STAGE05_OP_CALL: u8 = |lpir|::OP_CALL;
+public const STAGE05_OP_FIELD_READ: u8 = |lpir|::OP_FIELD_READ;
+public const STAGE05_OP_CONST_UINT: u8 = |lpir|::OP_CONST_UINT;
+public const STAGE05_TERM_RETURN: u8 = |lpir|::TERM_RETURN;
