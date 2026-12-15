@@ -62,6 +62,7 @@ public const REFUSAL_INVALID_HANDLE: u8 = |rside|::REFUSAL_INVALID_HANDLE;
 public const REFUSAL_DEPTH_LIMIT: u8 = |rside|::REFUSAL_DEPTH_LIMIT;
 public const REFUSAL_BINDING_NAME_CONFLICT: u8 = |rside|::REFUSAL_BINDING_NAME_CONFLICT;
 public const REFUSAL_DUPLICATE_PARAMETER: u8 = |rside|::REFUSAL_DUPLICATE_PARAMETER;
+public const REFUSAL_AMBIGUOUS_MEMBERSHIP: u8 = |rside|::REFUSAL_AMBIGUOUS_MEMBERSHIP;
 
 // Worklist item kinds for flat iterative traversal.
 const WORK_EXPR: u8 = 1u8;
@@ -70,6 +71,7 @@ const WORK_TYPE: u8 = 3u8;
 const WORK_BIND_LOCAL: u8 = 4u8;
 const WORK_MATCH_ARM: u8 = 5u8;
 const WORK_DISPATCH_ARM: u8 = 6u8;
+const WORK_MEMBERSHIP: u8 = 7u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -570,6 +572,13 @@ public machine index_type_alias(
                 false -> SYMBOL_NONE,
                 true -> {
                     index_generic_parameters(source, tables, definition.generics, alias_sym, resolved);
+                    match alias_sym > 0 && (alias_sym as u64) <= MAX_SYMBOLS {
+                        true -> {
+                            let target: u32 = alias_target(source, tables, definition.expansion, resolved);
+                            resolved.alias_target_name[(alias_sym - 1) as u64] = target;
+                        },
+                        false -> {}
+                    };
                     alias_sym
                 }
             }
@@ -605,6 +614,17 @@ public machine index_domain_declaration(
             transition sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
                 true -> {
+                    match sym > 0 && (sym as u64) <= MAX_SYMBOLS && span.start < span.end && span.end <= source.length {
+                        true -> {
+                            let leaf: u32 = intern_name(@mutable resolved.names, @source[span.start..span.end]);
+                            resolved.domain_leaf_name[(sym - 1) as u64] = leaf;
+                            match leaf == 0 {
+                                true -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE),
+                                false -> {}
+                            };
+                        },
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, SYMBOL_NONE, SYMBOL_NONE)
+                    };
                     index_generic_parameters(source, tables, declaration.generics, sym, resolved);
                     // Rust's insert_domain_symbol_children appends the implicit subject last.
                     match is_ok(resolved) {
@@ -917,6 +937,147 @@ machine scoped_domain_name_id(
                 },
                 false -> lookup_name_id(@resolved.names, @scratch.owned_bytes[..scratch.owned_len])
             }
+        }
+    }
+}
+
+// Keep the target name during indexing so forward aliases do not depend on
+// which machine body or alias expansion is visited first.
+machine alias_target(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    expansion: |rel|::PageHandle,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = expansion.arena_index as u64;
+    transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length {
+        false -> 0u32,
+        true ->
+            match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Named { name } -> target_name(source, tables, name, resolved),
+                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> target_name(source, tables, base_name, resolved),
+                _ -> 0u32
+            }
+    }
+
+    machine target_name(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        name: |types|::StaticName,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> u32 {
+        let at: u64 = name.path.start.arena_index as u64;
+        transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && at > 0 && at <= tables.type_references.names.length {
+            true -> intern_identifier(source, @tables.type_references.generated_names, tables.type_references.names[at - 1], resolved),
+            false -> 0u32
+        }
+    }
+}
+
+machine membership_variant(
+    resolved: @ResolvedSyntaxSideTable,
+    owner: u32,
+    leaf: u32,
+    fuel: u64
+) -> u32
+    terminates by fuel
+{
+    transition {
+        fuel == 0 || owner == SYMBOL_NONE || (owner as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
+        _ -> {
+            let slot: u64 = (owner - 1) as u64;
+            transition resolved.symbol_kind[slot] {
+                |rside|::KIND_DATA -> |rside|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT),
+                KIND_TYPE_ALIAS -> {
+                    let next: u32 = lookup_lexical(resolved, owner, resolved.alias_target_name[slot], NS_TYPE);
+                    membership_variant(resolved, next, leaf, fuel - 1)
+                },
+                _ -> SYMBOL_NONE
+            }
+        }
+    }
+}
+
+machine select_membership(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    path: |rel|::PageHandleSpan,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let at: u64 = path.start.arena_index as u64;
+    let end: u64 = at + (path.count as u64);
+    transition {
+        at == 0 || path.count == 0 || end <= 1 || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE);
+            SYMBOL_NONE
+        },
+        path.count > 2 -> SYMBOL_NONE,
+        _ -> {
+            let head: |ids|::Identifier = tables.expressions.path_members[at - 1];
+            let member: |ids|::Identifier = tables.expressions.path_members[end - 2];
+            let left: |rel|::SyntaxSpan = head.source_span.span;
+            let right: |rel|::SyntaxSpan = member.source_span.span;
+            transition {
+                // The parser stores a file-qualified prefix as owned text.
+                head.kind == |ids|::IDENT_KIND_OWNED -> SYMBOL_NONE,
+                left.start >= left.end || left.end > source.length || right.start >= right.end || right.end > source.length -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, left.start, right.end, SYMBOL_NONE, SYMBOL_NONE);
+                    SYMBOL_NONE
+                },
+                _ -> {
+                    let leaf: u32 = lookup_name_id(@resolved.names, @source[right.start..right.end]);
+                    let scoped: bool = path.count == 2;
+                    let full: u32 = match scoped {
+                        true -> scoped_domain_name_id(source, head, member, resolved),
+                        false -> leaf
+                    };
+                    let owner_name: u32 = lookup_name_id(@resolved.names, @source[left.start..left.end]);
+                    let owner: u32 = match scoped {
+                        true -> lookup_lexical(resolved, ROOT_SYMBOL, owner_name, NS_TYPE),
+                        false -> SYMBOL_NONE
+                    };
+                    let kind: u8 = match owner > 0 && (owner as u64) <= MAX_SYMBOLS {
+                        true -> resolved.symbol_kind[(owner - 1) as u64],
+                        false -> |rside|::KIND_ROOT
+                    };
+                    let carrier: bool = kind == |rside|::KIND_DATA || kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_TRAIT || |rside|::find_child_by_name_and_kind(
+                        resolved,
+                        ROOT_SYMBOL,
+                        owner_name,
+                        |rside|::KIND_MACHINE
+                    ) != SYMBOL_NONE;
+                    let variant: u32 = membership_variant(resolved, owner, leaf, MAX_WALK_DEPTH);
+                    let first: u32 = domain_candidate(resolved, leaf, full, scoped, carrier, 0);
+                    transition {
+                        first == SYMBOL_NONE -> variant,
+                        variant != SYMBOL_NONE && kind == |rside|::KIND_DATA -> {
+                            record_refusal(resolved, REFUSAL_AMBIGUOUS_MEMBERSHIP, left.start, right.end, first, variant);
+                            SYMBOL_NONE
+                        },
+                        // Multiple domains need the subject's type to disambiguate.
+                        domain_candidate(resolved, leaf, full, scoped, carrier, first as u64) != SYMBOL_NONE -> SYMBOL_NONE,
+                        _ -> first
+                    }
+                }
+            }
+        }
+    }
+
+    machine domain_candidate(
+        resolved: @ResolvedSyntaxSideTable,
+        leaf: u32,
+        full: u32,
+        scoped: bool,
+        carrier: bool,
+        slot: u64
+    ) -> u32
+        terminates by MAX_SYMBOLS - slot
+    {
+        transition {
+            leaf == 0 || slot >= MAX_SYMBOLS || slot >= (resolved.symbol_count as u64) -> SYMBOL_NONE,
+            resolved.domain_leaf_name[slot] == leaf && (!scoped || resolved.symbol_name[slot] == full || (carrier && resolved.symbol_name[slot] == leaf)) ->
+                (slot + 1) as u32,
+            _ -> domain_candidate(resolved, leaf, full, scoped, carrier, slot + 1)
         }
     }
 }
@@ -1707,7 +1868,8 @@ machine drain_worklist(
                         let item: WorkItem = stack.items[top_index];
                         match {
                             item.kind == WORK_TYPE -> process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, stack, resolved),
-                            item.kind == WORK_EXPR -> process_expr_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_EXPR || item.kind == WORK_MEMBERSHIP ->
+                                process_expr_item(source, tables, item.handle, item.scope_symbol, item.kind == WORK_MEMBERSHIP, stack, resolved),
                             item.kind == WORK_STMT -> process_stmt_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
                             item.kind == WORK_MATCH_ARM -> process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
@@ -1860,6 +2022,7 @@ machine drain_worklist(
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle,
         scope_symbol: u32,
+        finish_membership: bool,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
@@ -1958,7 +2121,24 @@ machine drain_worklist(
                                 enqueue_match_subjects_and_arms(tables, value.subjects, value.arms, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Membership { expression } -> {
-                                push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
+                                // Match Rust's diagnostic order on the LIFO worklist.
+                                match finish_membership {
+                                    true -> {
+                                        resolved.expr_syms[slot] = select_membership(source, tables, expression.domain, resolved);
+                                    },
+                                    false -> {
+                                        push_work(stack, WORK_MEMBERSHIP, handle, scope_symbol, resolved);
+                                        enqueue_handle_slice(
+                                            @tables.type_references.arguments[..],
+                                            expression.domain_arguments,
+                                            WORK_TYPE,
+                                            scope_symbol,
+                                            stack,
+                                            resolved
+                                        );
+                                        push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
+                                    }
+                                };
                             }
                         };
                     }
