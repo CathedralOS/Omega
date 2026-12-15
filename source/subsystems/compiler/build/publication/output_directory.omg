@@ -14,10 +14,9 @@ public data OwnerCheckResult [copy] {
     recorded_len: u64;
 }
 
-public data DirectoryIdentity [copy] {
-    canonical_path_hash: u64;
-    dev: u64;
-    ino: u64;
+public data ObjectIdentity [copy] {
+    case Unavailable;
+    case Known(dev: u64, ino: u64);
 }
 
 machine owner_prefix(
@@ -102,17 +101,28 @@ public machine check_owner_record(
     }
 }
 
-// Mirrors `confirm_admitted`: returns true iff the canonical path and filesystem object `(dev, ino)` did not move.
-public machine confirm_admitted(
-    admitted: DirectoryIdentity,
-    observed: DirectoryIdentity
+public machine same_object(
+    first: ObjectIdentity,
+    second: ObjectIdentity
 ) -> bool {
-    admitted.canonical_path_hash == observed.canonical_path_hash && admitted.dev == observed.dev && admitted.ino == observed.ino
+    match first {
+        ObjectIdentity::Known { dev, ino } ->
+            match second {
+                ObjectIdentity::Known { dev as other_dev, ino as other_ino } -> dev == other_dev && ino == other_ino,
+                _ -> false
+            },
+        _ -> false
+    }
 }
 
-machine occupant_prefix(
-) -> [u8; 38] {
-    "omega-build-directory-occupant 1\nroot "
+// Compare the complete canonical spelling as well as the underlying object.
+public machine confirm_admitted(
+    admitted_path: @[u8],
+    admitted: ObjectIdentity,
+    observed_path: @[u8],
+    observed: ObjectIdentity
+) -> bool {
+    same_object(admitted, observed) && |cw|::bytes_eq(admitted_path, observed_path)
 }
 
 machine write_u64_decimal(
@@ -203,56 +213,30 @@ public machine format_occupant_record(
     unix_ms: u64,
     out: @mutable [u8]
 ) -> |cw|::WriteNameResult {
-    let hdr: [u8; 38] = occupant_prefix();
-    let pid_lbl: [u8; 5] = "\npid ";
-    let host_lbl: [u8; 6] = "\nhost ";
-    let ts_lbl: [u8; 9] = "\nunix_ms ";
-    let nl: [u8; 1] = "\n";
-    let w0: |cw|::WriteNameResult = append_literal(out, 0u64, @hdr[..]);
-    match !w0.ok {
-        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-        _ -> {
-            let w1: |cw|::WriteNameResult = append_literal(out, w0.len, root);
-            match !w1.ok {
-                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                _ -> {
-                    let w2: |cw|::WriteNameResult = append_literal(out, w1.len, @pid_lbl[..]);
-                    match !w2.ok {
-                        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                        _ -> {
-                            let w3: |cw|::WriteNameResult = write_u64_decimal(pid, out, w2.len);
-                            match !w3.ok {
-                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                                _ -> {
-                                    let w4: |cw|::WriteNameResult = append_literal(out, w3.len, @host_lbl[..]);
-                                    match !w4.ok {
-                                        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                                        _ -> {
-                                            let w5: |cw|::WriteNameResult = append_literal(out, w4.len, host);
-                                            match !w5.ok {
-                                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                                                _ -> {
-                                                    let w6: |cw|::WriteNameResult = append_literal(out, w5.len, @ts_lbl[..]);
-                                                    match !w6.ok {
-                                                        true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                                                        _ -> {
-                                                            let w7: |cw|::WriteNameResult = write_u64_decimal(unix_ms, out, w6.len);
-                                                            match !w7.ok {
-                                                                true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                                                                _ -> append_literal(out, w7.len, @nl[..])
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    let prefix: |cw|::WriteNameResult = append_literal(out, 0, "omega-build-directory-occupant 1\nroot ");
+    let entry: |cw|::WriteNameResult = append_literal(out, prefix.len, root);
+    let process: |cw|::WriteNameResult = match pid > 0 {
+        true -> number_field(out, entry.len, "\npid ", pid),
+        false -> entry
+    };
+    let label: |cw|::WriteNameResult = append_literal(out, process.len, "\nhost ");
+    let machine_name: |cw|::WriteNameResult = append_literal(out, label.len, host);
+    let timestamp: |cw|::WriteNameResult = number_field(out, machine_name.len, "\nunix_ms ", unix_ms);
+    match prefix.ok && entry.ok && process.ok && label.ok && machine_name.ok && timestamp.ok {
+        true -> append_literal(out, timestamp.len, "\n"),
+        false -> |cw|::WriteNameResult { ok: false, len: 0 }
+    }
+
+    machine number_field(
+        buffer: @mutable [u8],
+        position: u64,
+        name: @[u8],
+        value: u64
+    ) -> |cw|::WriteNameResult {
+        let field: |cw|::WriteNameResult = append_literal(buffer, position, name);
+        match field.ok {
+            true -> write_u64_decimal(value, buffer, field.len),
+            false -> field
         }
     }
 }
@@ -298,7 +282,7 @@ public machine format_occupant_detail(
         transition rem.length > 0u64 {
             true -> {
                 let nl_pos: u64 = find_nl(rem, 0u64);
-                let line_end: u64 = match nl_pos > 0u64 && rem[nl_pos - 1u64] == 13u8 {
+                let line_end: u64 = match nl_pos < rem.length && nl_pos > 0u64 && rem[nl_pos - 1u64] == 13u8 {
                     true -> nl_pos - 1u64,
                     _ -> nl_pos
                 };
@@ -365,6 +349,94 @@ machine append_component(
                 false -> 47u8
             };
             append_literal(out, pos + 1, component)
+        }
+    }
+}
+
+public data Conflict [copy] {
+    case CannotCreate;
+    case Occupied;
+    case AliasedRoot;
+    case InvalidOwner;
+    case IdentityUnavailable;
+    case Moved;
+}
+
+// BuildDirConflict::fmt. Keep the original spelling on creation errors,
+// the admitted directory on owner and occupant conflicts.
+public machine format_conflict(
+    reason: Conflict,
+    directory: @[u8],
+    detail: @[u8],
+    requested: @[u8],
+    destination: @mutable [u8]
+) -> u64 {
+    match reason {
+        Conflict::CannotCreate -> occupied(directory, "cannot create the occupancy record", destination),
+        Conflict::Occupied -> occupied(directory, detail, destination),
+        Conflict::AliasedRoot ->
+            join(
+                destination,
+                "build directory `",
+                directory,
+                "` is already the output of a different source root `",
+                detail,
+                "` (this invocation compiles `",
+                requested,
+                "`); pass a separate --build-dir or remove the directory"
+            ),
+        Conflict::InvalidOwner -> join(destination, "build directory `", directory, "` has an unreadable or incomplete owner record", "", "", "", ""),
+        Conflict::IdentityUnavailable -> join(destination, "cannot verify the filesystem identity of build directory `", directory, "` (", detail, ")", "", ""),
+        Conflict::Moved ->
+            join(
+                destination,
+                "build directory `",
+                directory,
+                "` moved or was replaced during acquisition (the spelling now resolves to `",
+                detail,
+                "`); a renamed or symlinked ancestor changed underneath the admission check — retry, or use the canonical spelling directly",
+                "",
+                ""
+            )
+    }
+
+    machine occupied(
+        path: @[u8],
+        description: @[u8],
+        buffer: @mutable [u8]
+    ) -> u64 {
+        join(
+            buffer,
+            "another compilation is already using build directory `",
+            path,
+            "` (",
+            description,
+            "); if that compile is gone, remove `.omega-occupant`",
+            "",
+            ""
+        )
+    }
+
+    machine join(
+        buffer: @mutable [u8],
+        prefix: @[u8],
+        path: @[u8],
+        cause: @[u8],
+        first: @[u8],
+        separator: @[u8],
+        second: @[u8],
+        suffix: @[u8]
+    ) -> u64 {
+        let start: |cw|::WriteNameResult = append_literal(buffer, 0, prefix);
+        let named: |cw|::WriteNameResult = append_literal(buffer, start.len, path);
+        let explained: |cw|::WriteNameResult = append_literal(buffer, named.len, cause);
+        let primary: |cw|::WriteNameResult = append_literal(buffer, explained.len, first);
+        let middle: |cw|::WriteNameResult = append_literal(buffer, primary.len, separator);
+        let secondary: |cw|::WriteNameResult = append_literal(buffer, middle.len, second);
+        let end: |cw|::WriteNameResult = append_literal(buffer, secondary.len, suffix);
+        match start.ok && named.ok && explained.ok && primary.ok && middle.ok && secondary.ok && end.ok {
+            true -> end.len,
+            false -> 0u64
         }
     }
 }

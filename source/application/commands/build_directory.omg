@@ -5,15 +5,13 @@ use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as com
 use {product_publication}/output_directory.omg as output;
 use {product_publication}/components_wasm.omg as names;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as paths;
+use commands/build_lease.omg as lease;
 
 public data Directory {
     target: u8;
-    path: [u8; 4160];
-    length: u64;
-    created: bool;
+    acquisition: |lease|::Acquisition;
+    // Canonical marker path on success, refusal diagnostic on failure.
+    storage: [u8; 16896];
 }
 
 public data Directories {
@@ -27,12 +25,14 @@ public machine prepare(
     targets: |compile|::RequestedTargets,
     host_id: u8,
     parent: @[u8],
+    entry: @[u8],
     requested: @[u8],
     windows: bool,
     dirs: @mutable Directories
 )
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
+    terminates?
 {
     dirs.count = 0;
     dirs.any_active = false;
@@ -40,15 +40,15 @@ public machine prepare(
     match targets {
         |compile|::RequestedTargets::Host -> {
             let single: [u8; 1] = [host_id];
-            blocks? prepare_all(@single[..], parent, requested, windows, dirs, 0);
+            blocks? prepare_all(@single[..], parent, entry, requested, windows, dirs, 0);
         },
         |compile|::RequestedTargets::Single { profile as id } -> {
             let single: [u8; 1] = [id];
-            blocks? prepare_all(@single[..], parent, requested, windows, dirs, 0);
+            blocks? prepare_all(@single[..], parent, entry, requested, windows, dirs, 0);
         },
         |compile|::RequestedTargets::Batch { profiles, count } -> {
             transition count <= profiles.length && count <= dirs.rows.length {
-                true -> blocks? prepare_all(@profiles[..count], parent, requested, windows, dirs, 0),
+                true -> blocks? prepare_all(@profiles[..count], parent, entry, requested, windows, dirs, 0),
                 false -> {}
             }
         },
@@ -59,15 +59,16 @@ public machine prepare(
 machine prepare_all(
     profiles: @[u8],
     parent: @[u8],
+    entry: @[u8],
     requested: @[u8],
     windows: bool,
     dirs: @mutable Directories,
     index: u64
 )
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
+    terminates?
     requires index <= profiles.length
-    terminates by profiles.length - index
 {
     transition index < profiles.length && index < dirs.rows.length {
         false -> {},
@@ -78,64 +79,67 @@ machine prepare_all(
                 false -> ""
             };
             dirs.rows[index].target = id;
-            transition blocks? prepare_one(parent, requested, component, windows, @mutable dirs.rows[index]) {
-                false -> {
-                    dirs.count = 0;
-                    dirs.any_active = false;
-                },
-                true -> {
-                    dirs.count = index + 1;
-                    dirs.any_active = dirs.any_active || dirs.rows[index].created;
-                    blocks? prepare_all(profiles, parent, requested, windows, dirs, index + 1)
-                }
-            }
+            blocks? prepare_one(parent, entry, requested, component, windows, @mutable dirs.rows[index]);
+            dirs.count = index + 1;
+            dirs.any_active = dirs.any_active || dirs.rows[index].acquisition in |lease|::Acquisition::Held;
+            blocks? prepare_all(profiles, parent, entry, requested, windows, dirs, index + 1)
         }
     }
 }
 
 machine prepare_one(
     parent: @[u8],
+    entry: @[u8],
     requested: @[u8],
     component: @[u8],
     windows: bool,
     row: @mutable Directory
-) -> bool
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+)
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
+    terminates?
 {
-    let written: |names|::WriteNameResult = |output|::build_directory_path(parent, requested, component, windows, @mutable row.path[..]);
-    transition written.ok && written.len > 0 && written.len <= row.path.length {
-        false -> false,
+    mutable path: [u8; 4160];
+    let written: |names|::WriteNameResult = |output|::build_directory_path(parent, requested, component, windows, @mutable path[..]);
+    let acquisition: |lease|::Acquisition = match written.ok && written.len > 0 && written.len <= path.length {
+        false -> |lease|::Acquisition::Refused { length: 0 },
+        true -> blocks? |lease|::acquire(@path[..written.len], entry, windows, @mutable row.storage[..])
+    };
+    row.acquisition = acquisition;
+}
+
+public machine release(
+    rows: @[Directory],
+    index: u64
+)
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemNamespaceMutation
+    blocks?
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index < rows.length {
+        false -> {},
         true -> {
-            row.length = written.len;
-            let created: bool = blocks? create_directory(@row.path[..written.len]);
-            row.created = created;
-            (true)
+            blocks? release_one(@rows[index]);
+            blocks? release(rows, index + 1)
         }
     }
 }
 
-machine create_directory(
-    path: @[u8]
-) -> bool
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+machine release_one(
+    row: @Directory
+)
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemNamespaceMutation
     blocks?
 {
-    transition |bytes|::no_nul(path) {
-        true -> blocks? create(path),
-        false -> false
-    }
-}
-
-machine create(
-    path: @[u8]
-) -> bool
-    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
-    blocks?
-    requires |bytes|::no_nul(path)
-{
-    match blocks? |fs|::Filesystem::create_dir_all(path as + |paths|::Path) {
-        |fs|::UnitResult::Ok -> true,
-        _ -> false
+    match row.acquisition {
+        |lease|::Acquisition::Held { file, directory_end as _, marker_end } -> {
+            let path: @[u8] = match marker_end <= row.storage.length {
+                true -> @row.storage[..marker_end],
+                false -> ""
+            };
+            blocks? |lease|::release(file, path);
+        },
+        _ -> {}
     }
 }
