@@ -2,13 +2,13 @@
 // concrete trait requirement can also borrow shared inputs, receive plain
 // scalars and return a scalar. Check both against the same effect ceiling.
 machine OmegaScalarCompiler::concrete_unit_signature(@mutable self, source: @[u8], row: OmegaCallableSignatureSyntax) -> i32 {
-    return (row.has_return_type == 0) && (self.concrete_signature(source, row, 1) == 1);
+    return (row.has_return_type == 0) && (self.concrete_signature(source, row, 1, 0) == 1);
 }
 
 machine OmegaScalarCompiler::concrete_signature(@mutable self, source: @[u8],
-    row: OmegaCallableSignatureSyntax, mutable_only: i32) -> i32 {
+    row: OmegaCallableSignatureSyntax, mutable_only: i32, supplier_test: i32) -> i32 {
     return (row.static_parameter_count == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
-        (self.requirement_effects(source, row.first_clause, row.clause_count) >= 0) &&
+        (self.signature_effects(source, row.first_clause, row.clause_count, supplier_test) >= 0) &&
         (self.signature_result(source, row) > 0) &&
         (self.required_signature_parameters(source, row.first_parameter, row.parameter_count, mutable_only) == 1);
 }
@@ -294,15 +294,25 @@ machine OmegaScalarCompiler::check_service_member(@mutable self, source: @[u8],
 }
 
 machine OmegaScalarCompiler::check_ordinary_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax) -> i32 {
+    transition self.supported_ordinary_trait(source, item, 0) {
+        1 -> return 1
+        _ -> unsupported()
+    }
+    machine unsupported() { self.record_incomplete(4, item.keyword.start); return 0; }
+}
+
+// Build can check a selected declaration while its Product rows are live.
+// Leave diagnostic ownership with the caller in both phases.
+machine OmegaScalarCompiler::supported_ordinary_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax, supplier_test: i32) -> i32 {
     transition (item.static_parameter_count == 0) &&
         (item.parent_count == 0) && (item.requirement_count == 1) {
         true -> signature(self.parser.callable_signatures[item.first_requirement])
-        _ -> unsupported()
+        _ -> return 0
     }
     machine signature(row: OmegaCallableSignatureSyntax) {
-        transition self.concrete_signature(source, row, 0) {
+        transition self.concrete_signature(source, row, 0, supplier_test) {
             true -> name(item.name)
-            _ -> unsupported()
+            _ -> return 0
         }
     }
     machine name(span: OmegaRelativeSpan) {
@@ -316,10 +326,9 @@ machine OmegaScalarCompiler::check_ordinary_trait(@mutable self, source: @[u8], 
             (self.supplier_name_count(source, span, OmegaDeclarationKind::BoundaryMachine) == 0) &&
             (self.supplier_name_count(source, span, OmegaDeclarationKind::Implementation) == 0) {
             true -> return 1
-            _ -> unsupported()
+            _ -> return 0
         }
     }
-    machine unsupported() { self.record_incomplete(4, item.keyword.start); return 0; }
 }
 
 // The syntax table retains the question mark in the clause member span.
@@ -335,6 +344,14 @@ machine OmegaScalarCompiler::optional_termination(@mutable self, source: @[u8], 
 }
 
 machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
+    return self.signature_effects(source, first, count, 0);
+}
+
+// A supplier Build validates a test declaration without satisfying it.
+// Only there can we check an explicit empty ceiling without comparing a
+// body. Product and callback checks still refuse an unverified ceiling.
+machine OmegaScalarCompiler::signature_effects(@mutable self, source: @[u8], first: i32, count: i32,
+    supplier_test: i32) -> i32 {
     transition true { true -> clauses(first, 0) }
     machine clauses(index: i32, flags: i32) {
         transition index < first + count {
@@ -344,8 +361,21 @@ machine OmegaScalarCompiler::requirement_effects(@mutable self, source: @[u8], f
     }
     machine clause(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
         transition row.kind {
+            OmegaMachineClauseKind::Reaches -> reach(index, flags, row)
             OmegaMachineClauseKind::MayCrash -> crash(index, flags, row)
             OmegaMachineClauseKind::EventualTermination -> termination(index, flags, row)
+            _ -> return -1
+        }
+    }
+    machine reach(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition (supplier_test == 1) && (self.parser.single_named_reach(row) == 1) {
+            true -> ceiling(index, flags, self.parser.reach_operands[row.first_reach_operand].name)
+            _ -> return -1
+        }
+    }
+    machine ceiling(index: i32, flags: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "none") {
+            1 -> add(index, flags, 4)
             _ -> return -1
         }
     }

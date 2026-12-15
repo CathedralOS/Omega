@@ -1371,7 +1371,7 @@ machine OmegaScalarCompiler::run_imported_build_helper(@mutable self, source: @[
 // A plain concrete requirement names its owning ordinary trait and a member.
 // An adapter names a free checked-body Product machine. -1 means absent,
 // -2 ambiguous, and -3 needs an additional lookup or application profile.
-machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8], operand: i32, requirement: i32) -> i32 {
+machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8], operand: i32, requirement: i32, without_adapter: i32) -> i32 {
     let row: OmegaStaticMachineArgumentSyntax = self.parser.static_machine_arguments[operand];
     let owner: i32 = self.parser.sources.unit_at(row.start);
     transition row.kind {
@@ -1425,7 +1425,7 @@ machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8]
     }
     machine lookup(owner: i32, unit: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         transition requirement {
-            1 -> return self.test_trait_requirement(source, owner, unit, name, member,
+            1 -> return self.test_trait_requirement(source, owner, unit, name, member, without_adapter,
                 self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 1))
             _ -> return self.test_adapter_machine(source, owner, unit, name,
                 self.file_declaration_boundary(unit, OmegaDeclarationKind::Machine, 1))
@@ -1446,7 +1446,7 @@ machine OmegaScalarCompiler::test_declaration_visible(@mutable self, owner: i32,
 }
 
 machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8], owner: i32, unit: i32,
-    name: OmegaRelativeSpan, member: OmegaRelativeSpan, limit: i32) -> i32 {
+    name: OmegaRelativeSpan, member: OmegaRelativeSpan, without_adapter: i32, limit: i32) -> i32 {
     transition true { true -> traits(self.file_declaration_boundary(unit, OmegaDeclarationKind::OrdinaryTrait, 0), -1) }
     machine traits(index: i32, result: i32) {
         transition index < limit {
@@ -1483,8 +1483,20 @@ machine OmegaScalarCompiler::test_trait_requirement(@mutable self, source: @[u8]
         let file: i32 = self.parser.sources.unit_at(keyword.start);
         transition (self.build.external_test_trait.end == 0) && (file >= 0) &&
             (self.parser.sources.units[file].package != self.build.product_subject_package) {
-            true -> retain(index, row, end, generics, keyword)
+            true -> supplier(index, row, end, generics, keyword, file, self.parser.callable_signatures[row])
             _ -> members(index, row, row + 1, end, generics)
+        }
+    }
+    // A supplier's own Build can be the sole reason this file was parsed.
+    // Discharge a fixture-free Unit requirement here only when the entire
+    // declaration is supported. Foreign selections stay pending.
+    machine supplier(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan, file: i32,
+        signature: OmegaCallableSignatureSyntax) {
+        transition (without_adapter == 1) && (self.parser.sources.units[file].package == self.parser.sources.units[owner].package) &&
+            (signature.parameter_count == 0) && (signature.has_return_type == 0) &&
+            (self.supported_ordinary_trait(source, self.parser.ordinary_traits[index], 1) == 1) {
+            true -> members(index, row, row + 1, end, generics)
+            _ -> retain(index, row, end, generics, keyword)
         }
     }
     machine retain(index: i32, row: i32, end: i32, generics: i32, keyword: OmegaRelativeSpan) {
@@ -1639,7 +1651,7 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
     machine first() { self.build.first_test_formation = call.start; transition true { true -> activate() } }
     machine activate() {
         transition self.build.join_test_operands {
-            1 -> requirement(self.test_group_declaration(source, call.first_machine_argument, 1))
+            1 -> requirement(self.test_group_declaration(source, call.first_machine_argument, 1, call.machine_argument_count == 1))
             _ -> reached(-1, -1)
         }
     }
@@ -1651,7 +1663,7 @@ machine OmegaScalarCompiler::build_test_group(@mutable self, source: @[u8], mach
     }
     machine optional_adapter(signature: i32) {
         transition call.machine_argument_count == 2 {
-            true -> adapter(signature, self.test_group_declaration(source, call.first_machine_argument + 1, 0))
+            true -> adapter(signature, self.test_group_declaration(source, call.first_machine_argument + 1, 0, 0))
             _ -> reached(signature, -1)
         }
     }
