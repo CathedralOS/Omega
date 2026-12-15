@@ -138,16 +138,15 @@ public machine test_caller_demand_projection_and_uniqueness()
     );
     require_true(res_dup.status == |ad|::DEMAND_ERR_DUP_FRAME);
 
-    // Missing dynamic callable descriptor -> DEMAND_ERR_NO_DYNAMIC_DESC.
+    // Missing dynamic callable descriptor -> DEMAND_ERR_NO_DYNAMIC_DESC (reusing dirty `seen` proves scratch reset!).
     let empty_descs: [|ad|::CallableDescRow; 0] = [];
-    mutable seen3: [bool; 4] = [false, false, false, false];
     let res_nodesc: |ad|::DemandResult = |ad|::project_caller_demand(
         @machines[..],
         @calls[..],
         @empty_descs[..],
         @crossings[..],
         0u64,
-        @mutable seen3[..],
+        @mutable seen[..],
         @mutable queue[..],
         @mutable scratch[..],
         @mutable out_frames[..],
@@ -155,6 +154,79 @@ public machine test_caller_demand_projection_and_uniqueness()
         32u64
     );
     require_true(res_nodesc.status == |ad|::DEMAND_ERR_NO_DYNAMIC_DESC);
+
+    // OOB call range must fail closed instead of silently returning DEMAND_OK.
+    let oob_call_machines: [|ad|::FrameMachineRow; 1] = [|ad|::FrameMachineRow {
+        has_declaration: true,
+        frame_identity: 10u64,
+        call_start: 2u64,
+        call_len: 5u64,
+        crossing_start: 0u64,
+        crossing_len: 0u64
+    }];
+    let res_oob_call: |ad|::DemandResult = |ad|::project_caller_demand(
+        @oob_call_machines[..],
+        @calls[..],
+        @descs[..],
+        @crossings[..],
+        0u64,
+        @mutable seen[..],
+        @mutable queue[..],
+        @mutable scratch[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        32u64
+    );
+    require_true(res_oob_call.status == |ad|::DEMAND_ERR_CAPACITY);
+
+    // OOB crossing range must fail closed instead of silently returning DEMAND_OK.
+    let oob_cross_machines: [|ad|::FrameMachineRow; 1] = [|ad|::FrameMachineRow {
+        has_declaration: true,
+        frame_identity: 10u64,
+        call_start: 0u64,
+        call_len: 0u64,
+        crossing_start: 1u64,
+        crossing_len: 5u64
+    }];
+    let res_oob_cross: |ad|::DemandResult = |ad|::project_caller_demand(
+        @oob_cross_machines[..],
+        @calls[..],
+        @descs[..],
+        @crossings[..],
+        0u64,
+        @mutable seen[..],
+        @mutable queue[..],
+        @mutable scratch[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        32u64
+    );
+    require_true(res_oob_cross.status == |ad|::DEMAND_ERR_MISSING_PLAN);
+
+    // Unknown FrameCallRow.kind must fail closed instead of falling through to dynamic contract.
+    let bad_kind_machines: [|ad|::FrameMachineRow; 1] = [|ad|::FrameMachineRow {
+        has_declaration: true,
+        frame_identity: 10u64,
+        call_start: 0u64,
+        call_len: 1u64,
+        crossing_start: 0u64,
+        crossing_len: 0u64
+    }];
+    let bad_kind_calls: [|ad|::FrameCallRow; 1] = [|ad|::FrameCallRow { kind: 99u64, target_or_contract: 7u64 }];
+    let res_bad_kind: |ad|::DemandResult = |ad|::project_caller_demand(
+        @bad_kind_machines[..],
+        @bad_kind_calls[..],
+        @descs[..],
+        @crossings[..],
+        0u64,
+        @mutable seen[..],
+        @mutable queue[..],
+        @mutable scratch[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        32u64
+    );
+    require_true(res_bad_kind.status == |ad|::DEMAND_ERR_FOREIGN_BOUNDARY);
 }
 
 public machine test_preparation_result_shape_and_retained_backing()
